@@ -82,16 +82,16 @@ export interface CourseModule {
 export interface Course {
   id: string;
   title: string;
-  category: string;
+  category?: string;
   domain: 'electrotechnique' | 'electronique' | 'informatique';
-  level: string;
-  duration: string;
+  level?: string;
+  duration?: string;
   coursesCount?: number;
   rating?: number;
-  price: number;
+  price?: number;
   isFree?: boolean;
   badge?: string;
-  description: string;
+  description?: string;
   pedagogicalObjectives?: string[];
   features?: string[];
   instructor?: string;

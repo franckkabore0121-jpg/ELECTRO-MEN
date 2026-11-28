@@ -3792,32 +3792,35 @@ app.post('/api/admin/courses', asyncRoute(async (req: Request, res: Response) =>
   if (!domain || !['electronique', 'electrotechnique', 'informatique'].includes(domain)) {
     return res.status(400).json({ success: false, error: 'Domaine pédagogique invalide (electronique, electrotechnique ou informatique).' });
   }
-  const cleanCategory = sanitizePlainText(category, { maxLength: 80 }) || 'Programme Général';
+  const cleanCategory = sanitizePlainText(category, { maxLength: 80 }) || '';
   const cleanDescription = sanitizePlainText(description, { maxLength: 3000, allowNewlines: true }) ?? '';
   const cleanImageUrl = validateSafeUrlOrPath(imageUrl, 120_000);
   const cleanVideoUrl = validateSafeUrlOrPath(videoUrl, 2048);
   const cleanAccessUrl = validateSafeUrlOrPath(accessUrl, 2048);
   const cleanDuration = sanitizePlainText(duration, { maxLength: 60 }) ?? '';
   const cleanLevel = sanitizePlainText(level, { maxLength: 60 }) ?? '';
-  const parsedPrice = price === undefined || price === '' ? 0 : validateSafeNonNegativeInt(price, { max: 50_000_000 });
+  const hasExplicitPrice = price !== undefined && price !== '' && price !== null;
+  const parsedPrice = !hasExplicitPrice ? undefined : validateSafeNonNegativeInt(price, { max: 50_000_000 });
   const rawCount = coursesCount !== undefined ? coursesCount : modulesCount;
-  const parsedCoursesCount =
-    rawCount === undefined || rawCount === ''
-      ? 1
-      : validateSafeNonNegativeInt(rawCount, { max: 1000 });
+  const hasExplicitCount = rawCount !== undefined && rawCount !== '' && rawCount !== null;
+  const parsedCoursesCount = !hasExplicitCount
+    ? undefined
+    : validateSafeNonNegativeInt(rawCount, { max: 1000 });
   if (
     cleanImageUrl === null ||
     cleanVideoUrl === null ||
     cleanAccessUrl === null ||
     parsedPrice === null ||
-    parsedCoursesCount === null
+    parsedCoursesCount === null ||
+    (parsedCoursesCount !== undefined && parsedCoursesCount < 1)
   ) {
     return res.status(400).json({ success: false, error: 'URL média, lien d’accès, nombre de cours ou tarif de formation invalide.' });
   }
 
   const courses = await readJson<any[]>(COURSES_FILE, []);
   const initialStatus = status === 'draft' || status === 'suspended' ? status : 'published';
-  const effectiveCoursesCount = Math.max(1, parsedCoursesCount);
+  const normalizedIsFree = Boolean(isFree || parsedPrice === 0);
+  const finalPrice = normalizedIsFree ? 0 : parsedPrice;
 
   const newCourse = {
     id: `course-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
@@ -3830,8 +3833,7 @@ app.post('/api/admin/courses', asyncRoute(async (req: Request, res: Response) =>
     accessUrl: cleanAccessUrl,
     hasAccessUrl: Boolean(cleanAccessUrl),
     duration: cleanDuration,
-    coursesCount: effectiveCoursesCount,
-    modulesCount: effectiveCoursesCount,
+    ...(parsedCoursesCount !== undefined ? { coursesCount: parsedCoursesCount, modulesCount: parsedCoursesCount } : {}),
     level: cleanLevel,
     pedagogicalObjectives: Array.isArray(pedagogicalObjectives)
       ? pedagogicalObjectives.map((item) => sanitizePlainText(item, { maxLength: 300 })).filter((v): v is string => Boolean(v))
@@ -3839,8 +3841,8 @@ app.post('/api/admin/courses', asyncRoute(async (req: Request, res: Response) =>
     features: Array.isArray(features)
       ? features.map((item) => sanitizePlainText(item, { maxLength: 300 })).filter((v): v is string => Boolean(v))
       : [],
-    price: parsedPrice,
-    isFree: Boolean(isFree || parsedPrice === 0),
+    ...(finalPrice !== undefined ? { price: finalPrice } : {}),
+    isFree: normalizedIsFree,
     status: initialStatus,
     isPublished: initialStatus === 'published',
     dateAdded: new Date().toLocaleDateString('fr-FR'),
@@ -3873,12 +3875,19 @@ app.put('/api/admin/courses/:id', asyncRoute(async (req: Request, res: Response)
   const cleanImageUrl = body.imageUrl !== undefined ? validateSafeUrlOrPath(body.imageUrl, 120_000) : current.imageUrl;
   const cleanVideoUrl = body.videoUrl !== undefined ? validateSafeUrlOrPath(body.videoUrl, 2048) : current.videoUrl;
   const cleanAccessUrl = body.accessUrl !== undefined ? validateSafeUrlOrPath(body.accessUrl, 2048) : (current.accessUrl || '');
-  const parsedPrice = body.price !== undefined ? validateSafeNonNegativeInt(body.price, { max: 50_000_000 }) : current.price;
+  const hasPriceUpdate = body.price !== undefined;
+  const parsedPrice = !hasPriceUpdate
+    ? current.price
+    : body.price === '' || body.price === null
+    ? undefined
+    : validateSafeNonNegativeInt(body.price, { max: 50_000_000 });
   const rawCount = body.coursesCount !== undefined ? body.coursesCount : body.modulesCount;
-  const parsedCoursesCount =
-    rawCount !== undefined
-      ? validateSafeNonNegativeInt(rawCount, { max: 1000 })
-      : (current.coursesCount ?? current.modulesCount ?? 1);
+  const hasCountUpdate = rawCount !== undefined;
+  const parsedCoursesCount = !hasCountUpdate
+    ? (current.coursesCount ?? current.modulesCount)
+    : rawCount === '' || rawCount === null
+    ? undefined
+    : validateSafeNonNegativeInt(rawCount, { max: 1000 });
   if (
     !cleanTitle ||
     cleanDescription === null ||
@@ -3886,19 +3895,23 @@ app.put('/api/admin/courses/:id', asyncRoute(async (req: Request, res: Response)
     cleanVideoUrl === null ||
     cleanAccessUrl === null ||
     parsedPrice === null ||
-    parsedCoursesCount === null
+    parsedCoursesCount === null ||
+    (parsedCoursesCount !== undefined && parsedCoursesCount < 1)
   ) {
     return res.status(400).json({ success: false, error: 'Données de formation invalides.' });
   }
   const nextStatus = body.status === 'draft' || body.status === 'suspended' || body.status === 'published'
     ? body.status
     : current.status;
-  const effectiveCoursesCount = Math.max(1, parsedCoursesCount);
+  const normalizedIsFree = body.isFree !== undefined ? Boolean(body.isFree) : Boolean(current.isFree || parsedPrice === 0);
+  const finalPrice = normalizedIsFree ? 0 : parsedPrice;
+
+  const { coursesCount: _oldCount, modulesCount: _oldModCount, price: _oldPrice, ...restCurrent } = current;
 
   const updated = {
-    ...current,
+    ...restCurrent,
     title: cleanTitle,
-    category: body.category !== undefined ? (sanitizePlainText(body.category, { maxLength: 80 }) || current.category) : current.category,
+    category: body.category !== undefined ? (sanitizePlainText(body.category, { maxLength: 80 }) ?? '') : current.category,
     domain: body.domain && ['electronique', 'electrotechnique', 'informatique'].includes(body.domain) ? body.domain : current.domain,
     description: cleanDescription,
     imageUrl: cleanImageUrl,
@@ -3906,11 +3919,10 @@ app.put('/api/admin/courses/:id', asyncRoute(async (req: Request, res: Response)
     accessUrl: cleanAccessUrl,
     hasAccessUrl: Boolean(cleanAccessUrl),
     duration: body.duration !== undefined ? (sanitizePlainText(body.duration, { maxLength: 60 }) ?? current.duration) : current.duration,
-    coursesCount: effectiveCoursesCount,
-    modulesCount: effectiveCoursesCount,
+    ...(parsedCoursesCount !== undefined ? { coursesCount: parsedCoursesCount, modulesCount: parsedCoursesCount } : {}),
     level: body.level !== undefined ? (sanitizePlainText(body.level, { maxLength: 60 }) ?? current.level) : current.level,
-    price: parsedPrice,
-    isFree: body.isFree !== undefined ? Boolean(body.isFree) : (parsedPrice === 0),
+    ...(finalPrice !== undefined ? { price: finalPrice } : {}),
+    isFree: normalizedIsFree,
     status: nextStatus,
     id,
     isPublished: nextStatus === 'published'
@@ -4001,7 +4013,14 @@ app.post('/api/course-enrollments', sensitiveActionRateLimiter, asyncRoute(async
     return res.status(400).json({ success: false, error: 'Adresse e-mail invalide.' });
   }
 
-  const authoritativeAmount = (course.isFree || Number(course.price) <= 0) ? 0 : Math.floor(Number(course.price));
+  const hasNumericPrice = typeof course.price === 'number' && Number.isFinite(course.price) && course.price >= 0;
+  if (!course.isFree && !hasNumericPrice) {
+    return res.status(400).json({
+      success: false,
+      error: 'Tarif de cette formation non encore configuré par l’administration.'
+    });
+  }
+  const authoritativeAmount = course.isFree || Number(course.price) === 0 ? 0 : Math.floor(Number(course.price));
   const rawMethod = sanitizePlainText(body.paymentMethod, { minLength: 2, maxLength: 100 }) || 'Orange Money';
   const useWallet = body.useWalletBalance === true || rawMethod === 'Solde Portefeuille Cash';
 

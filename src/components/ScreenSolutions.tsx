@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Course, CourseEnrollment } from '../data/mockData.ts';
-import trainingPosterImg from '../assets/images/training_video_poster_1795864056419.jpg';
 
 interface ScreenSolutionsProps {
   courses?: Course[];
@@ -10,7 +9,7 @@ interface ScreenSolutionsProps {
   onRefreshEnrollments?: () => Promise<void> | void;
 }
 
-const DEFAULT_TRAINING_VIDEO = '/assets/videos/electromen-hero.mp4';
+const DEFAULT_MAIN_VIDEO = '/assets/videos/electromen-hero.mp4';
 
 function parseVideoSource(rawUrl?: string): {
   isEmbed: boolean;
@@ -26,7 +25,7 @@ function parseVideoSource(rawUrl?: string): {
     url.includes('commondatastorage.googleapis.com') ||
     url.includes('mixkit.co')
   ) {
-    return { isEmbed: false, cleanUrl: DEFAULT_TRAINING_VIDEO, mimeHint: 'video/mp4' };
+    return { isEmbed: false, cleanUrl: DEFAULT_MAIN_VIDEO, mimeHint: 'video/mp4' };
   }
 
   const ytMatch = url.match(
@@ -94,9 +93,25 @@ function getLatestEnrollmentForCourse(
   return matching[0];
 }
 
+function formatCoursePrice(course: Course): string {
+  if (course.isFree || course.price === 0) return 'Gratuit';
+  if (typeof course.price === 'number' && Number.isFinite(course.price) && course.price > 0) {
+    return `${course.price.toLocaleString('fr-FR')} FCFA`;
+  }
+  return '—';
+}
+
+function formatCoursesCount(course: Course): string {
+  const raw = course.coursesCount ?? course.modulesCount;
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return `${raw} cours`;
+  }
+  return '—';
+}
+
 export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
   courses = [],
-  formationsVideoUrl = DEFAULT_TRAINING_VIDEO,
+  formationsVideoUrl = DEFAULT_MAIN_VIDEO,
   enrollments = [],
   onOpenEnrollModal,
   onRefreshEnrollments
@@ -120,65 +135,71 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
     [courses]
   );
 
-  // Carousel state
-  const [carouselIndex, setCarouselIndex] = useState(0);
-  const [isCarouselPaused, setIsCarouselPaused] = useState(false);
-  const [activeExcerptCourseId, setActiveExcerptCourseId] = useState<string | null>(null);
-  const [highlightedCourseId, setHighlightedCourseId] = useState<string | null>(null);
+  // Marquee pause state (hover + finger touch) & strictly click-driven excerpt selection
+  const [isMarqueePaused, setIsMarqueePaused] = useState(false);
+  const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
   const [copiedCourseId, setCopiedCourseId] = useState<string | null>(null);
   const [refreshingCourseId, setRefreshingCourseId] = useState<string | null>(null);
-  const highlightTimeoutRef = useRef<number | null>(null);
+  const touchResumeTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (carouselIndex >= publishedCourses.length && publishedCourses.length > 0) {
-      setCarouselIndex(0);
+    if (selectedCourseId && !publishedCourses.some((c) => c.id === selectedCourseId)) {
+      setSelectedCourseId(null);
     }
-  }, [carouselIndex, publishedCourses.length]);
-
-  useEffect(() => {
-    if (publishedCourses.length <= 1 || isCarouselPaused) return;
-    if (
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    ) {
-      return;
-    }
-    const timer = window.setInterval(() => {
-      setCarouselIndex((prev) => (prev + 1) % publishedCourses.length);
-    }, 4500);
-    return () => window.clearInterval(timer);
-  }, [publishedCourses.length, isCarouselPaused]);
+  }, [publishedCourses, selectedCourseId]);
 
   useEffect(() => {
     return () => {
-      if (highlightTimeoutRef.current !== null) {
-        window.clearTimeout(highlightTimeoutRef.current);
+      if (touchResumeTimerRef.current !== null) {
+        window.clearTimeout(touchResumeTimerRef.current);
       }
     };
   }, []);
 
+  const selectedCourse = useMemo(
+    () => publishedCourses.find((c) => c.id === selectedCourseId) || null,
+    [publishedCourses, selectedCourseId]
+  );
+
+  // Repeat real published courses only enough to create a seamless continuous horizontal loop
+  const marqueeLoopCourses = useMemo(() => {
+    if (publishedCourses.length === 0) return [];
+    const half: Course[] = [];
+    while (half.length < Math.max(4, publishedCourses.length)) {
+      half.push(...publishedCourses);
+    }
+    return [...half, ...half];
+  }, [publishedCourses]);
+
+  const marqueeDurationSeconds = useMemo(
+    () => Math.max(18, (marqueeLoopCourses.length / 2) * 6),
+    [marqueeLoopCourses.length]
+  );
+
   const handleMainVideoError = () => {
-    if (mainVideoSrc !== DEFAULT_TRAINING_VIDEO) {
-      setMainVideoSrc(DEFAULT_TRAINING_VIDEO);
+    if (mainVideoSrc !== DEFAULT_MAIN_VIDEO) {
+      setMainVideoSrc(DEFAULT_MAIN_VIDEO);
     } else {
       setMainVideoError(true);
     }
   };
 
-  const handleSelectPosterSlide = (course: Course) => {
-    setActiveExcerptCourseId(course.id);
-    setHighlightedCourseId(course.id);
-    if (highlightTimeoutRef.current !== null) {
-      window.clearTimeout(highlightTimeoutRef.current);
+  const handleMarqueeTouchStart = () => {
+    if (touchResumeTimerRef.current !== null) {
+      window.clearTimeout(touchResumeTimerRef.current);
+      touchResumeTimerRef.current = null;
     }
-    highlightTimeoutRef.current = window.setTimeout(() => {
-      setHighlightedCourseId((current) => (current === course.id ? null : current));
-    }, 2400);
+    setIsMarqueePaused(true);
+  };
 
-    const target = document.getElementById(`formation-${course.id}`);
-    if (target) {
-      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const handleMarqueeTouchEnd = () => {
+    if (touchResumeTimerRef.current !== null) {
+      window.clearTimeout(touchResumeTimerRef.current);
     }
+    touchResumeTimerRef.current = window.setTimeout(() => {
+      setIsMarqueePaused(false);
+      touchResumeTimerRef.current = null;
+    }, 900);
   };
 
   const handleCopyAccessUrl = async (courseId: string, url: string) => {
@@ -189,7 +210,7 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
         setCopiedCourseId((prev) => (prev === courseId ? null : prev));
       }, 2500);
     } catch {
-      // Ignore clipboard permission denials
+      // Ignore clipboard denials
     }
   };
 
@@ -203,18 +224,28 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
     }
   };
 
-  const goPrevSlide = () => {
-    if (publishedCourses.length <= 1) return;
-    setCarouselIndex((prev) => (prev - 1 + publishedCourses.length) % publishedCourses.length);
-  };
+  const selectedEnrollment = selectedCourse
+    ? getLatestEnrollmentForCourse(enrollments, selectedCourse.id)
+    : null;
+  const selectedExcerpt = selectedCourse
+    ? parseOptionalExcerptVideo(selectedCourse.videoUrl)
+    : { hasVideo: false, isEmbed: false, cleanUrl: '', mimeHint: 'video/mp4' };
 
-  const goNextSlide = () => {
-    if (publishedCourses.length <= 1) return;
-    setCarouselIndex((prev) => (prev + 1) % publishedCourses.length);
-  };
+  const activeUserEnrollments = useMemo(() => {
+    const seen = new Set<string>();
+    const list: Array<{ course: Course; enrollment: CourseEnrollment }> = [];
+    for (const course of publishedCourses) {
+      const enr = getLatestEnrollmentForCourse(enrollments, course.id);
+      if (enr && (enr.status === 'Confirmé' || enr.status === 'En attente') && !seen.has(course.id)) {
+        seen.add(course.id);
+        list.push({ course, enrollment: enr });
+      }
+    }
+    return list;
+  }, [publishedCourses, enrollments]);
 
   return (
-    <div className="max-w-5xl mx-auto space-y-8 pb-14 text-slate-900 font-sans animate-fadeIn">
+    <div className="max-w-5xl mx-auto space-y-6 pb-14 text-slate-900 font-sans animate-fadeIn">
       {/* =====================================================================
           1. HAUT DE PAGE : VIDÉO PRINCIPALE CONSERVÉE
           ===================================================================== */}
@@ -236,7 +267,6 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
             <video
               key={mainVideoSrc}
               src={mainVideoSrc}
-              poster={trainingPosterImg}
               controls
               playsInline
               preload="metadata"
@@ -253,7 +283,7 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
                 type="button"
                 onClick={() => {
                   setMainVideoError(false);
-                  setMainVideoSrc(DEFAULT_TRAINING_VIDEO);
+                  setMainVideoSrc(DEFAULT_MAIN_VIDEO);
                 }}
                 className="px-3.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-semibold cursor-pointer"
               >
@@ -265,326 +295,364 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
       </section>
 
       {/* =====================================================================
-          2. CARROUSEL D'AFFICHES / CAPTURES SOUS LA VIDÉO (1 PAR 1, AUTO-DÉFILANT)
+          2. AFFICHES EN DÉFILEMENT CONTINU SOUS LA VIDÉO (UNIQUEMENT FORMATIONS RÉELLES)
           ===================================================================== */}
-      {publishedCourses.length > 0 && (
+      {publishedCourses.length === 0 ? (
+        <section className="rounded-2xl border border-slate-200 bg-white p-8 text-center space-y-2 shadow-xs">
+          <span className="material-symbols-outlined text-3xl text-slate-300">school</span>
+          <p className="text-sm font-medium text-slate-600">
+            Aucune formation n’est encore disponible.
+          </p>
+        </section>
+      ) : (
         <section
-          aria-label="Aperçu des formations"
-          onMouseEnter={() => setIsCarouselPaused(true)}
-          onMouseLeave={() => setIsCarouselPaused(false)}
-          onFocus={() => setIsCarouselPaused(true)}
-          onBlur={() => setIsCarouselPaused(false)}
+          aria-label="Affiches des formations"
           className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs space-y-3"
         >
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-syne text-sm sm:text-base font-bold text-slate-950">
               Affiches des formations
             </h2>
-
-            {publishedCourses.length > 1 && (
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={goPrevSlide}
-                  aria-label="Affiche précédente"
-                  className="w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 flex items-center justify-center cursor-pointer transition-colors"
-                >
-                  <span className="material-symbols-outlined text-base">chevron_left</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={goNextSlide}
-                  aria-label="Affiche suivante"
-                  className="w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 flex items-center justify-center cursor-pointer transition-colors"
-                >
-                  <span className="material-symbols-outlined text-base">chevron_right</span>
-                </button>
-              </div>
-            )}
+            <span className="text-[11px] text-slate-500">
+              Cliquez sur une affiche pour voir l’extrait
+            </span>
           </div>
 
-          <div className="relative overflow-hidden rounded-xl border border-slate-200 bg-slate-950">
+          <div
+            className="overflow-hidden rounded-xl"
+            onMouseEnter={() => setIsMarqueePaused(true)}
+            onMouseLeave={() => setIsMarqueePaused(false)}
+            onTouchStart={handleMarqueeTouchStart}
+            onTouchEnd={handleMarqueeTouchEnd}
+            onTouchCancel={handleMarqueeTouchEnd}
+          >
             <div
-              className="flex transition-transform duration-500 ease-out"
-              style={{ transform: `translateX(-${carouselIndex * 100}%)` }}
+              className={`animate-poster-marquee gap-4 py-1 ${isMarqueePaused ? 'is-paused' : ''}`}
+              style={{ animationDuration: `${marqueeDurationSeconds}s` }}
             >
-              {publishedCourses.map((course) => {
-                const isFreeCourse = Boolean(course.isFree || course.price <= 0);
-                const posterSrc = (course.imageUrl || '').trim() || trainingPosterImg;
+              {marqueeLoopCourses.map((course, idx) => {
+                const isSelected = selectedCourseId === course.id;
+                const hasPoster = Boolean(course.imageUrl && course.imageUrl.trim());
+                const priceLabel = formatCoursePrice(course);
 
                 return (
                   <button
-                    key={course.id}
+                    key={`${course.id}-${idx}`}
                     type="button"
-                    onClick={() => handleSelectPosterSlide(course)}
-                    className="w-full shrink-0 relative aspect-video sm:aspect-[21/9] overflow-hidden text-left cursor-pointer group focus:outline-none"
+                    onClick={() => setSelectedCourseId(course.id)}
+                    className={`w-64 sm:w-72 shrink-0 rounded-xl border overflow-hidden text-left cursor-pointer bg-white transition-colors focus:outline-none ${
+                      isSelected
+                        ? 'border-[#0284c7] ring-2 ring-[#0284c7]/25'
+                        : 'border-slate-200 hover:border-slate-300'
+                    }`}
                   >
-                    <img
-                      src={posterSrc}
-                      alt={course.title}
-                      className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-500"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-950/25 to-transparent" />
-                    <div className="absolute bottom-0 inset-x-0 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-end justify-between gap-2 text-white">
-                      <div className="space-y-0.5 min-w-0">
-                        <span className="text-[11px] font-medium text-sky-300 block truncate">
-                          {course.category}
+                    <div className="aspect-video w-full bg-slate-950 overflow-hidden relative">
+                      {hasPoster ? (
+                        <img
+                          src={course.imageUrl}
+                          alt={course.title}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex flex-col items-center justify-center bg-slate-100 text-slate-500 p-3 text-center">
+                          <span className="material-symbols-outlined text-2xl text-slate-400">
+                            play_circle
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="p-3 space-y-1">
+                      <p className="text-xs font-bold text-slate-950 truncate">{course.title}</p>
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                        <span className="truncate">{course.duration?.trim() || '—'}</span>
+                        <span className="font-semibold text-slate-900 tabular-nums shrink-0">
+                          {priceLabel}
                         </span>
-                        <p className="text-sm sm:text-lg font-bold text-white truncate">
-                          {course.title}
-                        </p>
                       </div>
-                      <span className="text-xs font-semibold text-amber-300 tabular-nums shrink-0">
-                        {isFreeCourse ? 'Gratuit' : `${course.price.toLocaleString('fr-FR')} FCFA`}
-                      </span>
                     </div>
                   </button>
                 );
               })}
             </div>
           </div>
-
-          {publishedCourses.length > 1 && (
-            <div className="flex items-center justify-center gap-1.5 pt-1">
-              {publishedCourses.map((course, idx) => (
-                <button
-                  key={course.id}
-                  type="button"
-                  onClick={() => setCarouselIndex(idx)}
-                  aria-label={`Afficher ${course.title}`}
-                  className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                    idx === carouselIndex
-                      ? 'w-6 bg-[#0284c7]'
-                      : 'w-2 bg-slate-300 hover:bg-slate-400'
-                  }`}
-                />
-              ))}
-            </div>
-          )}
         </section>
       )}
 
       {/* =====================================================================
-          3. SECTIONS SÉPARÉES POUR CHAQUE EXTRAIT DE FORMATION
+          3. ZONE D'EXTRAIT DÉDIÉE (OUVERTE UNIQUEMENT AU CLIC SUR UNE AFFICHE)
           ===================================================================== */}
-      {publishedCourses.length === 0 ? (
-        <section className="rounded-2xl border border-slate-200 bg-white p-8 text-center space-y-2 shadow-xs">
-          <span className="material-symbols-outlined text-3xl text-slate-300">school</span>
-          <p className="text-sm font-semibold text-slate-800">
-            Aucune formation publiée pour le moment.
-          </p>
-        </section>
-      ) : (
-        <div className="space-y-6">
-          {publishedCourses.map((course) => {
-            const isFreeCourse = Boolean(course.isFree || course.price <= 0);
-            const coursesCount = Math.max(
-              1,
-              Number(course.coursesCount || course.modulesCount || course.syllabus?.length || 1)
-            );
-            const posterSrc = (course.imageUrl || '').trim() || trainingPosterImg;
-            const excerpt = parseOptionalExcerptVideo(course.videoUrl);
-            const isExcerptOpen = activeExcerptCourseId === course.id;
-            const isHighlighted = highlightedCourseId === course.id;
-            const enrollment = getLatestEnrollmentForCourse(enrollments, course.id);
-            const isConfirmed = enrollment?.status === 'Confirmé';
-            const isPending = enrollment?.status === 'En attente';
+      {selectedCourse && (
+        <section
+          aria-live="polite"
+          className="rounded-2xl bg-white border border-slate-200 p-4 sm:p-6 space-y-4 shadow-xs animate-fadeIn"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="font-syne text-base sm:text-lg font-bold text-slate-950 truncate">
+              {selectedCourse.title}
+            </h2>
+            <button
+              type="button"
+              onClick={() => setSelectedCourseId(null)}
+              className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 text-xs font-medium cursor-pointer shrink-0"
+            >
+              Fermer
+            </button>
+          </div>
 
-            return (
-              <section
-                key={course.id}
-                id={`formation-${course.id}`}
-                className={`scroll-mt-24 rounded-2xl bg-white border p-4 sm:p-6 space-y-4 transition-all shadow-xs ${
-                  isHighlighted
-                    ? 'border-[#0284c7] ring-2 ring-[#0284c7]/25'
-                    : 'border-slate-200'
+          {/* Extrait vidéo ou affiche réelle de la formation */}
+          <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-slate-950 border border-slate-200">
+            {selectedExcerpt.hasVideo ? (
+              selectedExcerpt.isEmbed && selectedExcerpt.embedUrl ? (
+                <iframe
+                  src={selectedExcerpt.embedUrl}
+                  title={`Extrait - ${selectedCourse.title}`}
+                  className="w-full h-full border-0"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  allowFullScreen
+                />
+              ) : (
+                <video
+                  key={selectedExcerpt.cleanUrl}
+                  src={selectedExcerpt.cleanUrl}
+                  poster={selectedCourse.imageUrl?.trim() || undefined}
+                  controls
+                  playsInline
+                  preload="metadata"
+                  controlsList="nodownload"
+                  className="w-full h-full object-cover bg-slate-950"
+                >
+                  <source src={selectedExcerpt.cleanUrl} type={selectedExcerpt.mimeHint} />
+                </video>
+              )
+            ) : selectedCourse.imageUrl?.trim() ? (
+              <img
+                src={selectedCourse.imageUrl}
+                alt={selectedCourse.title}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <div className="w-full h-full flex flex-col items-center justify-center bg-slate-100 text-slate-500 p-4 text-center">
+                <span className="material-symbols-outlined text-3xl text-slate-400">movie</span>
+                <span className="text-xs mt-1">Aucun extrait vidéo ajouté</span>
+              </div>
+            )}
+          </div>
+
+          {/* Grille compacte d'informations clés */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+            <div className="col-span-2 sm:col-span-1 min-w-0">
+              <span className="text-[11px] text-slate-500 block">Titre</span>
+              <span className="font-bold text-slate-950 block truncate" title={selectedCourse.title}>
+                {selectedCourse.title}
+              </span>
+            </div>
+
+            <div>
+              <span className="text-[11px] text-slate-500 block">Durée</span>
+              <span className="font-semibold text-slate-900">
+                {selectedCourse.duration?.trim() || '—'}
+              </span>
+            </div>
+
+            <div>
+              <span className="text-[11px] text-slate-500 block">Nombre de cours</span>
+              <span className="font-semibold text-slate-900 tabular-nums">
+                {formatCoursesCount(selectedCourse)}
+              </span>
+            </div>
+
+            <div>
+              <span className="text-[11px] text-slate-500 block">Prix</span>
+              <span
+                className={`font-bold tabular-nums ${
+                  selectedCourse.isFree || selectedCourse.price === 0
+                    ? 'text-emerald-700'
+                    : 'text-slate-950'
                 }`}
               >
-                {/* Extrait de la formation (aperçu vidéo / capture interactive) */}
-                <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-slate-950 border border-slate-200">
-                  {isExcerptOpen && excerpt.hasVideo ? (
-                    excerpt.isEmbed && excerpt.embedUrl ? (
-                      <iframe
-                        src={excerpt.embedUrl}
-                        title={`Extrait - ${course.title}`}
-                        className="w-full h-full border-0"
-                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                        allowFullScreen
-                      />
-                    ) : (
-                      <video
-                        key={excerpt.cleanUrl}
-                        src={excerpt.cleanUrl}
-                        poster={posterSrc}
-                        controls
-                        autoPlay
-                        playsInline
-                        preload="metadata"
-                        controlsList="nodownload"
-                        className="w-full h-full object-cover bg-slate-950"
-                      >
-                        <source src={excerpt.cleanUrl} type={excerpt.mimeHint} />
-                      </video>
-                    )
+                {formatCoursePrice(selectedCourse)}
+              </span>
+            </div>
+          </div>
+
+          {/* Bouton simple d'inscription ou lien débloqué après paiement */}
+          <div>
+            {selectedEnrollment?.status === 'Confirmé' ? (
+              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                <div className="space-y-1 min-w-0">
+                  <span className="font-semibold text-emerald-800 inline-flex items-center gap-1">
+                    <span className="material-symbols-outlined text-sm">check_circle</span>
+                    <span>Accès validé</span>
+                  </span>
+                  {selectedEnrollment.accessUrl ? (
+                    <p className="font-mono text-[11px] text-slate-700 break-all">
+                      {selectedEnrollment.accessUrl}
+                    </p>
                   ) : (
+                    <p className="text-[11px] text-slate-600">
+                      Lien non encore renseigné par l’administration.
+                    </p>
+                  )}
+                </div>
+
+                {selectedEnrollment.accessUrl && (
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <a
+                      href={selectedEnrollment.accessUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-4 py-2 rounded-lg bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                    >
+                      <span className="material-symbols-outlined text-sm">open_in_new</span>
+                      <span>Suivre la formation</span>
+                    </a>
                     <button
                       type="button"
-                      onClick={() => {
-                        if (excerpt.hasVideo) {
-                          setActiveExcerptCourseId(course.id);
-                        }
-                      }}
-                      className={`w-full h-full relative block text-left ${
-                        excerpt.hasVideo ? 'cursor-pointer group' : 'cursor-default'
-                      }`}
+                      onClick={() =>
+                        handleCopyAccessUrl(selectedCourse.id, selectedEnrollment.accessUrl!)
+                      }
+                      className="px-3.5 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
                     >
-                      <img
-                        src={posterSrc}
-                        alt={course.title}
-                        className="w-full h-full object-cover"
-                      />
-                      {excerpt.hasVideo && (
-                        <div className="absolute inset-0 bg-slate-950/30 group-hover:bg-slate-950/40 transition-colors flex items-center justify-center">
-                          <span className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white/95 text-slate-950 text-xs font-semibold shadow-sm">
-                            <span className="material-symbols-outlined text-base text-[#0284c7]">
-                              play_arrow
-                            </span>
-                            <span>Lire l’extrait</span>
-                          </span>
-                        </div>
-                      )}
+                      <span className="material-symbols-outlined text-sm">
+                        {copiedCourseId === selectedCourse.id ? 'check' : 'content_copy'}
+                      </span>
+                      <span>
+                        {copiedCourseId === selectedCourse.id ? 'Lien copié' : 'Copier le lien'}
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : selectedEnrollment?.status === 'En attente' ? (
+              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                <div className="space-y-0.5">
+                  <span className="font-semibold text-amber-900 block">
+                    Paiement en attente ({selectedEnrollment.reference})
+                  </span>
+                  <span className="text-[11px] text-slate-600">
+                    Le lien apparaîtra dès validation du paiement.
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => onOpenEnrollModal(selectedCourse)}
+                    className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    Finaliser
+                  </button>
+                  {onRefreshEnrollments && (
+                    <button
+                      type="button"
+                      onClick={() => handleRefreshSingle(selectedCourse.id)}
+                      disabled={refreshingCourseId === selectedCourse.id}
+                      className="px-3.5 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                    >
+                      {refreshingCourseId === selectedCourse.id ? 'Actualisation...' : 'Actualiser'}
                     </button>
                   )}
                 </div>
+              </div>
+            ) : (
+              <div className="flex items-center justify-end">
+                <button
+                  type="button"
+                  onClick={() => onOpenEnrollModal(selectedCourse)}
+                  className="px-4 py-2 rounded-lg btn-gold-prestige text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <span>S’inscrire</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
 
-                {/* Grille compacte et claire des informations clés juste en bas de l'extrait */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
-                  <div className="col-span-2 sm:col-span-1 min-w-0">
-                    <span className="text-[11px] text-slate-500 block">Titre</span>
-                    <h3 className="font-bold text-slate-950 truncate" title={course.title}>
-                      {course.title}
-                    </h3>
-                  </div>
+      {/* =====================================================================
+          4. ACCÈS AUX FORMATIONS DÉJÀ INSCRITES / VALIDÉES
+          ===================================================================== */}
+      {activeUserEnrollments.length > 0 && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs space-y-3">
+          <h2 className="font-syne text-sm sm:text-base font-bold text-slate-950">
+            Mes inscriptions aux formations
+          </h2>
 
-                  <div>
-                    <span className="text-[11px] text-slate-500 block">Durée</span>
-                    <span className="font-semibold text-slate-900">
-                      {course.duration || 'Flexible'}
-                    </span>
-                  </div>
-
-                  <div>
-                    <span className="text-[11px] text-slate-500 block">Nombre de cours</span>
-                    <span className="font-semibold text-slate-900 tabular-nums">
-                      {coursesCount} cours
-                    </span>
-                  </div>
-
-                  <div>
-                    <span className="text-[11px] text-slate-500 block">Prix</span>
+          <div className="space-y-2.5">
+            {activeUserEnrollments.map(({ course, enrollment }) => (
+              <div
+                key={enrollment.id}
+                className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+              >
+                <div className="space-y-0.5 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-slate-950 truncate">{course.title}</span>
                     <span
-                      className={`font-bold tabular-nums ${
-                        isFreeCourse ? 'text-emerald-700' : 'text-slate-950'
+                      className={`px-2 py-0.5 rounded font-semibold text-[10px] ${
+                        enrollment.status === 'Confirmé'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-amber-100 text-amber-900'
                       }`}
                     >
-                      {isFreeCourse ? 'Gratuit' : `${course.price.toLocaleString('fr-FR')} FCFA`}
+                      {enrollment.status}
                     </span>
                   </div>
+                  {enrollment.status === 'Confirmé' && enrollment.accessUrl && (
+                    <p className="font-mono text-[11px] text-slate-600 break-all">
+                      {enrollment.accessUrl}
+                    </p>
+                  )}
                 </div>
 
-                {/* Actions d'inscription ou lien débloqué après paiement */}
-                <div className="pt-1">
-                  {isConfirmed ? (
-                    <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                      <div className="space-y-1 min-w-0">
-                        <span className="font-semibold text-emerald-800 inline-flex items-center gap-1">
-                          <span className="material-symbols-outlined text-sm">check_circle</span>
-                          <span>Accès validé</span>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {enrollment.status === 'Confirmé' && enrollment.accessUrl ? (
+                    <>
+                      <a
+                        href={enrollment.accessUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-4 py-2 rounded-lg bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                      >
+                        <span className="material-symbols-outlined text-sm">open_in_new</span>
+                        <span>Suivre la formation</span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyAccessUrl(course.id, enrollment.accessUrl!)}
+                        className="px-3.5 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                      >
+                        <span>
+                          {copiedCourseId === course.id ? 'Lien copié' : 'Copier le lien'}
                         </span>
-                        {enrollment.accessUrl ? (
-                          <p className="font-mono text-[11px] text-slate-700 break-all">
-                            {enrollment.accessUrl}
-                          </p>
-                        ) : (
-                          <p className="text-[11px] text-slate-600">
-                            Lien en cours de publication par le formateur.
-                          </p>
-                        )}
-                      </div>
-
-                      {enrollment.accessUrl && (
-                        <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          <a
-                            href={enrollment.accessUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="px-4 py-2 rounded-lg bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
-                          >
-                            <span className="material-symbols-outlined text-sm">open_in_new</span>
-                            <span>Suivre la formation</span>
-                          </a>
-                          <button
-                            type="button"
-                            onClick={() => handleCopyAccessUrl(course.id, enrollment.accessUrl!)}
-                            className="px-3.5 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
-                          >
-                            <span className="material-symbols-outlined text-sm">
-                              {copiedCourseId === course.id ? 'check' : 'content_copy'}
-                            </span>
-                            <span>
-                              {copiedCourseId === course.id ? 'Lien copié' : 'Copier le lien'}
-                            </span>
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  ) : isPending ? (
-                    <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                      <div className="space-y-0.5">
-                        <span className="font-semibold text-amber-900 block">
-                          Paiement en attente ({enrollment.reference})
-                        </span>
-                        <span className="text-[11px] text-slate-600">
-                          Le lien s’affichera automatiquement dès validation.
-                        </span>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => onOpenEnrollModal(course)}
-                          className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
-                        >
-                          Finaliser
-                        </button>
-                        {onRefreshEnrollments && (
-                          <button
-                            type="button"
-                            onClick={() => handleRefreshSingle(course.id)}
-                            disabled={refreshingCourseId === course.id}
-                            className="px-3.5 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold cursor-pointer whitespace-nowrap"
-                          >
-                            {refreshingCourseId === course.id ? 'Actualisation...' : 'Actualiser'}
-                          </button>
-                        )}
-                      </div>
-                    </div>
+                      </button>
+                    </>
                   ) : (
-                    <div className="flex items-center justify-end">
+                    <>
                       <button
                         type="button"
                         onClick={() => onOpenEnrollModal(course)}
-                        className="px-4 py-2 rounded-lg btn-gold-prestige text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                        className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
                       >
-                        <span>S’inscrire</span>
+                        Finaliser
                       </button>
-                    </div>
+                      {onRefreshEnrollments && (
+                        <button
+                          type="button"
+                          onClick={() => handleRefreshSingle(course.id)}
+                          disabled={refreshingCourseId === course.id}
+                          className="px-3.5 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                        >
+                          {refreshingCourseId === course.id ? 'Actualisation...' : 'Actualiser'}
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
-              </section>
-            );
-          })}
-        </div>
+              </div>
+            ))}
+          </div>
+        </section>
       )}
     </div>
   );

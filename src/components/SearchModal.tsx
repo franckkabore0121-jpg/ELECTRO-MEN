@@ -47,8 +47,8 @@ export const SearchModal: React.FC<SearchModalProps> = ({
       (!c.status || c.status === 'published') &&
       (!q ||
         c.title.toLowerCase().includes(q) ||
-        c.category.toLowerCase().includes(q) ||
-        c.description.toLowerCase().includes(q))
+        (c.category || '').toLowerCase().includes(q) ||
+        (c.description || '').toLowerCase().includes(q))
   );
 
   const matchingProjects = PROJECTS.filter(
@@ -274,11 +274,15 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                         {c.title}
                       </h4>
                       <span className="text-[11px] text-slate-500">
-                        {c.category} • {c.duration}
+                        {[c.category, c.duration].filter(Boolean).join(' • ') || 'Formation'}
                       </span>
                     </div>
                     <span className="font-syne text-[14px] text-cyan-700 font-extrabold shrink-0">
-                      {c.price.toLocaleString('fr-FR')} FCFA
+                      {c.isFree || c.price === 0
+                        ? 'Gratuit'
+                        : typeof c.price === 'number' && Number.isFinite(c.price)
+                        ? `${c.price.toLocaleString('fr-FR')} FCFA`
+                        : '—'}
                     </span>
                   </div>
                 ))}

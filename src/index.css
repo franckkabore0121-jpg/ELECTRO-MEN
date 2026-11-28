@@ -159,3 +159,33 @@
 .animate-flash-scroll:active {
   animation-play-state: paused;
 }
+
+/* Continuous smooth horizontal marquee for training posters */
+@keyframes posterMarqueeScroll {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-poster-marquee {
+  display: flex;
+  width: max-content;
+  animation: posterMarqueeScroll 26s linear infinite;
+  will-change: transform;
+}
+
+.animate-poster-marquee:hover,
+.animate-poster-marquee:focus-within,
+.animate-poster-marquee.is-paused {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-poster-marquee {
+    animation: none;
+    width: auto;
+  }
+}

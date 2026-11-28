@@ -63,6 +63,8 @@ describe('course accessUrl protection & atomic enrollment', () => {
     });
     expect(courseWithoutLink).not.toHaveProperty('accessUrl');
     expect(courseWithoutLink.hasAccessUrl).toBe(false);
+    expect(courseWithoutLink).not.toHaveProperty('coursesCount');
+    expect(courseWithoutLink).not.toHaveProperty('duration');
   });
 
   it('reveals accessUrl only when enrollment status is Confirmé and strips receiptTokenHash', () => {

@@ -619,11 +619,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [editingCourseId, setEditingCourseId] = useState<string | null>(null);
   const [newCourseTitle, setNewCourseTitle] = useState('');
   const [newCourseDomain, setNewCourseDomain] = useState<'electronique' | 'electrotechnique' | 'informatique'>('informatique');
-  const [newCoursePrice, setNewCoursePrice] = useState(35000);
+  const [newCoursePrice, setNewCoursePrice] = useState<number | ''>('');
   const [newCourseIsFree, setNewCourseIsFree] = useState(false);
-  const [newCourseLevel, setNewCourseLevel] = useState('Pratique & Professionnel');
-  const [newCourseDuration, setNewCourseDuration] = useState('30 Heures (4 Semaines)');
-  const [newCourseCoursesCount, setNewCourseCoursesCount] = useState<number>(6);
+  const [newCourseLevel, setNewCourseLevel] = useState('');
+  const [newCourseDuration, setNewCourseDuration] = useState('');
+  const [newCourseCoursesCount, setNewCourseCoursesCount] = useState<number | ''>('');
   const [newCourseImageUrl, setNewCourseImageUrl] = useState('');
   const [newCourseAccessUrl, setNewCourseAccessUrl] = useState('');
   const [newCourseStatus, setNewCourseStatus] = useState<'published' | 'draft'>('published');
@@ -631,9 +631,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [newCoursePdfUrl, setNewCoursePdfUrl] = useState('');
   const [newCoursePdfTitle, setNewCoursePdfTitle] = useState('');
   const [newCourseVideoUrl, setNewCourseVideoUrl] = useState('');
-  const [newCourseModules, setNewCourseModules] = useState<CourseModule[]>([
-    { id: 'mod-1', title: 'Module 1 : Fondamentaux & Diagnostic', duration: '6h', summary: 'Introduction et principes clés' }
-  ]);
+  const [newCourseModules, setNewCourseModules] = useState<CourseModule[]>([]);
   const [notifyCourseOnPublish, setNotifyCourseOnPublish] = useState(false);
   const [courseEnrollFilter, setCourseEnrollFilter] = useState<'all' | 'En attente' | 'Confirmé' | 'Refusé'>('all');
   const [processingCourseEnrollIds, setProcessingCourseEnrollIds] = useState<Record<string, boolean>>({});
@@ -2560,11 +2558,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     setEditingCourseId(null);
     setNewCourseTitle('');
     setNewCourseDomain('informatique');
-    setNewCoursePrice(35000);
+    setNewCoursePrice('');
     setNewCourseIsFree(false);
-    setNewCourseLevel('Pratique & Professionnel');
-    setNewCourseDuration('30 Heures (4 Semaines)');
-    setNewCourseCoursesCount(6);
+    setNewCourseLevel('');
+    setNewCourseDuration('');
+    setNewCourseCoursesCount('');
     setNewCourseImageUrl('');
     setNewCourseAccessUrl('');
     setNewCourseStatus('published');
@@ -2572,9 +2570,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     setNewCoursePdfUrl('');
     setNewCoursePdfTitle('');
     setNewCourseVideoUrl('');
-    setNewCourseModules([
-      { id: 'mod-1', title: 'Module 1 : Fondamentaux & Diagnostic', duration: '6h', summary: 'Introduction' }
-    ]);
+    setNewCourseModules([]);
   };
 
   const handleEditCourse = (course: Course) => {
@@ -2582,11 +2578,18 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     setEditingCourseId(course.id);
     setNewCourseTitle(course.title || '');
     setNewCourseDomain(course.domain || 'informatique');
-    setNewCoursePrice(Number(course.price || 0));
+    setNewCoursePrice(
+      typeof course.price === 'number' && Number.isFinite(course.price) ? course.price : ''
+    );
     setNewCourseIsFree(Boolean(course.isFree || course.price === 0));
-    setNewCourseLevel(course.level || 'Pratique & Professionnel');
-    setNewCourseDuration(course.duration || '30 Heures');
-    setNewCourseCoursesCount(Math.max(1, Number(course.coursesCount || course.modulesCount || 1)));
+    setNewCourseLevel(course.level || '');
+    setNewCourseDuration(course.duration || '');
+    const existingCount = course.coursesCount ?? course.modulesCount;
+    setNewCourseCoursesCount(
+      typeof existingCount === 'number' && Number.isFinite(existingCount) && existingCount >= 1
+        ? existingCount
+        : ''
+    );
     setNewCourseImageUrl(course.imageUrl || '');
     setNewCourseAccessUrl(course.accessUrl || '');
     setNewCourseStatus(course.status === 'draft' ? 'draft' : 'published');
@@ -2637,33 +2640,31 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       });
     }
 
-    const effectiveCoursesCount = Math.max(1, Math.floor(Number(newCourseCoursesCount) || 1));
-    const effectivePrice = newCourseIsFree ? 0 : Math.max(0, Math.floor(Number(newCoursePrice) || 0));
+    if (!newCourseIsFree && (newCoursePrice === '' || !Number.isFinite(Number(newCoursePrice)) || Number(newCoursePrice) < 0)) {
+      alert('Veuillez indiquer le prix en FCFA ou cocher 100% Gratuit.');
+      return;
+    }
+
+    const parsedCoursesCount =
+      newCourseCoursesCount !== '' && Number.isFinite(Number(newCourseCoursesCount)) && Number(newCourseCoursesCount) >= 1
+        ? Math.floor(Number(newCourseCoursesCount))
+        : undefined;
+    const effectivePrice = newCourseIsFree ? 0 : Math.floor(Number(newCoursePrice));
     const existing = editingCourseId ? courses.find((c) => c.id === editingCourseId) : undefined;
 
     const courseData: Course = {
       ...(existing || {}),
       id: editingCourseId || `crs-${Date.now()}`,
       title: newCourseTitle.trim(),
-      category:
-        newCourseDomain === 'informatique'
-          ? 'Informatique & Réseaux'
-          : newCourseDomain === 'electrotechnique'
-          ? 'Électrotechnique Industrielle'
-          : 'Électronique & IoT',
+      category: existing?.category || '',
       domain: newCourseDomain,
-      level: newCourseLevel,
-      duration: newCourseDuration.trim() || 'Flexible',
-      rating: existing?.rating || 4.95,
+      level: newCourseLevel.trim() || undefined,
+      duration: newCourseDuration.trim() || undefined,
       price: effectivePrice,
       isFree: Boolean(newCourseIsFree || effectivePrice === 0),
-      badge: newCourseIsFree || effectivePrice === 0 ? 'Gratuit' : 'Payant',
       description: newCourseDesc.trim(),
-      features: existing?.features || ['Extrait vidéo pratique', 'Accès en ligne direct'],
-      instructor: existing?.instructor || 'Direction Pédagogique ELECTRO-MEN',
-      hasHardwareKit: Boolean(existing?.hasHardwareKit),
-      coursesCount: effectiveCoursesCount,
-      modulesCount: effectiveCoursesCount,
+      coursesCount: parsedCoursesCount,
+      modulesCount: parsedCoursesCount,
       status: newCourseStatus,
       imageUrl: finalImageUrl || undefined,
       accessUrl: newCourseAccessUrl.trim() || undefined,
@@ -2680,7 +2681,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         author: currentAdminName,
         date: new Date().toLocaleString('fr-FR'),
         actionType: 'update_course',
-        description: `Mise à jour de la formation "${courseData.title}" (${effectiveCoursesCount} cours)`,
+        description: `Mise à jour de la formation "${courseData.title}"`,
         entityType: 'course',
         newState: courseData,
         targetId: courseData.id
@@ -4406,7 +4407,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     required
                     value={newCourseTitle}
                     onChange={(e) => setNewCourseTitle(e.target.value)}
-                    placeholder="Ex: Maintenance Électronique & Microsoudure"
+                    placeholder="Titre de la formation"
                     className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-cyan-500 font-semibold"
                   />
                 </div>
@@ -4426,26 +4427,28 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div>
-                  <label className="text-[11px] text-slate-700 font-bold block mb-1">Durée *</label>
+                  <label className="text-[11px] text-slate-700 font-bold block mb-1">Durée</label>
                   <input
                     type="text"
-                    required
                     value={newCourseDuration}
                     onChange={(e) => setNewCourseDuration(e.target.value)}
-                    placeholder="Ex: 30 Heures (4 Semaines)"
+                    placeholder="Durée (optionnel)"
                     className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-cyan-500"
                   />
                 </div>
 
                 <div>
-                  <label className="text-[11px] text-slate-700 font-bold block mb-1">Nombre de cours *</label>
+                  <label className="text-[11px] text-slate-700 font-bold block mb-1">Nombre de cours</label>
                   <input
                     type="number"
                     min={1}
                     max={1000}
-                    required
                     value={newCourseCoursesCount}
-                    onChange={(e) => setNewCourseCoursesCount(Math.max(1, Number(e.target.value) || 1))}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setNewCourseCoursesCount(raw === '' ? '' : Math.max(1, Number(raw) || 1));
+                    }}
+                    placeholder="Nombre de cours"
                     className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-cyan-500 font-bold tabular-nums"
                   />
                 </div>
@@ -4469,8 +4472,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     <input
                       type="number"
                       min={0}
+                      required={!newCourseIsFree}
                       value={newCoursePrice}
-                      onChange={(e) => setNewCoursePrice(Number(e.target.value))}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setNewCoursePrice(raw === '' ? '' : Math.max(0, Number(raw)));
+                      }}
+                      placeholder="Prix en FCFA"
                       className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-cyan-500 font-bold tabular-nums"
                     />
                   </div>
@@ -4622,8 +4630,19 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   ) : (
                     <div className="space-y-2">
                       {domainCourses.map((c) => {
-                        const count = Math.max(1, Number(c.coursesCount || c.modulesCount || 1));
+                        const rawCount = c.coursesCount ?? c.modulesCount;
+                        const countLabel =
+                          typeof rawCount === 'number' && Number.isFinite(rawCount) && rawCount >= 1
+                            ? `${Math.floor(rawCount)} cours`
+                            : null;
+                        const hasPrice = typeof c.price === 'number' && Number.isFinite(c.price);
                         const hasLink = Boolean(c.accessUrl || c.hasAccessUrl);
+                        const metaParts = [
+                          c.duration?.trim() || null,
+                          countLabel,
+                          c.videoUrl ? 'Extrait vidéo OK' : null
+                        ].filter(Boolean);
+
                         return (
                           <div
                             key={c.id}
@@ -4653,11 +4672,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                     <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
                                       Gratuit
                                     </span>
-                                  ) : (
+                                  ) : hasPrice ? (
                                     <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold tabular-nums">
-                                      {c.price.toLocaleString('fr-FR')} FCFA
+                                      {c.price!.toLocaleString('fr-FR')} FCFA
                                     </span>
-                                  )}
+                                  ) : null}
                                   <span
                                     className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
                                       hasLink
@@ -4668,9 +4687,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                     {hasLink ? 'Lien d’accès configuré' : 'Lien d’accès manquant'}
                                   </span>
                                 </div>
-                                <span className="text-[11px] text-slate-500">
-                                  {c.duration} · {count} cours{c.videoUrl ? ' · Extrait vidéo OK' : ''}
-                                </span>
+                                {metaParts.length > 0 && (
+                                  <span className="text-[11px] text-slate-500">
+                                    {metaParts.join(' · ')}
+                                  </span>
+                                )}
                               </div>
                             </div>
 

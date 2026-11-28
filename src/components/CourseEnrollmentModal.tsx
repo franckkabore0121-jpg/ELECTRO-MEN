@@ -86,10 +86,18 @@ export const CourseEnrollmentModal: React.FC<CourseEnrollmentModalProps> = ({
 
   if (!isOpen || !course) return null;
 
-  const isFreeCourse = Boolean(course.isFree || course.price <= 0);
-  const effectiveCoursesCount = Math.max(1, Number(course.coursesCount || course.modulesCount || 1));
+  const hasNumericPrice = typeof course.price === 'number' && Number.isFinite(course.price);
+  const isFreeCourse = Boolean(course.isFree || (hasNumericPrice && course.price === 0));
+  const coursePrice = isFreeCourse ? 0 : hasNumericPrice ? Math.max(0, Math.floor(course.price!)) : null;
+  const rawCoursesCount = course.coursesCount ?? course.modulesCount;
+  const effectiveCoursesCount =
+    typeof rawCoursesCount === 'number' && Number.isFinite(rawCoursesCount) && rawCoursesCount >= 1
+      ? Math.floor(rawCoursesCount)
+      : null;
   const useWallet = paymentMethod === 'Solde Portefeuille Cash';
-  const hasEnoughWallet = Boolean(currentProfile && walletBalance >= course.price);
+  const hasEnoughWallet = Boolean(
+    currentProfile && coursePrice !== null && walletBalance >= coursePrice
+  );
 
   const validateStep1 = (): boolean => {
     setErrorMsg(null);
@@ -104,6 +112,10 @@ export const CourseEnrollmentModal: React.FC<CourseEnrollmentModalProps> = ({
     }
     if (studentEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(studentEmail.trim())) {
       setErrorMsg('Adresse e-mail invalide.');
+      return false;
+    }
+    if (!isFreeCourse && coursePrice === null) {
+      setErrorMsg('Tarif de cette formation non encore configuré par l’administration.');
       return false;
     }
     if (!isFreeCourse && useWallet && !hasEnoughWallet) {
@@ -186,7 +198,9 @@ export const CourseEnrollmentModal: React.FC<CourseEnrollmentModalProps> = ({
 
   const whatsappConfirmUrl = activeResult
     ? `https://wa.me/${ADMIN_WHATSAPP}?text=${encodeURIComponent(
-        `Bonjour ELECTRO-MEN, je viens de soumettre mon inscription à la formation "${course.title}" (${course.price.toLocaleString('fr-FR')} FCFA).\nRéférence : ${activeResult.reference}\nMode : ${activeResult.paymentMethod}\nNom : ${activeResult.studentName}\nTéléphone : ${activeResult.studentPhone}`
+        `Bonjour ELECTRO-MEN, je viens de soumettre mon inscription à la formation "${course.title}" (${
+          coursePrice !== null ? `${coursePrice.toLocaleString('fr-FR')} FCFA` : 'Tarif à confirmer'
+        }).\nRéférence : ${activeResult.reference}\nMode : ${activeResult.paymentMethod}\nNom : ${activeResult.studentName}\nTéléphone : ${activeResult.studentPhone}`
       )}`
     : `https://wa.me/${ADMIN_WHATSAPP}`;
 
@@ -220,16 +234,22 @@ export const CourseEnrollmentModal: React.FC<CourseEnrollmentModalProps> = ({
         <div className="grid grid-cols-3 gap-2 px-5 py-3 bg-white border-b border-slate-100 text-xs">
           <div>
             <span className="text-[11px] text-slate-500 block">Durée</span>
-            <span className="font-semibold text-slate-900">{course.duration || 'Selon parcours'}</span>
+            <span className="font-semibold text-slate-900">{course.duration?.trim() || '—'}</span>
           </div>
           <div>
             <span className="text-[11px] text-slate-500 block">Nombre de cours</span>
-            <span className="font-semibold text-slate-900 tabular-nums">{effectiveCoursesCount} cours</span>
+            <span className="font-semibold text-slate-900 tabular-nums">
+              {effectiveCoursesCount !== null ? `${effectiveCoursesCount} cours` : '—'}
+            </span>
           </div>
           <div>
             <span className="text-[11px] text-slate-500 block">Tarif</span>
             <span className={`font-bold tabular-nums ${isFreeCourse ? 'text-emerald-700' : 'text-slate-950'}`}>
-              {isFreeCourse ? 'Gratuit' : `${course.price.toLocaleString('fr-FR')} FCFA`}
+              {isFreeCourse
+                ? 'Gratuit'
+                : coursePrice !== null
+                ? `${coursePrice.toLocaleString('fr-FR')} FCFA`
+                : '—'}
             </span>
           </div>
         </div>
@@ -402,7 +422,7 @@ export const CourseEnrollmentModal: React.FC<CourseEnrollmentModalProps> = ({
                 <div className="flex justify-between gap-2 pt-2 border-t border-slate-200">
                   <span className="font-semibold text-slate-700">Montant à régler</span>
                   <span className="font-bold text-slate-950 tabular-nums">
-                    {course.price.toLocaleString('fr-FR')} FCFA
+                    {coursePrice !== null ? `${coursePrice.toLocaleString('fr-FR')} FCFA` : '—'}
                   </span>
                 </div>
               </div>
