@@ -161,7 +161,6 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
                 onPause={() => setIsPlaying(false)}
                 className="w-full h-full object-contain bg-black"
               >
-                <source src={parsed.cleanUrl} type="video/mp4" />
                 Votre navigateur ne supporte pas la lecture de cette vidéo.
               </video>
             </div>

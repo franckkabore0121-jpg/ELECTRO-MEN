@@ -86,6 +86,7 @@ export interface Course {
   domain: 'electrotechnique' | 'electronique' | 'informatique';
   level: string;
   duration: string;
+  coursesCount?: number;
   rating?: number;
   price: number;
   isFree?: boolean;
@@ -96,13 +97,44 @@ export interface Course {
   instructor?: string;
   hasHardwareKit?: boolean;
   modulesCount?: number;
+  imageUrl?: string;
   videoUrl?: string;
   promoVideoUrl?: string;
+  accessUrl?: string;
+  hasAccessUrl?: boolean;
   pdfUrl?: string;
   pdfTitle?: string;
   syllabus: CourseModule[];
-  status?: 'draft' | 'published' | 'archived';
+  status?: 'draft' | 'published' | 'suspended' | 'archived';
   isPublished?: boolean;
+}
+
+export type CourseEnrollmentStatus = 'En attente' | 'Confirmé' | 'Refusé';
+
+export interface CourseEnrollment {
+  id: string;
+  reference: string;
+  idempotencyKey?: string;
+  courseId: string;
+  courseTitle: string;
+  amount: number;
+  studentName: string;
+  studentPhone: string;
+  studentEmail?: string;
+  investorId?: string;
+  paymentMethod: string;
+  status: CourseEnrollmentStatus;
+  requestedAt: string;
+  validatedAt?: string;
+  validatedBy?: string;
+  rejectionReason?: string;
+  accessUrl?: string;
+}
+
+export interface CourseEnrollmentReceipt {
+  enrollmentId: string;
+  courseId: string;
+  receiptToken: string;
 }
 
 export interface DeliveryZone {

@@ -10,6 +10,7 @@ type CollectionKey =
   | 'documents'
   | 'courses'
   | 'course-categories'
+  | 'course-enrollments'
   | 'audit-logs'
   | 'products'
   | 'fund-requests'
@@ -27,6 +28,7 @@ const collections: Record<CollectionKey, { table: string; filename: string }> = 
   documents: { table: 'app_documents', filename: 'documents.json' },
   courses: { table: 'app_courses', filename: 'courses.json' },
   'course-categories': { table: 'app_course_categories', filename: 'course-categories.json' },
+  'course-enrollments': { table: 'app_course_enrollments', filename: 'course-enrollments.json' },
   'audit-logs': { table: 'app_audit_logs', filename: 'audit-logs.json' },
   products: { table: 'app_products', filename: 'products.json' },
   'fund-requests': { table: 'app_fund_requests', filename: 'fund-requests.json' },
@@ -926,6 +928,209 @@ export async function createFundRequestAtomic<T extends AtomicFundRequestRecord>
     );
     await client.query('COMMIT');
     return outcome;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export interface AtomicCourseEnrollmentRecord {
+  id: string;
+  reference: string;
+  idempotencyKey?: string;
+  courseId: string;
+  courseTitle: string;
+  amount: number;
+  studentName: string;
+  studentPhone: string;
+  studentEmail?: string;
+  investorId?: string;
+  paymentMethod: string;
+  status: 'En attente' | 'Confirmé' | 'Refusé';
+  requestedAt: string;
+  validatedAt?: string;
+  validatedBy?: string;
+  rejectionReason?: string;
+  receiptTokenHash: string;
+}
+
+export function sanitizeCourseForPublic<T extends Record<string, unknown>>(
+  course: T
+): Omit<T, 'accessUrl'> & { hasAccessUrl: boolean } {
+  if (!course || typeof course !== 'object') {
+    return course as Omit<T, 'accessUrl'> & { hasAccessUrl: boolean };
+  }
+  const { accessUrl, ...rest } = course;
+  const hasAccessUrl = typeof accessUrl === 'string' && accessUrl.trim().length > 0;
+  return {
+    ...(rest as Omit<T, 'accessUrl'>),
+    hasAccessUrl
+  };
+}
+
+export function toPublicCourseEnrollment<T extends AtomicCourseEnrollmentRecord>(
+  enrollment: T,
+  courseAccessUrl?: string
+): Omit<T, 'receiptTokenHash'> & { accessUrl?: string } {
+  const { receiptTokenHash: _hidden, ...rest } = enrollment;
+  const cleanAccessUrl = typeof courseAccessUrl === 'string' ? courseAccessUrl.trim() : '';
+  return {
+    ...(rest as Omit<T, 'receiptTokenHash'>),
+    ...(enrollment.status === 'Confirmé' && cleanAccessUrl ? { accessUrl: cleanAccessUrl } : {})
+  };
+}
+
+const memCourseEnrollQueue = new Map<string, Promise<unknown>>();
+
+export async function createCourseEnrollmentAtomic<T extends AtomicCourseEnrollmentRecord>(params: {
+  idempotencyKey?: string;
+  payWithWallet?: boolean;
+  investorId?: string;
+  amount: number;
+  buildEnrollment: () => T;
+  buildWalletTransaction?: (enrollment: T) => { id: string } & Record<string, unknown>;
+}): Promise<{ enrollment: T; duplicate: boolean; walletBalance?: number; walletTransaction?: Record<string, unknown> }> {
+  const lockKey = params.investorId || params.idempotencyKey || 'global-course-enroll';
+
+  if (isMemoryStoreActive()) {
+    const prevLock = memCourseEnrollQueue.get(lockKey) ?? Promise.resolve();
+    const runTask = prevLock.then(async () => {
+      const rows = memCollections.get('course-enrollments') ?? [];
+      const existing = rows.map((row) => row.payload as T);
+      if (params.idempotencyKey) {
+        const dup = existing.find((item) => item.idempotencyKey === params.idempotencyKey);
+        if (dup) {
+          return { enrollment: cloneData(dup), duplicate: true };
+        }
+      }
+
+      let walletBalance: number | undefined;
+      let walletTransaction: Record<string, unknown> | undefined;
+      const enrollment = params.buildEnrollment();
+
+      if (params.payWithWallet && params.amount > 0) {
+        if (!params.investorId) {
+          throw new FundRequestRuleError('Connexion investisseur requise pour payer via votre portefeuille.', 401);
+        }
+        const { adjustInvestorWalletBalance, InsufficientBalanceError } = await import('./investorStore.ts');
+        try {
+          const adjusted = await adjustInvestorWalletBalance(params.investorId, -params.amount);
+          if (!adjusted) {
+            throw new FundRequestRuleError('Compte investisseur introuvable.', 404);
+          }
+          walletBalance = adjusted.newBalance;
+        } catch (err) {
+          if (err instanceof InsufficientBalanceError) {
+            throw new FundRequestRuleError(err.message, 400);
+          }
+          throw err;
+        }
+        if (params.buildWalletTransaction) {
+          walletTransaction = params.buildWalletTransaction(enrollment);
+          const txRows = memCollections.get('wallet-transactions') ?? [];
+          txRows.unshift({ id: String(walletTransaction.id), payload: cloneData(walletTransaction) });
+          memCollections.set('wallet-transactions', txRows);
+          memExplicitlyWritten.add('wallet-transactions');
+        }
+      }
+
+      rows.unshift({ id: enrollment.id, payload: cloneData(enrollment) });
+      memCollections.set('course-enrollments', rows);
+      memExplicitlyWritten.add('course-enrollments');
+      return { enrollment, duplicate: false, walletBalance, walletTransaction };
+    });
+    const tail = runTask.catch(() => {});
+    memCourseEnrollQueue.set(lockKey, tail);
+    try {
+      return await runTask;
+    } finally {
+      if (memCourseEnrollQueue.get(lockKey) === tail) {
+        memCourseEnrollQueue.delete(lockKey);
+      }
+    }
+  }
+
+  const pool = getDatabasePool();
+  const { table } = collections['course-enrollments'];
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['electromen-data-course-enrollments']);
+    if (params.investorId) {
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`electromen-fund-${params.investorId}`]);
+    }
+
+    if (params.idempotencyKey) {
+      const { rows: existingRows } = await client.query<{ payload: T }>(
+        `SELECT payload FROM ${table} ORDER BY position ASC, id ASC`
+      );
+      const dup = existingRows.map((r) => r.payload).find((item) => item.idempotencyKey === params.idempotencyKey);
+      if (dup) {
+        await client.query('COMMIT');
+        return { enrollment: cloneData(dup), duplicate: true };
+      }
+    }
+
+    const enrollment = params.buildEnrollment();
+    let walletBalance: number | undefined;
+    let walletTransaction: Record<string, unknown> | undefined;
+
+    if (params.payWithWallet && params.amount > 0) {
+      if (!params.investorId) {
+        throw new FundRequestRuleError('Connexion investisseur requise pour payer via votre portefeuille.', 401);
+      }
+      const { rows: invRows } = await client.query<{ payload: Record<string, unknown> }>(
+        `SELECT payload FROM app_users WHERE id = $1 AND role = 'investor' FOR UPDATE`,
+        [params.investorId]
+      );
+      const currentPayload = invRows[0]?.payload;
+      if (!currentPayload) {
+        throw new FundRequestRuleError('Compte investisseur introuvable.', 404);
+      }
+      const rawBal = currentPayload.walletBalance;
+      const realBal = Number.isSafeInteger(rawBal) && (rawBal as number) >= 0 ? (rawBal as number) : 0;
+      if (realBal < params.amount) {
+        throw new FundRequestRuleError(
+          `Solde insuffisant : votre solde réel vérifié est de ${realBal.toLocaleString('fr-FR')} FCFA.`,
+          400
+        );
+      }
+      const nextBal = realBal - params.amount;
+      const nextInvestor = { ...currentPayload, walletBalance: nextBal };
+      await client.query(
+        `UPDATE app_users SET payload = $2::jsonb, updated_at = NOW() WHERE id = $1`,
+        [params.investorId, JSON.stringify(nextInvestor)]
+      );
+      walletBalance = nextBal;
+
+      if (params.buildWalletTransaction) {
+        walletTransaction = params.buildWalletTransaction(enrollment);
+        const txTable = collections['wallet-transactions'].table;
+        await client.query(
+          `INSERT INTO ${txTable} (id, position, payload)
+           SELECT $1, COALESCE(MIN(position), 0) - 1, $2::jsonb FROM ${txTable}`,
+          [String(walletTransaction.id), JSON.stringify(walletTransaction)]
+        );
+        await client.query(
+          'UPDATE app_data_migrations SET explicitly_written = TRUE WHERE resource_key = $1',
+          ['wallet-transactions']
+        );
+      }
+    }
+
+    await client.query(
+      `INSERT INTO ${table} (id, position, payload)
+       SELECT $1, COALESCE(MIN(position), 0) - 1, $2::jsonb FROM ${table}`,
+      [enrollment.id, JSON.stringify(enrollment)]
+    );
+    await client.query(
+      'UPDATE app_data_migrations SET explicitly_written = TRUE WHERE resource_key = $1',
+      ['course-enrollments']
+    );
+    await client.query('COMMIT');
+    return { enrollment, duplicate: false, walletBalance, walletTransaction };
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;

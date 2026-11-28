@@ -30,6 +30,7 @@ import { SharePaymentModal } from './components/SharePaymentModal.tsx';
 import { EmailViewerModal } from './components/EmailViewerModal.tsx';
 import { BoutiquesDirectory } from './components/BoutiquesDirectory.tsx';
 import { CustomOrderRecord } from './components/CustomOrderModal.tsx';
+import { CourseEnrollmentModal } from './components/CourseEnrollmentModal.tsx';
 import {
   PROJECTS,
   MARKETPLACE_BOUTIQUES,
@@ -37,6 +38,8 @@ import {
   CartItem,
   Product,
   Course,
+  CourseEnrollment,
+  CourseEnrollmentReceipt,
   CourseModule,
   InvestmentProject,
   ShareSubscription,
@@ -101,6 +104,31 @@ const DEFAULT_PROFILE: InvestorProfile = {
   isVerified: true,
   registeredDate: '21 Octobre 2026'
 };
+
+const COURSE_RECEIPTS_STORAGE_KEY = 'electromen_course_enrollment_receipts_v1';
+
+function loadCourseReceipts(): CourseEnrollmentReceipt[] {
+  try {
+    const raw = localStorage.getItem(COURSE_RECEIPTS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is CourseEnrollmentReceipt =>
+        Boolean(item && typeof item.enrollmentId === 'string' && typeof item.receiptToken === 'string')
+    );
+  } catch {
+    return [];
+  }
+}
+
+function saveCourseReceipts(receipts: CourseEnrollmentReceipt[]): void {
+  try {
+    localStorage.setItem(COURSE_RECEIPTS_STORAGE_KEY, JSON.stringify(receipts.slice(0, 50)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 const VALID_PUBLIC_TABS: ReadonlySet<TabType> = new Set<TabType>([
   'accueil',
@@ -1470,6 +1498,40 @@ export default function App() {
   const [isEmailsOpen, setIsEmailsOpen] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [isCreateAccountOpen, setIsCreateAccountOpen] = useState(false);
+  const [enrollingCourse, setEnrollingCourse] = useState<Course | null>(null);
+  const [userCourseEnrollments, setUserCourseEnrollments] = useState<CourseEnrollment[]>([]);
+  const [adminCourseEnrollments, setAdminCourseEnrollments] = useState<CourseEnrollment[]>([]);
+  const [adminCoursesList, setAdminCoursesList] = useState<Course[] | null>(null);
+
+  const refreshUserCourseEnrollments = useCallback(async () => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    const receipts = loadCourseReceipts();
+    if (receipts.length === 0 && !currentProfile?.email) {
+      setUserCourseEnrollments([]);
+      return;
+    }
+    try {
+      const response = await fetch(withNoCacheParam('/api/course-enrollments/my'), {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          ...NO_CACHE_FETCH_INIT.headers,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ receipts })
+      });
+      const data = await response.json().catch(() => null);
+      if (response.ok && data?.success && Array.isArray(data.enrollments)) {
+        setUserCourseEnrollments(data.enrollments);
+      }
+    } catch {
+      // Keep current enrollment snapshot on transient network error
+    }
+  }, [currentProfile?.email]);
+
+  useEffect(() => {
+    void refreshUserCourseEnrollments();
+  }, [refreshUserCourseEnrollments, currentTab]);
 
   // Hidden Admin Gate state (Supports both Email/Password for secondary admins and Master PIN)
   const [isAdminAuthModalOpen, setIsAdminAuthModalOpen] = useState(false);
@@ -1675,6 +1737,15 @@ export default function App() {
         currentAdminPermissions.includes('manage_content') ||
         currentAdminPermissions.includes('manage_products') ||
         currentAdminPermissions.includes('manage_investors');
+      const canReadAdminCourses =
+        currentAdminRole === 'admin_principal' ||
+        currentAdminPermissions.includes('manage_courses') ||
+        currentAdminPermissions.includes('delete_courses');
+      const canReadAdminCourseEnrollments =
+        currentAdminRole === 'admin_principal' ||
+        currentAdminPermissions.includes('manage_courses') ||
+        currentAdminPermissions.includes('manage_funds') ||
+        currentAdminPermissions.includes('manage_subscriptions');
 
       const shouldFetchPublic = forcePublicRefresh || !isCatalogCacheFresh() || Boolean(currentAdminRole);
 
@@ -1688,7 +1759,9 @@ export default function App() {
         investorMeData,
         adminCustomOrdersData,
         messagesData,
-        profitDistributionsData
+        profitDistributionsData,
+        adminCoursesData,
+        adminCourseEnrollmentsData
       ] = await Promise.all([
         shouldFetchPublic
           ? fetchProductsNow(false, forcePublicRefresh)
@@ -1729,6 +1802,12 @@ export default function App() {
           : Promise.resolve(null),
         canReadMessagesAndProfits
           ? fetchSnapshot<{ distributions?: any[] }>('/api/profit-distributions', controller.signal)
+          : Promise.resolve(null),
+        canReadAdminCourses
+          ? fetchSnapshot<{ success?: boolean; courses?: Course[] }>('/api/admin/courses', controller.signal)
+          : Promise.resolve(null),
+        canReadAdminCourseEnrollments
+          ? fetchSnapshot<{ success?: boolean; enrollments?: CourseEnrollment[] }>('/api/admin/course-enrollments', controller.signal)
           : Promise.resolve(null)
       ]);
 
@@ -1749,6 +1828,16 @@ export default function App() {
       }
       if (adminCustomOrdersData && Array.isArray(adminCustomOrdersData.orders)) {
         setCustomOrders(adminCustomOrdersData.orders);
+      }
+      if (adminCoursesData && Array.isArray(adminCoursesData.courses)) {
+        setAdminCoursesList(adminCoursesData.courses);
+      } else if (!canReadAdminCourses) {
+        setAdminCoursesList(null);
+      }
+      if (adminCourseEnrollmentsData && Array.isArray(adminCourseEnrollmentsData.enrollments)) {
+        setAdminCourseEnrollments(adminCourseEnrollmentsData.enrollments);
+      } else if (!canReadAdminCourseEnrollments) {
+        setAdminCourseEnrollments([]);
       }
       if (investorMeData?.success && investorMeData.investor) {
         const me = investorMeData.investor;
@@ -2221,7 +2310,10 @@ export default function App() {
 
   const handleAdminUpdateCourse = async (updated: Course) => {
     const previous = courses;
-    setCourses((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+    const previousAdmin = adminCoursesList;
+    const publicSafeUpdated: Course = { ...updated, accessUrl: undefined, hasAccessUrl: Boolean(updated.accessUrl || updated.hasAccessUrl) };
+    setCourses((prev) => prev.map((c) => (c.id === updated.id ? publicSafeUpdated : c)));
+    setAdminCoursesList((prev) => (prev ? prev.map((c) => (c.id === updated.id ? updated : c)) : prev));
     try {
       const res = await fetch(`/api/admin/courses/${encodeURIComponent(updated.id)}`, {
         method: 'PUT',
@@ -2232,17 +2324,30 @@ export default function App() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) {
         setCourses(previous);
+        setAdminCoursesList(previousAdmin);
         alert(data.error || 'Mise à jour de la formation refusée par le serveur.');
+        return;
       }
+      if (data.course) {
+        const saved: Course = data.course;
+        const savedPublic: Course = { ...saved, accessUrl: undefined, hasAccessUrl: Boolean(saved.accessUrl) };
+        setCourses((prev) => prev.map((c) => (c.id === saved.id ? savedPublic : c)));
+        setAdminCoursesList((prev) => (prev ? prev.map((c) => (c.id === saved.id ? saved : c)) : prev));
+      }
+      invalidateCatalogCache();
     } catch {
       setCourses(previous);
+      setAdminCoursesList(previousAdmin);
       alert('Erreur réseau lors de la mise à jour de la formation.');
     }
   };
 
   const handleAdminAddCourse = async (newCourse: Course) => {
     const previous = courses;
-    setCourses((prev) => [newCourse, ...prev]);
+    const previousAdmin = adminCoursesList;
+    const publicSafeNew: Course = { ...newCourse, accessUrl: undefined, hasAccessUrl: Boolean(newCourse.accessUrl || newCourse.hasAccessUrl) };
+    setCourses((prev) => [publicSafeNew, ...prev]);
+    setAdminCoursesList((prev) => (prev ? [newCourse, ...prev] : [newCourse, ...previous]));
     try {
       const res = await fetch('/api/admin/courses', {
         method: 'POST',
@@ -2253,21 +2358,31 @@ export default function App() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) {
         setCourses(previous);
+        setAdminCoursesList(previousAdmin);
         alert(data.error || 'Création de la formation refusée par le serveur.');
         return;
       }
       if (data.course) {
-        setCourses((prev) => [data.course, ...prev.filter((c) => c.id !== newCourse.id && c.id !== data.course.id)]);
+        const saved: Course = data.course;
+        const savedPublic: Course = { ...saved, accessUrl: undefined, hasAccessUrl: Boolean(saved.accessUrl) };
+        setCourses((prev) => [savedPublic, ...prev.filter((c) => c.id !== newCourse.id && c.id !== saved.id)]);
+        setAdminCoursesList((prev) =>
+          prev ? [saved, ...prev.filter((c) => c.id !== newCourse.id && c.id !== saved.id)] : [saved, ...previous]
+        );
       }
+      invalidateCatalogCache();
     } catch {
       setCourses(previous);
+      setAdminCoursesList(previousAdmin);
       alert('Erreur réseau lors de l’ajout de la formation.');
     }
   };
 
   const handleAdminDeleteCourse = async (id: string) => {
     const previous = courses;
+    const previousAdmin = adminCoursesList;
     setCourses((prev) => prev.filter((c) => c.id !== id));
+    setAdminCoursesList((prev) => (prev ? prev.filter((c) => c.id !== id) : prev));
     try {
       const res = await fetch(`/api/admin/courses/${encodeURIComponent(id)}`, {
         method: 'DELETE',
@@ -2276,12 +2391,96 @@ export default function App() {
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         setCourses(previous);
+        setAdminCoursesList(previousAdmin);
         alert(data.error || 'Suppression de la formation refusée par le serveur.');
+        return;
       }
+      invalidateCatalogCache();
     } catch {
       setCourses(previous);
+      setAdminCoursesList(previousAdmin);
       alert('Erreur réseau lors de la suppression de la formation.');
     }
+  };
+
+  const handleCourseEnrollmentCreated = (
+    enrollment: CourseEnrollment,
+    receiptToken?: string,
+    walletBalance?: number,
+    walletTransaction?: WalletTransaction
+  ) => {
+    if (receiptToken) {
+      const existing = loadCourseReceipts();
+      const next = [
+        { enrollmentId: enrollment.id, courseId: enrollment.courseId, receiptToken },
+        ...existing.filter((item) => item.enrollmentId !== enrollment.id)
+      ];
+      saveCourseReceipts(next);
+    }
+    setUserCourseEnrollments((prev) => [enrollment, ...prev.filter((e) => e.id !== enrollment.id)]);
+    if (currentAdminRole) {
+      setAdminCourseEnrollments((prev) => [enrollment, ...prev.filter((e) => e.id !== enrollment.id)]);
+    }
+    if (typeof walletBalance === 'number' && currentProfile?.email) {
+      const emailKey = currentProfile.email.toLowerCase().trim();
+      setWalletsByEmail((prev) => {
+        const current = prev[emailKey] || { balance: 0, sharesCount: 0, dividendsEarned: 0 };
+        return {
+          ...prev,
+          [emailKey]: {
+            ...current,
+            balance: walletBalance
+          }
+        };
+      });
+    }
+    if (walletTransaction) {
+      setTransactions((prev) => [walletTransaction, ...prev.filter((t) => t.id !== walletTransaction.id)]);
+    }
+  };
+
+  const handleAdminConfirmCourseEnrollment = async (id: string) => {
+    const res = await fetch(`/api/admin/course-enrollments/${encodeURIComponent(id)}/confirm`, {
+      method: 'POST',
+      credentials: 'same-origin'
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success || !data.enrollment) {
+      alert(data.error || 'Impossible de valider cette inscription.');
+      return;
+    }
+    setAdminCourseEnrollments((prev) => prev.map((e) => (e.id === id ? data.enrollment : e)));
+    void refreshUserCourseEnrollments();
+  };
+
+  const handleAdminRejectCourseEnrollment = async (id: string, reason: string) => {
+    const res = await fetch(`/api/admin/course-enrollments/${encodeURIComponent(id)}/reject`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success || !data.enrollment) {
+      alert(data.error || 'Impossible de refuser cette inscription.');
+      return;
+    }
+    setAdminCourseEnrollments((prev) => prev.map((e) => (e.id === id ? data.enrollment : e)));
+    void refreshUserCourseEnrollments();
+  };
+
+  const handleAdminDeleteCourseEnrollment = async (id: string) => {
+    const res = await fetch(`/api/admin/course-enrollments/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      credentials: 'same-origin'
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      alert(data.error || 'Suppression impossible.');
+      return;
+    }
+    setAdminCourseEnrollments((prev) => prev.filter((e) => e.id !== id));
+    setUserCourseEnrollments((prev) => prev.filter((e) => e.id !== id));
   };
 
   const handleAdminUpdateProject = async (updated: InvestmentProject) => {
@@ -2569,9 +2768,9 @@ export default function App() {
     setIsContractOpen(true);
   };
 
-  const handleSelectCourse = (_course: Course) => {
+  const handleSelectCourse = (course: Course) => {
     setCurrentTab('solutions');
-    setIsVideoOpen(true);
+    setEnrollingCourse(course);
   };
 
   const handleSelectProject = (_project: InvestmentProject) => {
@@ -3584,16 +3783,14 @@ export default function App() {
           );
         })()}
 
-        {/* PAGE 2 : SOLUTIONS & ACADÉMIE (3 SECTIONS : ÉLECTRONIQUE, ÉLECTROTECH, INFORMATIQUE) */}
+        {/* PAGE 2 : FORMATIONS ELECTRO-MEN */}
         {currentTab === 'solutions' && (
           <ScreenSolutions
             courses={courses}
             formationsVideoUrl={formationsVideoUrl}
-            onOpenVideo={handleOpenVideoModal}
-            onOpenPdf={() => setIsPdfOpen(true)}
-            onOpenCertificate={() => setIsCertOpen(true)}
-            onAddToCart={(prod) => handleAddToCart(prod, 1)}
-            onSelectCourse={handleSelectCourse}
+            enrollments={userCourseEnrollments}
+            onOpenEnrollModal={(course) => setEnrollingCourse(course)}
+            onRefreshEnrollments={refreshUserCourseEnrollments}
           />
         )}
 
@@ -3713,10 +3910,14 @@ export default function App() {
             onDeleteProduct={handleAdminDeleteProduct}
             onImportProducts={handleAdminImportProducts}
             onOptimizeImages={handleAdminOptimizeImages}
-            courses={courses}
+            courses={adminCoursesList ?? courses}
             onUpdateCourse={handleAdminUpdateCourse}
             onAddCourse={handleAdminAddCourse}
             onDeleteCourse={handleAdminDeleteCourse}
+            courseEnrollments={adminCourseEnrollments}
+            onConfirmCourseEnrollment={handleAdminConfirmCourseEnrollment}
+            onRejectCourseEnrollment={handleAdminRejectCourseEnrollment}
+            onDeleteCourseEnrollment={handleAdminDeleteCourseEnrollment}
             subscriptions={subscriptions}
             onApproveSubscription={handleAdminApproveSubscription}
             onForceValidateSubscription={handleAdminForceValidateSubscription}
@@ -3946,6 +4147,25 @@ export default function App() {
           setIsEmailsOpen(false);
           handleOpenPayment(subId);
         }}
+      />
+
+      <CourseEnrollmentModal
+        isOpen={Boolean(enrollingCourse)}
+        course={enrollingCourse}
+        existingEnrollment={
+          enrollingCourse
+            ? userCourseEnrollments.find(
+                (e) =>
+                  e.courseId === enrollingCourse.id &&
+                  (e.status === 'Confirmé' || e.status === 'En attente')
+              ) || null
+            : null
+        }
+        onClose={() => setEnrollingCourse(null)}
+        currentProfile={currentProfile}
+        walletBalance={currentWallet.balance}
+        onEnrollmentCreated={handleCourseEnrollmentCreated}
+        onRefreshEnrollments={refreshUserCourseEnrollments}
       />
 
       {/* ÉCRAN DE MAINTENANCE TECHNIQUE (SI ACTIVÉ PAR L'ADMINISTRATEUR) */}

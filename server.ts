@@ -59,6 +59,8 @@ import {
 import type { AdminSecuritySettings, ArchivedRecord, OperationInventory, StoredUser, UserRole } from './server/investorStore.ts';
 import {
   appendApplicationRecord,
+  type AtomicCourseEnrollmentRecord,
+  createCourseEnrollmentAtomic,
   createFundRequestAtomic,
   deleteApplicationRecord,
   FundRequestRuleError,
@@ -66,7 +68,9 @@ import {
   isApplicationStoreDegraded,
   readApplicationData,
   readInvestorSubscriptions,
+  sanitizeCourseForPublic,
   saveApplicationBackup,
+  toPublicCourseEnrollment,
   updateApplicationRecord,
   writeApplicationData,
   type ApplicationDataKey
@@ -84,9 +88,11 @@ import {
   createMediaObjectKey,
   getSupabaseStorage,
   InvalidMediaUploadError,
+  MAX_MEDIA_SIZE_BYTES,
   MediaStorageConfigurationError,
   parseBase64MediaUpload,
-  resolveAllowedMediaUpload
+  resolveAllowedMediaUpload,
+  validateMediaBuffer
 } from './server/supabaseStorage.ts';
 import {
   type AdminPermission,
@@ -134,6 +140,7 @@ type LiveResource =
   | 'products'
   | 'courses'
   | 'course-categories'
+  | 'course-enrollments'
   | 'activities'
   | 'documents'
   | 'subscriptions'
@@ -385,6 +392,7 @@ const DOCUMENTS_FILE = path.join(DATA_DIR, 'documents.json');
 const GROUPS_FILE = path.join(DATA_DIR, 'groups.json');
 const COURSES_FILE = path.join(DATA_DIR, 'courses.json');
 const COURSE_CATEGORIES_FILE = path.join(DATA_DIR, 'course-categories.json');
+const COURSE_ENROLLMENTS_FILE = path.join(DATA_DIR, 'course-enrollments.json');
 const AUDIT_LOGS_FILE = path.join(DATA_DIR, 'audit-logs.json');
 const PRODUCTS_FILE = path.join(DATA_DIR, 'products.json');
 const UPLOADS_DIR = path.resolve('public/uploads');
@@ -400,6 +408,7 @@ const dataKeyByFile = new Map<string, ApplicationDataKey>([
   [GROUPS_FILE, 'groups'],
   [COURSES_FILE, 'courses'],
   [COURSE_CATEGORIES_FILE, 'course-categories'],
+  [COURSE_ENROLLMENTS_FILE, 'course-enrollments'],
   [AUDIT_LOGS_FILE, 'audit-logs'],
   [PRODUCTS_FILE, 'products'],
   [MESSAGES_FILE, 'investor-messages'],
@@ -412,6 +421,7 @@ const liveResourceByFile = new Map<string, LiveResource>([
   [PRODUCTS_FILE, 'products'],
   [COURSES_FILE, 'courses'],
   [COURSE_CATEGORIES_FILE, 'course-categories'],
+  [COURSE_ENROLLMENTS_FILE, 'course-enrollments'],
   [ACTIVITIES_FILE, 'activities'],
   [DOCUMENTS_FILE, 'documents'],
   [SUBSCRIPTIONS_FILE, 'subscriptions'],
@@ -3217,7 +3227,7 @@ app.get('/api/catalog-bootstrap', asyncRoute(async (_req: Request, res: Response
     products,
     groups: storedGroups,
     operations: publishedOps,
-    courses,
+    courses: courses.map(sanitizeCourseForPublic),
     activities: activities.filter((a) => a.isPublished !== false),
     documents: documents.filter((d) => d.isPublished !== false),
     config: {
@@ -3727,7 +3737,27 @@ app.delete('/api/admin/products/:id', asyncRoute(async (req: Request, res: Respo
   res.json({ success: true, deletedId: id, message: 'Produit déplacé dans la corbeille.' });
 }));
 
+function hashEnrollmentToken(token: string): string {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+function verifyEnrollmentToken(token: unknown, storedHash: unknown): boolean {
+  if (typeof token !== 'string' || typeof storedHash !== 'string' || !token || !storedHash) return false;
+  const actualBuf = Buffer.from(hashEnrollmentToken(token), 'hex');
+  const expectedBuf = Buffer.from(storedHash, 'hex');
+  if (actualBuf.length === 0 || actualBuf.length !== expectedBuf.length) return false;
+  return crypto.timingSafeEqual(actualBuf, expectedBuf);
+}
+
 app.get('/api/courses', asyncRoute(async (_req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
+  const courses = await readJson<any[]>(COURSES_FILE, []);
+  res.json({ success: true, courses: courses.map(sanitizeCourseForPublic) });
+}));
+
+app.get('/api/admin/courses', asyncRoute(async (req: Request, res: Response) => {
+  const admin = await requireAdminPermission(req, res, 'manage_courses');
+  if (!admin) return;
   applyNoCacheHeaders(res);
   const courses = await readJson<any[]>(COURSES_FILE, []);
   res.json({ success: true, courses });
@@ -3743,7 +3773,10 @@ app.post('/api/admin/courses', asyncRoute(async (req: Request, res: Response) =>
     description,
     imageUrl,
     videoUrl,
+    accessUrl,
     duration,
+    coursesCount,
+    modulesCount,
     level,
     pedagogicalObjectives,
     features,
@@ -3761,17 +3794,30 @@ app.post('/api/admin/courses', asyncRoute(async (req: Request, res: Response) =>
   }
   const cleanCategory = sanitizePlainText(category, { maxLength: 80 }) || 'Programme Général';
   const cleanDescription = sanitizePlainText(description, { maxLength: 3000, allowNewlines: true }) ?? '';
-  const cleanImageUrl = validateSafeUrlOrPath(imageUrl, 2048);
+  const cleanImageUrl = validateSafeUrlOrPath(imageUrl, 120_000);
   const cleanVideoUrl = validateSafeUrlOrPath(videoUrl, 2048);
+  const cleanAccessUrl = validateSafeUrlOrPath(accessUrl, 2048);
   const cleanDuration = sanitizePlainText(duration, { maxLength: 60 }) ?? '';
   const cleanLevel = sanitizePlainText(level, { maxLength: 60 }) ?? '';
   const parsedPrice = price === undefined || price === '' ? 0 : validateSafeNonNegativeInt(price, { max: 50_000_000 });
-  if (cleanImageUrl === null || cleanVideoUrl === null || parsedPrice === null) {
-    return res.status(400).json({ success: false, error: 'URL média ou tarif de formation invalide.' });
+  const rawCount = coursesCount !== undefined ? coursesCount : modulesCount;
+  const parsedCoursesCount =
+    rawCount === undefined || rawCount === ''
+      ? 1
+      : validateSafeNonNegativeInt(rawCount, { max: 1000 });
+  if (
+    cleanImageUrl === null ||
+    cleanVideoUrl === null ||
+    cleanAccessUrl === null ||
+    parsedPrice === null ||
+    parsedCoursesCount === null
+  ) {
+    return res.status(400).json({ success: false, error: 'URL média, lien d’accès, nombre de cours ou tarif de formation invalide.' });
   }
 
   const courses = await readJson<any[]>(COURSES_FILE, []);
   const initialStatus = status === 'draft' || status === 'suspended' ? status : 'published';
+  const effectiveCoursesCount = Math.max(1, parsedCoursesCount);
 
   const newCourse = {
     id: `course-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
@@ -3781,7 +3827,11 @@ app.post('/api/admin/courses', asyncRoute(async (req: Request, res: Response) =>
     description: cleanDescription,
     imageUrl: cleanImageUrl,
     videoUrl: cleanVideoUrl,
+    accessUrl: cleanAccessUrl,
+    hasAccessUrl: Boolean(cleanAccessUrl),
     duration: cleanDuration,
+    coursesCount: effectiveCoursesCount,
+    modulesCount: effectiveCoursesCount,
     level: cleanLevel,
     pedagogicalObjectives: Array.isArray(pedagogicalObjectives)
       ? pedagogicalObjectives.map((item) => sanitizePlainText(item, { maxLength: 300 })).filter((v): v is string => Boolean(v))
@@ -3799,6 +3849,7 @@ app.post('/api/admin/courses', asyncRoute(async (req: Request, res: Response) =>
 
   courses.unshift(newCourse);
   await writeJson(COURSES_FILE, courses);
+  broadcastDataChanged('courses');
 
   await addServerAuditLog(admin.name, 'create_course', `Création de la formation "${newCourse.title}" (${newCourse.domain})`, 'course', newCourse.id);
   res.json({ success: true, course: newCourse });
@@ -3819,15 +3870,30 @@ app.put('/api/admin/courses/:id', asyncRoute(async (req: Request, res: Response)
   const current = courses[idx];
   const cleanTitle = body.title !== undefined ? sanitizePlainText(body.title, { minLength: 1, maxLength: 160, required: true }) : current.title;
   const cleanDescription = body.description !== undefined ? sanitizePlainText(body.description, { maxLength: 3000, allowNewlines: true }) : current.description;
-  const cleanImageUrl = body.imageUrl !== undefined ? validateSafeUrlOrPath(body.imageUrl, 2048) : current.imageUrl;
+  const cleanImageUrl = body.imageUrl !== undefined ? validateSafeUrlOrPath(body.imageUrl, 120_000) : current.imageUrl;
   const cleanVideoUrl = body.videoUrl !== undefined ? validateSafeUrlOrPath(body.videoUrl, 2048) : current.videoUrl;
+  const cleanAccessUrl = body.accessUrl !== undefined ? validateSafeUrlOrPath(body.accessUrl, 2048) : (current.accessUrl || '');
   const parsedPrice = body.price !== undefined ? validateSafeNonNegativeInt(body.price, { max: 50_000_000 }) : current.price;
-  if (!cleanTitle || cleanDescription === null || cleanImageUrl === null || cleanVideoUrl === null || parsedPrice === null) {
+  const rawCount = body.coursesCount !== undefined ? body.coursesCount : body.modulesCount;
+  const parsedCoursesCount =
+    rawCount !== undefined
+      ? validateSafeNonNegativeInt(rawCount, { max: 1000 })
+      : (current.coursesCount ?? current.modulesCount ?? 1);
+  if (
+    !cleanTitle ||
+    cleanDescription === null ||
+    cleanImageUrl === null ||
+    cleanVideoUrl === null ||
+    cleanAccessUrl === null ||
+    parsedPrice === null ||
+    parsedCoursesCount === null
+  ) {
     return res.status(400).json({ success: false, error: 'Données de formation invalides.' });
   }
   const nextStatus = body.status === 'draft' || body.status === 'suspended' || body.status === 'published'
     ? body.status
     : current.status;
+  const effectiveCoursesCount = Math.max(1, parsedCoursesCount);
 
   const updated = {
     ...current,
@@ -3837,10 +3903,14 @@ app.put('/api/admin/courses/:id', asyncRoute(async (req: Request, res: Response)
     description: cleanDescription,
     imageUrl: cleanImageUrl,
     videoUrl: cleanVideoUrl,
+    accessUrl: cleanAccessUrl,
+    hasAccessUrl: Boolean(cleanAccessUrl),
     duration: body.duration !== undefined ? (sanitizePlainText(body.duration, { maxLength: 60 }) ?? current.duration) : current.duration,
+    coursesCount: effectiveCoursesCount,
+    modulesCount: effectiveCoursesCount,
     level: body.level !== undefined ? (sanitizePlainText(body.level, { maxLength: 60 }) ?? current.level) : current.level,
     price: parsedPrice,
-    isFree: body.isFree !== undefined ? Boolean(body.isFree) : current.isFree,
+    isFree: body.isFree !== undefined ? Boolean(body.isFree) : (parsedPrice === 0),
     status: nextStatus,
     id,
     isPublished: nextStatus === 'published'
@@ -3848,6 +3918,7 @@ app.put('/api/admin/courses/:id', asyncRoute(async (req: Request, res: Response)
 
   courses[idx] = updated;
   await writeJson(COURSES_FILE, courses);
+  broadcastDataChanged('courses');
 
   await addServerAuditLog(admin.name, 'update_course', `Modification de la formation "${updated.title}"`, 'course', id);
   res.json({ success: true, course: updated });
@@ -3870,6 +3941,7 @@ app.patch('/api/admin/courses/:id/status', asyncRoute(async (req: Request, res: 
   courses[idx].status = status;
   courses[idx].isPublished = status === 'published';
   await writeJson(COURSES_FILE, courses);
+  broadcastDataChanged('courses');
 
   await addServerAuditLog(admin.name, 'update_course_status', `Statut de la formation "${courses[idx].title}" changé en ${status}`, 'course', id);
   res.json({ success: true, course: courses[idx] });
@@ -3888,6 +3960,7 @@ app.delete('/api/admin/courses/:id', asyncRoute(async (req: Request, res: Respon
   const filtered = courses.filter((c) => c.id !== id);
   try {
     await writeJson(COURSES_FILE, filtered);
+    broadcastDataChanged('courses');
   } catch (error) {
     await deleteArchiveRecord(archiveId);
     throw error;
@@ -3895,6 +3968,306 @@ app.delete('/api/admin/courses/:id', asyncRoute(async (req: Request, res: Respon
 
   await addServerAuditLog(admin.name, 'archive_course', `Archivage de la formation "${target.title}"`, 'course', id);
   res.json({ success: true, message: 'Formation supprimée avec succès.' });
+}));
+
+// Course Enrollments & Payments (Reuse existing Mobile Money / Wallet / Admin Manual Validation flow)
+const processingCourseEnrollments = new Set<string>();
+
+app.post('/api/course-enrollments', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
+  const body = req.body || {};
+  const courseId = validateSafeId(body.courseId);
+  if (!courseId) {
+    return res.status(400).json({ success: false, error: 'Identifiant de formation invalide.' });
+  }
+
+  const courses = await readJson<any[]>(COURSES_FILE, []);
+  const course = courses.find((c) => c.id === courseId && c.status !== 'draft' && c.status !== 'suspended' && c.isPublished !== false);
+  if (!course) {
+    return res.status(404).json({ success: false, error: 'Formation introuvable ou indisponible.' });
+  }
+
+  const studentName = sanitizePlainText(body.studentName, { minLength: 2, maxLength: 100, required: true });
+  const studentPhone = validatePhoneInput(body.studentPhone);
+  const studentEmail = body.studentEmail !== undefined && String(body.studentEmail).trim() !== ''
+    ? validateEmailInput(body.studentEmail)
+    : undefined;
+  if (!studentName) {
+    return res.status(400).json({ success: false, error: 'Veuillez saisir votre nom complet.' });
+  }
+  if (!studentPhone) {
+    return res.status(400).json({ success: false, error: 'Veuillez renseigner un numéro WhatsApp / Mobile Money valide (8 chiffres minimum).' });
+  }
+  if (studentEmail === null) {
+    return res.status(400).json({ success: false, error: 'Adresse e-mail invalide.' });
+  }
+
+  const authoritativeAmount = (course.isFree || Number(course.price) <= 0) ? 0 : Math.floor(Number(course.price));
+  const rawMethod = sanitizePlainText(body.paymentMethod, { minLength: 2, maxLength: 100 }) || 'Orange Money';
+  const useWallet = body.useWalletBalance === true || rawMethod === 'Solde Portefeuille Cash';
+
+  const investor = await getAuthenticatedInvestor(req);
+  if (useWallet && authoritativeAmount > 0 && !investor) {
+    return res.status(401).json({ success: false, error: 'Connectez-vous à votre compte investisseur pour régler via votre portefeuille.' });
+  }
+
+  const rawIdempotencyKey = req.get('X-Idempotency-Key') ?? body.idempotencyKey;
+  let idempotencyKey: string | undefined;
+  if (rawIdempotencyKey !== undefined) {
+    const validKey = validateSafeId(rawIdempotencyKey, 120);
+    if (!validKey) {
+      return res.status(400).json({ success: false, error: 'Clé d’idempotence invalide.' });
+    }
+    idempotencyKey = validKey;
+  }
+
+  const now = new Date();
+  const formattedDate = `${now.toLocaleDateString('fr-FR')} ${now.toLocaleTimeString('fr-FR', {
+    hour: '2-digit',
+    minute: '2-digit'
+  })}`;
+  const isInstantConfirmed = authoritativeAmount === 0 || (useWallet && Boolean(investor));
+  const receiptToken = crypto.randomBytes(24).toString('hex');
+  const receiptTokenHash = hashEnrollmentToken(receiptToken);
+
+  let outcome;
+  try {
+    outcome = await createCourseEnrollmentAtomic<AtomicCourseEnrollmentRecord>({
+      idempotencyKey,
+      payWithWallet: useWallet && authoritativeAmount > 0,
+      investorId: investor?.id,
+      amount: authoritativeAmount,
+      buildEnrollment: () => ({
+        id: `enr-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+        reference: `FRM-${Math.floor(10000 + Math.random() * 90000)}`,
+        ...(idempotencyKey ? { idempotencyKey } : {}),
+        courseId: course.id,
+        courseTitle: String(course.title || 'Formation ELECTRO-MEN'),
+        amount: authoritativeAmount,
+        studentName,
+        studentPhone,
+        ...(studentEmail ? { studentEmail } : investor?.email ? { studentEmail: investor.email } : {}),
+        ...(investor?.id ? { investorId: investor.id } : {}),
+        paymentMethod: authoritativeAmount === 0
+          ? 'Inscription Gratuite'
+          : useWallet
+          ? 'Solde Portefeuille Cash'
+          : rawMethod,
+        status: isInstantConfirmed ? 'Confirmé' : 'En attente',
+        requestedAt: formattedDate,
+        ...(isInstantConfirmed
+          ? {
+              validatedAt: formattedDate,
+              validatedBy: authoritativeAmount === 0
+                ? 'Inscription Gratuite Automatique'
+                : 'Paiement Portefeuille Automatique'
+            }
+          : {}),
+        receiptTokenHash
+      }),
+      buildWalletTransaction: (enrollment) => ({
+        id: `tx-course-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+        investorId: investor?.id,
+        investorEmail: investor?.email,
+        type: 'retrait',
+        amount: authoritativeAmount,
+        date: formattedDate,
+        method: 'Portefeuille Cash (Formation)',
+        phone: studentPhone,
+        status: 'completed',
+        reference: enrollment.reference,
+        note: `Inscription formation : ${course.title}`
+      })
+    });
+  } catch (error) {
+    if (error instanceof FundRequestRuleError) {
+      return res.status(error.statusCode).json({ success: false, error: error.message });
+    }
+    throw error;
+  }
+
+  if (outcome.duplicate) {
+    return res.status(200).json({
+      success: true,
+      duplicate: true,
+      enrollment: toPublicCourseEnrollment(outcome.enrollment, course.accessUrl)
+    });
+  }
+
+  await addServerAuditLog(
+    studentName,
+    'course_enrollment',
+    `Inscription à la formation "${course.title}" (${authoritativeAmount.toLocaleString('fr-FR')} FCFA · ${outcome.enrollment.paymentMethod} · ${outcome.enrollment.status})`,
+    'course',
+    outcome.enrollment.id
+  );
+  broadcastDataChanged('course-enrollments');
+  if (outcome.walletBalance !== undefined) {
+    broadcastDataChanged('investors');
+  }
+
+  return res.status(201).json({
+    success: true,
+    enrollment: toPublicCourseEnrollment(outcome.enrollment, course.accessUrl),
+    receiptToken,
+    ...(outcome.walletBalance !== undefined ? { walletBalance: outcome.walletBalance } : {}),
+    ...(outcome.walletTransaction ? { walletTransaction: outcome.walletTransaction } : {})
+  });
+}));
+
+app.post('/api/course-enrollments/my', asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
+  const investor = await getAuthenticatedInvestor(req);
+  const rawReceipts = Array.isArray(req.body?.receipts) ? req.body.receipts.slice(0, 50) : [];
+  const receiptTokenById = new Map<string, string>();
+  for (const item of rawReceipts) {
+    if (item && typeof item.enrollmentId === 'string' && typeof item.receiptToken === 'string') {
+      const cleanId = validateSafeId(item.enrollmentId);
+      if (cleanId && item.receiptToken.length >= 16 && item.receiptToken.length <= 128) {
+        receiptTokenById.set(cleanId, item.receiptToken);
+      }
+    }
+  }
+
+  if (!investor && receiptTokenById.size === 0) {
+    return res.json({ success: true, enrollments: [] });
+  }
+
+  const [enrollments, courses] = await Promise.all([
+    readApplicationData<AtomicCourseEnrollmentRecord[]>('course-enrollments', []),
+    readJson<any[]>(COURSES_FILE, [])
+  ]);
+  const courseAccessMap = new Map<string, string>(
+    courses.map((c) => [String(c.id), typeof c.accessUrl === 'string' ? c.accessUrl : ''])
+  );
+
+  const authorized = enrollments.filter((enr) => {
+    if (investor && enr.investorId && enr.investorId === investor.id) return true;
+    const token = receiptTokenById.get(enr.id);
+    if (token && verifyEnrollmentToken(token, enr.receiptTokenHash)) return true;
+    return false;
+  });
+
+  return res.json({
+    success: true,
+    enrollments: authorized.map((enr) => toPublicCourseEnrollment(enr, courseAccessMap.get(enr.courseId)))
+  });
+}));
+
+app.get('/api/admin/course-enrollments', asyncRoute(async (req: Request, res: Response) => {
+  const admin = await requireAdminAnyPermission(req, res, ['manage_courses', 'manage_funds', 'manage_subscriptions']);
+  if (!admin) return;
+  applyNoCacheHeaders(res);
+  const [enrollments, courses] = await Promise.all([
+    readApplicationData<AtomicCourseEnrollmentRecord[]>('course-enrollments', []),
+    readJson<any[]>(COURSES_FILE, [])
+  ]);
+  const courseAccessMap = new Map<string, string>(
+    courses.map((c) => [String(c.id), typeof c.accessUrl === 'string' ? c.accessUrl : ''])
+  );
+  return res.json({
+    success: true,
+    enrollments: enrollments.map((enr) => toPublicCourseEnrollment(enr, courseAccessMap.get(enr.courseId)))
+  });
+}));
+
+app.post('/api/admin/course-enrollments/:id/confirm', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
+  const admin = await requireAdminAnyPermission(req, res, ['manage_courses', 'manage_funds', 'manage_subscriptions']);
+  if (!admin) return;
+  const id = validateSafeId(req.params.id);
+  if (!id) return res.status(400).json({ success: false, error: 'Identifiant d’inscription invalide.' });
+  if (processingCourseEnrollments.has(id)) {
+    return res.status(409).json({ success: false, error: 'Validation déjà en cours pour cette inscription.' });
+  }
+  processingCourseEnrollments.add(id);
+  try {
+    const now = new Date();
+    const formattedDate = `${now.toLocaleDateString('fr-FR')} ${now.toLocaleTimeString('fr-FR', {
+      hour: '2-digit',
+      minute: '2-digit'
+    })}`;
+    const adminLabel = `${admin.name} (${admin.role === 'admin_principal' ? 'Super-Admin' : 'Admin Secondaire'})`;
+    let conflictStatus: string | undefined;
+    const updated = await updateApplicationRecord<AtomicCourseEnrollmentRecord>('course-enrollments', id, (current) => {
+      if (current.status === 'Confirmé') {
+        conflictStatus = current.status;
+        return current;
+      }
+      return {
+        ...current,
+        status: 'Confirmé',
+        validatedBy: adminLabel,
+        validatedAt: formattedDate,
+        rejectionReason: undefined
+      };
+    });
+    if (!updated) return res.status(404).json({ success: false, error: 'Inscription introuvable.' });
+    if (conflictStatus) {
+      return res.status(409).json({ success: false, error: 'Ce paiement de formation est déjà validé.' });
+    }
+
+    const courses = await readJson<any[]>(COURSES_FILE, []);
+    const course = courses.find((c) => c.id === updated.courseId);
+
+    await addServerAuditLog(
+      admin.name,
+      'confirm_course_enrollment',
+      `Validation du paiement formation ${updated.reference} (${updated.studentName} · ${updated.courseTitle})`,
+      'course',
+      id
+    );
+    broadcastDataChanged('course-enrollments');
+    return res.json({
+      success: true,
+      enrollment: toPublicCourseEnrollment(updated, course?.accessUrl)
+    });
+  } finally {
+    processingCourseEnrollments.delete(id);
+  }
+}));
+
+app.post('/api/admin/course-enrollments/:id/reject', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
+  const admin = await requireAdminAnyPermission(req, res, ['manage_courses', 'manage_funds', 'manage_subscriptions']);
+  if (!admin) return;
+  const id = validateSafeId(req.params.id);
+  if (!id) return res.status(400).json({ success: false, error: 'Identifiant d’inscription invalide.' });
+  const reason = sanitizePlainText(req.body?.reason, { maxLength: 300 }) || 'Paiement non reçu ou annulé par l’administration';
+  const now = new Date();
+  const formattedDate = `${now.toLocaleDateString('fr-FR')} ${now.toLocaleTimeString('fr-FR', {
+    hour: '2-digit',
+    minute: '2-digit'
+  })}`;
+  const adminLabel = `${admin.name} (${admin.role === 'admin_principal' ? 'Super-Admin' : 'Admin Secondaire'})`;
+
+  const updated = await updateApplicationRecord<AtomicCourseEnrollmentRecord>('course-enrollments', id, (current) => ({
+    ...current,
+    status: 'Refusé',
+    rejectionReason: reason,
+    validatedBy: adminLabel,
+    validatedAt: formattedDate
+  }));
+  if (!updated) return res.status(404).json({ success: false, error: 'Inscription introuvable.' });
+
+  await addServerAuditLog(
+    admin.name,
+    'reject_course_enrollment',
+    `Refus du paiement formation ${updated.reference} (${reason})`,
+    'course',
+    id
+  );
+  broadcastDataChanged('course-enrollments');
+  return res.json({ success: true, enrollment: toPublicCourseEnrollment(updated) });
+}));
+
+app.delete('/api/admin/course-enrollments/:id', asyncRoute(async (req: Request, res: Response) => {
+  const admin = await requireAdminAnyPermission(req, res, ['delete_courses', 'manage_courses']);
+  if (!admin) return;
+  const id = validateSafeId(req.params.id);
+  if (!id) return res.status(400).json({ success: false, error: 'Identifiant d’inscription invalide.' });
+  const deleted = await deleteApplicationRecord('course-enrollments', id);
+  if (!deleted) return res.status(404).json({ success: false, error: 'Inscription introuvable.' });
+  await addServerAuditLog(admin.name, 'delete_course_enrollment', `Suppression de l’inscription formation ${id}`, 'course', id);
+  broadcastDataChanged('course-enrollments');
+  return res.json({ success: true });
 }));
 
 // Category Management API
@@ -4882,6 +5255,7 @@ async function buildFullBackup() {
     groups: await readJson(GROUPS_FILE, {}),
     courses: await readJson(COURSES_FILE, []),
     courseCategories: await readJson(COURSE_CATEGORIES_FILE, []),
+    courseEnrollments: await readApplicationData('course-enrollments', []),
     products: await readJson(PRODUCTS_FILE, []),
     customOrders: await readJson(CUSTOM_ORDERS_FILE, []),
     auditLogs: await readJson(AUDIT_LOGS_FILE, [])
@@ -4921,6 +5295,7 @@ app.post('/api/admin/total-reset', sensitiveActionRateLimiter, asyncRoute(async 
   await writeJson(GROUPS_FILE, {});
   await writeJson(COURSES_FILE, []);
   await writeJson(COURSE_CATEGORIES_FILE, []);
+  await writeJson(COURSE_ENROLLMENTS_FILE, []);
   await writeJson(PRODUCTS_FILE, []);
   await writeJson(CUSTOM_ORDERS_FILE, []);
   await clearUserOtps();
@@ -5611,6 +5986,7 @@ app.post('/api/admin/hero-video', asyncRoute(async (req: Request, res: Response)
   const config = await loadConfig();
   config.heroVideoUrl = cleanUrl;
   await saveConfig(config);
+  broadcastDataChanged('config');
   res.json({ success: true, heroVideoUrl: config.heroVideoUrl });
 }));
 
@@ -5623,6 +5999,7 @@ app.post('/api/admin/formations-video', asyncRoute(async (req: Request, res: Res
   const config = await loadConfig();
   config.formationsVideoUrl = cleanUrl;
   await saveConfig(config);
+  broadcastDataChanged('config');
   res.json({ success: true, formationsVideoUrl: config.formationsVideoUrl });
 }));
 
@@ -5711,10 +6088,17 @@ app.post('/api/upload/signed-url', asyncRoute(async (req: Request, res: Response
   const admin = await requireAdminAnyPermission(req, res, ['manage_products', 'manage_courses', 'manage_content']);
   if (!admin) return;
 
-  const { mimeType } = req.body || {};
+  const { mimeType, filename: rawFilename, fileSize } = req.body || {};
+  if (typeof fileSize === 'number' && (!Number.isFinite(fileSize) || fileSize <= 0 || fileSize > MAX_MEDIA_SIZE_BYTES)) {
+    return res.status(400).json({
+      success: false,
+      error: 'La taille du fichier doit être comprise entre 1 octet et 50 Mo maximum.'
+    });
+  }
+
   let uploadSpec;
   try {
-    uploadSpec = resolveAllowedMediaUpload(mimeType);
+    uploadSpec = resolveAllowedMediaUpload(mimeType, rawFilename);
   } catch (err) {
     if (err instanceof InvalidMediaUploadError) {
       return res.status(400).json({ success: false, error: err.message });
@@ -5727,37 +6111,105 @@ app.post('/api/upload/signed-url', asyncRoute(async (req: Request, res: Response
     storage = getSupabaseStorage();
   } catch (error) {
     if (error instanceof MediaStorageConfigurationError) {
-      return res.status(503).json({ success: false, error: error.message });
+      return res.status(503).json({
+        success: false,
+        storageConfigured: false,
+        localDevFallback: !process.env.VERCEL,
+        error: error.message
+      });
     }
     throw error;
   }
   if (!storage) {
     return res.status(503).json({
       success: false,
-      error: 'Supabase Storage non configuré pour le téléversement direct.'
+      storageConfigured: false,
+      localDevFallback: !process.env.VERCEL,
+      error: 'Supabase Storage n’est pas configuré pour le téléversement direct. Configurez SUPABASE_URL et SUPABASE_SERVICE_ROLE_KEY ou collez directement une URL vidéo (Supabase MP4 ou YouTube).'
     });
   }
 
   const filename = `media-${Date.now()}-${crypto.randomBytes(8).toString('hex')}${uploadSpec.extension}`;
   const folder = uploadSpec.contentType.startsWith('video/') ? 'videos' : 'uploads';
   const objectKey = createMediaObjectKey(folder, filename);
-  const { data, error } = await storage.client.storage.from(storage.bucket).createSignedUploadUrl(objectKey);
-  if (error || !data?.signedUrl) {
-    console.error('Supabase signed upload URL failed:', error?.message);
-    return res.status(502).json({ success: false, error: 'Impossible de préparer le téléversement vers Supabase Storage.' });
+  let signedResult = await storage.client.storage.from(storage.bucket).createSignedUploadUrl(objectKey);
+  if (signedResult.error && /bucket/i.test(signedResult.error.message || '')) {
+    try {
+      await storage.client.storage.createBucket(storage.bucket, { public: true });
+      signedResult = await storage.client.storage.from(storage.bucket).createSignedUploadUrl(objectKey);
+    } catch {
+      // Keep original signedResult error below
+    }
+  }
+  if (signedResult.error || !signedResult.data?.signedUrl) {
+    console.error('Supabase signed upload URL failed:', signedResult.error?.message);
+    return res.status(502).json({
+      success: false,
+      error: `Impossible de préparer le téléversement vers Supabase Storage (${signedResult.error?.message || 'erreur bucket'}).`
+    });
   }
   const { data: publicUrlData } = storage.client.storage.from(storage.bucket).getPublicUrl(objectKey);
   return res.json({
     success: true,
-    signedUrl: data.signedUrl,
-    token: data.token,
-    path: data.path,
+    signedUrl: signedResult.data.signedUrl,
+    token: signedResult.data.token,
+    path: signedResult.data.path,
     publicUrl: publicUrlData.publicUrl,
     contentType: uploadSpec.contentType,
     filename,
     storage: 'supabase'
   });
 }));
+
+app.post(
+  '/api/upload/local-video',
+  express.raw({
+    type: ['video/mp4', 'video/webm', 'video/quicktime', 'application/octet-stream'],
+    limit: '50mb'
+  }),
+  asyncRoute(async (req: Request, res: Response) => {
+    if (process.env.VERCEL) {
+      return res.status(413).json({
+        success: false,
+        error: 'Sur Vercel, les vidéos doivent être envoyées directement vers Supabase Storage.'
+      });
+    }
+    const admin = await requireAdminAnyPermission(req, res, ['manage_products', 'manage_courses', 'manage_content']);
+    if (!admin) return;
+
+    const buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    const declaredType = req.headers['x-video-mime'] || req.headers['content-type'];
+    const declaredName = req.headers['x-video-filename'];
+    let spec;
+    try {
+      spec = resolveAllowedMediaUpload(declaredType, declaredName);
+      if (!spec.contentType.startsWith('video/')) {
+        throw new InvalidMediaUploadError('Seuls les formats vidéo MP4, WebM et MOV sont acceptés.');
+      }
+      validateMediaBuffer(buffer, spec.contentType);
+    } catch (err) {
+      if (err instanceof InvalidMediaUploadError) {
+        return res.status(400).json({ success: false, error: err.message });
+      }
+      throw err;
+    }
+
+    const filename = `video-${Date.now()}-${crypto.randomBytes(6).toString('hex')}${spec.extension}`;
+    await fs.promises.mkdir(UPLOADS_DIR, { recursive: true });
+    const destination = path.resolve(UPLOADS_DIR, filename);
+    if (!destination.startsWith(UPLOADS_DIR + path.sep)) {
+      return res.status(400).json({ success: false, error: 'Chemin de fichier invalide.' });
+    }
+    await fs.promises.writeFile(destination, buffer);
+    return res.json({
+      success: true,
+      url: `/uploads/${filename}`,
+      size: buffer.length,
+      filename,
+      storage: 'local'
+    });
+  })
+);
 
 // =========================================================================
 // INVESTOR & ADMIN MESSAGING + WRITTEN CUSTOM ORDERS

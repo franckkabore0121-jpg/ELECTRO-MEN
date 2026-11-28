@@ -88,8 +88,18 @@ self.addEventListener('fetch', (event) => {
 
   const isSameOrigin = url.origin === self.location.origin;
 
-  // Never cache or intercept API calls or video streams
-  if (isSameOrigin && (url.pathname.startsWith('/api/') || url.pathname.startsWith('/assets/videos/'))) {
+  const lowerPath = url.pathname.toLowerCase();
+  const isVideoAsset =
+    request.destination === 'video' ||
+    lowerPath.endsWith('.mp4') ||
+    lowerPath.endsWith('.webm') ||
+    lowerPath.endsWith('.mov');
+
+  // Never cache or intercept API calls or video streams (local, /uploads/, or Supabase Storage)
+  if (
+    isVideoAsset ||
+    (isSameOrigin && (url.pathname.startsWith('/api/') || url.pathname.startsWith('/assets/videos/')))
+  ) {
     return;
   }
 

@@ -97,15 +97,38 @@ export function createMediaObjectKey(folder: 'uploads' | 'videos' | 'voice', fil
   return `${folder}/${segments.join('/')}`;
 }
 
-export function resolveAllowedMediaUpload(declaredMimeType: unknown): { contentType: string; extension: string } {
-  const suppliedMimeType = typeof declaredMimeType === 'string'
+const mimeTypeAliases: Record<string, string> = {
+  'application/mp4': 'video/mp4',
+  'video/x-quicktime': 'video/quicktime',
+  'image/jpg': 'image/jpeg'
+};
+
+export function resolveAllowedMediaUpload(
+  declaredMimeType: unknown,
+  filename?: unknown
+): { contentType: string; extension: string } {
+  const rawMime = typeof declaredMimeType === 'string'
     ? declaredMimeType.split(';', 1)[0].trim().toLowerCase()
     : '';
-  const extension = suppliedMimeType ? contentTypeExtensions[suppliedMimeType] : undefined;
-  if (!suppliedMimeType || !extension) {
-    throw new InvalidMediaUploadError('Type de fichier non pris en charge.');
+  const normalizedMime = mimeTypeAliases[rawMime] || rawMime;
+
+  const inferredFromName =
+    typeof filename === 'string' && filename.trim()
+      ? getMediaContentType(filename.trim())
+      : undefined;
+
+  const contentType =
+    normalizedMime && normalizedMime !== 'application/octet-stream'
+      ? normalizedMime
+      : inferredFromName || '';
+
+  const extension = contentType ? contentTypeExtensions[contentType] : undefined;
+  if (!contentType || !extension) {
+    throw new InvalidMediaUploadError(
+      'Format de fichier non pris en charge. Formats vidéo acceptés : MP4, WebM et MOV.'
+    );
   }
-  return { contentType: suppliedMimeType, extension };
+  return { contentType, extension };
 }
 
 function detectContentType(buffer: Buffer): string | undefined {

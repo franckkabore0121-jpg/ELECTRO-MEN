@@ -4,7 +4,8 @@ import {
   getMediaContentType,
   getSupabaseStorage,
   InvalidMediaUploadError,
-  parseBase64MediaUpload
+  parseBase64MediaUpload,
+  resolveAllowedMediaUpload
 } from './supabaseStorage.ts';
 
 describe('Supabase media storage helpers', () => {
@@ -35,5 +36,24 @@ describe('Supabase media storage helpers', () => {
     expect(() => createMediaObjectKey('uploads', '../secret.png'))
       .toThrow(InvalidMediaUploadError);
     expect(getMediaContentType('intro.mp4')).toBe('video/mp4');
+  });
+
+  it('resolves MP4, WebM, and MOV video MIME types with filename fallback', () => {
+    expect(resolveAllowedMediaUpload('video/mp4', 'demo.mp4')).toEqual({
+      contentType: 'video/mp4',
+      extension: '.mp4'
+    });
+    expect(resolveAllowedMediaUpload('video/webm', 'demo.webm')).toEqual({
+      contentType: 'video/webm',
+      extension: '.webm'
+    });
+    expect(resolveAllowedMediaUpload('', 'clip.mov')).toEqual({
+      contentType: 'video/quicktime',
+      extension: '.mov'
+    });
+    expect(resolveAllowedMediaUpload('video/x-quicktime', 'clip.mov')).toEqual({
+      contentType: 'video/quicktime',
+      extension: '.mov'
+    });
   });
 });

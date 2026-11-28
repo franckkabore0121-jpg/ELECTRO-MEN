@@ -5,6 +5,7 @@ import {
   getProductStockStatus,
   getStockStatusLabel,
   Course,
+  CourseEnrollment,
   CourseModule,
   InvestmentProject,
   InvestmentOffer,
@@ -44,6 +45,11 @@ import {
   estimateDataUrlBytes,
   isHeavyBase64Image
 } from '../utils/imageCompression.ts';
+import {
+  uploadVideoDirect,
+  validateExternalVideoUrl,
+  validateVideoFile
+} from '../utils/videoUpload.ts';
 import {
   ADMIN_PERMISSION_DEFINITIONS,
   ALL_ADMIN_PERMISSIONS,
@@ -120,9 +126,13 @@ export interface AdminPageProps {
   }) => Promise<{ updatedProductsCount: number; updatedBoutiquesCount: number }>;
 
   courses: Course[];
-  onUpdateCourse: (c: Course) => void;
-  onAddCourse: (c: Course) => void;
+  onUpdateCourse: (c: Course) => void | Promise<void>;
+  onAddCourse: (c: Course) => void | Promise<void>;
   onDeleteCourse: (id: string) => void;
+  courseEnrollments?: CourseEnrollment[];
+  onConfirmCourseEnrollment?: (id: string) => Promise<void> | void;
+  onRejectCourseEnrollment?: (id: string, reason: string) => Promise<void> | void;
+  onDeleteCourseEnrollment?: (id: string) => Promise<void> | void;
 
   subscriptions: ShareSubscription[];
   onApproveSubscription: (id: string, code?: string) => void | Promise<void>;
@@ -256,6 +266,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   onUpdateCourse,
   onAddCourse,
   onDeleteCourse,
+  courseEnrollments = [],
+  onConfirmCourseEnrollment,
+  onRejectCourseEnrollment,
+  onDeleteCourseEnrollment,
   subscriptions,
   onApproveSubscription,
   onForceValidateSubscription,
@@ -546,6 +560,19 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     isUploading: false,
     message: ''
   });
+  const [videoUploadState, setVideoUploadState] = useState<{
+    target: 'product' | 'course' | 'hero' | 'formations' | null;
+    isUploading: boolean;
+    progress: number;
+    message: string;
+    error: string | null;
+  }>({
+    target: null,
+    isUploading: false,
+    progress: 0,
+    message: '',
+    error: null
+  });
 
   // Market add/edit form state
   const [isAddProdOpen, setIsAddProdOpen] = useState(false);
@@ -587,14 +614,19 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [isOptimizingImages, setIsOptimizingImages] = useState<boolean>(false);
   const [imageOptimizationFeedback, setImageOptimizationFeedback] = useState<string | null>(null);
 
-  // Course add/edit form state
+  // Course add/edit form state & enrollment management state
   const [isAddCourseOpen, setIsAddCourseOpen] = useState(false);
+  const [editingCourseId, setEditingCourseId] = useState<string | null>(null);
   const [newCourseTitle, setNewCourseTitle] = useState('');
   const [newCourseDomain, setNewCourseDomain] = useState<'electronique' | 'electrotechnique' | 'informatique'>('informatique');
   const [newCoursePrice, setNewCoursePrice] = useState(35000);
   const [newCourseIsFree, setNewCourseIsFree] = useState(false);
   const [newCourseLevel, setNewCourseLevel] = useState('Pratique & Professionnel');
   const [newCourseDuration, setNewCourseDuration] = useState('30 Heures (4 Semaines)');
+  const [newCourseCoursesCount, setNewCourseCoursesCount] = useState<number>(6);
+  const [newCourseImageUrl, setNewCourseImageUrl] = useState('');
+  const [newCourseAccessUrl, setNewCourseAccessUrl] = useState('');
+  const [newCourseStatus, setNewCourseStatus] = useState<'published' | 'draft'>('published');
   const [newCourseDesc, setNewCourseDesc] = useState('');
   const [newCoursePdfUrl, setNewCoursePdfUrl] = useState('');
   const [newCoursePdfTitle, setNewCoursePdfTitle] = useState('');
@@ -602,7 +634,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [newCourseModules, setNewCourseModules] = useState<CourseModule[]>([
     { id: 'mod-1', title: 'Module 1 : Fondamentaux & Diagnostic', duration: '6h', summary: 'Introduction et principes clés' }
   ]);
-  const [notifyCourseOnPublish, setNotifyCourseOnPublish] = useState(true);
+  const [notifyCourseOnPublish, setNotifyCourseOnPublish] = useState(false);
+  const [courseEnrollFilter, setCourseEnrollFilter] = useState<'all' | 'En attente' | 'Confirmé' | 'Refusé'>('all');
+  const [processingCourseEnrollIds, setProcessingCourseEnrollIds] = useState<Record<string, boolean>>({});
+  const [rejectingEnrollment, setRejectingEnrollment] = useState<CourseEnrollment | null>(null);
+  const [rejectEnrollmentReason, setRejectEnrollmentReason] = useState('');
 
   // Investor Chat Admin Message state & Custom Written Orders state
   const [adminChatText, setAdminChatText] = useState('');
@@ -1401,20 +1437,26 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     setTimeout(() => setCopiedKey(null), 2500);
   };
 
-  // Handle Video URL change
-  const handleSaveVideo = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!videoInput.trim()) return;
+  const persistHeroVideoUrl = async (rawUrl: string): Promise<void> => {
+    const check = validateExternalVideoUrl(rawUrl);
+    if (!check.valid || !check.cleanUrl) {
+      throw new Error(check.error || 'Lien vidéo invalide.');
+    }
+    const clean = check.cleanUrl;
     const oldUrl = heroVideoUrl;
-    const clean = videoInput.trim();
-    onChangeHeroVideoUrl(clean);
-    fetch('/api/admin/hero-video', {
+    const res = await fetch('/api/admin/hero-video', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ videoUrl: clean })
-    }).catch(() => {});
-
-    setVideoMessage('Vidéo d’accueil mise à jour avec succès sur le serveur.');
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      throw new Error(data.error || `Impossible d'enregistrer la vidéo d’accueil (HTTP ${res.status}).`);
+    }
+    onChangeHeroVideoUrl(data.heroVideoUrl || clean);
+    setVideoInput(data.heroVideoUrl || clean);
+    setVideoMessage('Vidéo d’accueil mise à jour avec succès dans la base de données.');
     onAddAuditLog({
       author: currentAdminName,
       date: new Date().toLocaleString('fr-FR'),
@@ -1424,32 +1466,74 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       previousState: oldUrl,
       newState: clean
     });
-    setTimeout(() => setVideoMessage(null), 3500);
+    setTimeout(() => setVideoMessage(null), 4000);
   };
 
-  // Handle Formations Video change
-  const handleSaveFormationsVideo = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!formationsVideoInput.trim() || !onChangeFormationsVideoUrl) return;
-    const clean = formationsVideoInput.trim();
-    onChangeFormationsVideoUrl(clean);
-    fetch('/api/admin/formations-video', {
+  const persistFormationsVideoUrl = async (rawUrl: string): Promise<void> => {
+    const check = validateExternalVideoUrl(rawUrl);
+    if (!check.valid || !check.cleanUrl) {
+      throw new Error(check.error || 'Lien vidéo invalide.');
+    }
+    const clean = check.cleanUrl;
+    const oldUrl = formationsVideoUrl;
+    const res = await fetch('/api/admin/formations-video', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ videoUrl: clean })
-    }).catch(() => {});
-
-    setVideoMessage('Vidéo promotionnelle des Formations mise à jour sur le serveur.');
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      throw new Error(data.error || `Impossible d'enregistrer la vidéo Formations (HTTP ${res.status}).`);
+    }
+    const savedUrl = data.formationsVideoUrl || clean;
+    onChangeFormationsVideoUrl?.(savedUrl);
+    setFormationsVideoInput(savedUrl);
+    setVideoMessage('Vidéo de formation enregistrée avec succès dans la base de données.');
     onAddAuditLog({
       author: currentAdminName,
       date: new Date().toLocaleString('fr-FR'),
       actionType: 'update_video_formations',
       description: `Mise à jour de la vidéo promotionnelle de la page Formations`,
       entityType: 'video',
-      previousState: formationsVideoUrl,
-      newState: clean
+      previousState: oldUrl,
+      newState: savedUrl
     });
-    setTimeout(() => setVideoMessage(null), 3500);
+    setTimeout(() => setVideoMessage(null), 4000);
+  };
+
+  // Handle Video URL change
+  const handleSaveVideo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setVideoUploadState((prev) => ({ ...prev, error: null }));
+    try {
+      await persistHeroVideoUrl(videoInput);
+    } catch (error) {
+      setVideoUploadState({
+        target: 'hero',
+        isUploading: false,
+        progress: 0,
+        message: '',
+        error: error instanceof Error ? error.message : 'Erreur lors de la sauvegarde de la vidéo.'
+      });
+    }
+  };
+
+  // Handle Formations Video change
+  const handleSaveFormationsVideo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setVideoUploadState((prev) => ({ ...prev, error: null }));
+    try {
+      await persistFormationsVideoUrl(formationsVideoInput);
+    } catch (error) {
+      setVideoUploadState({
+        target: 'formations',
+        isUploading: false,
+        progress: 0,
+        message: '',
+        error: error instanceof Error ? error.message : 'Erreur lors de la sauvegarde de la vidéo de formation.'
+      });
+    }
   };
 
   // Intelligent Auto-detection of Product Category based on Name & Domain
@@ -1627,6 +1711,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       setUploadStatus({ isUploading: false, message: msg });
       alert(msg);
       throw new Error(msg);
+    }
+
+    if (rawFile.type.startsWith('video/') || /\.(mp4|webm|mov)$/i.test(rawFile.name || '')) {
+      throw new Error('Les vidéos doivent passer par le téléversement direct Supabase Storage.');
     }
 
     let file = rawFile;
@@ -1846,25 +1934,130 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     }
   };
 
-  // Handle Video File Upload from Admin Phone or Computer
-  const handleVideoFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, target: 'product' | 'course' | 'hero' | 'formations') => {
+  // Direct Video Upload to Supabase Storage (bypasses Vercel 4.5MB limit & skips image compressor)
+  const handleVideoFileUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    target: 'product' | 'course' | 'hero' | 'formations'
+  ) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
 
-    if (!file.type.startsWith('video/')) {
-      alert('Veuillez sélectionner un fichier vidéo valide.');
+    if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+      setVideoUploadState({
+        target,
+        isUploading: false,
+        progress: 0,
+        message: '',
+        error: 'Mode hors ligne : le téléversement vidéo nécessite une connexion Internet.'
+      });
       return;
     }
 
-    try {
-      const publicUrl = await uploadFileToServer(file);
-      if (target === 'product') setNewProdVideoUrl(publicUrl);
-      else if (target === 'course') setNewCourseVideoUrl(publicUrl);
-      else if (target === 'hero') setVideoInput(publicUrl);
-      else if (target === 'formations') setFormationsVideoInput(publicUrl);
-    } catch {
-      // Handled in helper
+    const validation = validateVideoFile(file);
+    if (!validation.valid) {
+      setVideoUploadState({
+        target,
+        isUploading: false,
+        progress: 0,
+        message: '',
+        error: validation.error || 'Fichier vidéo non pris en charge (.mp4, .webm, .mov, max 50 Mo).'
+      });
+      return;
     }
+
+    setVideoUploadState({
+      target,
+      isUploading: true,
+      progress: 2,
+      message: `Préparation de "${file.name}" (${(file.size / (1024 * 1024)).toFixed(1)} Mo)…`,
+      error: null
+    });
+
+    try {
+      const result = await uploadVideoDirect(file, (percent, stageLabel) => {
+        setVideoUploadState({
+          target,
+          isUploading: true,
+          progress: percent,
+          message: stageLabel,
+          error: null
+        });
+      });
+
+      const publicUrl = result.publicUrl;
+      if (target === 'product') {
+        setNewProdVideoUrl(publicUrl);
+      } else if (target === 'course') {
+        setNewCourseVideoUrl(publicUrl);
+      } else if (target === 'hero') {
+        setVideoInput(publicUrl);
+        await persistHeroVideoUrl(publicUrl);
+      } else if (target === 'formations') {
+        setFormationsVideoInput(publicUrl);
+        await persistFormationsVideoUrl(publicUrl);
+      }
+
+      setVideoUploadState({
+        target,
+        isUploading: false,
+        progress: 100,
+        message:
+          result.storage === 'supabase'
+            ? 'Vidéo hébergée sur Supabase Storage et lien enregistré avec succès.'
+            : 'Vidéo enregistrée avec succès.',
+        error: null
+      });
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Échec de l’envoi de la vidéo. Vérifiez votre connexion ou utilisez un lien URL externe.';
+      setVideoUploadState({
+        target,
+        isUploading: false,
+        progress: 0,
+        message: '',
+        error: message
+      });
+    }
+  };
+
+  const renderVideoUploadFeedback = (target: 'product' | 'course' | 'hero' | 'formations') => {
+    if (videoUploadState.target !== target) return null;
+    if (!videoUploadState.isUploading && !videoUploadState.message && !videoUploadState.error) {
+      return null;
+    }
+    return (
+      <div className="mt-2 space-y-1.5">
+        {videoUploadState.isUploading && (
+          <div className="p-2.5 rounded-lg bg-sky-50 border border-sky-200 space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-sky-900">
+              <span className="truncate">{videoUploadState.message}</span>
+              <span className="font-mono tabular-nums shrink-0">{videoUploadState.progress}%</span>
+            </div>
+            <div className="w-full h-2 rounded-full bg-sky-100 overflow-hidden">
+              <div
+                className="h-full bg-[#0ea5e9] transition-all duration-150"
+                style={{ width: `${videoUploadState.progress}%` }}
+              />
+            </div>
+          </div>
+        )}
+        {!videoUploadState.isUploading && videoUploadState.message && !videoUploadState.error && (
+          <p className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5">
+            <span className="material-symbols-outlined text-sm shrink-0">check_circle</span>
+            <span>{videoUploadState.message}</span>
+          </p>
+        )}
+        {videoUploadState.error && (
+          <p role="alert" className="text-[11px] font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5">
+            <span className="material-symbols-outlined text-sm shrink-0">error</span>
+            <span>{videoUploadState.error}</span>
+          </p>
+        )}
+      </div>
+    );
   };
 
   // Handle PDF File Upload for Formations
@@ -2363,61 +2556,18 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     });
   };
 
-  // Handle Course Create
-  const handleSaveCourse = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!hasPerm('manage_courses')) {
-      alert('Action restreinte : Vous ne disposez pas du droit de gestion des formations.');
-      return;
-    }
-    if (!newCourseTitle.trim()) return;
-
-    const courseData: Course = {
-      id: `crs-${Date.now()}`,
-      title: newCourseTitle.trim(),
-      category: newCourseDomain === 'informatique' ? 'Informatique & Réseaux' : newCourseDomain === 'electrotechnique' ? 'Électrotechnique Industrielle' : 'Électronique & IoT',
-      domain: newCourseDomain,
-      level: newCourseLevel,
-      duration: newCourseDuration,
-      rating: 4.95,
-      price: newCourseIsFree ? 0 : Number(newCoursePrice) || 0,
-      isFree: newCourseIsFree,
-      badge: newCourseIsFree ? '100% Gratuit' : 'Certifiant',
-      description: newCourseDesc.trim() || `Programme d'excellence certifié ELECTRO-MEN.`,
-      features: ['Vidéos pratiques HD', 'Supports de cours téléchargeables', 'Attestation officielle'],
-      instructor: 'Direction Pédagogique ELECTRO-MEN',
-      hasHardwareKit: false,
-      modulesCount: newCourseModules.length,
-      status: 'published',
-      pdfUrl: newCoursePdfUrl.trim() || undefined,
-      pdfTitle: newCoursePdfTitle.trim() || undefined,
-      videoUrl: newCourseVideoUrl.trim() || undefined,
-      syllabus: newCourseModules
-    };
-
-    onAddCourse(courseData);
-    onAddAuditLog({
-      author: currentAdminName,
-      date: new Date().toLocaleString('fr-FR'),
-      actionType: 'create_course',
-      description: `Création du programme de formation "${courseData.title}" (${newCourseDomain})`,
-      entityType: 'course',
-      newState: courseData,
-      targetId: courseData.id
-    });
-
-    if (notifyCourseOnPublish && onAddNotification) {
-      onAddNotification({
-        type: 'course',
-        title: `Nouvelle Formation : ${courseData.title}`,
-        message: `Nouveau programme ${newCourseDomain} : ${courseData.title} (${courseData.isFree ? '100% Gratuit' : `${courseData.price} FCFA`}).`,
-        actionTab: 'solutions',
-        priority: 'medium'
-      });
-    }
-
-    setIsAddCourseOpen(false);
+  const resetCourseForm = () => {
+    setEditingCourseId(null);
     setNewCourseTitle('');
+    setNewCourseDomain('informatique');
+    setNewCoursePrice(35000);
+    setNewCourseIsFree(false);
+    setNewCourseLevel('Pratique & Professionnel');
+    setNewCourseDuration('30 Heures (4 Semaines)');
+    setNewCourseCoursesCount(6);
+    setNewCourseImageUrl('');
+    setNewCourseAccessUrl('');
+    setNewCourseStatus('published');
     setNewCourseDesc('');
     setNewCoursePdfUrl('');
     setNewCoursePdfTitle('');
@@ -2425,6 +2575,141 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     setNewCourseModules([
       { id: 'mod-1', title: 'Module 1 : Fondamentaux & Diagnostic', duration: '6h', summary: 'Introduction' }
     ]);
+  };
+
+  const handleEditCourse = (course: Course) => {
+    if (!hasPerm('manage_courses')) return;
+    setEditingCourseId(course.id);
+    setNewCourseTitle(course.title || '');
+    setNewCourseDomain(course.domain || 'informatique');
+    setNewCoursePrice(Number(course.price || 0));
+    setNewCourseIsFree(Boolean(course.isFree || course.price === 0));
+    setNewCourseLevel(course.level || 'Pratique & Professionnel');
+    setNewCourseDuration(course.duration || '30 Heures');
+    setNewCourseCoursesCount(Math.max(1, Number(course.coursesCount || course.modulesCount || 1)));
+    setNewCourseImageUrl(course.imageUrl || '');
+    setNewCourseAccessUrl(course.accessUrl || '');
+    setNewCourseStatus(course.status === 'draft' ? 'draft' : 'published');
+    setNewCourseDesc(course.description || '');
+    setNewCoursePdfUrl(course.pdfUrl || '');
+    setNewCoursePdfTitle(course.pdfTitle || '');
+    setNewCourseVideoUrl(course.videoUrl || '');
+    setIsAddCourseOpen(true);
+  };
+
+  const handleCourseCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      alert('Veuillez sélectionner un fichier image valide (.jpg, .png, .webp).');
+      return;
+    }
+    try {
+      const publicUrl = await uploadFileToServer(file, {
+        maxWidth: 800,
+        maxHeight: 800,
+        maxSizeBytes: 75 * 1024
+      });
+      setNewCourseImageUrl(publicUrl);
+    } catch {
+      // Error surfaced by uploadFileToServer
+    }
+  };
+
+  // Handle Course Create or Update
+  const handleSaveCourse = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!hasPerm('manage_courses')) {
+      alert('Action restreinte : Vous ne disposez pas du droit de gestion des formations.');
+      return;
+    }
+    if (!newCourseTitle.trim()) return;
+
+    let finalImageUrl = newCourseImageUrl.trim();
+    if (finalImageUrl.startsWith('data:image/')) {
+      finalImageUrl = await compressImageDataUrl(finalImageUrl, {
+        maxWidth: 800,
+        maxHeight: 800,
+        quality: 0.72,
+        maxSizeBytes: 75 * 1024,
+        preferWebP: true
+      });
+    }
+
+    const effectiveCoursesCount = Math.max(1, Math.floor(Number(newCourseCoursesCount) || 1));
+    const effectivePrice = newCourseIsFree ? 0 : Math.max(0, Math.floor(Number(newCoursePrice) || 0));
+    const existing = editingCourseId ? courses.find((c) => c.id === editingCourseId) : undefined;
+
+    const courseData: Course = {
+      ...(existing || {}),
+      id: editingCourseId || `crs-${Date.now()}`,
+      title: newCourseTitle.trim(),
+      category:
+        newCourseDomain === 'informatique'
+          ? 'Informatique & Réseaux'
+          : newCourseDomain === 'electrotechnique'
+          ? 'Électrotechnique Industrielle'
+          : 'Électronique & IoT',
+      domain: newCourseDomain,
+      level: newCourseLevel,
+      duration: newCourseDuration.trim() || 'Flexible',
+      rating: existing?.rating || 4.95,
+      price: effectivePrice,
+      isFree: Boolean(newCourseIsFree || effectivePrice === 0),
+      badge: newCourseIsFree || effectivePrice === 0 ? 'Gratuit' : 'Payant',
+      description: newCourseDesc.trim(),
+      features: existing?.features || ['Extrait vidéo pratique', 'Accès en ligne direct'],
+      instructor: existing?.instructor || 'Direction Pédagogique ELECTRO-MEN',
+      hasHardwareKit: Boolean(existing?.hasHardwareKit),
+      coursesCount: effectiveCoursesCount,
+      modulesCount: effectiveCoursesCount,
+      status: newCourseStatus,
+      imageUrl: finalImageUrl || undefined,
+      accessUrl: newCourseAccessUrl.trim() || undefined,
+      hasAccessUrl: Boolean(newCourseAccessUrl.trim()),
+      pdfUrl: newCoursePdfUrl.trim() || undefined,
+      pdfTitle: newCoursePdfTitle.trim() || undefined,
+      videoUrl: newCourseVideoUrl.trim() || undefined,
+      syllabus: existing?.syllabus || newCourseModules
+    };
+
+    if (editingCourseId) {
+      await Promise.resolve(onUpdateCourse(courseData));
+      onAddAuditLog({
+        author: currentAdminName,
+        date: new Date().toLocaleString('fr-FR'),
+        actionType: 'update_course',
+        description: `Mise à jour de la formation "${courseData.title}" (${effectiveCoursesCount} cours)`,
+        entityType: 'course',
+        newState: courseData,
+        targetId: courseData.id
+      });
+    } else {
+      await Promise.resolve(onAddCourse(courseData));
+      onAddAuditLog({
+        author: currentAdminName,
+        date: new Date().toLocaleString('fr-FR'),
+        actionType: 'create_course',
+        description: `Création du programme de formation "${courseData.title}" (${newCourseDomain})`,
+        entityType: 'course',
+        newState: courseData,
+        targetId: courseData.id
+      });
+
+      if (notifyCourseOnPublish && onAddNotification) {
+        onAddNotification({
+          type: 'course',
+          title: `Nouvelle Formation : ${courseData.title}`,
+          message: `Nouveau programme ${newCourseDomain} : ${courseData.title} (${courseData.isFree ? 'Gratuit' : `${courseData.price} FCFA`}).`,
+          actionTab: 'solutions',
+          priority: 'medium'
+        });
+      }
+    }
+
+    setIsAddCourseOpen(false);
+    resetCourseForm();
   };
 
   // Admin writes to Investor Chat (text-only, anti-double-send lock)
@@ -3453,19 +3738,24 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       type="text"
                       value={newProdVideoUrl}
                       onChange={(e) => setNewProdVideoUrl(e.target.value)}
-                      placeholder="https://... ou vidéo importée"
+                      placeholder="https://... (MP4 Supabase ou lien YouTube)"
                       className="flex-1 bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-amber-500"
                     />
-                    <label className="px-2.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 font-bold cursor-pointer shrink-0" title="Importer une vidéo depuis l'appareil">
+                    <label className="px-2.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 font-bold cursor-pointer shrink-0 inline-flex items-center gap-1" title="Importer une vidéo (.mp4, .webm, .mov, max 50 Mo)">
                       <span className="material-symbols-outlined text-sm">video_file</span>
+                      <span className="text-[11px] hidden sm:inline">MP4/WebM</span>
                       <input
                         type="file"
-                        accept="video/*"
+                        accept=".mp4,.webm,.mov,video/mp4,video/webm,video/quicktime"
                         className="hidden"
                         onChange={(e) => handleVideoFileUpload(e, 'product')}
                       />
                     </label>
                   </div>
+                  <p className="text-[10px] text-slate-500 mt-1">
+                    Formats .mp4, .webm, .mov jusqu’à 50 Mo (envoi direct Supabase Storage) ou lien externe.
+                  </p>
+                  {renderVideoUploadFeedback('product')}
                 </div>
 
                 <div className="flex flex-col justify-end space-y-2">
@@ -4049,34 +4339,42 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       )}
 
       {/* =========================================================================
-          TAB: GESTION DES FORMATIONS (3 SECTIONS : ÉLECTRONIQUE, ÉLECTROTECH, INFO)
+          TAB: GESTION DES FORMATIONS & VALIDATION DES INSCRIPTIONS
           ========================================================================= */}
       {activeTab === 'academy' && (
-        <div className="space-y-4 animate-fadeIn">
+        <div className="space-y-6 animate-fadeIn">
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
             <div>
               <h2 className="font-syne text-base sm:text-lg font-bold text-slate-900">
-                Gestion des Formations Professionnelles
+                Gestion des Formations &amp; Inscriptions
               </h2>
               <p className="text-xs text-slate-500">
-                3 sections distinctes : Électronique, Électrotechnique et Informatique. Gratuit ou Certifiant.
+                Affiches carrousel, extraits vidéo, tarifs, liens d’accès après paiement et validation des paiements.
               </p>
             </div>
             {hasPerm('manage_courses') && (
               <button
                 type="button"
-                onClick={() => setIsAddCourseOpen(!isAddCourseOpen)}
-                className="py-2 px-3 rounded-xl btn-gold-prestige font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-sm"
+                onClick={() => {
+                  if (isAddCourseOpen) {
+                    setIsAddCourseOpen(false);
+                    resetCourseForm();
+                  } else {
+                    resetCourseForm();
+                    setIsAddCourseOpen(true);
+                  }
+                }}
+                className="py-2 px-3.5 rounded-xl btn-gold-prestige font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-sm"
               >
                 <span className="material-symbols-outlined text-sm">
                   {isAddCourseOpen ? 'close' : 'add'}
                 </span>
-                <span>{isAddCourseOpen ? 'Fermer' : 'Nouveau Programme'}</span>
+                <span>{isAddCourseOpen ? 'Fermer' : 'Nouvelle Formation'}</span>
               </button>
             )}
           </div>
 
-          {/* Formulaire Programme Formations */}
+          {/* Formulaire Création / Édition Formation */}
           {hasPerm('manage_courses') && isAddCourseOpen && (
             <form
               onSubmit={handleSaveCourse}
@@ -4084,123 +4382,188 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             >
               <h3 className="font-syne text-sm font-bold text-cyan-900 flex items-center gap-1.5 border-b border-cyan-200 pb-2">
                 <span className="material-symbols-outlined text-base">school</span>
-                <span>Nouveau Programme de Formation</span>
+                <span>{editingCourseId ? 'Modifier la Formation' : 'Nouvelle Formation'}</span>
               </h3>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div>
-                  <label className="text-[11px] text-slate-700 font-bold block mb-1">Domaine Pédagogique *</label>
+                  <label className="text-[11px] text-slate-700 font-bold block mb-1">Domaine *</label>
                   <select
                     value={newCourseDomain}
                     onChange={(e) => setNewCourseDomain(e.target.value as any)}
                     className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-cyan-500 font-bold"
                   >
-                    <option value="informatique">💻 3. Formation en Informatique</option>
-                    <option value="electronique">⚡ 1. Formation en Électronique</option>
-                    <option value="electrotechnique">🏭 2. Formation en Électrotechnique</option>
+                    <option value="informatique">Informatique</option>
+                    <option value="electronique">Électronique</option>
+                    <option value="electrotechnique">Électrotechnique</option>
                   </select>
                 </div>
 
                 <div className="sm:col-span-2">
-                  <label className="text-[11px] text-slate-700 font-bold block mb-1">Titre de la Formation *</label>
+                  <label className="text-[11px] text-slate-700 font-bold block mb-1">Titre de la formation *</label>
                   <input
                     type="text"
                     required
                     value={newCourseTitle}
                     onChange={(e) => setNewCourseTitle(e.target.value)}
-                    placeholder="Ex: Administration Systèmes Linux, Réseaux &amp; Sécurité"
+                    placeholder="Ex: Maintenance Électronique & Microsoudure"
                     className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-cyan-500 font-semibold"
                   />
                 </div>
+
+                <div>
+                  <label className="text-[11px] text-slate-700 font-bold block mb-1">Publication</label>
+                  <select
+                    value={newCourseStatus}
+                    onChange={(e) => setNewCourseStatus(e.target.value === 'draft' ? 'draft' : 'published')}
+                    className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-cyan-500 font-semibold"
+                  >
+                    <option value="published">Publiée</option>
+                    <option value="draft">Brouillon</option>
+                  </select>
+                </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div>
-                  <label className="text-[11px] text-slate-700 font-bold block mb-1">Modalité de Tarification</label>
-                  <div className="flex items-center gap-2 pt-1">
-                    <label className="flex items-center gap-1.5 cursor-pointer font-bold">
-                      <input
-                        type="checkbox"
-                        checked={newCourseIsFree}
-                        onChange={(e) => setNewCourseIsFree(e.target.checked)}
-                        className="rounded text-emerald-600 focus:ring-0"
-                      />
-                      <span className="text-emerald-700">🟢 100% Gratuit</span>
-                    </label>
-                  </div>
-                </div>
-
-                {!newCourseIsFree && (
-                  <div>
-                    <label className="text-[11px] text-slate-700 font-bold block mb-1">Prix de la Formation (FCFA) *</label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={newCoursePrice}
-                      onChange={(e) => setNewCoursePrice(Number(e.target.value))}
-                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-cyan-500 font-bold"
-                    />
-                  </div>
-                )}
-
-                <div>
-                  <label className="text-[11px] text-slate-700 font-bold block mb-1">Durée &amp; Rythme</label>
+                  <label className="text-[11px] text-slate-700 font-bold block mb-1">Durée *</label>
                   <input
                     type="text"
+                    required
                     value={newCourseDuration}
                     onChange={(e) => setNewCourseDuration(e.target.value)}
                     placeholder="Ex: 30 Heures (4 Semaines)"
                     className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-cyan-500"
                   />
                 </div>
-              </div>
 
-              <div>
-                <label className="text-[11px] text-slate-700 font-bold block mb-1">Description &amp; Objectifs</label>
-                <textarea
-                  rows={2}
-                  value={newCourseDesc}
-                  onChange={(e) => setNewCourseDesc(e.target.value)}
-                  placeholder="Compétences visées, prérequis et livrables..."
-                  className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-cyan-500"
-                />
-              </div>
-
-              {/* Document PDF et Vidéo */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-xl bg-white border border-slate-200">
                 <div>
-                  <label className="text-[11px] text-slate-700 font-bold block mb-1">Support PDF du Syllabus</label>
-                  <div className="flex gap-2">
+                  <label className="text-[11px] text-slate-700 font-bold block mb-1">Nombre de cours *</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={1000}
+                    required
+                    value={newCourseCoursesCount}
+                    onChange={(e) => setNewCourseCoursesCount(Math.max(1, Number(e.target.value) || 1))}
+                    className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-cyan-500 font-bold tabular-nums"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[11px] text-slate-700 font-bold block mb-1">Tarification</label>
+                  <label className="flex items-center gap-1.5 cursor-pointer font-bold pt-2">
+                    <input
+                      type="checkbox"
+                      checked={newCourseIsFree}
+                      onChange={(e) => setNewCourseIsFree(e.target.checked)}
+                      className="rounded text-emerald-600 focus:ring-0"
+                    />
+                    <span className="text-emerald-700">100% Gratuit</span>
+                  </label>
+                </div>
+
+                {!newCourseIsFree && (
+                  <div>
+                    <label className="text-[11px] text-slate-700 font-bold block mb-1">Prix (FCFA) *</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={newCoursePrice}
+                      onChange={(e) => setNewCoursePrice(Number(e.target.value))}
+                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-cyan-500 font-bold tabular-nums"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* Affiche Carrousel (WebP), Vidéo d'extrait & Lien d'accès débloqué après paiement */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-white border border-slate-200">
+                <div className="space-y-1.5">
+                  <label className="text-[11px] text-slate-700 font-bold block">
+                    Affiche / Capture Carrousel (compressée WebP)
+                  </label>
+                  <div className="flex gap-2 items-center">
+                    {newCourseImageUrl && (
+                      <img
+                        src={newCourseImageUrl}
+                        alt="Aperçu affiche"
+                        className="w-12 h-9 rounded-md object-cover border border-slate-200 shrink-0"
+                      />
+                    )}
                     <input
                       type="text"
-                      value={newCoursePdfUrl}
-                      onChange={(e) => setNewCoursePdfUrl(e.target.value)}
-                      placeholder="Lien PDF ou fichier importé..."
-                      className="flex-1 bg-white border border-slate-300 rounded-lg p-1.5 text-slate-900 outline-none"
+                      value={newCourseImageUrl}
+                      onChange={(e) => setNewCourseImageUrl(e.target.value)}
+                      placeholder="URL affiche ou importer une image..."
+                      className="flex-1 min-w-0 bg-white border border-slate-300 rounded-lg p-1.5 text-slate-900 outline-none"
                     />
-                    <label className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 font-bold cursor-pointer shrink-0">
-                      <span className="material-symbols-outlined text-sm">upload_file</span>
-                      <input type="file" accept="application/pdf" className="hidden" onChange={handlePdfFileUpload} />
+                    <label
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 font-bold cursor-pointer shrink-0 inline-flex items-center gap-1"
+                      title="Importer et compresser l'affiche en WebP (< 75 Ko)"
+                    >
+                      <span className="material-symbols-outlined text-sm">image</span>
+                      <span className="text-[11px] hidden sm:inline">Image</span>
+                      <input type="file" accept="image/*" className="hidden" onChange={handleCourseCoverUpload} />
                     </label>
                   </div>
                 </div>
 
-                <div>
-                  <label className="text-[11px] text-slate-700 font-bold block mb-1">Vidéo Pédagogique Associée</label>
+                <div className="space-y-1.5">
+                  <label className="text-[11px] text-slate-700 font-bold block">
+                    Vidéo d’extrait (.mp4, .webm, .mov max 50 Mo ou lien)
+                  </label>
                   <div className="flex gap-2">
                     <input
                       type="text"
                       value={newCourseVideoUrl}
                       onChange={(e) => setNewCourseVideoUrl(e.target.value)}
-                      placeholder="Lien YouTube ou MP4..."
-                      className="flex-1 bg-white border border-slate-300 rounded-lg p-1.5 text-slate-900 outline-none"
+                      placeholder="Coller un lien MP4 Supabase ou YouTube (optionnel)"
+                      className="flex-1 min-w-0 bg-white border border-slate-300 rounded-lg p-1.5 text-slate-900 outline-none"
                     />
-                    <label className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 font-bold cursor-pointer shrink-0">
+                    <label
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 font-bold cursor-pointer shrink-0 inline-flex items-center gap-1"
+                      title="Importer une vidéo (.mp4, .webm, .mov, max 50 Mo)"
+                    >
                       <span className="material-symbols-outlined text-sm">video_file</span>
-                      <input type="file" accept="video/*" className="hidden" onChange={(e) => handleVideoFileUpload(e, 'course')} />
+                      <span className="text-[11px] hidden sm:inline">Vidéo</span>
+                      <input
+                        type="file"
+                        accept=".mp4,.webm,.mov,video/mp4,video/webm,video/quicktime"
+                        className="hidden"
+                        onChange={(e) => handleVideoFileUpload(e, 'course')}
+                      />
                     </label>
                   </div>
+                  {renderVideoUploadFeedback('course')}
                 </div>
+
+                <div className="sm:col-span-2 space-y-1">
+                  <label className="text-[11px] text-slate-800 font-bold block">
+                    Lien d’accès final de la formation (débloqué uniquement après paiement validé)
+                  </label>
+                  <input
+                    type="url"
+                    value={newCourseAccessUrl}
+                    onChange={(e) => setNewCourseAccessUrl(e.target.value)}
+                    placeholder="https://... (Google Drive, Notion, YouTube privé, plateforme cours)"
+                    className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-cyan-500 font-mono text-[11px]"
+                  />
+                  <p className="text-[10px] text-slate-500">
+                    Ce lien reste masqué publiquement et ne s’affiche pour l’apprenant qu’après confirmation de son paiement.
+                  </p>
+                </div>
+              </div>
+
+              <div>
+                <label className="text-[11px] text-slate-700 font-bold block mb-1">Description courte (optionnel)</label>
+                <textarea
+                  rows={2}
+                  value={newCourseDesc}
+                  onChange={(e) => setNewCourseDesc(e.target.value)}
+                  placeholder="Résumé bref de la formation..."
+                  className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-cyan-500"
+                />
               </div>
 
               <div className="flex items-center justify-between pt-2 border-t border-cyan-200">
@@ -4211,13 +4574,16 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     onChange={(e) => setNotifyCourseOnPublish(e.target.checked)}
                     className="rounded text-emerald-600 focus:ring-0"
                   />
-                  <span>Notifier les utilisateurs par WhatsApp</span>
+                  <span>Notifier à la publication</span>
                 </label>
 
                 <div className="flex gap-2">
                   <button
                     type="button"
-                    onClick={() => setIsAddCourseOpen(false)}
+                    onClick={() => {
+                      setIsAddCourseOpen(false);
+                      resetCourseForm();
+                    }}
                     className="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 font-bold cursor-pointer"
                   >
                     Annuler
@@ -4226,23 +4592,23 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     type="submit"
                     className="px-4 py-2 rounded-xl bg-cyan-700 hover:bg-cyan-800 text-white font-bold cursor-pointer shadow-sm"
                   >
-                    Enregistrer la Formation
+                    {editingCourseId ? 'Mettre à jour' : 'Enregistrer la Formation'}
                   </button>
                 </div>
               </div>
             </form>
           )}
 
-          {/* List of Courses by 3 Domains */}
+          {/* Liste des Formations */}
           <div className="grid grid-cols-1 gap-3">
             {['electronique', 'electrotechnique', 'informatique'].map((domainKey) => {
               const domainCourses = courses.filter((c) => c.domain === domainKey);
               const domainTitle =
                 domainKey === 'electronique'
-                  ? '⚡ 1. Formations en Électronique'
+                  ? 'Électronique'
                   : domainKey === 'electrotechnique'
-                  ? '🏭 2. Formations en Électrotechnique'
-                  : '💻 3. Formations en Informatique';
+                  ? 'Électrotechnique'
+                  : 'Informatique';
 
               return (
                 <div key={domainKey} className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs space-y-3">
@@ -4251,56 +4617,311 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     <span className="text-[11px] text-slate-500 font-semibold">{domainCourses.length} formation(s)</span>
                   </div>
 
-                  <div className="space-y-2">
-                    {domainCourses.map((c) => (
-                      <div
-                        key={c.id}
-                        className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2"
-                      >
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs font-bold text-slate-900">{c.title}</span>
-                            {c.isFree ? (
-                              <span className="px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800 text-[9px] font-bold">
-                                🟢 Gratuit
-                              </span>
-                            ) : (
-                              <span className="px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 text-[9px] font-bold">
-                                🔒 {c.price.toLocaleString('fr-FR')} FCFA
-                              </span>
-                            )}
-                          </div>
-                          <span className="text-[11px] text-slate-500">
-                            {c.duration} • {c.syllabus?.length || 0} module(s) • {c.level}
-                          </span>
-                        </div>
-
-                        {hasPerm('delete_courses') && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onDeleteCourse(c.id);
-                              onAddAuditLog({
-                                author: currentAdminName,
-                                date: new Date().toLocaleString('fr-FR'),
-                                actionType: 'delete_course',
-                                description: `Suppression du cours "${c.title}"`,
-                                entityType: 'course',
-                                previousState: c
-                              });
-                            }}
-                            className="px-2 py-1 rounded bg-red-50 text-red-600 font-bold text-[10px] hover:bg-red-100 cursor-pointer"
+                  {domainCourses.length === 0 ? (
+                    <p className="text-xs text-slate-400">Aucune formation dans cette catégorie.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {domainCourses.map((c) => {
+                        const count = Math.max(1, Number(c.coursesCount || c.modulesCount || 1));
+                        const hasLink = Boolean(c.accessUrl || c.hasAccessUrl);
+                        return (
+                          <div
+                            key={c.id}
+                            className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3"
                           >
-                            Supprimer
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
+                            <div className="flex items-center gap-3 min-w-0">
+                              {c.imageUrl ? (
+                                <img
+                                  src={c.imageUrl}
+                                  alt={c.title}
+                                  className="w-12 h-9 rounded-lg object-cover border border-slate-200 shrink-0"
+                                />
+                              ) : (
+                                <div className="w-12 h-9 rounded-lg bg-slate-200 text-slate-500 flex items-center justify-center shrink-0">
+                                  <span className="material-symbols-outlined text-base">school</span>
+                                </div>
+                              )}
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="text-xs font-bold text-slate-900 truncate">{c.title}</span>
+                                  {c.status === 'draft' && (
+                                    <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px] font-bold">
+                                      Brouillon
+                                    </span>
+                                  )}
+                                  {c.isFree || c.price === 0 ? (
+                                    <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                                      Gratuit
+                                    </span>
+                                  ) : (
+                                    <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold tabular-nums">
+                                      {c.price.toLocaleString('fr-FR')} FCFA
+                                    </span>
+                                  )}
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                                      hasLink
+                                        ? 'bg-sky-100 text-sky-800'
+                                        : 'bg-red-50 text-red-700'
+                                    }`}
+                                  >
+                                    {hasLink ? 'Lien d’accès configuré' : 'Lien d’accès manquant'}
+                                  </span>
+                                </div>
+                                <span className="text-[11px] text-slate-500">
+                                  {c.duration} · {count} cours{c.videoUrl ? ' · Extrait vidéo OK' : ''}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {hasPerm('manage_courses') && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleEditCourse(c)}
+                                  className="px-2.5 py-1 rounded bg-white border border-slate-300 text-slate-800 font-bold text-[11px] hover:bg-slate-100 cursor-pointer"
+                                >
+                                  Modifier
+                                </button>
+                              )}
+                              {hasPerm('delete_courses') && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onDeleteCourse(c.id);
+                                    onAddAuditLog({
+                                      author: currentAdminName,
+                                      date: new Date().toLocaleString('fr-FR'),
+                                      actionType: 'delete_course',
+                                      description: `Suppression du cours "${c.title}"`,
+                                      entityType: 'course',
+                                      previousState: c
+                                    });
+                                  }}
+                                  className="px-2.5 py-1 rounded bg-red-50 text-red-600 font-bold text-[11px] hover:bg-red-100 cursor-pointer"
+                                >
+                                  Supprimer
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               );
             })}
           </div>
+
+          {/* =================================================================
+              VALIDATION DES PAIEMENTS & INSCRIPTIONS FORMATIONS
+              ================================================================= */}
+          <div className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="font-syne text-sm sm:text-base font-bold text-slate-900">
+                  Inscriptions &amp; Validation des Paiements Formations
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Validez un paiement Mobile Money / Virement pour débloquer immédiatement le lien de la formation pour l’apprenant.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                {(['all', 'En attente', 'Confirmé', 'Refusé'] as const).map((statusFilter) => {
+                  const count =
+                    statusFilter === 'all'
+                      ? courseEnrollments.length
+                      : courseEnrollments.filter((e) => e.status === statusFilter).length;
+                  return (
+                    <button
+                      key={statusFilter}
+                      type="button"
+                      onClick={() => setCourseEnrollFilter(statusFilter)}
+                      className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${
+                        courseEnrollFilter === statusFilter
+                          ? 'bg-slate-900 text-white'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      }`}
+                    >
+                      {statusFilter === 'all' ? 'Toutes' : statusFilter} ({count})
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {(() => {
+              const filteredEnrollments = courseEnrollments.filter((e) =>
+                courseEnrollFilter === 'all' ? true : e.status === courseEnrollFilter
+              );
+              if (filteredEnrollments.length === 0) {
+                return (
+                  <p className="text-xs text-slate-500 py-4 text-center">
+                    Aucune inscription formation dans cette catégorie pour le moment.
+                  </p>
+                );
+              }
+              return (
+                <div className="space-y-2.5">
+                  {filteredEnrollments.map((enr) => {
+                    const isBusy = Boolean(processingCourseEnrollIds[enr.id]);
+                    const phoneDigits = (enr.studentPhone || '').replace(/[^\d]/g, '');
+                    const waUrl = phoneDigits
+                      ? `https://wa.me/${phoneDigits}?text=${encodeURIComponent(
+                          `Bonjour ${enr.studentName}, concernant votre inscription ELECTRO-MEN (${enr.reference}) pour "${enr.courseTitle}" :`
+                        )}`
+                      : undefined;
+
+                    return (
+                      <div
+                        key={enr.id}
+                        className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs"
+                      >
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono font-bold text-slate-900 bg-white px-2 py-0.5 rounded border border-slate-200">
+                              {enr.reference}
+                            </span>
+                            <span className="font-bold text-slate-950">{enr.studentName}</span>
+                            <span className="text-slate-600">{enr.studentPhone}</span>
+                            {enr.studentEmail && (
+                              <span className="text-slate-500">{enr.studentEmail}</span>
+                            )}
+                            <span
+                              className={`px-2 py-0.5 rounded font-bold text-[10px] ${
+                                enr.status === 'Confirmé'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : enr.status === 'Refusé'
+                                  ? 'bg-red-100 text-red-700'
+                                  : 'bg-amber-100 text-amber-900'
+                              }`}
+                            >
+                              {enr.status}
+                            </span>
+                          </div>
+
+                          <div className="text-[11px] text-slate-600 flex flex-wrap items-center gap-2">
+                            <span className="font-semibold text-slate-800">{enr.courseTitle}</span>
+                            <span>·</span>
+                            <span className="font-bold text-slate-900 tabular-nums">
+                              {enr.amount === 0 ? 'Gratuit' : `${enr.amount.toLocaleString('fr-FR')} FCFA`}
+                            </span>
+                            <span>·</span>
+                            <span>{enr.paymentMethod}</span>
+                            <span>·</span>
+                            <span>{enr.requestedAt}</span>
+                          </div>
+                          {enr.rejectionReason && (
+                            <p className="text-[11px] text-red-700">Motif : {enr.rejectionReason}</p>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          {enr.status === 'En attente' && onConfirmCourseEnrollment && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={async () => {
+                                setProcessingCourseEnrollIds((prev) => ({ ...prev, [enr.id]: true }));
+                                try {
+                                  await Promise.resolve(onConfirmCourseEnrollment(enr.id));
+                                } finally {
+                                  setProcessingCourseEnrollIds((prev) => ({ ...prev, [enr.id]: false }));
+                                }
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer disabled:opacity-60"
+                            >
+                              {isBusy ? 'Validation...' : 'Valider le paiement'}
+                            </button>
+                          )}
+
+                          {enr.status === 'En attente' && onRejectCourseEnrollment && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => {
+                                setRejectingEnrollment(enr);
+                                setRejectEnrollmentReason('');
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-white hover:bg-red-50 border border-red-200 text-red-700 font-bold cursor-pointer"
+                            >
+                              Refuser
+                            </button>
+                          )}
+
+                          {waUrl && (
+                            <a
+                              href={waUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-2.5 py-1.5 rounded-lg bg-[#25D366] hover:bg-[#20ba59] text-white font-semibold"
+                            >
+                              WhatsApp
+                            </a>
+                          )}
+
+                          {onDeleteCourseEnrollment && (
+                            <button
+                              type="button"
+                              onClick={() => onDeleteCourseEnrollment(enr.id)}
+                              className="px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 font-bold cursor-pointer"
+                            >
+                              Supprimer
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
+          </div>
+
+          {rejectingEnrollment && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60">
+              <div className="w-full max-w-md rounded-2xl bg-white border border-slate-200 p-5 space-y-4 shadow-xl text-xs">
+                <h4 className="font-syne text-sm font-bold text-slate-900">
+                  Refuser l’inscription {rejectingEnrollment.reference}
+                </h4>
+                <p className="text-slate-600">
+                  Apprenant : <strong>{rejectingEnrollment.studentName}</strong> ({rejectingEnrollment.courseTitle})
+                </p>
+                <input
+                  type="text"
+                  value={rejectEnrollmentReason}
+                  onChange={(e) => setRejectEnrollmentReason(e.target.value)}
+                  placeholder="Motif du refus (ex: paiement non reçu)"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900 outline-none focus:border-red-500"
+                />
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setRejectingEnrollment(null)}
+                    className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-semibold cursor-pointer"
+                  >
+                    Annuler
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const target = rejectingEnrollment;
+                      const reason = rejectEnrollmentReason.trim() || 'Paiement non reçu';
+                      setRejectingEnrollment(null);
+                      if (onRejectCourseEnrollment) {
+                        await Promise.resolve(onRejectCourseEnrollment(target.id, reason));
+                      }
+                    }}
+                    className="px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold cursor-pointer"
+                  >
+                    Confirmer le refus
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -4455,25 +5076,36 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 <span>Vidéo Promo Page Formations</span>
               </h3>
 
-              <form onSubmit={handleSaveFormationsVideo} className="space-y-2">
+              <form onSubmit={handleSaveFormationsVideo} className="space-y-2.5">
+                <label className="text-[11px] font-bold text-slate-700 block">
+                  Importer une vidéo (.mp4, .webm, .mov — max 50 Mo) ou coller un lien vidéo (URL MP4 Supabase / YouTube) :
+                </label>
                 <div className="flex gap-2">
                   <input
                     type="text"
                     value={formationsVideoInput}
                     onChange={(e) => setFormationsVideoInput(e.target.value)}
-                    placeholder="URL vidéo publicitaire des formations..."
-                    className="flex-1 bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs text-slate-900 outline-none"
+                    placeholder="https://... (MP4 Supabase ou lien YouTube)"
+                    className="flex-1 bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs text-slate-900 outline-none focus:bg-white focus:border-cyan-600"
                   />
-                  <label className="px-2.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 font-bold cursor-pointer shrink-0" title="Importer une vidéo">
-                    <span className="material-symbols-outlined text-sm">upload_file</span>
-                    <input type="file" accept="video/*" className="hidden" onChange={(e) => handleVideoFileUpload(e, 'formations')} />
+                  <label className="px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 font-bold cursor-pointer shrink-0 inline-flex items-center gap-1.5" title="Importer une vidéo (.mp4, .webm, .mov, max 50 Mo)">
+                    <span className="material-symbols-outlined text-sm">video_file</span>
+                    <span className="text-[11px]">Importer vidéo</span>
+                    <input
+                      type="file"
+                      accept=".mp4,.webm,.mov,video/mp4,video/webm,video/quicktime"
+                      className="hidden"
+                      onChange={(e) => handleVideoFileUpload(e, 'formations')}
+                    />
                   </label>
                 </div>
+                {renderVideoUploadFeedback('formations')}
                 <button
                   type="submit"
-                  className="w-full py-1.5 rounded-lg bg-cyan-700 hover:bg-cyan-800 text-xs font-bold text-white cursor-pointer"
+                  disabled={videoUploadState.isUploading && videoUploadState.target === 'formations'}
+                  className="w-full py-2 rounded-lg bg-cyan-700 hover:bg-cyan-800 disabled:opacity-60 text-xs font-bold text-white cursor-pointer transition-colors"
                 >
-                  Mettre à jour la Vidéo Formations
+                  Enregistrer le lien vidéo Formations
                 </button>
               </form>
 
