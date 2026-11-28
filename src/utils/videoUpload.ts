@@ -89,7 +89,7 @@ export interface DirectVideoUploadResult {
 function uploadWithProgress(options: {
   url: string;
   method: 'PUT' | 'POST';
-  body: File;
+  body: File | FormData;
   headers: Record<string, string>;
   withCredentials?: boolean;
   onProgress?: (percent: number) => void;
@@ -120,7 +120,11 @@ function uploadWithProgress(options: {
     };
 
     xhr.onerror = () => {
-      reject(new Error('Connexion interrompue pendant le transfert de la vidéo. Vérifiez votre réseau et réessayez.'));
+      reject(
+        new Error(
+          'Connexion interrompue ou bloquée lors de l’envoi direct vers Supabase Storage (vérifiez votre connexion et la configuration du bucket Supabase).'
+        )
+      );
     };
 
     xhr.ontimeout = () => {
@@ -130,6 +134,40 @@ function uploadWithProgress(options: {
     xhr.timeout = 5 * 60 * 1000; // 5 minutes for up to 50 MB
     xhr.send(options.body);
   });
+}
+
+export function formatSupabaseUploadError(status: number, responseText: string): string {
+  let detail = '';
+  try {
+    const parsed = JSON.parse(responseText) as { message?: string; error?: string; statusCode?: string | number };
+    detail = String(parsed.message || parsed.error || '').trim();
+  } catch {
+    detail = responseText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180);
+  }
+
+  const lower = detail.toLowerCase();
+  if (
+    status === 413 ||
+    lower.includes('exceeded the maximum allowed size') ||
+    lower.includes('entity too large') ||
+    lower.includes('payload too large') ||
+    lower.includes('file size')
+  ) {
+    return 'La vidéo dépasse la limite de taille autorisée par le bucket Supabase Storage (configurez 50 Mo minimum dans Supabase Storage).';
+  }
+  if (status === 404 || lower.includes('bucket not found') || lower.includes('bucket')) {
+    return 'Bucket Supabase Storage introuvable ou inaccessible. Vérifiez SUPABASE_STORAGE_BUCKET et les droits du bucket.';
+  }
+  if (status === 415 || lower.includes('mime')) {
+    return 'Type vidéo non autorisé par votre bucket Supabase Storage (.mp4, .webm et .mov doivent être acceptés).';
+  }
+  if (status === 401 || status === 403 || lower.includes('signature') || lower.includes('expired') || lower.includes('token')) {
+    return 'Autorisation expirée ou refusée par Supabase Storage. Relancez l’importation de la vidéo.';
+  }
+
+  return detail
+    ? `Échec du téléversement direct vers Supabase Storage (${detail}).`
+    : `Échec du téléversement direct vers Supabase Storage (HTTP ${status}).`;
 }
 
 /**
@@ -154,7 +192,8 @@ export async function uploadVideoDirect(
     body: JSON.stringify({
       filename: file.name,
       mimeType: check.contentType,
-      fileSize: file.size
+      fileSize: file.size,
+      mediaKind: 'video'
     })
   });
 
@@ -162,14 +201,23 @@ export async function uploadVideoDirect(
 
   if (prepRes.ok && prepData.success && typeof prepData.signedUrl === 'string' && typeof prepData.publicUrl === 'string') {
     const contentType = typeof prepData.contentType === 'string' ? prepData.contentType : check.contentType;
+    const typedFile =
+      file.type === contentType
+        ? file
+        : new File([file], file.name || `video${contentType === 'video/webm' ? '.webm' : contentType === 'video/quicktime' ? '.mov' : '.mp4'}`, {
+            type: contentType
+          });
+
+    const formData = new FormData();
+    formData.append('cacheControl', '2592000');
+    formData.append('', typedFile);
+
     const putResult = await uploadWithProgress({
       url: prepData.signedUrl,
       method: 'PUT',
-      body: file,
+      body: formData,
       headers: {
-        'Content-Type': contentType,
-        'x-upsert': 'false',
-        'cache-control': 'max-age=2592000'
+        'x-upsert': 'false'
       },
       onProgress: (pct) => {
         onProgress?.(pct, `Envoi direct vers Supabase Storage : ${pct}%`);
@@ -177,16 +225,7 @@ export async function uploadVideoDirect(
     });
 
     if (putResult.status < 200 || putResult.status >= 300) {
-      let detail = `HTTP ${putResult.status}`;
-      try {
-        const errJson = JSON.parse(putResult.responseText) as { message?: string; error?: string };
-        if (errJson.message || errJson.error) {
-          detail = errJson.message || errJson.error || detail;
-        }
-      } catch {
-        // Keep HTTP code
-      }
-      throw new Error(`Échec du téléversement direct vers Supabase Storage (${detail}).`);
+      throw new Error(formatSupabaseUploadError(putResult.status, putResult.responseText));
     }
 
     onProgress?.(100, 'Vidéo enregistrée sur Supabase Storage.');

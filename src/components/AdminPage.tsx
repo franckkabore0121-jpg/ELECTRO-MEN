@@ -555,6 +555,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   // Video URL edit state
   const [videoInput, setVideoInput] = useState(heroVideoUrl);
   const [formationsVideoInput, setFormationsVideoInput] = useState(formationsVideoUrl);
+  useEffect(() => {
+    setFormationsVideoInput(formationsVideoUrl);
+  }, [formationsVideoUrl]);
   const [videoMessage, setVideoMessage] = useState<string | null>(null);
   const [uploadStatus, setUploadStatus] = useState<{ isUploading: boolean; message: string }>({
     isUploading: false,
@@ -2571,6 +2574,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     setNewCoursePdfTitle('');
     setNewCourseVideoUrl('');
     setNewCourseModules([]);
+    setVideoUploadState((prev) =>
+      prev.target === 'course'
+        ? { target: null, isUploading: false, progress: 0, message: '', error: null }
+        : prev
+    );
   };
 
   const handleEditCourse = (course: Course) => {
@@ -4598,9 +4606,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   </button>
                   <button
                     type="submit"
-                    className="px-4 py-2 rounded-xl bg-cyan-700 hover:bg-cyan-800 text-white font-bold cursor-pointer shadow-sm"
+                    disabled={videoUploadState.isUploading && videoUploadState.target === 'course'}
+                    className="px-4 py-2 rounded-xl bg-cyan-700 hover:bg-cyan-800 disabled:opacity-60 text-white font-bold cursor-pointer shadow-sm"
                   >
-                    {editingCourseId ? 'Mettre à jour' : 'Enregistrer la Formation'}
+                    {videoUploadState.isUploading && videoUploadState.target === 'course'
+                      ? 'Envoi vidéo en cours…'
+                      : editingCourseId
+                      ? 'Mettre à jour'
+                      : 'Enregistrer la Formation'}
                   </button>
                 </div>
               </div>

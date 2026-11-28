@@ -6107,17 +6107,23 @@ app.post('/api/upload/signed-url', asyncRoute(async (req: Request, res: Response
   const admin = await requireAdminAnyPermission(req, res, ['manage_products', 'manage_courses', 'manage_content']);
   if (!admin) return;
 
-  const { mimeType, filename: rawFilename, fileSize } = req.body || {};
-  if (typeof fileSize === 'number' && (!Number.isFinite(fileSize) || fileSize <= 0 || fileSize > MAX_MEDIA_SIZE_BYTES)) {
-    return res.status(400).json({
-      success: false,
-      error: 'La taille du fichier doit être comprise entre 1 octet et 50 Mo maximum.'
-    });
+  const { mimeType, filename: rawFilename, fileSize, mediaKind } = req.body || {};
+  if (fileSize !== undefined) {
+    const parsedSize = typeof fileSize === 'number' ? fileSize : Number(fileSize);
+    if (!Number.isFinite(parsedSize) || parsedSize <= 0 || parsedSize > MAX_MEDIA_SIZE_BYTES) {
+      return res.status(400).json({
+        success: false,
+        error: 'La taille du fichier doit être comprise entre 1 octet et 50 Mo maximum.'
+      });
+    }
   }
 
   let uploadSpec;
   try {
     uploadSpec = resolveAllowedMediaUpload(mimeType, rawFilename);
+    if (mediaKind === 'video' && !uploadSpec.contentType.startsWith('video/')) {
+      throw new InvalidMediaUploadError('Formats vidéo acceptés uniquement : .mp4, .webm et .mov.');
+    }
   } catch (err) {
     if (err instanceof InvalidMediaUploadError) {
       return res.status(400).json({ success: false, error: err.message });
@@ -6154,7 +6160,10 @@ app.post('/api/upload/signed-url', asyncRoute(async (req: Request, res: Response
   let signedResult = await storage.client.storage.from(storage.bucket).createSignedUploadUrl(objectKey);
   if (signedResult.error && /bucket/i.test(signedResult.error.message || '')) {
     try {
-      await storage.client.storage.createBucket(storage.bucket, { public: true });
+      await storage.client.storage.createBucket(storage.bucket, {
+        public: true,
+        fileSizeLimit: MAX_MEDIA_SIZE_BYTES
+      });
       signedResult = await storage.client.storage.from(storage.bucket).createSignedUploadUrl(objectKey);
     } catch {
       // Keep original signedResult error below
@@ -6162,9 +6171,13 @@ app.post('/api/upload/signed-url', asyncRoute(async (req: Request, res: Response
   }
   if (signedResult.error || !signedResult.data?.signedUrl) {
     console.error('Supabase signed upload URL failed:', signedResult.error?.message);
+    const rawDetail = signedResult.error?.message || 'erreur bucket';
+    const friendlyBucketError = /bucket/i.test(rawDetail)
+      ? `Le bucket Supabase Storage « ${storage.bucket} » est introuvable ou inaccessible. Vérifiez qu’il existe dans Supabase et que SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY sont valides.`
+      : `Impossible de préparer l’envoi vers le bucket Supabase Storage « ${storage.bucket} » (${rawDetail}).`;
     return res.status(502).json({
       success: false,
-      error: `Impossible de préparer le téléversement vers Supabase Storage (${signedResult.error?.message || 'erreur bucket'}).`
+      error: friendlyBucketError
     });
   }
   const { data: publicUrlData } = storage.client.storage.from(storage.bucket).getPublicUrl(objectKey);
