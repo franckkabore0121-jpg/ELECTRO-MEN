@@ -1,59 +1,62 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  buildCleanYouTubeEmbedUrl,
-  getYouTubeThumbnailCandidates
-} from '../utils/youtube.ts';
+import { buildCleanYouTubeEmbedUrl } from '../utils/youtube.ts';
 
 interface YouTubeCleanPlayerProps {
   videoId: string;
   title?: string;
-  posterUrl?: string;
+  mode?: 'locked' | 'admin';
+  isShorts?: boolean;
+  fitMode?: 'match-container' | 'cover-shorts-in-landscape';
+  silentLoopOnly?: boolean;
   className?: string;
 }
 
 export const YouTubeCleanPlayer: React.FC<YouTubeCleanPlayerProps> = ({
   videoId,
-  title = 'Lecteur vidéo ELECTRO-MEN',
-  posterUrl,
+  title = 'Vidéo ELECTRO-MEN',
+  mode = 'locked',
+  isShorts = false,
+  fitMode = 'match-container',
+  silentLoopOnly = false,
   className = ''
 }) => {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const iframeLoadedRef = useRef(false);
-  const pendingPlayRef = useRef(false);
-  const playbackConfirmTimerRef = useRef<number | null>(null);
-  const isPlayingRef = useRef(false);
+  const hasPlaybackStartedRef = useRef(false);
+  const autoplayCheckTimerRef = useRef<number | null>(null);
 
-  const [hasStarted, setHasStarted] = useState(false);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [isMuted, setIsMuted] = useState(false);
-  const [thumbIndex, setThumbIndex] = useState(0);
-  const [thumbFailed, setThumbFailed] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(true);
+  const [isMuted, setIsMuted] = useState(silentLoopOnly);
+  const [isAutoMuted, setIsAutoMuted] = useState(false);
+  const [volume, setVolume] = useState(100);
 
   const origin = typeof window !== 'undefined' ? window.location.origin : undefined;
 
   const embedUrl = useMemo(
-    () => buildCleanYouTubeEmbedUrl(videoId, { enableJsApi: true, origin }),
-    [videoId, origin]
+    () =>
+      buildCleanYouTubeEmbedUrl(videoId, {
+        enableJsApi: true,
+        origin,
+        mute: silentLoopOnly
+      }),
+    [videoId, origin, silentLoopOnly]
   );
 
-  const thumbnailSources = useMemo(() => {
-    const candidates = getYouTubeThumbnailCandidates(videoId);
-    const trimmedPoster = (posterUrl || '').trim();
-    return trimmedPoster ? [trimmedPoster, ...candidates] : candidates;
-  }, [posterUrl, videoId]);
-
-  const sendCommand = useCallback((func: 'playVideo' | 'pauseVideo' | 'mute' | 'unMute') => {
-    const win = iframeRef.current?.contentWindow;
-    if (!win) return;
-    win.postMessage(
-      JSON.stringify({
-        event: 'command',
-        func,
-        args: []
-      }),
-      '*'
-    );
-  }, []);
+  const sendCommand = useCallback(
+    (func: 'playVideo' | 'pauseVideo' | 'mute' | 'unMute' | 'setVolume', args: unknown[] = []) => {
+      const win = iframeRef.current?.contentWindow;
+      if (!win) return;
+      win.postMessage(
+        JSON.stringify({
+          event: 'command',
+          func,
+          args
+        }),
+        '*'
+      );
+    },
+    []
+  );
 
   const registerYouTubeListener = useCallback(() => {
     const win = iframeRef.current?.contentWindow;
@@ -67,21 +70,29 @@ export const YouTubeCleanPlayer: React.FC<YouTubeCleanPlayerProps> = ({
     );
   }, [videoId]);
 
+  const unmuteAndPlay = useCallback(() => {
+    if (silentLoopOnly) return;
+    sendCommand('unMute');
+    sendCommand('setVolume', [volume]);
+    sendCommand('playVideo');
+    setIsMuted(false);
+    setIsAutoMuted(false);
+    setIsPlaying(true);
+  }, [sendCommand, silentLoopOnly, volume]);
+
   useEffect(() => {
     iframeLoadedRef.current = false;
-    pendingPlayRef.current = false;
-    isPlayingRef.current = false;
-    setHasStarted(false);
-    setIsPlaying(false);
-    setIsMuted(false);
-    setThumbIndex(0);
-    setThumbFailed(false);
-    if (playbackConfirmTimerRef.current !== null) {
-      window.clearTimeout(playbackConfirmTimerRef.current);
-      playbackConfirmTimerRef.current = null;
+    hasPlaybackStartedRef.current = false;
+    setIsPlaying(true);
+    setIsMuted(silentLoopOnly);
+    setIsAutoMuted(false);
+    if (autoplayCheckTimerRef.current !== null) {
+      window.clearTimeout(autoplayCheckTimerRef.current);
+      autoplayCheckTimerRef.current = null;
     }
-  }, [videoId, posterUrl]);
+  }, [videoId, silentLoopOnly]);
 
+  // Listen to YouTube IFrame state events to confirm autoplay & loop cleanly
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
       if (
@@ -103,204 +114,228 @@ export const YouTubeCleanPlayer: React.FC<YouTubeCleanPlayerProps> = ({
         }
       }
       if (!payload || typeof payload !== 'object') return;
-      const data = payload as { event?: string; info?: { playerState?: number } | number };
+      const data = payload as {
+        info?: { playerState?: number; muted?: boolean; volume?: number } | number;
+      };
+      const infoObj = typeof data.info === 'object' && data.info !== null ? data.info : null;
       const playerState =
         typeof data.info === 'number'
           ? data.info
-          : data.info && typeof data.info.playerState === 'number'
-          ? data.info.playerState
+          : infoObj && typeof infoObj.playerState === 'number'
+          ? infoObj.playerState
           : undefined;
 
-      if (playerState === 1) {
-        isPlayingRef.current = true;
-        setHasStarted(true);
+      if (playerState === 1 || playerState === 3) {
+        hasPlaybackStartedRef.current = true;
         setIsPlaying(true);
-        if (playbackConfirmTimerRef.current !== null) {
-          window.clearTimeout(playbackConfirmTimerRef.current);
-          playbackConfirmTimerRef.current = null;
+        if (autoplayCheckTimerRef.current !== null) {
+          window.clearTimeout(autoplayCheckTimerRef.current);
+          autoplayCheckTimerRef.current = null;
         }
       } else if (playerState === 2) {
-        isPlayingRef.current = false;
         setIsPlaying(false);
       } else if (playerState === 0) {
-        isPlayingRef.current = false;
-        setIsPlaying(false);
-        setHasStarted(false);
+        // Guarantee continuous infinite loop even if YouTube skips loop cycle
+        sendCommand('playVideo');
+      }
+
+      if (infoObj && typeof infoObj.muted === 'boolean' && !silentLoopOnly) {
+        setIsMuted(infoObj.muted);
+        if (!infoObj.muted) {
+          setIsAutoMuted(false);
+        }
       }
     };
 
     window.addEventListener('message', handleMessage);
     return () => {
       window.removeEventListener('message', handleMessage);
-      if (playbackConfirmTimerRef.current !== null) {
-        window.clearTimeout(playbackConfirmTimerRef.current);
+      if (autoplayCheckTimerRef.current !== null) {
+        window.clearTimeout(autoplayCheckTimerRef.current);
+        autoplayCheckTimerRef.current = null;
       }
     };
-  }, []);
+  }, [sendCommand, silentLoopOnly]);
 
-  const handlePlay = () => {
-    setHasStarted(true);
-    setIsPlaying(true);
-    isPlayingRef.current = false;
+  // If browser blocked unmuted autoplay, automatically unmute on user's very first interaction anywhere on the page
+  useEffect(() => {
+    if (!isAutoMuted || silentLoopOnly) return;
 
-    if (iframeLoadedRef.current) {
-      registerYouTubeListener();
+    const handleFirstInteraction = () => {
+      unmuteAndPlay();
+    };
+
+    window.addEventListener('pointerdown', handleFirstInteraction, { capture: true, once: true });
+    window.addEventListener('touchstart', handleFirstInteraction, { capture: true, once: true });
+    window.addEventListener('keydown', handleFirstInteraction, { capture: true, once: true });
+
+    return () => {
+      window.removeEventListener('pointerdown', handleFirstInteraction, { capture: true });
+      window.removeEventListener('touchstart', handleFirstInteraction, { capture: true });
+      window.removeEventListener('keydown', handleFirstInteraction, { capture: true });
+    };
+  }, [isAutoMuted, silentLoopOnly, unmuteAndPlay]);
+
+  const handleIframeLoad = () => {
+    iframeLoadedRef.current = true;
+    registerYouTubeListener();
+    window.setTimeout(registerYouTubeListener, 250);
+
+    if (silentLoopOnly) {
+      sendCommand('mute');
       sendCommand('playVideo');
-    } else {
-      pendingPlayRef.current = true;
+      return;
     }
 
-    if (playbackConfirmTimerRef.current !== null) {
-      window.clearTimeout(playbackConfirmTimerRef.current);
+    sendCommand('unMute');
+    sendCommand('playVideo');
+
+    if (autoplayCheckTimerRef.current !== null) {
+      window.clearTimeout(autoplayCheckTimerRef.current);
     }
-    playbackConfirmTimerRef.current = window.setTimeout(() => {
-      // Fallback for strict mobile autoplay policies if unmuted play was blocked
-      if (!isPlayingRef.current && iframeLoadedRef.current) {
+    // If browser autoplay policy blocked unmuted start, immediately fall back to muted autoplay
+    // and enable sound on the very first user click/interaction
+    autoplayCheckTimerRef.current = window.setTimeout(() => {
+      if (!hasPlaybackStartedRef.current && iframeLoadedRef.current) {
         sendCommand('mute');
         sendCommand('playVideo');
         setIsMuted(true);
+        setIsAutoMuted(true);
       }
     }, 950);
   };
 
-  const handlePause = () => {
-    if (playbackConfirmTimerRef.current !== null) {
-      window.clearTimeout(playbackConfirmTimerRef.current);
-      playbackConfirmTimerRef.current = null;
-    }
-    pendingPlayRef.current = false;
-    isPlayingRef.current = false;
-    setIsPlaying(false);
-    sendCommand('pauseVideo');
-  };
-
-  const handleTogglePlayPause = () => {
+  const handleAdminTogglePlay = (e: React.MouseEvent) => {
+    e.stopPropagation();
     if (isPlaying) {
-      handlePause();
+      sendCommand('pauseVideo');
+      setIsPlaying(false);
     } else {
-      handlePlay();
+      sendCommand('playVideo');
+      setIsPlaying(true);
     }
   };
 
-  const handleToggleMute = (event: React.MouseEvent) => {
-    event.stopPropagation();
-    const nextMuted = !isMuted;
-    setIsMuted(nextMuted);
-    sendCommand(nextMuted ? 'mute' : 'unMute');
-  };
-
-  const handleThumbnailError = () => {
-    if (thumbIndex + 1 < thumbnailSources.length) {
-      setThumbIndex((prev) => prev + 1);
+  const handleAdminToggleMute = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (isMuted) {
+      unmuteAndPlay();
     } else {
-      setThumbFailed(true);
+      sendCommand('mute');
+      setIsMuted(true);
+      setIsAutoMuted(false);
     }
   };
 
-  const activeThumb = !thumbFailed ? thumbnailSources[thumbIndex] : null;
-  const showCoverOverlay = !hasStarted || !isPlaying;
+  const handleAdminVolumeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    e.stopPropagation();
+    const nextVol = Number(e.target.value);
+    setVolume(nextVol);
+    sendCommand('setVolume', [nextVol]);
+    if (nextVol === 0) {
+      sendCommand('mute');
+      setIsMuted(true);
+    } else {
+      sendCommand('unMute');
+      setIsMuted(false);
+      setIsAutoMuted(false);
+    }
+  };
+
+  const iframePositionClass =
+    isShorts && fitMode === 'cover-shorts-in-landscape'
+      ? 'absolute w-[136%] aspect-[9/16] left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 border-0 pointer-events-none'
+      : 'absolute w-[136%] h-[136%] -left-[18%] -top-[18%] border-0 pointer-events-none';
 
   return (
-    <div
-      className={`relative w-full h-full overflow-hidden bg-slate-950 select-none group ${className}`}
-    >
-      {/* Slight proportional crop (118%) hides top title bar & bottom YouTube branding/logo */}
+    <div className={`relative w-full h-full overflow-hidden bg-slate-950 select-none ${className}`}>
+      {/* Scaled/cropped YouTube embed: completely hides YouTube header, channel avatar, title & logo */}
       <iframe
         ref={iframeRef}
         src={embedUrl}
         title={title}
-        onLoad={() => {
-          iframeLoadedRef.current = true;
-          registerYouTubeListener();
-          window.setTimeout(registerYouTubeListener, 250);
-          if (pendingPlayRef.current) {
-            pendingPlayRef.current = false;
-            sendCommand('playVideo');
-          }
-        }}
-        className="absolute w-[118%] h-[118%] -left-[9%] -top-[9%] border-0 pointer-events-none"
+        onLoad={handleIframeLoad}
+        className={iframePositionClass}
         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
         allowFullScreen
       />
 
-      {/* Interactive surface: blocks direct YouTube hover/clicks and handles Play/Pause cleanly */}
+      {/* Transparent protective shield: blocks YouTube hover UI, pause-on-click, and external clicks */}
       <div
-        role="button"
-        tabIndex={0}
-        onClick={handleTogglePlayPause}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            handleTogglePlayPause();
-          }
-        }}
-        aria-label={isPlaying ? 'Mettre la vidéo en pause' : 'Lire la vidéo'}
-        className="absolute inset-0 z-10 cursor-pointer touch-manipulation focus:outline-none"
-      >
-        {/* Clean custom cover before launch & while paused (hides YouTube title, channel icon & Watch on YouTube) */}
-        {showCoverOverlay && (
-          <div className="absolute inset-0 flex items-center justify-center bg-slate-950 transition-opacity duration-200">
-            {!hasStarted && activeThumb ? (
-              <img
-                src={activeThumb}
-                alt={title}
-                onError={handleThumbnailError}
-                className="absolute inset-0 w-full h-full object-cover"
-              />
-            ) : (
-              <div
-                aria-hidden="true"
-                className="absolute inset-0 bg-gradient-to-br from-slate-900 via-slate-950 to-slate-900"
-              />
-            )}
+        aria-hidden="true"
+        className="absolute inset-0 z-10 pointer-events-auto"
+      />
 
-            <div
-              aria-hidden="true"
-              className={`absolute inset-0 ${
-                !hasStarted
-                  ? 'bg-slate-950/35'
-                  : 'bg-slate-950/75 backdrop-blur-[2px]'
-              }`}
-            />
+      {/* Discrete unmute button shown ONLY if browser autoplay policy temporarily muted audio */}
+      {isAutoMuted && !silentLoopOnly && mode === 'locked' && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            unmuteAndPlay();
+          }}
+          className="absolute bottom-2.5 right-2.5 z-20 px-2.5 py-1 rounded-full bg-slate-950/75 hover:bg-slate-950 text-white border border-white/20 text-[11px] font-medium inline-flex items-center gap-1 shadow-md cursor-pointer backdrop-blur-xs transition-colors"
+        >
+          <span className="material-symbols-outlined text-sm text-amber-400">volume_up</span>
+          <span>Activer le son</span>
+        </button>
+      )}
 
-            <span
-              className="relative z-10 w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 flex items-center justify-center shadow-lg ring-4 ring-amber-400/30 transition-transform duration-150 group-hover:scale-105 active:scale-95"
+      {/* Admin-only controls (Play/Pause + Sound/Volume) */}
+      {mode === 'admin' && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="absolute inset-x-0 bottom-0 z-20 p-2 bg-gradient-to-t from-black/80 via-black/40 to-transparent flex items-center justify-between gap-2"
+        >
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleAdminTogglePlay}
+              aria-label={isPlaying ? 'Mettre en pause' : 'Lire'}
+              className="w-7 h-7 rounded-lg bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer transition-colors"
             >
-              <span className="material-symbols-outlined text-3xl sm:text-4xl translate-x-[1px]">
-                play_arrow
+              <span className="material-symbols-outlined text-base">
+                {isPlaying ? 'pause' : 'play_arrow'}
               </span>
-            </span>
-          </div>
-        )}
+            </button>
 
-        {/* Minimalist floating Play/Pause & Mute controls while video is active */}
-        {hasStarted && isPlaying && (
-          <div className="absolute inset-x-0 bottom-0 p-2.5 sm:p-3 flex items-center justify-between opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity duration-200 pointer-events-none">
+            <button
+              type="button"
+              onClick={handleAdminToggleMute}
+              aria-label={isMuted ? 'Activer le son' : 'Couper le son'}
+              className="w-7 h-7 rounded-lg bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer transition-colors"
+            >
+              <span className="material-symbols-outlined text-base">
+                {isMuted ? 'volume_off' : 'volume_up'}
+              </span>
+            </button>
+
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={isMuted ? 0 : volume}
+              onChange={handleAdminVolumeChange}
+              aria-label="Volume"
+              className="w-16 sm:w-20 accent-amber-400 cursor-pointer h-1"
+            />
+          </div>
+
+          {isAutoMuted && (
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                handlePause();
+                unmuteAndPlay();
               }}
-              aria-label="Mettre en pause"
-              className="pointer-events-auto w-9 h-9 rounded-full bg-slate-950/70 hover:bg-slate-950 text-white border border-white/15 flex items-center justify-center shadow-md cursor-pointer transition-colors"
+              className="px-2 py-0.5 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
             >
-              <span className="material-symbols-outlined text-lg">pause</span>
+              <span className="material-symbols-outlined text-xs">volume_up</span>
+              <span>Activer le son</span>
             </button>
-
-            <button
-              type="button"
-              onClick={handleToggleMute}
-              aria-label={isMuted ? 'Activer le son' : 'Couper le son'}
-              className="pointer-events-auto w-9 h-9 rounded-full bg-slate-950/70 hover:bg-slate-950 text-white border border-white/15 flex items-center justify-center shadow-md cursor-pointer transition-colors"
-            >
-              <span className="material-symbols-outlined text-lg">
-                {isMuted ? 'volume_off' : 'volume_up'}
-              </span>
-            </button>
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };

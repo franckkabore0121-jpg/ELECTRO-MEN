@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { CourseModule } from '../data/mockData.ts';
-import { extractYouTubeVideoId } from '../utils/youtube.ts';
+import { extractYouTubeVideoId, isYouTubeShortsUrl } from '../utils/youtube.ts';
 import { YouTubeCleanPlayer } from './YouTubeCleanPlayer.tsx';
 
 interface VideoPlayerModalProps {
@@ -20,6 +20,7 @@ interface VideoPlayerModalProps {
 function parseVideoSource(rawUrl?: string): {
   isEmbed: boolean;
   youtubeId?: string;
+  isShorts?: boolean;
   embedUrl?: string;
   cleanUrl: string;
 } {
@@ -36,6 +37,7 @@ function parseVideoSource(rawUrl?: string): {
     return {
       isEmbed: true,
       youtubeId,
+      isShorts: isYouTubeShortsUrl(url),
       cleanUrl: url
     };
   }
@@ -146,11 +148,20 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         </div>
 
         {/* Video Canvas Container */}
-        <div className="relative w-full aspect-video bg-black flex items-center justify-center overflow-hidden select-none">
+        <div
+          className={`relative bg-black flex items-center justify-center overflow-hidden select-none ${
+            parsed.isEmbed && parsed.youtubeId && parsed.isShorts
+              ? 'aspect-[9/16] w-full max-w-[340px] mx-auto'
+              : 'w-full aspect-video'
+          }`}
+        >
           {parsed.isEmbed && parsed.youtubeId ? (
             <YouTubeCleanPlayer
               videoId={parsed.youtubeId}
               title={currentModuleTitle}
+              mode="locked"
+              isShorts={Boolean(parsed.isShorts)}
+              fitMode="match-container"
             />
           ) : parsed.isEmbed && parsed.embedUrl ? (
             <iframe

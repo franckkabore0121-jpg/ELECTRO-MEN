@@ -3,6 +3,7 @@ import {
   buildCleanYouTubeEmbedUrl,
   extractYouTubeVideoId,
   getYouTubeThumbnailCandidates,
+  isYouTubeShortsUrl,
   normalizeYouTubeUrlIfNeeded
 } from './youtube.ts';
 
@@ -18,14 +19,21 @@ describe('youtube embed helpers', () => {
     expect(extractYouTubeVideoId('https://example.com/video.mp4')).toBeNull();
   });
 
-  it('builds a clean youtube-nocookie embed URL with all required parameters', () => {
+  it('detects YouTube Shorts URLs cleanly', () => {
+    expect(isYouTubeShortsUrl('https://youtube.com/shorts/odHayz3rCmM')).toBe(true);
+    expect(isYouTubeShortsUrl('https://www.youtube.com/shorts/odHayz3rCmM?si=123')).toBe(true);
+    expect(isYouTubeShortsUrl('https://www.youtube.com/watch?v=odHayz3rCmM')).toBe(false);
+    expect(isYouTubeShortsUrl('https://youtu.be/odHayz3rCmM')).toBe(false);
+  });
+
+  it('builds a clean looping youtube-nocookie embed URL with autoplay, playlist, mute=0 and hidden UI', () => {
     const url = buildCleanYouTubeEmbedUrl('odHayz3rCmM', {
       enableJsApi: true,
       origin: 'https://electromen.bf'
     });
     expect(url).toContain('https://www.youtube-nocookie.com/embed/odHayz3rCmM?');
     expect(url).toContain(
-      'autoplay=0&controls=0&modestbranding=1&rel=0&showinfo=0&iv_load_policy=3&disablekb=1&playsinline=1'
+      'autoplay=1&loop=1&playlist=odHayz3rCmM&mute=0&controls=0&modestbranding=1&rel=0&showinfo=0&iv_load_policy=3&disablekb=1&playsinline=1'
     );
     expect(url).toContain('enablejsapi=1');
     expect(url).toContain('origin=https%3A%2F%2Felectromen.bf');

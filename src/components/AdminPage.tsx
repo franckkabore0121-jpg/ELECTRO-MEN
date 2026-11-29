@@ -61,7 +61,7 @@ import {
   INVESTOR_PASSWORD_HINT,
   validateStrongPassword
 } from '../utils/validation.ts';
-import { extractYouTubeVideoId, normalizeYouTubeUrlIfNeeded } from '../utils/youtube.ts';
+import { extractYouTubeVideoId, isYouTubeShortsUrl, normalizeYouTubeUrlIfNeeded } from '../utils/youtube.ts';
 import { YouTubeCleanPlayer } from './YouTubeCleanPlayer.tsx';
 
 export type AdminRole = 'admin_principal' | 'admin_secondaire' | 'utilisateur';
@@ -635,6 +635,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [newCourseDuration, setNewCourseDuration] = useState('');
   const [newCourseCoursesCount, setNewCourseCoursesCount] = useState<number | ''>('');
   const [newCourseImageUrl, setNewCourseImageUrl] = useState('');
+  const [courseImageError, setCourseImageError] = useState<string | null>(null);
   const [newCourseAccessUrl, setNewCourseAccessUrl] = useState('');
   const [newCourseStatus, setNewCourseStatus] = useState<'published' | 'draft'>('published');
   const [newCourseDesc, setNewCourseDesc] = useState('');
@@ -794,6 +795,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const parseVideoSource = (rawUrl?: string): {
     isEmbed: boolean;
     youtubeId?: string;
+    isShorts?: boolean;
     embedUrl?: string;
     cleanUrl: string;
   } => {
@@ -807,6 +809,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       return {
         isEmbed: true,
         youtubeId,
+        isShorts: isYouTubeShortsUrl(url),
         cleanUrl: url
       };
     }
@@ -2611,6 +2614,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     setNewCourseDuration('');
     setNewCourseCoursesCount('');
     setNewCourseImageUrl('');
+    setCourseImageError(null);
     setNewCourseAccessUrl('');
     setNewCourseStatus('published');
     setNewCourseDesc('');
@@ -2643,6 +2647,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         : ''
     );
     setNewCourseImageUrl(course.imageUrl || '');
+    setCourseImageError(null);
     setNewCourseAccessUrl(course.accessUrl || '');
     setNewCourseStatus(course.status === 'draft' ? 'draft' : 'published');
     setNewCourseDesc(course.description || '');
@@ -2657,9 +2662,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     e.target.value = '';
     if (!file) return;
     if (!file.type.startsWith('image/')) {
-      alert('Veuillez sélectionner un fichier image valide (.jpg, .png, .webp).');
+      setCourseImageError('Veuillez sélectionner un fichier image valide (.jpg, .png, .webp).');
       return;
     }
+    setCourseImageError(null);
     try {
       const publicUrl = await uploadFileToServer(file, {
         maxWidth: 800,
@@ -2681,7 +2687,17 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     }
     if (!newCourseTitle.trim()) return;
 
-    let finalImageUrl = normalizeYouTubeUrlIfNeeded(newCourseImageUrl);
+    let finalImageUrl = newCourseImageUrl.trim();
+    if (
+      finalImageUrl &&
+      (extractYouTubeVideoId(finalImageUrl) || /(?:vimeo\.com\/|\.(?:mp4|webm|mov)(?:[?#]|$))/i.test(finalImageUrl))
+    ) {
+      setCourseImageError(
+        'Le champ Affiche accepte uniquement une image fixe (WebP, JPG, PNG ou URL d’image directe). Collez le lien vidéo dans le champ Vidéo.'
+      );
+      return;
+    }
+    setCourseImageError(null);
     if (finalImageUrl.startsWith('data:image/')) {
       finalImageUrl = await compressImageDataUrl(finalImageUrl, {
         maxWidth: 800,
@@ -2703,6 +2719,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         : undefined;
     const effectivePrice = newCourseIsFree ? 0 : Math.floor(Number(newCoursePrice));
     const existing = editingCourseId ? courses.find((c) => c.id === editingCourseId) : undefined;
+    const finalVideoUrl = normalizeYouTubeUrlIfNeeded(newCourseVideoUrl);
 
     const courseData: Course = {
       ...(existing || {}),
@@ -2723,7 +2740,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       hasAccessUrl: Boolean(newCourseAccessUrl.trim()),
       pdfUrl: newCoursePdfUrl.trim() || undefined,
       pdfTitle: newCoursePdfTitle.trim() || undefined,
-      videoUrl: newCourseVideoUrl.trim() || undefined,
+      videoUrl: finalVideoUrl || undefined,
       syllabus: existing?.syllabus || newCourseModules
     };
 
@@ -4537,42 +4554,38 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 )}
               </div>
 
-              {/* Affiche Carrousel (WebP), Vidéo d'extrait & Lien d'accès débloqué après paiement */}
+              {/* Affiche Carrousel (image fixe), Vidéo YouTube/MP4 & Lien d'accès débloqué après paiement */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-white border border-slate-200">
                 <div className="space-y-1.5">
                   <label className="text-[11px] text-slate-700 font-bold block">
-                    Affiche / Capture Carrousel (image WebP ou lien YouTube)
+                    Affiche / Couverture (image WebP, JPG ou PNG uniquement)
                   </label>
                   <div className="flex gap-2 items-center">
-                    {(() => {
-                      const posterYtId = extractYouTubeVideoId(newCourseImageUrl);
-                      if (posterYtId) {
-                        return (
-                          <span
-                            className="px-2 py-1 rounded-md bg-amber-100 text-amber-900 font-mono text-[10px] font-bold shrink-0"
-                            title={`ID YouTube détecté : ${posterYtId}`}
-                          >
-                            YT: {posterYtId}
-                          </span>
-                        );
-                      }
-                      if (newCourseImageUrl.trim()) {
-                        return (
-                          <img
-                            src={newCourseImageUrl}
-                            alt="Aperçu affiche"
-                            className="w-12 h-9 rounded-md object-cover border border-slate-200 shrink-0"
-                          />
-                        );
-                      }
-                      return null;
-                    })()}
+                    {newCourseImageUrl.trim() && !extractYouTubeVideoId(newCourseImageUrl) && (
+                      <img
+                        src={newCourseImageUrl}
+                        alt="Aperçu affiche"
+                        className="w-12 h-9 rounded-md object-cover border border-slate-200 shrink-0"
+                      />
+                    )}
                     <input
                       type="text"
                       value={newCourseImageUrl}
-                      onChange={(e) => setNewCourseImageUrl(e.target.value)}
-                      placeholder="URL image, lien YouTube (watch, shorts, youtu.be) ou importer..."
-                      className="flex-1 min-w-0 bg-white border border-slate-300 rounded-lg p-1.5 text-slate-900 outline-none"
+                      onChange={(e) => {
+                        const nextVal = e.target.value;
+                        setNewCourseImageUrl(nextVal);
+                        if (extractYouTubeVideoId(nextVal) || /(?:vimeo\.com\/|\.(?:mp4|webm|mov)(?:[?#]|$))/i.test(nextVal)) {
+                          setCourseImageError(
+                            'Utilisez le champ Vidéo ci-contre pour les liens YouTube. Le champ Affiche accepte uniquement une image.'
+                          );
+                        } else if (courseImageError) {
+                          setCourseImageError(null);
+                        }
+                      }}
+                      placeholder="URL d’image directe ou importer une image..."
+                      className={`flex-1 min-w-0 bg-white border rounded-lg p-1.5 text-slate-900 outline-none ${
+                        courseImageError ? 'border-red-400 focus:border-red-500' : 'border-slate-300'
+                      }`}
                     />
                     <label
                       className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 font-bold cursor-pointer shrink-0 inline-flex items-center gap-1"
@@ -4583,30 +4596,23 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       <input type="file" accept="image/*" className="hidden" onChange={handleCourseCoverUpload} />
                     </label>
                   </div>
-                  {(() => {
-                    const posterYtId = extractYouTubeVideoId(newCourseImageUrl);
-                    if (!posterYtId) return null;
-                    return (
-                      <div className="aspect-video w-full rounded-lg overflow-hidden border border-slate-200 bg-slate-950">
-                        <YouTubeCleanPlayer
-                          videoId={posterYtId}
-                          title={newCourseTitle.trim() || 'Aperçu affiche vidéo'}
-                        />
-                      </div>
-                    );
-                  })()}
+                  {courseImageError && (
+                    <p role="alert" className="text-[11px] font-medium text-red-600 leading-snug">
+                      {courseImageError}
+                    </p>
+                  )}
                 </div>
 
                 <div className="space-y-1.5">
                   <label className="text-[11px] text-slate-700 font-bold block">
-                    Vidéo d’extrait (.mp4, .webm, .mov max 50 Mo ou lien)
+                    Lien vidéo YouTube ou fichier vidéo (.mp4, .webm, .mov max 50 Mo)
                   </label>
                   <div className="flex gap-2">
                     <input
                       type="text"
                       value={newCourseVideoUrl}
                       onChange={(e) => setNewCourseVideoUrl(e.target.value)}
-                      placeholder="Coller un lien MP4 Supabase ou YouTube (optionnel)"
+                      placeholder="Lien YouTube (watch, shorts, youtu.be) ou MP4 Supabase"
                       className="flex-1 min-w-0 bg-white border border-slate-300 rounded-lg p-1.5 text-slate-900 outline-none"
                     />
                     <label
@@ -4624,6 +4630,26 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     </label>
                   </div>
                   {renderVideoUploadFeedback('course')}
+                  {(() => {
+                    const videoYtId = extractYouTubeVideoId(newCourseVideoUrl);
+                    if (!videoYtId) return null;
+                    const videoIsShorts = isYouTubeShortsUrl(newCourseVideoUrl);
+                    return (
+                      <div
+                        className={`rounded-lg overflow-hidden border border-slate-200 bg-slate-950 ${
+                          videoIsShorts ? 'aspect-[9/16] w-full max-w-[240px] mx-auto' : 'aspect-video w-full'
+                        }`}
+                      >
+                        <YouTubeCleanPlayer
+                          videoId={videoYtId}
+                          title={newCourseTitle.trim() || 'Aperçu vidéo de formation'}
+                          mode="admin"
+                          isShorts={videoIsShorts}
+                          fitMode="match-container"
+                        />
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <div className="sm:col-span-2 space-y-1">
@@ -4734,30 +4760,17 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3"
                           >
                             <div className="flex items-center gap-3 min-w-0">
-                              {(() => {
-                                const posterYtId = extractYouTubeVideoId(c.imageUrl);
-                                if (posterYtId) {
-                                  return (
-                                    <div className="w-20 aspect-video rounded-lg overflow-hidden border border-slate-200 shrink-0 bg-slate-950">
-                                      <YouTubeCleanPlayer videoId={posterYtId} title={c.title} />
-                                    </div>
-                                  );
-                                }
-                                if (c.imageUrl) {
-                                  return (
-                                    <img
-                                      src={c.imageUrl}
-                                      alt={c.title}
-                                      className="w-12 h-9 rounded-lg object-cover border border-slate-200 shrink-0"
-                                    />
-                                  );
-                                }
-                                return (
-                                  <div className="w-12 h-9 rounded-lg bg-slate-200 text-slate-500 flex items-center justify-center shrink-0">
-                                    <span className="material-symbols-outlined text-base">school</span>
-                                  </div>
-                                );
-                              })()}
+                              {c.imageUrl && !extractYouTubeVideoId(c.imageUrl) ? (
+                                <img
+                                  src={c.imageUrl}
+                                  alt={c.title}
+                                  className="w-12 h-9 rounded-lg object-cover border border-slate-200 shrink-0"
+                                />
+                              ) : (
+                                <div className="w-12 h-9 rounded-lg bg-slate-200 text-slate-500 flex items-center justify-center shrink-0">
+                                  <span className="material-symbols-outlined text-base">school</span>
+                                </div>
+                              )}
                               <div className="min-w-0">
                                 <div className="flex flex-wrap items-center gap-2">
                                   <span className="text-xs font-bold text-slate-900 truncate">{c.title}</span>
@@ -5228,19 +5241,25 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 </button>
               </form>
 
-              <div className="aspect-video rounded-xl overflow-hidden bg-black border border-slate-200 relative group">
-                {(() => {
-                  const p = parseVideoSource(formationsVideoUrl);
-                  if (p.isEmbed && p.youtubeId) {
-                    return (
+              {(() => {
+                const p = parseVideoSource(formationsVideoUrl);
+                return (
+                  <div
+                    className={`rounded-xl overflow-hidden bg-black border border-slate-200 relative group ${
+                      p.isEmbed && p.youtubeId && p.isShorts
+                        ? 'aspect-[9/16] w-full max-w-[260px] mx-auto'
+                        : 'aspect-video w-full'
+                    }`}
+                  >
+                    {p.isEmbed && p.youtubeId ? (
                       <YouTubeCleanPlayer
                         videoId={p.youtubeId}
                         title="Aperçu Vidéo Formations"
+                        mode="admin"
+                        isShorts={Boolean(p.isShorts)}
+                        fitMode="match-container"
                       />
-                    );
-                  }
-                  if (p.isEmbed && p.embedUrl) {
-                    return (
+                    ) : p.isEmbed && p.embedUrl ? (
                       <iframe
                         src={p.embedUrl}
                         title="Aperçu Vidéo Formations"
@@ -5248,25 +5267,26 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                         allowFullScreen
                       />
-                    );
-                  }
-                  return (
-                    <video
-                      ref={formationsVideoRef}
-                      src={p.cleanUrl}
-                      muted={isFormationsMuted}
-                      autoPlay
-                      loop
-                      playsInline
-                      className="w-full h-full object-cover"
-                    />
-                  );
-                })()}
-                <div className="absolute top-2 right-2 z-20 px-2 py-0.5 rounded bg-black/70 text-[10px] font-mono text-white flex items-center gap-1 pointer-events-none">
-                  <span className={`w-1.5 h-1.5 rounded-full ${isFormationsPlaying ? 'bg-emerald-400 animate-pulse' : 'bg-cyan-400'}`}></span>
-                  <span>{isFormationsPlaying ? 'Aperçu Actif' : 'Pause'}</span>
-                </div>
-              </div>
+                    ) : (
+                      <video
+                        ref={formationsVideoRef}
+                        src={p.cleanUrl}
+                        muted={isFormationsMuted}
+                        autoPlay
+                        loop
+                        playsInline
+                        className="w-full h-full object-cover"
+                      />
+                    )}
+                    {!(p.isEmbed && p.youtubeId) && (
+                      <div className="absolute top-2 right-2 z-20 px-2 py-0.5 rounded bg-black/70 text-[10px] font-mono text-white flex items-center gap-1 pointer-events-none">
+                        <span className={`w-1.5 h-1.5 rounded-full ${isFormationsPlaying ? 'bg-emerald-400 animate-pulse' : 'bg-cyan-400'}`}></span>
+                        <span>{isFormationsPlaying ? 'Aperçu Actif' : 'Pause'}</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Panneau de Contrôle Administrateur (Play/Pause, Volume, Mute) */}
               <div className="p-3 rounded-xl bg-slate-900 text-white space-y-2.5">

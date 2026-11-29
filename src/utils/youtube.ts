@@ -2,9 +2,6 @@
  * Clean privacy-enhanced YouTube embed URL helpers.
  */
 
-export const YOUTUBE_EMBED_PARAMS =
-  'autoplay=0&controls=0&modestbranding=1&rel=0&showinfo=0&iv_load_policy=3&disablekb=1&playsinline=1';
-
 const YOUTUBE_ID_REGEX =
   /(?:youtube(?:-nocookie)?\.com\/(?:[^/]+\/.+\/|(?:v|e(?:mbed)?|shorts|live)\/|.*[?&]v=)|youtu\.be\/)([A-Za-z0-9_-]{11})/i;
 
@@ -15,13 +12,23 @@ export function extractYouTubeVideoId(rawUrl?: string): string | null {
   return match && match[1] ? match[1] : null;
 }
 
+export function isYouTubeShortsUrl(rawUrl?: string): boolean {
+  const url = (rawUrl || '').trim().toLowerCase();
+  if (!url) return false;
+  return /youtube(?:-nocookie)?\.com\/shorts\/[A-Za-z0-9_-]{11}/i.test(url);
+}
+
 export function buildCleanYouTubeEmbedUrl(
   videoId: string,
-  options?: { enableJsApi?: boolean; origin?: string }
+  options?: { enableJsApi?: boolean; origin?: string; mute?: boolean }
 ): string {
   const cleanId = encodeURIComponent(videoId.trim());
   const enableJsApi = options?.enableJsApi !== false;
-  const base = `https://www.youtube-nocookie.com/embed/${cleanId}?${YOUTUBE_EMBED_PARAMS}`;
+  const muteValue = options?.mute ? '1' : '0';
+  const base =
+    `https://www.youtube-nocookie.com/embed/${cleanId}` +
+    `?autoplay=1&loop=1&playlist=${cleanId}&mute=${muteValue}` +
+    `&controls=0&modestbranding=1&rel=0&showinfo=0&iv_load_policy=3&disablekb=1&playsinline=1`;
   if (!enableJsApi) {
     return base;
   }

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Course, CourseEnrollment } from '../data/mockData.ts';
-import { extractYouTubeVideoId } from '../utils/youtube.ts';
+import { extractYouTubeVideoId, isYouTubeShortsUrl } from '../utils/youtube.ts';
 import { YouTubeCleanPlayer } from './YouTubeCleanPlayer.tsx';
 
 interface ScreenSolutionsProps {
@@ -16,6 +16,7 @@ const DEFAULT_MAIN_VIDEO = '/assets/videos/electromen-hero.mp4';
 function parseVideoSource(rawUrl?: string): {
   isEmbed: boolean;
   youtubeId?: string;
+  isShorts?: boolean;
   embedUrl?: string;
   cleanUrl: string;
   mimeHint: string;
@@ -36,6 +37,7 @@ function parseVideoSource(rawUrl?: string): {
     return {
       isEmbed: true,
       youtubeId,
+      isShorts: isYouTubeShortsUrl(url),
       cleanUrl: url,
       mimeHint: 'text/html'
     };
@@ -67,6 +69,7 @@ function parseOptionalExcerptVideo(rawUrl?: string): {
   hasVideo: boolean;
   isEmbed: boolean;
   youtubeId?: string;
+  isShorts?: boolean;
   embedUrl?: string;
   cleanUrl: string;
   mimeHint: string;
@@ -256,11 +259,20 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
           Formations ELECTRO-MEN
         </h1>
 
-        <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-slate-950 border border-slate-200">
+        <div
+          className={`relative rounded-xl overflow-hidden bg-slate-950 border border-slate-200 ${
+            mainParsed.isEmbed && mainParsed.youtubeId && mainParsed.isShorts
+              ? 'aspect-[9/16] w-full max-w-[340px] sm:max-w-[380px] mx-auto'
+              : 'aspect-video w-full'
+          }`}
+        >
           {mainParsed.isEmbed && mainParsed.youtubeId ? (
             <YouTubeCleanPlayer
               videoId={mainParsed.youtubeId}
               title="Formations ELECTRO-MEN"
+              mode="locked"
+              isShorts={Boolean(mainParsed.isShorts)}
+              fitMode="match-container"
             />
           ) : mainParsed.isEmbed && mainParsed.embedUrl ? (
             <iframe
@@ -339,58 +351,34 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
             >
               {marqueeLoopCourses.map((course, idx) => {
                 const isSelected = selectedCourseId === course.id;
-                const posterYtId = extractYouTubeVideoId(course.imageUrl);
-                const hasPoster = Boolean(course.imageUrl && course.imageUrl.trim());
+                const cleanPosterUrl =
+                  course.imageUrl?.trim() && !extractYouTubeVideoId(course.imageUrl)
+                    ? course.imageUrl.trim()
+                    : '';
                 const priceLabel = formatCoursePrice(course);
-
-                const cardBorderClass = `w-64 sm:w-72 shrink-0 rounded-xl border overflow-hidden text-left bg-white transition-colors ${
-                  isSelected
-                    ? 'border-[#0284c7] ring-2 ring-[#0284c7]/25'
-                    : 'border-slate-200 hover:border-slate-300'
-                }`;
-
-                if (posterYtId) {
-                  return (
-                    <div key={`${course.id}-${idx}`} className={cardBorderClass}>
-                      <div className="aspect-video w-full bg-slate-950 overflow-hidden relative">
-                        <YouTubeCleanPlayer videoId={posterYtId} title={course.title} />
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => setSelectedCourseId(course.id)}
-                        className="w-full p-3 space-y-1 text-left cursor-pointer hover:bg-slate-50 transition-colors focus:outline-none"
-                      >
-                        <p className="text-xs font-bold text-slate-950 truncate">{course.title}</p>
-                        <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
-                          <span className="truncate">{course.duration?.trim() || '—'}</span>
-                          <span className="font-semibold text-slate-900 tabular-nums shrink-0">
-                            {priceLabel}
-                          </span>
-                        </div>
-                      </button>
-                    </div>
-                  );
-                }
 
                 return (
                   <button
                     key={`${course.id}-${idx}`}
                     type="button"
                     onClick={() => setSelectedCourseId(course.id)}
-                    className={`${cardBorderClass} cursor-pointer focus:outline-none`}
+                    className={`w-64 sm:w-72 shrink-0 rounded-xl border overflow-hidden text-left bg-white transition-colors cursor-pointer focus:outline-none ${
+                      isSelected
+                        ? 'border-[#0284c7] ring-2 ring-[#0284c7]/25'
+                        : 'border-slate-200 hover:border-slate-300'
+                    }`}
                   >
                     <div className="aspect-video w-full bg-slate-950 overflow-hidden relative">
-                      {hasPoster ? (
+                      {cleanPosterUrl ? (
                         <img
-                          src={course.imageUrl}
+                          src={cleanPosterUrl}
                           alt={course.title}
                           className="w-full h-full object-cover"
                         />
                       ) : (
                         <div className="w-full h-full flex flex-col items-center justify-center bg-slate-100 text-slate-500 p-3 text-center">
                           <span className="material-symbols-outlined text-2xl text-slate-400">
-                            play_circle
+                            image
                           </span>
                         </div>
                       )}
@@ -416,7 +404,16 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
       {/* =====================================================================
           3. ZONE D'EXTRAIT DÉDIÉE (OUVERTE UNIQUEMENT AU CLIC SUR UNE AFFICHE)
           ===================================================================== */}
-      {selectedCourse && (
+      {selectedCourse && (() => {
+        const safeImagePoster =
+          selectedCourse.imageUrl?.trim() && !extractYouTubeVideoId(selectedCourse.imageUrl)
+            ? selectedCourse.imageUrl.trim()
+            : undefined;
+        const activeIsYouTubeShorts = Boolean(
+          selectedExcerpt.hasVideo && selectedExcerpt.isEmbed && selectedExcerpt.youtubeId && selectedExcerpt.isShorts
+        );
+
+        return (
         <section
           aria-live="polite"
           className="rounded-2xl bg-white border border-slate-200 p-4 sm:p-6 space-y-4 shadow-xs animate-fadeIn"
@@ -434,22 +431,24 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
             </button>
           </div>
 
-          {/* Extrait vidéo ou affiche réelle de la formation */}
-          <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-slate-950 border border-slate-200">
+          {/* Extrait vidéo ou affiche fixe de la formation */}
+          <div
+            className={`relative rounded-xl overflow-hidden bg-slate-950 border border-slate-200 ${
+              activeIsYouTubeShorts
+                ? 'aspect-[9/16] w-full max-w-[340px] sm:max-w-[380px] mx-auto'
+                : 'aspect-video w-full'
+            }`}
+          >
             {(() => {
-              const selectedPosterYtId = extractYouTubeVideoId(selectedCourse.imageUrl);
-              const safeImagePoster =
-                !selectedPosterYtId && selectedCourse.imageUrl?.trim()
-                  ? selectedCourse.imageUrl.trim()
-                  : undefined;
-
               if (selectedExcerpt.hasVideo) {
                 if (selectedExcerpt.isEmbed && selectedExcerpt.youtubeId) {
                   return (
                     <YouTubeCleanPlayer
                       videoId={selectedExcerpt.youtubeId}
                       title={`Extrait - ${selectedCourse.title}`}
-                      posterUrl={safeImagePoster}
+                      mode="locked"
+                      isShorts={Boolean(selectedExcerpt.isShorts)}
+                      fitMode="match-container"
                     />
                   );
                 }
@@ -477,15 +476,6 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
                   >
                     <source src={selectedExcerpt.cleanUrl} type={selectedExcerpt.mimeHint} />
                   </video>
-                );
-              }
-
-              if (selectedPosterYtId) {
-                return (
-                  <YouTubeCleanPlayer
-                    videoId={selectedPosterYtId}
-                    title={selectedCourse.title}
-                  />
                 );
               }
 
@@ -637,7 +627,8 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
             )}
           </div>
         </section>
-      )}
+        );
+      })()}
 
       {/* =====================================================================
           4. ACCÈS AUX FORMATIONS DÉJÀ INSCRITES / VALIDÉES

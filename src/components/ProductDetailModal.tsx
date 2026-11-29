@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Product, WHATSAPP_CONTACTS, getProductStockStatus } from '../data/mockData.ts';
 import { openBoutiqueWhatsAppBuy, getBoutiqueContact } from '../utils/whatsapp.ts';
 import { formatProductTitle, resolveProductImageUrl } from '../utils/productFormat.ts';
-import { extractYouTubeVideoId } from '../utils/youtube.ts';
+import { extractYouTubeVideoId, isYouTubeShortsUrl } from '../utils/youtube.ts';
 import { ProductImage } from './ProductImage.tsx';
 import { YouTubeCleanPlayer } from './YouTubeCleanPlayer.tsx';
 
@@ -188,12 +188,19 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               (() => {
                 const ytId = extractYouTubeVideoId(product.videoUrl);
                 if (ytId) {
+                  const ytShorts = isYouTubeShortsUrl(product.videoUrl);
                   return (
-                    <div className="w-full aspect-video bg-black rounded-xl overflow-hidden">
+                    <div
+                      className={`bg-black rounded-xl overflow-hidden ${
+                        ytShorts ? 'aspect-[9/16] w-full max-w-[220px] mx-auto' : 'w-full aspect-video'
+                      }`}
+                    >
                       <YouTubeCleanPlayer
                         videoId={ytId}
                         title={displayTitle}
-                        posterUrl={resolveProductImageUrl(product)}
+                        mode="locked"
+                        isShorts={ytShorts}
+                        fitMode="match-container"
                       />
                     </div>
                   );
