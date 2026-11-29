@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { InvestmentProject, InvestorProfile, InvestorActivity, InvestorDocument } from '../data/mockData.ts';
 import {
-  evaluatePasswordStrength,
+  INVESTOR_PASSWORD_ERROR,
   validatePersonData,
   validateStrictEmail,
   validateStrongPassword
 } from '../utils/validation.ts';
+import { InvestorPasswordInput } from './InvestorPasswordInput.tsx';
 import { CustomOrderModal } from './CustomOrderModal.tsx';
 
 export type InvestorStatus = 'demande_non_soumise' | 'en_attente' | 'approuve' | 'refuse' | 'suspendu' | 'bloque';
@@ -147,8 +148,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
   const [regEmail, setRegEmail] = useState(currentProfile?.email || '');
   const [regPassword, setRegPassword] = useState('');
   const [regPasswordConfirm, setRegPasswordConfirm] = useState('');
-  const [showRegPassword, setShowRegPassword] = useState(false);
-  const [showRegPasswordConfirm, setShowRegPasswordConfirm] = useState(false);
+  const [regPasswordError, setRegPasswordError] = useState<string | null>(null);
   const [regTermsAccepted, setRegTermsAccepted] = useState(false);
   const [regLoading, setRegLoading] = useState(false);
   const [regError, setRegError] = useState<string | null>(null);
@@ -156,7 +156,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
   // Login Form State
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
-  const [showLoginPassword, setShowLoginPassword] = useState(false);
+  const [loginPasswordError, setLoginPasswordError] = useState<string | null>(null);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loginLoading, setLoginLoading] = useState(false);
 
@@ -167,6 +167,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [changeNewPasswordError, setChangeNewPasswordError] = useState<string | null>(null);
   const [passwordChangeError, setPasswordChangeError] = useState<string | null>(null);
   const [passwordChangeMessage, setPasswordChangeMessage] = useState<string | null>(null);
   const [isChangingPassword, setIsChangingPassword] = useState(false);
@@ -313,6 +314,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     setRegError(null);
+    setRegPasswordError(null);
 
     const validation = validatePersonData({
       lastName: regLastName,
@@ -338,7 +340,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
       lastName: regLastName
     });
     if (!passwordCheck.isValid) {
-      setRegError(passwordCheck.error || 'Le mot de passe ne respecte pas les exigences de sécurité.');
+      setRegPasswordError(INVESTOR_PASSWORD_ERROR);
       return;
     }
 
@@ -411,6 +413,14 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
+    setLoginPasswordError(null);
+
+    const passwordCheck = validateStrongPassword(loginPassword.trim());
+    if (!passwordCheck.isValid) {
+      setLoginPasswordError(INVESTOR_PASSWORD_ERROR);
+      return;
+    }
+
     setLoginLoading(true);
 
     try {
@@ -431,6 +441,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
       setActiveInvestor(data.investor);
       setIsLoggedIn(true);
       setLoginPassword('');
+      setLoginPasswordError(null);
       onInvestorSessionChange?.({
         id: data.investor.id,
         name: data.investor.name,
@@ -451,13 +462,14 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
     event.preventDefault();
     setPasswordChangeError(null);
     setPasswordChangeMessage(null);
+    setChangeNewPasswordError(null);
     const passwordCheck = validateStrongPassword(newPassword, {
       email: activeInvestor?.email,
       firstName: activeInvestor?.firstName,
       lastName: activeInvestor?.lastName
     });
     if (!passwordCheck.isValid) {
-      setPasswordChangeError(passwordCheck.error || 'Le nouveau mot de passe ne respecte pas les exigences de sécurité.');
+      setChangeNewPasswordError(INVESTOR_PASSWORD_ERROR);
       return;
     }
     if (newPassword !== confirmNewPassword) {
@@ -479,6 +491,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
       setCurrentPassword('');
       setNewPassword('');
       setConfirmNewPassword('');
+      setChangeNewPasswordError(null);
       setPasswordChangeMessage(result.message || 'Votre mot de passe a été modifié.');
     } catch (error) {
       setPasswordChangeError(error instanceof Error ? error.message : 'Le changement de mot de passe a échoué.');
@@ -950,159 +963,42 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                     })()}
                   </div>
 
-                  {(() => {
-                    const strength = evaluatePasswordStrength(regPassword, {
-                      email: regEmail,
-                      firstName: regFirstName,
-                      lastName: regLastName
-                    });
-                    const passwordsMatch =
-                      regPasswordConfirm.length > 0 && regPassword === regPasswordConfirm;
-                    const barColor =
-                      strength.level === 'tres_fort'
-                        ? 'bg-emerald-600'
-                        : strength.level === 'fort'
-                        ? 'bg-emerald-500'
-                        : strength.level === 'moyen'
-                        ? 'bg-amber-500'
-                        : 'bg-red-500';
-                    const badgeColor =
-                      strength.level === 'tres_fort'
-                        ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
-                        : strength.level === 'fort'
-                        ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
-                        : strength.level === 'moyen'
-                        ? 'text-amber-700 bg-amber-50 border-amber-200'
-                        : 'text-red-700 bg-red-50 border-red-200';
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+                    <InvestorPasswordInput
+                      id="investor-reg-password"
+                      label="Mot de passe *"
+                      value={regPassword}
+                      onChange={(value) => {
+                        setRegPassword(value);
+                        if (regPasswordError) setRegPasswordError(null);
+                      }}
+                      placeholder="Votre mot de passe"
+                      autoComplete="new-password"
+                      error={regPasswordError}
+                      showHint={true}
+                      inputClassName="font-mono"
+                    />
 
-                    return (
-                      <div className="space-y-3">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <div>
-                            <label className="text-[11px] font-bold uppercase text-slate-700 block mb-1">
-                              Mot de Passe Sécurisé *
-                            </label>
-                            <div className="relative">
-                              <input
-                                type={showRegPassword ? 'text' : 'password'}
-                                required
-                                autoComplete="new-password"
-                                value={regPassword}
-                                onChange={(e) => setRegPassword(e.target.value)}
-                                minLength={12}
-                                maxLength={128}
-                                placeholder="12 caractères minimum"
-                                className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 pr-10 text-xs text-slate-900 focus:bg-white focus:border-amber-500 outline-none font-mono"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => setShowRegPassword((prev) => !prev)}
-                                aria-label={showRegPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
-                                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-800 cursor-pointer flex items-center justify-center"
-                              >
-                                <span className="material-symbols-outlined text-[18px]">
-                                  {showRegPassword ? 'visibility_off' : 'visibility'}
-                                </span>
-                              </button>
-                            </div>
-                          </div>
-
-                          <div>
-                            <label className="text-[11px] font-bold uppercase text-slate-700 block mb-1">
-                              Confirmation Mot de Passe *
-                            </label>
-                            <div className="relative">
-                              <input
-                                type={showRegPasswordConfirm ? 'text' : 'password'}
-                                required
-                                autoComplete="new-password"
-                                value={regPasswordConfirm}
-                                onChange={(e) => setRegPasswordConfirm(e.target.value)}
-                                minLength={12}
-                                maxLength={128}
-                                placeholder="Répétez le mot de passe"
-                                className={`w-full bg-slate-50 border rounded-xl p-2.5 pr-10 text-xs text-slate-900 focus:bg-white outline-none font-mono ${
-                                  regPasswordConfirm.length > 0 && !passwordsMatch
-                                    ? 'border-red-400 focus:border-red-500'
-                                    : passwordsMatch
-                                    ? 'border-emerald-400 focus:border-emerald-500'
-                                    : 'border-slate-200 focus:border-amber-500'
-                                }`}
-                              />
-                              <button
-                                type="button"
-                                onClick={() => setShowRegPasswordConfirm((prev) => !prev)}
-                                aria-label={showRegPasswordConfirm ? 'Masquer la confirmation' : 'Afficher la confirmation'}
-                                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-800 cursor-pointer flex items-center justify-center"
-                              >
-                                <span className="material-symbols-outlined text-[18px]">
-                                  {showRegPasswordConfirm ? 'visibility_off' : 'visibility'}
-                                </span>
-                              </button>
-                            </div>
-                            {regPasswordConfirm.length > 0 && !passwordsMatch && (
-                              <p className="mt-1 text-[11px] text-red-600 font-medium">
-                                Les mots de passe ne correspondent pas.
-                              </p>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Real-time Password Strength Meter & Criteria Checklist */}
-                        <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-bold text-slate-700">
-                              Robustesse du mot de passe
-                            </span>
-                            <span
-                              className={`px-2 py-0.5 rounded-md border text-[10px] font-bold uppercase tracking-wide ${
-                                regPassword.length === 0
-                                  ? 'text-slate-500 bg-slate-100 border-slate-200'
-                                  : badgeColor
-                              }`}
-                            >
-                              {regPassword.length === 0 ? 'Non défini' : strength.label}
-                            </span>
-                          </div>
-
-                          <div className="grid grid-cols-4 gap-1.5" aria-hidden="true">
-                            {[1, 2, 3, 4].map((segment) => (
-                              <div
-                                key={segment}
-                                className={`h-1.5 rounded-full transition-colors duration-200 ${
-                                  regPassword.length > 0 && strength.score >= segment
-                                    ? barColor
-                                    : 'bg-slate-200'
-                                }`}
-                              />
-                            ))}
-                          </div>
-
-                          {regPassword.length > 0 && !strength.isValid && strength.error && (
-                            <p className="text-[11px] text-red-600 font-medium">
-                              {strength.error}
-                            </p>
-                          )}
-
-                          <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-0.5">
-                            {strength.criteria.map((item) => (
-                              <li
-                                key={item.id}
-                                className={`flex items-center gap-1.5 text-[11px] ${
-                                  item.met ? 'text-emerald-700 font-semibold' : 'text-slate-500'
-                                }`}
-                              >
-                                <span className="material-symbols-outlined text-[14px] shrink-0">
-                                  {item.met ? 'check_circle' : 'radio_button_unchecked'}
-                                </span>
-                                <span>{item.label}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      </div>
-                    );
-                  })()}
+                    <InvestorPasswordInput
+                      id="investor-reg-password-confirm"
+                      label="Confirmation *"
+                      value={regPasswordConfirm}
+                      onChange={setRegPasswordConfirm}
+                      placeholder="Répétez le mot de passe"
+                      autoComplete="new-password"
+                      showHint={false}
+                      error={
+                        regPasswordConfirm.length > 0 && regPassword !== regPasswordConfirm
+                          ? 'Les mots de passe ne correspondent pas.'
+                          : null
+                      }
+                      inputClassName={`font-mono ${
+                        regPasswordConfirm.length > 0 && regPassword === regPasswordConfirm
+                          ? 'border-emerald-400 focus:border-emerald-500'
+                          : ''
+                      }`}
+                    />
+                  </div>
 
                   <div className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200">
                     <input
@@ -1143,33 +1039,19 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                 />
               </div>
 
-              <div>
-                <label className="text-[11px] font-bold uppercase text-slate-700 block mb-1">
-                  Mot de passe
-                </label>
-                <div className="relative">
-                  <input
-                    type={showLoginPassword ? 'text' : 'password'}
-                    required
-                    maxLength={128}
-                    autoComplete="current-password"
-                    value={loginPassword}
-                    onChange={(e) => setLoginPassword(e.target.value)}
-                    placeholder="Votre mot de passe"
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 pr-10 text-xs text-slate-900 focus:bg-white focus:border-amber-500 outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowLoginPassword((prev) => !prev)}
-                    aria-label={showLoginPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-800 cursor-pointer flex items-center justify-center"
-                  >
-                    <span className="material-symbols-outlined text-[18px]">
-                      {showLoginPassword ? 'visibility_off' : 'visibility'}
-                    </span>
-                  </button>
-                </div>
-              </div>
+              <InvestorPasswordInput
+                id="investor-login-password"
+                label="Mot de passe"
+                value={loginPassword}
+                onChange={(value) => {
+                  setLoginPassword(value);
+                  if (loginPasswordError) setLoginPasswordError(null);
+                }}
+                placeholder="Votre mot de passe"
+                autoComplete="current-password"
+                error={loginPasswordError}
+                showHint={true}
+              />
 
               {loginError && (
                 <div className="p-2.5 rounded-lg bg-red-50 border border-red-300 text-red-700 text-xs font-semibold">
@@ -1895,18 +1777,43 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
               </div>
 
               <form onSubmit={handleChangePassword} className="p-4 rounded-2xl bg-white border border-slate-200 space-y-3">
-                <div>
-                  <h3 className="font-syne text-sm font-bold text-slate-900">Sécurité du compte</h3>
-                  <p className="text-[11px] text-slate-500">Vérifiez votre mot de passe actuel pour en choisir un nouveau (12 caractères min., majuscule, minuscule, chiffre et caractère spécial).</p>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <input required type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} placeholder="Mot de passe actuel" className="rounded-lg border border-slate-300 p-2 text-xs" />
-                  <input required type="password" autoComplete="new-password" minLength={12} maxLength={128} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder="Nouveau mot de passe" className="rounded-lg border border-slate-300 p-2 text-xs" />
-                  <input required type="password" autoComplete="new-password" minLength={12} maxLength={128} value={confirmNewPassword} onChange={(event) => setConfirmNewPassword(event.target.value)} placeholder="Confirmer le nouveau mot de passe" className="rounded-lg border border-slate-300 p-2 text-xs" />
+                <h3 className="font-syne text-sm font-bold text-slate-900">Sécurité du compte</h3>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
+                  <InvestorPasswordInput
+                    id="investor-current-password"
+                    value={currentPassword}
+                    onChange={setCurrentPassword}
+                    placeholder="Mot de passe actuel"
+                    autoComplete="current-password"
+                    showHint={false}
+                    inputClassName="bg-white border-slate-300 rounded-lg p-2"
+                  />
+                  <InvestorPasswordInput
+                    id="investor-new-password"
+                    value={newPassword}
+                    onChange={(value) => {
+                      setNewPassword(value);
+                      if (changeNewPasswordError) setChangeNewPasswordError(null);
+                    }}
+                    placeholder="Nouveau mot de passe"
+                    autoComplete="new-password"
+                    showHint={true}
+                    error={changeNewPasswordError}
+                    inputClassName="bg-white border-slate-300 rounded-lg p-2"
+                  />
+                  <InvestorPasswordInput
+                    id="investor-confirm-new-password"
+                    value={confirmNewPassword}
+                    onChange={setConfirmNewPassword}
+                    placeholder="Confirmer le nouveau mot de passe"
+                    autoComplete="new-password"
+                    showHint={false}
+                    inputClassName="bg-white border-slate-300 rounded-lg p-2"
+                  />
                 </div>
                 {passwordChangeError && <p role="alert" className="text-xs font-semibold text-red-700">{passwordChangeError}</p>}
                 {passwordChangeMessage && <p role="status" className="text-xs font-semibold text-emerald-700">{passwordChangeMessage}</p>}
-                <button type="submit" disabled={isChangingPassword} className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">
+                <button type="submit" disabled={isChangingPassword} className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer">
                   {isChangingPassword ? 'Modification…' : 'Changer mon mot de passe'}
                 </button>
               </form>

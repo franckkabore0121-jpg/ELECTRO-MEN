@@ -1,5 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { CourseModule } from '../data/mockData.ts';
+import { extractYouTubeVideoId } from '../utils/youtube.ts';
+import { YouTubeCleanPlayer } from './YouTubeCleanPlayer.tsx';
 
 interface VideoPlayerModalProps {
   isOpen: boolean;
@@ -15,7 +17,12 @@ interface VideoPlayerModalProps {
 }
 
 // Helper to detect YouTube / Vimeo embeds or local MP4 files
-function parseVideoSource(rawUrl?: string): { isEmbed: boolean; embedUrl?: string; cleanUrl: string } {
+function parseVideoSource(rawUrl?: string): {
+  isEmbed: boolean;
+  youtubeId?: string;
+  embedUrl?: string;
+  cleanUrl: string;
+} {
   const url = (rawUrl || '').trim();
   const defaultLocal = '/assets/videos/electromen-hero.mp4';
 
@@ -24,11 +31,11 @@ function parseVideoSource(rawUrl?: string): { isEmbed: boolean; embedUrl?: strin
   }
 
   // YouTube detection (youtube.com, youtu.be, shorts)
-  const ytMatch = url.match(/(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/|youtube\.com\/shorts\/)([^"&?\/\s]{11})/i);
-  if (ytMatch && ytMatch[1]) {
+  const youtubeId = extractYouTubeVideoId(url);
+  if (youtubeId) {
     return {
       isEmbed: true,
-      embedUrl: `https://www.youtube-nocookie.com/embed/${ytMatch[1]}?autoplay=1&rel=0&modestbranding=1&playsinline=1`,
+      youtubeId,
       cleanUrl: url
     };
   }
@@ -140,7 +147,12 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
 
         {/* Video Canvas Container */}
         <div className="relative w-full aspect-video bg-black flex items-center justify-center overflow-hidden select-none">
-          {parsed.isEmbed && parsed.embedUrl ? (
+          {parsed.isEmbed && parsed.youtubeId ? (
+            <YouTubeCleanPlayer
+              videoId={parsed.youtubeId}
+              title={currentModuleTitle}
+            />
+          ) : parsed.isEmbed && parsed.embedUrl ? (
             <iframe
               src={parsed.embedUrl}
               title={currentModuleTitle}

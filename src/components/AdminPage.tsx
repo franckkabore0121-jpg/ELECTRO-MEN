@@ -56,6 +56,13 @@ import {
   AdminPermission,
   DEFAULT_SECONDARY_ADMIN_PERMISSIONS
 } from '../data/adminPermissions.ts';
+import {
+  INVESTOR_PASSWORD_ERROR,
+  INVESTOR_PASSWORD_HINT,
+  validateStrongPassword
+} from '../utils/validation.ts';
+import { extractYouTubeVideoId, normalizeYouTubeUrlIfNeeded } from '../utils/youtube.ts';
+import { YouTubeCleanPlayer } from './YouTubeCleanPlayer.tsx';
 
 export type AdminRole = 'admin_principal' | 'admin_secondaire' | 'utilisateur';
 
@@ -784,17 +791,22 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const heroVideoRef = useRef<HTMLVideoElement | null>(null);
   const formationsVideoRef = useRef<HTMLVideoElement | null>(null);
 
-  const parseVideoSource = (rawUrl?: string): { isEmbed: boolean; embedUrl?: string; cleanUrl: string } => {
+  const parseVideoSource = (rawUrl?: string): {
+    isEmbed: boolean;
+    youtubeId?: string;
+    embedUrl?: string;
+    cleanUrl: string;
+  } => {
     const url = (rawUrl || '').trim();
     const defaultLocal = '/assets/videos/electromen-hero.mp4';
     if (!url || url.includes('BigBuckBunny') || url.includes('commondatastorage.googleapis.com') || url.includes('mixkit.co')) {
       return { isEmbed: false, cleanUrl: defaultLocal };
     }
-    const ytMatch = url.match(/(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/|youtube\.com\/shorts\/)([^"&?\/\s]{11})/i);
-    if (ytMatch && ytMatch[1]) {
+    const youtubeId = extractYouTubeVideoId(url);
+    if (youtubeId) {
       return {
         isEmbed: true,
-        embedUrl: `https://www.youtube-nocookie.com/embed/${ytMatch[1]}?autoplay=1&mute=1&loop=1&playlist=${ytMatch[1]}&controls=1&modestbranding=1&rel=0&playsinline=1`,
+        youtubeId,
         cleanUrl: url
       };
     }
@@ -929,6 +941,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   >({});
   const [revealedDossierPasswordIds, setRevealedDossierPasswordIds] = useState<Record<string, boolean>>({});
   const [showNewInvestorPassword, setShowNewInvestorPassword] = useState(false);
+  const [showNewInvestorPasswordConfirm, setShowNewInvestorPasswordConfirm] = useState(false);
+  const [newInvestorPasswordError, setNewInvestorPasswordError] = useState<string | null>(null);
   const [showResetInvestorPassword, setShowResetInvestorPassword] = useState(false);
   const [newInvestorAllocations, setNewInvestorAllocations] = useState<ShareAllocation[]>([]);
   const [allocationsTouched, setAllocationsTouched] = useState(false);
@@ -936,13 +950,32 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [archiveError, setArchiveError] = useState<string | null>(null);
 
   const generateProvisionalPassword = (): string => {
-    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
-    const array = new Uint32Array(12);
+    const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+    const lower = 'abcdefghijkmnopqrstuvwxyz';
+    const digits = '23456789';
+    const specials = '!@#$%&*?';
+    const all = `${upper}${lower}${digits}${specials}`;
+    const pick = (pool: string, rand: number) => pool[rand % pool.length];
+
     if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-      crypto.getRandomValues(array);
-      return Array.from(array, (n) => alphabet[n % alphabet.length]).join('');
+      const randomValues = new Uint32Array(24);
+      crypto.getRandomValues(randomValues);
+      const chars = [
+        pick(upper, randomValues[0]),
+        pick(lower, randomValues[1]),
+        pick(digits, randomValues[2]),
+        pick(specials, randomValues[3])
+      ];
+      for (let i = 4; i < 12; i += 1) {
+        chars.push(pick(all, randomValues[i]));
+      }
+      for (let i = chars.length - 1; i > 0; i -= 1) {
+        const j = randomValues[12 + i] % (i + 1);
+        [chars[i], chars[j]] = [chars[j], chars[i]];
+      }
+      return chars.join('');
     }
-    return `ELM${Math.random().toString(36).slice(2, 8)}${Date.now().toString(36).slice(-4)}`;
+    return `Elm!${Math.floor(1000 + Math.random() * 9000)}aB`;
   };
 
   const handleCreateAndPublishOperation = (e: React.FormEvent) => {
@@ -1116,8 +1149,18 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     if (!onCreateInvestor || !hasPerm('manage_investors')) return;
     setInvestorCreateError(null);
     setInvestorCreateMessage(null);
+    setNewInvestorPasswordError(null);
     const submittedPassword = newInvestor.password.trim();
     const submittedPasswordConfirm = newInvestor.passwordConfirm.trim();
+    const passwordCheck = validateStrongPassword(submittedPassword, {
+      email: newInvestor.email,
+      firstName: newInvestor.firstName,
+      lastName: newInvestor.lastName
+    });
+    if (!passwordCheck.isValid) {
+      setNewInvestorPasswordError(INVESTOR_PASSWORD_ERROR);
+      return;
+    }
     if (submittedPassword !== submittedPasswordConfirm) {
       setInvestorCreateError('La confirmation du mot de passe ne correspond pas.');
       return;
@@ -1292,8 +1335,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     rawPassword: string
   ) => {
     const submittedPassword = rawPassword.trim();
-    if (submittedPassword.length < 8 || submittedPassword.length > 128) {
-      setInvestorPasswordError('Le mot de passe doit comporter entre 8 et 128 caractères.');
+    const passwordCheck = validateStrongPassword(submittedPassword, { email: emailKey });
+    if (!passwordCheck.isValid) {
+      setInvestorPasswordError(INVESTOR_PASSWORD_ERROR);
       return;
     }
     if (!onResetInvestorPassword) return;
@@ -2637,7 +2681,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     }
     if (!newCourseTitle.trim()) return;
 
-    let finalImageUrl = newCourseImageUrl.trim();
+    let finalImageUrl = normalizeYouTubeUrlIfNeeded(newCourseImageUrl);
     if (finalImageUrl.startsWith('data:image/')) {
       finalImageUrl = await compressImageDataUrl(finalImageUrl, {
         maxWidth: 800,
@@ -4497,21 +4541,37 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-white border border-slate-200">
                 <div className="space-y-1.5">
                   <label className="text-[11px] text-slate-700 font-bold block">
-                    Affiche / Capture Carrousel (compressée WebP)
+                    Affiche / Capture Carrousel (image WebP ou lien YouTube)
                   </label>
                   <div className="flex gap-2 items-center">
-                    {newCourseImageUrl && (
-                      <img
-                        src={newCourseImageUrl}
-                        alt="Aperçu affiche"
-                        className="w-12 h-9 rounded-md object-cover border border-slate-200 shrink-0"
-                      />
-                    )}
+                    {(() => {
+                      const posterYtId = extractYouTubeVideoId(newCourseImageUrl);
+                      if (posterYtId) {
+                        return (
+                          <span
+                            className="px-2 py-1 rounded-md bg-amber-100 text-amber-900 font-mono text-[10px] font-bold shrink-0"
+                            title={`ID YouTube détecté : ${posterYtId}`}
+                          >
+                            YT: {posterYtId}
+                          </span>
+                        );
+                      }
+                      if (newCourseImageUrl.trim()) {
+                        return (
+                          <img
+                            src={newCourseImageUrl}
+                            alt="Aperçu affiche"
+                            className="w-12 h-9 rounded-md object-cover border border-slate-200 shrink-0"
+                          />
+                        );
+                      }
+                      return null;
+                    })()}
                     <input
                       type="text"
                       value={newCourseImageUrl}
                       onChange={(e) => setNewCourseImageUrl(e.target.value)}
-                      placeholder="URL affiche ou importer une image..."
+                      placeholder="URL image, lien YouTube (watch, shorts, youtu.be) ou importer..."
                       className="flex-1 min-w-0 bg-white border border-slate-300 rounded-lg p-1.5 text-slate-900 outline-none"
                     />
                     <label
@@ -4523,6 +4583,18 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       <input type="file" accept="image/*" className="hidden" onChange={handleCourseCoverUpload} />
                     </label>
                   </div>
+                  {(() => {
+                    const posterYtId = extractYouTubeVideoId(newCourseImageUrl);
+                    if (!posterYtId) return null;
+                    return (
+                      <div className="aspect-video w-full rounded-lg overflow-hidden border border-slate-200 bg-slate-950">
+                        <YouTubeCleanPlayer
+                          videoId={posterYtId}
+                          title={newCourseTitle.trim() || 'Aperçu affiche vidéo'}
+                        />
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <div className="space-y-1.5">
@@ -4662,17 +4734,30 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3"
                           >
                             <div className="flex items-center gap-3 min-w-0">
-                              {c.imageUrl ? (
-                                <img
-                                  src={c.imageUrl}
-                                  alt={c.title}
-                                  className="w-12 h-9 rounded-lg object-cover border border-slate-200 shrink-0"
-                                />
-                              ) : (
-                                <div className="w-12 h-9 rounded-lg bg-slate-200 text-slate-500 flex items-center justify-center shrink-0">
-                                  <span className="material-symbols-outlined text-base">school</span>
-                                </div>
-                              )}
+                              {(() => {
+                                const posterYtId = extractYouTubeVideoId(c.imageUrl);
+                                if (posterYtId) {
+                                  return (
+                                    <div className="w-20 aspect-video rounded-lg overflow-hidden border border-slate-200 shrink-0 bg-slate-950">
+                                      <YouTubeCleanPlayer videoId={posterYtId} title={c.title} />
+                                    </div>
+                                  );
+                                }
+                                if (c.imageUrl) {
+                                  return (
+                                    <img
+                                      src={c.imageUrl}
+                                      alt={c.title}
+                                      className="w-12 h-9 rounded-lg object-cover border border-slate-200 shrink-0"
+                                    />
+                                  );
+                                }
+                                return (
+                                  <div className="w-12 h-9 rounded-lg bg-slate-200 text-slate-500 flex items-center justify-center shrink-0">
+                                    <span className="material-symbols-outlined text-base">school</span>
+                                  </div>
+                                );
+                              })()}
                               <div className="min-w-0">
                                 <div className="flex flex-wrap items-center gap-2">
                                   <span className="text-xs font-bold text-slate-900 truncate">{c.title}</span>
@@ -5146,6 +5231,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               <div className="aspect-video rounded-xl overflow-hidden bg-black border border-slate-200 relative group">
                 {(() => {
                   const p = parseVideoSource(formationsVideoUrl);
+                  if (p.isEmbed && p.youtubeId) {
+                    return (
+                      <YouTubeCleanPlayer
+                        videoId={p.youtubeId}
+                        title="Aperçu Vidéo Formations"
+                      />
+                    );
+                  }
                   if (p.isEmbed && p.embedUrl) {
                     return (
                       <iframe
@@ -5169,7 +5262,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     />
                   );
                 })()}
-                <div className="absolute top-2 right-2 px-2 py-0.5 rounded bg-black/70 text-[10px] font-mono text-white flex items-center gap-1 pointer-events-none">
+                <div className="absolute top-2 right-2 z-20 px-2 py-0.5 rounded bg-black/70 text-[10px] font-mono text-white flex items-center gap-1 pointer-events-none">
                   <span className={`w-1.5 h-1.5 rounded-full ${isFormationsPlaying ? 'bg-emerald-400 animate-pulse' : 'bg-cyan-400'}`}></span>
                   <span>{isFormationsPlaying ? 'Aperçu Actif' : 'Pause'}</span>
                 </div>
@@ -5575,40 +5668,88 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   </>
                 )}
                 <input required type="email" autoComplete="email" value={newInvestor.email} onChange={(event) => setNewInvestor({ ...newInvestor, email: event.target.value })} placeholder={investorProvisioningMode === 'existing' ? 'Adresse e-mail déjà enregistrée' : 'Adresse e-mail'} className="rounded-lg border border-slate-300 p-2 text-xs" />
-                <div className="flex items-center gap-1.5">
-                  <input required type={showNewInvestorPassword ? 'text' : 'password'} autoComplete="new-password" minLength={8} maxLength={128} value={newInvestor.password} onChange={(event) => setNewInvestor({ ...newInvestor, password: event.target.value })} placeholder="Mot de passe provisoire (8+ caractères)" className="flex-1 rounded-lg border border-slate-300 p-2 text-xs font-mono" />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const generated = generateProvisionalPassword();
-                      setNewInvestor((prev) => ({ ...prev, password: generated, passwordConfirm: generated }));
-                      setShowNewInvestorPassword(true);
-                    }}
-                    className="px-2.5 py-2 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-[11px] shrink-0 cursor-pointer"
-                    title="Générer un mot de passe fort"
-                  >
-                    Générer
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowNewInvestorPassword((v) => !v)}
-                    className="px-2 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold shrink-0 cursor-pointer"
-                    title={showNewInvestorPassword ? 'Masquer' : 'Afficher'}
-                  >
-                    <span className="material-symbols-outlined text-sm">{showNewInvestorPassword ? 'visibility_off' : 'visibility'}</span>
-                  </button>
-                  {newInvestor.password && (
+                <div>
+                  <div className="flex items-center gap-1.5">
+                    <div className="relative flex-1">
+                      <input
+                        required
+                        type={showNewInvestorPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        maxLength={128}
+                        value={newInvestor.password}
+                        onChange={(event) => {
+                          setNewInvestor({ ...newInvestor, password: event.target.value });
+                          if (newInvestorPasswordError) setNewInvestorPasswordError(null);
+                        }}
+                        placeholder="Mot de passe provisoire"
+                        aria-invalid={Boolean(newInvestorPasswordError)}
+                        className={`w-full rounded-lg border p-2 pr-9 text-xs font-mono ${
+                          newInvestorPasswordError ? 'border-red-400 focus:border-red-500' : 'border-slate-300'
+                        }`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowNewInvestorPassword((v) => !v)}
+                        aria-label={showNewInvestorPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer flex items-center justify-center p-0.5"
+                      >
+                        <span className="material-symbols-outlined text-[18px]">{showNewInvestorPassword ? 'visibility_off' : 'visibility'}</span>
+                      </button>
+                    </div>
                     <button
                       type="button"
-                      onClick={() => handleCopyText(newInvestor.password, 'new_inv_pwd')}
-                      className="px-2 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold shrink-0 cursor-pointer"
-                      title="Copier le mot de passe"
+                      onClick={() => {
+                        const generated = generateProvisionalPassword();
+                        setNewInvestor((prev) => ({ ...prev, password: generated, passwordConfirm: generated }));
+                        setNewInvestorPasswordError(null);
+                        setShowNewInvestorPassword(true);
+                      }}
+                      className="px-2.5 py-2 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-[11px] shrink-0 cursor-pointer"
+                      title="Générer un mot de passe fort"
                     >
-                      <span className="material-symbols-outlined text-sm">{copiedKey === 'new_inv_pwd' ? 'done' : 'content_copy'}</span>
+                      Générer
                     </button>
+                    {newInvestor.password && (
+                      <button
+                        type="button"
+                        onClick={() => handleCopyText(newInvestor.password, 'new_inv_pwd')}
+                        className="px-2 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold shrink-0 cursor-pointer"
+                        title="Copier le mot de passe"
+                      >
+                        <span className="material-symbols-outlined text-sm">{copiedKey === 'new_inv_pwd' ? 'done' : 'content_copy'}</span>
+                      </button>
+                    )}
+                  </div>
+                  {newInvestorPasswordError ? (
+                    <p role="alert" className="mt-1 text-[11px] font-medium text-red-600 leading-snug">
+                      {newInvestorPasswordError}
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-[11px] text-slate-500 leading-snug">
+                      {INVESTOR_PASSWORD_HINT}
+                    </p>
                   )}
                 </div>
-                <input required type={showNewInvestorPassword ? 'text' : 'password'} autoComplete="new-password" minLength={8} maxLength={128} value={newInvestor.passwordConfirm} onChange={(event) => setNewInvestor({ ...newInvestor, passwordConfirm: event.target.value })} placeholder="Confirmer le mot de passe" className="rounded-lg border border-slate-300 p-2 text-xs font-mono" />
+                <div className="relative self-start">
+                  <input
+                    required
+                    type={showNewInvestorPasswordConfirm ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    maxLength={128}
+                    value={newInvestor.passwordConfirm}
+                    onChange={(event) => setNewInvestor({ ...newInvestor, passwordConfirm: event.target.value })}
+                    placeholder="Confirmer le mot de passe"
+                    className="w-full rounded-lg border border-slate-300 p-2 pr-9 text-xs font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewInvestorPasswordConfirm((v) => !v)}
+                    aria-label={showNewInvestorPasswordConfirm ? 'Masquer la confirmation' : 'Afficher la confirmation'}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer flex items-center justify-center p-0.5"
+                  >
+                    <span className="material-symbols-outlined text-[18px]">{showNewInvestorPasswordConfirm ? 'visibility_off' : 'visibility'}</span>
+                  </button>
+                </div>
                 {investorProvisioningMode === 'new' && (
                   <>
                     <label className="text-[11px] text-slate-600">Montant déjà investi (FCFA)<input type="number" min="0" step="1" value={newInvestor.totalInvested} onChange={(event) => setNewInvestor({ ...newInvestor, totalInvested: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-xs" /></label>
@@ -6075,17 +6216,32 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                     </label>
                                     <div className="flex flex-col sm:flex-row gap-2">
                                       <div className="flex flex-1 items-center gap-1.5">
-                                        <input
-                                          required
-                                          type={showResetInvestorPassword ? 'text' : 'password'}
-                                          autoComplete="new-password"
-                                          minLength={8}
-                                          maxLength={128}
-                                          value={investorResetPassword}
-                                          onChange={(event) => setInvestorResetPassword(event.target.value)}
-                                          placeholder="Nouveau mot de passe (8+ caractères)"
-                                          className="flex-1 rounded-lg border border-slate-300 bg-white p-2 text-xs font-mono text-slate-900"
-                                        />
+                                        <div className="relative flex-1">
+                                          <input
+                                            required
+                                            type={showResetInvestorPassword ? 'text' : 'password'}
+                                            autoComplete="new-password"
+                                            maxLength={128}
+                                            value={investorResetPassword}
+                                            onChange={(event) => {
+                                              setInvestorResetPassword(event.target.value);
+                                              if (investorPasswordError) setInvestorPasswordError(null);
+                                            }}
+                                            placeholder="Nouveau mot de passe"
+                                            aria-invalid={Boolean(investorPasswordError)}
+                                            className={`w-full rounded-lg border bg-white p-2 pr-9 text-xs font-mono text-slate-900 ${
+                                              investorPasswordError ? 'border-red-400 focus:border-red-500' : 'border-slate-300'
+                                            }`}
+                                          />
+                                          <button
+                                            type="button"
+                                            onClick={() => setShowResetInvestorPassword((v) => !v)}
+                                            aria-label={showResetInvestorPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+                                            className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer flex items-center justify-center p-0.5"
+                                          >
+                                            <span className="material-symbols-outlined text-[18px]">{showResetInvestorPassword ? 'visibility_off' : 'visibility'}</span>
+                                          </button>
+                                        </div>
                                         <button
                                           type="button"
                                           disabled={investorManagementLoading}
@@ -6094,14 +6250,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                           title="Générer et enregistrer immédiatement ce mot de passe en base"
                                         >
                                           Générer &amp; Activer
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => setShowResetInvestorPassword((v) => !v)}
-                                          className="px-2 py-2 rounded-lg bg-white border border-slate-300 text-slate-700 text-[11px] font-bold shrink-0 cursor-pointer"
-                                          title={showResetInvestorPassword ? 'Masquer' : 'Afficher'}
-                                        >
-                                          <span className="material-symbols-outlined text-sm">{showResetInvestorPassword ? 'visibility_off' : 'visibility'}</span>
                                         </button>
                                       </div>
                                       <button
@@ -6112,7 +6260,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                         Enregistrer le mot de passe
                                       </button>
                                     </div>
-                                    {investorPasswordError && <p role="alert" className="text-xs font-semibold text-red-700">{investorPasswordError}</p>}
+                                    {investorPasswordError ? (
+                                      <p role="alert" className="text-[11px] font-medium text-red-600 leading-snug">{investorPasswordError}</p>
+                                    ) : (
+                                      <p className="text-[11px] text-slate-500 leading-snug">{INVESTOR_PASSWORD_HINT}</p>
+                                    )}
                                     {investorPasswordMessage && <p role="status" className="text-xs font-semibold text-emerald-700">{investorPasswordMessage}</p>}
                                   </form>
                                 )}

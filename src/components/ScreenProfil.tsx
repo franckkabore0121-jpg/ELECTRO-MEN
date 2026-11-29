@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { InvestorWallet, InvestorProfile, ProfitDistribution, InvestmentProject } from '../data/mockData.ts';
 import type { ShareAllocation } from './ScreenBourseIR.tsx';
+import { INVESTOR_PASSWORD_ERROR, validateStrongPassword } from '../utils/validation.ts';
+import { InvestorPasswordInput } from './InvestorPasswordInput.tsx';
 
 interface ScreenProfilProps {
   currentProfile?: InvestorProfile | null;
@@ -49,6 +51,7 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [newPasswordFieldError, setNewPasswordFieldError] = useState<string | null>(null);
   const [securitySuccessMsg, setSecuritySuccessMsg] = useState<string | null>(null);
   const [securityErrorMsg, setSecurityErrorMsg] = useState<string | null>(null);
   const [securitySubmitting, setSecuritySubmitting] = useState(false);
@@ -90,14 +93,19 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
     if (!currentProfile) return;
     setSecurityErrorMsg(null);
     setSecuritySuccessMsg(null);
+    setNewPasswordFieldError(null);
 
     if (!currentPassword) {
       setSecurityErrorMsg('Veuillez saisir votre mot de passe actuel.');
       return;
     }
 
-    if (newPassword.length < 12 || newPassword.length > 128) {
-      setSecurityErrorMsg('Le nouveau mot de passe doit comporter entre 12 et 128 caractères.');
+    const pwdCheck = validateStrongPassword(newPassword, {
+      email: currentProfile.email,
+      firstName: currentProfile.name
+    });
+    if (!pwdCheck.isValid) {
+      setNewPasswordFieldError(INVESTOR_PASSWORD_ERROR);
       return;
     }
 
@@ -124,6 +132,7 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
+      setNewPasswordFieldError(null);
       setTimeout(() => {
         setSecuritySuccessMsg(null);
       }, 3000);
@@ -688,51 +697,45 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
               )}
 
               <form onSubmit={handleChangePassword} className="space-y-3.5 text-xs max-w-md">
-                <div className="space-y-1">
-                  <label className="text-[11px] font-bold text-slate-700 block">
-                    Mot de passe actuel *
-                  </label>
-                  <input
-                    type="password"
-                    required
-                    value={currentPassword}
-                    onChange={(e) => setCurrentPassword(e.target.value)}
-                    placeholder="Saisissez votre mot de passe actuel..."
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-slate-900 font-mono focus:bg-white focus:border-amber-500 outline-none"
-                  />
-                </div>
+                <InvestorPasswordInput
+                  id="profile-current-password"
+                  label="Mot de passe actuel *"
+                  labelClassName="text-[11px] font-bold text-slate-700 block mb-1"
+                  value={currentPassword}
+                  onChange={setCurrentPassword}
+                  placeholder="Saisissez votre mot de passe actuel"
+                  autoComplete="current-password"
+                  showHint={false}
+                  inputClassName="font-mono"
+                />
 
-                <div className="space-y-1">
-                  <label className="text-[11px] font-bold text-slate-700 block">
-                    Nouveau mot de passe *
-                  </label>
-                  <input
-                    type="password"
-                    required
-                    minLength={12}
-                    maxLength={128}
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="12 à 128 caractères..."
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-slate-900 font-mono focus:bg-white focus:border-amber-500 outline-none"
-                  />
-                </div>
+                <InvestorPasswordInput
+                  id="profile-new-password"
+                  label="Nouveau mot de passe *"
+                  labelClassName="text-[11px] font-bold text-slate-700 block mb-1"
+                  value={newPassword}
+                  onChange={(value) => {
+                    setNewPassword(value);
+                    if (newPasswordFieldError) setNewPasswordFieldError(null);
+                  }}
+                  placeholder="Votre nouveau mot de passe"
+                  autoComplete="new-password"
+                  showHint={true}
+                  error={newPasswordFieldError}
+                  inputClassName="font-mono"
+                />
 
-                <div className="space-y-1">
-                  <label className="text-[11px] font-bold text-slate-700 block">
-                    Confirmer le nouveau mot de passe *
-                  </label>
-                  <input
-                    type="password"
-                    required
-                    minLength={12}
-                    maxLength={128}
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="Retapez le nouveau mot de passe..."
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-slate-900 font-mono focus:bg-white focus:border-amber-500 outline-none"
-                  />
-                </div>
+                <InvestorPasswordInput
+                  id="profile-confirm-password"
+                  label="Confirmer le nouveau mot de passe *"
+                  labelClassName="text-[11px] font-bold text-slate-700 block mb-1"
+                  value={confirmPassword}
+                  onChange={setConfirmPassword}
+                  placeholder="Retapez le nouveau mot de passe"
+                  autoComplete="new-password"
+                  showHint={false}
+                  inputClassName="font-mono"
+                />
 
                 <div className="pt-2">
                   <button

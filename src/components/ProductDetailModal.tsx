@@ -2,7 +2,9 @@ import React, { useState } from 'react';
 import { Product, WHATSAPP_CONTACTS, getProductStockStatus } from '../data/mockData.ts';
 import { openBoutiqueWhatsAppBuy, getBoutiqueContact } from '../utils/whatsapp.ts';
 import { formatProductTitle, resolveProductImageUrl } from '../utils/productFormat.ts';
+import { extractYouTubeVideoId } from '../utils/youtube.ts';
 import { ProductImage } from './ProductImage.tsx';
+import { YouTubeCleanPlayer } from './YouTubeCleanPlayer.tsx';
 
 interface ProductDetailModalProps {
   product: Product | null;
@@ -183,15 +185,31 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
             {/* Gestion Image Réelle vs Image à ajouter */}
             {isVideoPlaying && product.videoUrl ? (
-              <div className="w-full h-48 bg-black rounded-xl overflow-hidden select-none">
-                <video
-                  src={product.videoUrl}
-                  autoPlay
-                  playsInline
-                  controls={false}
-                  className="w-full h-full object-contain pointer-events-none"
-                />
-              </div>
+              (() => {
+                const ytId = extractYouTubeVideoId(product.videoUrl);
+                if (ytId) {
+                  return (
+                    <div className="w-full aspect-video bg-black rounded-xl overflow-hidden">
+                      <YouTubeCleanPlayer
+                        videoId={ytId}
+                        title={displayTitle}
+                        posterUrl={resolveProductImageUrl(product)}
+                      />
+                    </div>
+                  );
+                }
+                return (
+                  <div className="w-full h-48 bg-black rounded-xl overflow-hidden select-none">
+                    <video
+                      src={product.videoUrl}
+                      autoPlay
+                      playsInline
+                      controls={false}
+                      className="w-full h-full object-contain pointer-events-none"
+                    />
+                  </div>
+                );
+              })()
             ) : (
               <div className="w-full h-48 flex items-center justify-center">
                 <ProductImage

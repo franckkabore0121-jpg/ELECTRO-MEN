@@ -447,71 +447,44 @@ function containsPersonalToken(
   return tokens.some((token) => passwordLower.includes(token));
 }
 
+export const INVESTOR_PASSWORD_HINT =
+  '8 caractères minimum, incluant une majuscule, une minuscule, un chiffre et un caractère spécial.';
+
+export const INVESTOR_PASSWORD_ERROR =
+  'Mot de passe invalide : utilisez au moins 8 caractères avec majuscule, minuscule, chiffre et caractère spécial.';
+
 export function evaluatePasswordStrength(
   password: string,
-  context?: { email?: string; firstName?: string; lastName?: string }
+  _context?: { email?: string; firstName?: string; lastName?: string }
 ): PasswordStrengthEvaluation {
   const value = typeof password === 'string' ? password : '';
-  const lower = value.toLowerCase();
 
   const hasControlOrEdgeSpace =
     value.length > 0 && (/[\u0000-\u001F\u007F]/.test(value) || value.trim() !== value);
-  const hasMinLength = value.length >= 12 && value.length <= 128;
+  const hasMinLength = value.length >= 8 && value.length <= 128;
   const hasUppercase = /[A-Z]/.test(value);
   const hasLowercase = /[a-z]/.test(value);
   const hasDigit = /[0-9]/.test(value);
   const hasSpecial = /[^A-Za-z0-9\s]/.test(value);
 
-  const hasRepeatedChars = /(.)\1{2,}/.test(value);
-  const isCommonPassword =
-    COMMON_WEAK_PASSWORDS.has(lower) ||
-    WEAK_SUBSTRINGS.some((word) => lower.includes(word));
-  const hasSequence = hasSequentialRun(lower, 4);
-  const hasPersonalInfo = containsPersonalToken(lower, context);
-
-  const noWeakPattern =
-    value.length > 0 &&
-    !hasControlOrEdgeSpace &&
-    !hasRepeatedChars &&
-    !isCommonPassword &&
-    !hasSequence &&
-    !hasPersonalInfo;
-
   const criteria: PasswordCriterion[] = [
-    { id: 'length', label: '12 caractères minimum', met: hasMinLength },
-    { id: 'upper', label: 'Au moins 1 majuscule (A-Z)', met: hasUppercase },
-    { id: 'lower', label: 'Au moins 1 minuscule (a-z)', met: hasLowercase },
-    { id: 'digit', label: 'Au moins 1 chiffre (0-9)', met: hasDigit },
-    { id: 'special', label: 'Au moins 1 caractère spécial (!@#$…)', met: hasSpecial },
-    { id: 'pattern', label: 'Sans suite simple, répétition ou info personnelle', met: noWeakPattern }
+    { id: 'length', label: '8 caractères minimum', met: hasMinLength && !hasControlOrEdgeSpace },
+    { id: 'upper', label: '1 majuscule', met: hasUppercase },
+    { id: 'lower', label: '1 minuscule', met: hasLowercase },
+    { id: 'digit', label: '1 chiffre', met: hasDigit },
+    { id: 'special', label: '1 caractère spécial', met: hasSpecial }
   ];
 
-  const isValid = criteria.every((c) => c.met);
-  let error: string | undefined;
+  const isValid =
+    value.length > 0 &&
+    !hasControlOrEdgeSpace &&
+    hasMinLength &&
+    hasUppercase &&
+    hasLowercase &&
+    hasDigit &&
+    hasSpecial;
 
-  if (!value) {
-    error = 'Veuillez saisir un mot de passe sécurisé.';
-  } else if (hasControlOrEdgeSpace) {
-    error = 'Le mot de passe ne doit pas commencer ou finir par un espace ni contenir de caractères de contrôle.';
-  } else if (value.length < 12 || value.length > 128) {
-    error = 'Le mot de passe doit comporter entre 12 et 128 caractères.';
-  } else if (!hasUppercase) {
-    error = 'Le mot de passe doit contenir au moins une lettre majuscule.';
-  } else if (!hasLowercase) {
-    error = 'Le mot de passe doit contenir au moins une lettre minuscule.';
-  } else if (!hasDigit) {
-    error = 'Le mot de passe doit contenir au moins un chiffre.';
-  } else if (!hasSpecial) {
-    error = 'Le mot de passe doit contenir au moins un caractère spécial (ex: ! @ # $ % & *).';
-  } else if (hasPersonalInfo) {
-    error = 'Le mot de passe ne doit pas contenir votre nom, prénom ou adresse e-mail.';
-  } else if (isCommonPassword) {
-    error = 'Ce mot de passe est trop courant ou prévisible. Choisissez une combinaison unique.';
-  } else if (hasSequence) {
-    error = 'Évitez les suites prévisibles (ex: 1234, abcd, azerty, qwerty).';
-  } else if (hasRepeatedChars) {
-    error = 'Évitez de répéter le même caractère 3 fois de suite (ex: aaa, 111).';
-  }
+  const error = isValid ? undefined : INVESTOR_PASSWORD_ERROR;
 
   if (!value) {
     return { isValid: false, error, score: 0, level: 'faible', label: 'Faible', criteria };
@@ -523,9 +496,7 @@ export function evaluatePasswordStrength(
   let label = 'Faible';
 
   if (isValid) {
-    const specialCount = (value.match(/[^A-Za-z0-9\s]/g) || []).length;
-    const digitCount = (value.match(/[0-9]/g) || []).length;
-    if (value.length >= 16 || (value.length >= 14 && specialCount >= 2 && digitCount >= 2)) {
+    if (value.length >= 12) {
       score = 4;
       level = 'tres_fort';
       label = 'Très fort';
@@ -534,16 +505,7 @@ export function evaluatePasswordStrength(
       level = 'fort';
       label = 'Fort';
     }
-  } else if (!noWeakPattern || value.length < 8 || metCount <= 2) {
-    score = 1;
-    level = 'faible';
-    label = 'Faible';
-  } else if (metCount <= 4) {
-    score = 2;
-    level = 'moyen';
-    label = 'Moyen';
-  } else {
-    // 5/6 met (e.g. missing 1 character class or length < 12)
+  } else if (metCount >= 3 && hasMinLength) {
     score = 2;
     level = 'moyen';
     label = 'Moyen';

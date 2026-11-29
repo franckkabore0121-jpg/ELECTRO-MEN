@@ -37,37 +37,29 @@ describe('validateStrictEmail', () => {
 });
 
 describe('evaluatePasswordStrength & validateStrongPassword', () => {
-  const context = {
-    email: 'ibrahim.ouedraogo@fasomail.bf',
-    firstName: 'Ibrahim',
-    lastName: 'Ouedraogo'
-  };
+  it('rejects passwords shorter than 8 chars or missing any required character class with the exact French error', () => {
+    const expectedError =
+      'Mot de passe invalide : utilisez au moins 8 caractères avec majuscule, minuscule, chiffre et caractère spécial.';
 
-  it('rejects short passwords or passwords missing required character classes', () => {
-    expect(validateStrongPassword('Abc!1234', context).isValid).toBe(false);
-    expect(validateStrongPassword('monmotdepasselong1!', context).isValid).toBe(false); // no uppercase
-    expect(validateStrongPassword('MONMOTDEPASSELONG1!', context).isValid).toBe(false); // no lowercase
-    expect(validateStrongPassword('MonMotDePasseLong!!', context).isValid).toBe(false); // no digit
-    expect(validateStrongPassword('MonMotDePasseLong12', context).isValid).toBe(false); // no special
+    for (const bad of [
+      'Abc!123', // 7 chars
+      'monmotdepasse1!', // no uppercase
+      'MONMOTDEPASSE1!', // no lowercase
+      'MonMotDePasse!!', // no digit
+      'MonMotDePasse12', // no special
+      ' Abc1234!' // leading space
+    ]) {
+      const res = validateStrongPassword(bad);
+      expect(res.isValid).toBe(false);
+      expect(res.error).toBe(expectedError);
+    }
   });
 
-  it('rejects common weak passwords, sequential runs, repeated chars, and personal info', () => {
-    expect(validateStrongPassword('Password123!@', context).isValid).toBe(false);
-    expect(validateStrongPassword('Azerty987!Xy', context).isValid).toBe(false);
-    expect(validateStrongPassword('Faso1234!Kyr', context).isValid).toBe(false);
-    expect(validateStrongPassword('FasoAbcd!97K', context).isValid).toBe(false);
-    expect(validateStrongPassword('Faaa97!KyrZp', context).isValid).toBe(false);
-    expect(validateStrongPassword('Ibrahim97!KyrZ', context).isValid).toBe(false);
-    expect(validateStrongPassword('Ouedraogo9!K', context).isValid).toBe(false);
-  });
+  it('accepts passwords of 8+ chars containing uppercase, lowercase, digit, and special char', () => {
+    expect(validateStrongPassword('Abcd123!').isValid).toBe(true);
+    expect(validateStrongPassword('K@bore97').isValid).toBe(true);
 
-  it('accepts strong unique passwords of 12+ chars and computes strength levels accurately', () => {
-    const fort = evaluatePasswordStrength('K@bore97#Faso', context);
-    expect(fort.isValid).toBe(true);
-    expect(fort.level).toBe('fort');
-    expect(fort.score).toBe(3);
-
-    const tresFort = evaluatePasswordStrength('F@s0-K@b0re!2026#Ir', context);
+    const tresFort = evaluatePasswordStrength('F@s0-K@b0re!2026#Ir');
     expect(tresFort.isValid).toBe(true);
     expect(tresFort.level).toBe('tres_fort');
     expect(tresFort.score).toBe(4);
