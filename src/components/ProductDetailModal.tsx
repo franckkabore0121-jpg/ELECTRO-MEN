@@ -190,17 +190,13 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 if (ytId) {
                   const ytShorts = isYouTubeShortsUrl(product.videoUrl);
                   return (
-                    <div
-                      className={`bg-black rounded-xl overflow-hidden ${
-                        ytShorts ? 'aspect-[9/16] w-full max-w-[220px] mx-auto' : 'w-full aspect-video'
-                      }`}
-                    >
+                    <div className="relative w-full aspect-video bg-black rounded-xl overflow-hidden">
                       <YouTubeCleanPlayer
                         videoId={ytId}
                         title={displayTitle}
                         mode="locked"
                         isShorts={ytShorts}
-                        fitMode="match-container"
+                        fitMode="cover-shorts-in-landscape"
                       />
                     </div>
                   );

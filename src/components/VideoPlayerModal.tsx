@@ -148,20 +148,14 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         </div>
 
         {/* Video Canvas Container */}
-        <div
-          className={`relative bg-black flex items-center justify-center overflow-hidden select-none ${
-            parsed.isEmbed && parsed.youtubeId && parsed.isShorts
-              ? 'aspect-[9/16] w-full max-w-[340px] mx-auto'
-              : 'w-full aspect-video'
-          }`}
-        >
+        <div className="relative bg-black w-full aspect-video flex items-center justify-center overflow-hidden select-none">
           {parsed.isEmbed && parsed.youtubeId ? (
             <YouTubeCleanPlayer
               videoId={parsed.youtubeId}
               title={currentModuleTitle}
               mode="locked"
               isShorts={Boolean(parsed.isShorts)}
-              fitMode="match-container"
+              fitMode="cover-shorts-in-landscape"
             />
           ) : parsed.isEmbed && parsed.embedUrl ? (
             <iframe

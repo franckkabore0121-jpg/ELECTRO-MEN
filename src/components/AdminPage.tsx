@@ -4554,20 +4554,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 )}
               </div>
 
-              {/* Affiche Carrousel (image fixe), Vidéo YouTube/MP4 & Lien d'accès débloqué après paiement */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-white border border-slate-200">
-                <div className="space-y-1.5">
+              {/* Affiche de présentation (image fixe à gauche) & Vidéo de présentation (lecteur horizontal 16:9 à droite) */}
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start p-3.5 rounded-xl bg-white border border-slate-200">
+                <div className="md:col-span-4 space-y-2">
                   <label className="text-[11px] text-slate-700 font-bold block">
-                    Affiche / Couverture (image WebP, JPG ou PNG uniquement)
+                    Affiche de présentation (image WebP, JPG ou PNG uniquement)
                   </label>
                   <div className="flex gap-2 items-center">
-                    {newCourseImageUrl.trim() && !extractYouTubeVideoId(newCourseImageUrl) && (
-                      <img
-                        src={newCourseImageUrl}
-                        alt="Aperçu affiche"
-                        className="w-12 h-9 rounded-md object-cover border border-slate-200 shrink-0"
-                      />
-                    )}
                     <input
                       type="text"
                       value={newCourseImageUrl}
@@ -4582,7 +4575,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                           setCourseImageError(null);
                         }
                       }}
-                      placeholder="URL d’image directe ou importer une image..."
+                      placeholder="URL d’image directe ou importer..."
                       className={`flex-1 min-w-0 bg-white border rounded-lg p-1.5 text-slate-900 outline-none ${
                         courseImageError ? 'border-red-400 focus:border-red-500' : 'border-slate-300'
                       }`}
@@ -4601,11 +4594,25 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       {courseImageError}
                     </p>
                   )}
+                  <div className="relative aspect-[4/3] w-full rounded-xl overflow-hidden border border-slate-200 bg-slate-100">
+                    {newCourseImageUrl.trim() && !extractYouTubeVideoId(newCourseImageUrl) ? (
+                      <img
+                        src={newCourseImageUrl}
+                        alt="Affiche de présentation"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 p-3 text-center">
+                        <span className="material-symbols-outlined text-2xl">image</span>
+                        <span className="text-[10px] mt-1">Aperçu de l’affiche fixe</span>
+                      </div>
+                    )}
+                  </div>
                 </div>
 
-                <div className="space-y-1.5">
+                <div className="md:col-span-8 space-y-2">
                   <label className="text-[11px] text-slate-700 font-bold block">
-                    Lien vidéo YouTube ou fichier vidéo (.mp4, .webm, .mov max 50 Mo)
+                    Vidéo de présentation (YouTube ou fichier .mp4, .webm, .mov max 50 Mo)
                   </label>
                   <div className="flex gap-2">
                     <input
@@ -4631,28 +4638,39 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   </div>
                   {renderVideoUploadFeedback('course')}
                   {(() => {
-                    const videoYtId = extractYouTubeVideoId(newCourseVideoUrl);
-                    if (!videoYtId) return null;
-                    const videoIsShorts = isYouTubeShortsUrl(newCourseVideoUrl);
-                    return (
-                      <div
-                        className={`rounded-lg overflow-hidden border border-slate-200 bg-slate-950 ${
-                          videoIsShorts ? 'aspect-[9/16] w-full max-w-[240px] mx-auto' : 'aspect-video w-full'
-                        }`}
-                      >
-                        <YouTubeCleanPlayer
-                          videoId={videoYtId}
-                          title={newCourseTitle.trim() || 'Aperçu vidéo de formation'}
-                          mode="admin"
-                          isShorts={videoIsShorts}
-                          fitMode="match-container"
-                        />
-                      </div>
-                    );
+                    const trimmedVideo = newCourseVideoUrl.trim();
+                    const videoYtId = extractYouTubeVideoId(trimmedVideo);
+                    if (videoYtId) {
+                      const videoIsShorts = isYouTubeShortsUrl(trimmedVideo);
+                      return (
+                        <div className="relative aspect-video w-full rounded-xl overflow-hidden border border-slate-200 bg-slate-950">
+                          <YouTubeCleanPlayer
+                            videoId={videoYtId}
+                            title={newCourseTitle.trim() || 'Vidéo de présentation'}
+                            mode="admin"
+                            isShorts={videoIsShorts}
+                            fitMode="cover-shorts-in-landscape"
+                          />
+                        </div>
+                      );
+                    }
+                    if (trimmedVideo) {
+                      return (
+                        <div className="relative aspect-video w-full rounded-xl overflow-hidden border border-slate-200 bg-slate-950">
+                          <video
+                            src={trimmedVideo}
+                            controls
+                            playsInline
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                      );
+                    }
+                    return null;
                   })()}
                 </div>
 
-                <div className="sm:col-span-2 space-y-1">
+                <div className="md:col-span-12 space-y-1">
                   <label className="text-[11px] text-slate-800 font-bold block">
                     Lien d’accès final de la formation (débloqué uniquement après paiement validé)
                   </label>
@@ -5243,105 +5261,103 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
               {(() => {
                 const p = parseVideoSource(formationsVideoUrl);
+                const isYouTube = Boolean(p.isEmbed && p.youtubeId);
                 return (
-                  <div
-                    className={`rounded-xl overflow-hidden bg-black border border-slate-200 relative group ${
-                      p.isEmbed && p.youtubeId && p.isShorts
-                        ? 'aspect-[9/16] w-full max-w-[260px] mx-auto'
-                        : 'aspect-video w-full'
-                    }`}
-                  >
-                    {p.isEmbed && p.youtubeId ? (
-                      <YouTubeCleanPlayer
-                        videoId={p.youtubeId}
-                        title="Aperçu Vidéo Formations"
-                        mode="admin"
-                        isShorts={Boolean(p.isShorts)}
-                        fitMode="match-container"
-                      />
-                    ) : p.isEmbed && p.embedUrl ? (
-                      <iframe
-                        src={p.embedUrl}
-                        title="Aperçu Vidéo Formations"
-                        className="w-full h-full object-cover border-0"
-                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                        allowFullScreen
-                      />
-                    ) : (
-                      <video
-                        ref={formationsVideoRef}
-                        src={p.cleanUrl}
-                        muted={isFormationsMuted}
-                        autoPlay
-                        loop
-                        playsInline
-                        className="w-full h-full object-cover"
-                      />
-                    )}
-                    {!(p.isEmbed && p.youtubeId) && (
-                      <div className="absolute top-2 right-2 z-20 px-2 py-0.5 rounded bg-black/70 text-[10px] font-mono text-white flex items-center gap-1 pointer-events-none">
-                        <span className={`w-1.5 h-1.5 rounded-full ${isFormationsPlaying ? 'bg-emerald-400 animate-pulse' : 'bg-cyan-400'}`}></span>
-                        <span>{isFormationsPlaying ? 'Aperçu Actif' : 'Pause'}</span>
+                  <>
+                    <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-black border border-slate-200 group">
+                      {isYouTube && p.youtubeId ? (
+                        <YouTubeCleanPlayer
+                          videoId={p.youtubeId}
+                          title="Vidéo de présentation"
+                          mode="admin"
+                          isShorts={Boolean(p.isShorts)}
+                          fitMode="cover-shorts-in-landscape"
+                        />
+                      ) : p.isEmbed && p.embedUrl ? (
+                        <iframe
+                          src={p.embedUrl}
+                          title="Vidéo de présentation"
+                          className="w-full h-full object-cover border-0"
+                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                          allowFullScreen
+                        />
+                      ) : (
+                        <video
+                          ref={formationsVideoRef}
+                          src={p.cleanUrl}
+                          muted={isFormationsMuted}
+                          autoPlay
+                          loop
+                          playsInline
+                          className="w-full h-full object-cover"
+                        />
+                      )}
+                      {!isYouTube && (
+                        <div className="absolute top-2 right-2 z-20 px-2 py-0.5 rounded bg-black/70 text-[10px] font-mono text-white flex items-center gap-1 pointer-events-none">
+                          <span className={`w-1.5 h-1.5 rounded-full ${isFormationsPlaying ? 'bg-emerald-400 animate-pulse' : 'bg-cyan-400'}`}></span>
+                          <span>{isFormationsPlaying ? 'Aperçu Actif' : 'Pause'}</span>
+                        </div>
+                      )}
+                    </div>
+
+                    {!isYouTube && (
+                      <div className="p-3 rounded-xl bg-slate-900 text-white space-y-2.5">
+                        <div className="flex items-center justify-between text-xs font-bold text-cyan-400">
+                          <span className="flex items-center gap-1.5">
+                            <span className="material-symbols-outlined text-sm">tune</span>
+                            <span>Contrôle Direct Administrateur (Formations)</span>
+                          </span>
+                          <span className="text-[10px] text-slate-400 font-normal">Accès exclusif Admin</span>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={toggleFormationsPlay}
+                            className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-700 text-white font-bold text-xs flex items-center gap-1 cursor-pointer transition-colors"
+                          >
+                            <span className="material-symbols-outlined text-base">
+                              {isFormationsPlaying ? 'pause' : 'play_arrow'}
+                            </span>
+                            <span>{isFormationsPlaying ? 'Pause' : 'Lecture'}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={toggleFormationsMute}
+                            className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors ${
+                              isFormationsMuted
+                                ? 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
+                                : 'bg-emerald-600/30 border-emerald-500 text-emerald-300'
+                            }`}
+                          >
+                            <span className="material-symbols-outlined text-base">
+                              {isFormationsMuted ? 'volume_off' : 'volume_up'}
+                            </span>
+                            <span>{isFormationsMuted ? 'Muet' : 'Actif'}</span>
+                          </button>
+
+                          <div className="flex-1 flex items-center gap-2 pl-2 border-l border-slate-800">
+                            <span className="text-[10px] text-slate-400 font-mono">Vol:</span>
+                            <input
+                              type="range"
+                              min="0"
+                              max="1"
+                              step="0.05"
+                              value={isFormationsMuted ? 0 : formationsVolume}
+                              onChange={(e) => handleFormationsVolumeChange(parseFloat(e.target.value))}
+                              className="flex-1 accent-cyan-400 cursor-pointer h-1.5 bg-slate-700 rounded-lg"
+                            />
+                            <span className="text-[10px] font-mono text-cyan-300 w-8 text-right">
+                              {isFormationsMuted ? '0%' : `${Math.round(formationsVolume * 100)}%`}
+                            </span>
+                          </div>
+                        </div>
                       </div>
                     )}
-                  </div>
+                  </>
                 );
               })()}
-
-              {/* Panneau de Contrôle Administrateur (Play/Pause, Volume, Mute) */}
-              <div className="p-3 rounded-xl bg-slate-900 text-white space-y-2.5">
-                <div className="flex items-center justify-between text-xs font-bold text-cyan-400">
-                  <span className="flex items-center gap-1.5">
-                    <span className="material-symbols-outlined text-sm">tune</span>
-                    <span>Contrôle Direct Administrateur (Formations)</span>
-                  </span>
-                  <span className="text-[10px] text-slate-400 font-normal">Accès exclusif Admin</span>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={toggleFormationsPlay}
-                    className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-700 text-white font-bold text-xs flex items-center gap-1 cursor-pointer transition-colors"
-                  >
-                    <span className="material-symbols-outlined text-base">
-                      {isFormationsPlaying ? 'pause' : 'play_arrow'}
-                    </span>
-                    <span>{isFormationsPlaying ? 'Pause' : 'Lecture'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={toggleFormationsMute}
-                    className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors ${
-                      isFormationsMuted
-                        ? 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
-                        : 'bg-emerald-600/30 border-emerald-500 text-emerald-300'
-                    }`}
-                  >
-                    <span className="material-symbols-outlined text-base">
-                      {isFormationsMuted ? 'volume_off' : 'volume_up'}
-                    </span>
-                    <span>{isFormationsMuted ? 'Muet' : 'Actif'}</span>
-                  </button>
-
-                  <div className="flex-1 flex items-center gap-2 pl-2 border-l border-slate-800">
-                    <span className="text-[10px] text-slate-400 font-mono">Vol:</span>
-                    <input
-                      type="range"
-                      min="0"
-                      max="1"
-                      step="0.05"
-                      value={isFormationsMuted ? 0 : formationsVolume}
-                      onChange={(e) => handleFormationsVolumeChange(parseFloat(e.target.value))}
-                      className="flex-1 accent-cyan-400 cursor-pointer h-1.5 bg-slate-700 rounded-lg"
-                    />
-                    <span className="text-[10px] font-mono text-cyan-300 w-8 text-right">
-                      {isFormationsMuted ? '0%' : `${Math.round(formationsVolume * 100)}%`}
-                    </span>
-                  </div>
-                </div>
-              </div>
             </div>
           </div>
         </div>

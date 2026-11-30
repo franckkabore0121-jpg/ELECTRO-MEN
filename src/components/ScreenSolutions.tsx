@@ -259,20 +259,14 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
           Formations ELECTRO-MEN
         </h1>
 
-        <div
-          className={`relative rounded-xl overflow-hidden bg-slate-950 border border-slate-200 ${
-            mainParsed.isEmbed && mainParsed.youtubeId && mainParsed.isShorts
-              ? 'aspect-[9/16] w-full max-w-[340px] sm:max-w-[380px] mx-auto'
-              : 'aspect-video w-full'
-          }`}
-        >
+        <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-slate-950 border border-slate-200">
           {mainParsed.isEmbed && mainParsed.youtubeId ? (
             <YouTubeCleanPlayer
               videoId={mainParsed.youtubeId}
               title="Formations ELECTRO-MEN"
               mode="locked"
               isShorts={Boolean(mainParsed.isShorts)}
-              fitMode="match-container"
+              fitMode="cover-shorts-in-landscape"
             />
           ) : mainParsed.isEmbed && mainParsed.embedUrl ? (
             <iframe
@@ -409,9 +403,6 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
           selectedCourse.imageUrl?.trim() && !extractYouTubeVideoId(selectedCourse.imageUrl)
             ? selectedCourse.imageUrl.trim()
             : undefined;
-        const activeIsYouTubeShorts = Boolean(
-          selectedExcerpt.hasVideo && selectedExcerpt.isEmbed && selectedExcerpt.youtubeId && selectedExcerpt.isShorts
-        );
 
         return (
         <section
@@ -431,71 +422,84 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
             </button>
           </div>
 
-          {/* Extrait vidéo ou affiche fixe de la formation */}
-          <div
-            className={`relative rounded-xl overflow-hidden bg-slate-950 border border-slate-200 ${
-              activeIsYouTubeShorts
-                ? 'aspect-[9/16] w-full max-w-[340px] sm:max-w-[380px] mx-auto'
-                : 'aspect-video w-full'
-            }`}
-          >
-            {(() => {
-              if (selectedExcerpt.hasVideo) {
-                if (selectedExcerpt.isEmbed && selectedExcerpt.youtubeId) {
-                  return (
-                    <YouTubeCleanPlayer
-                      videoId={selectedExcerpt.youtubeId}
-                      title={`Extrait - ${selectedCourse.title}`}
-                      mode="locked"
-                      isShorts={Boolean(selectedExcerpt.isShorts)}
-                      fitMode="match-container"
-                    />
-                  );
-                }
-                if (selectedExcerpt.isEmbed && selectedExcerpt.embedUrl) {
-                  return (
-                    <iframe
-                      src={selectedExcerpt.embedUrl}
-                      title={`Extrait - ${selectedCourse.title}`}
-                      className="w-full h-full border-0"
-                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                      allowFullScreen
-                    />
-                  );
-                }
-                return (
-                  <video
-                    key={selectedExcerpt.cleanUrl}
-                    src={selectedExcerpt.cleanUrl}
-                    poster={safeImagePoster}
-                    controls
-                    playsInline
-                    preload="metadata"
-                    controlsList="nodownload"
-                    className="w-full h-full object-cover bg-slate-950"
-                  >
-                    <source src={selectedExcerpt.cleanUrl} type={selectedExcerpt.mimeHint} />
-                  </video>
-                );
-              }
-
-              if (safeImagePoster) {
-                return (
+          {/* Deux blocs côte à côte sur grand écran (empilés sur mobile) : Affiche de présentation + Vidéo de présentation */}
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
+            {/* Bloc compact gauche : Affiche de présentation (image fixe uniquement) */}
+            <div className="md:col-span-4 space-y-1.5">
+              <span className="text-[11px] font-semibold text-slate-600 block">
+                Affiche de présentation
+              </span>
+              <div className="relative aspect-[4/3] w-full rounded-xl overflow-hidden bg-slate-100 border border-slate-200">
+                {safeImagePoster ? (
                   <img
                     src={safeImagePoster}
-                    alt={selectedCourse.title}
+                    alt={`Affiche - ${selectedCourse.title}`}
                     className="w-full h-full object-cover"
                   />
-                );
-              }
+                ) : (
+                  <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 p-4 text-center">
+                    <span className="material-symbols-outlined text-3xl">image</span>
+                    <span className="text-[11px] mt-1">Aucune affiche ajoutée</span>
+                  </div>
+                )}
+              </div>
+            </div>
 
-              return (
-                <div className="w-full h-full flex flex-col items-center justify-center bg-slate-100 text-slate-500 p-4 text-center">
-                  <span className="material-symbols-outlined text-3xl text-slate-400">movie</span>
-                  <span className="text-xs mt-1">Aucun extrait vidéo ajouté</span>
-                </div>
-              );
-            })()}
+            {/* Grand lecteur vidéo horizontal droite (16:9 / rectangle large) : Vidéo de présentation */}
+            <div className="md:col-span-8 space-y-1.5">
+              <span className="text-[11px] font-semibold text-slate-600 block">
+                Vidéo de présentation
+              </span>
+              <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-slate-950 border border-slate-200">
+                {(() => {
+                  if (selectedExcerpt.hasVideo) {
+                    if (selectedExcerpt.isEmbed && selectedExcerpt.youtubeId) {
+                      return (
+                        <YouTubeCleanPlayer
+                          videoId={selectedExcerpt.youtubeId}
+                          title={`Vidéo de présentation - ${selectedCourse.title}`}
+                          mode="locked"
+                          isShorts={Boolean(selectedExcerpt.isShorts)}
+                          fitMode="cover-shorts-in-landscape"
+                        />
+                      );
+                    }
+                    if (selectedExcerpt.isEmbed && selectedExcerpt.embedUrl) {
+                      return (
+                        <iframe
+                          src={selectedExcerpt.embedUrl}
+                          title={`Vidéo de présentation - ${selectedCourse.title}`}
+                          className="w-full h-full border-0"
+                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                          allowFullScreen
+                        />
+                      );
+                    }
+                    return (
+                      <video
+                        key={selectedExcerpt.cleanUrl}
+                        src={selectedExcerpt.cleanUrl}
+                        poster={safeImagePoster}
+                        controls
+                        playsInline
+                        preload="metadata"
+                        controlsList="nodownload"
+                        className="w-full h-full object-cover bg-slate-950"
+                      >
+                        <source src={selectedExcerpt.cleanUrl} type={selectedExcerpt.mimeHint} />
+                      </video>
+                    );
+                  }
+
+                  return (
+                    <div className="w-full h-full flex flex-col items-center justify-center bg-slate-100 text-slate-500 p-4 text-center">
+                      <span className="material-symbols-outlined text-3xl text-slate-400">movie</span>
+                      <span className="text-xs mt-1">Aucun extrait vidéo ajouté</span>
+                    </div>
+                  );
+                })()}
+              </div>
+            </div>
           </div>
 
           {/* Grille compacte d'informations clés */}

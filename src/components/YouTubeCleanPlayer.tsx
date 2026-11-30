@@ -244,12 +244,12 @@ export const YouTubeCleanPlayer: React.FC<YouTubeCleanPlayerProps> = ({
 
   const iframePositionClass =
     isShorts && fitMode === 'cover-shorts-in-landscape'
-      ? 'absolute w-[136%] aspect-[9/16] left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 border-0 pointer-events-none'
-      : 'absolute w-[136%] h-[136%] -left-[18%] -top-[18%] border-0 pointer-events-none';
+      ? 'absolute w-full aspect-[9/16] left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 scale-[1.35] origin-center border-0 pointer-events-none'
+      : 'absolute inset-0 w-full h-full scale-[1.35] origin-center border-0 pointer-events-none';
 
   return (
     <div className={`relative w-full h-full overflow-hidden bg-slate-950 select-none ${className}`}>
-      {/* Scaled/cropped YouTube embed: completely hides YouTube header, channel avatar, title & logo */}
+      {/* Scaled/cropped YouTube embed (scale-[1.35] centered): fills 100% of frame & hides YouTube header, channel avatar, email & logo */}
       <iframe
         ref={iframeRef}
         src={embedUrl}
@@ -260,10 +260,11 @@ export const YouTubeCleanPlayer: React.FC<YouTubeCleanPlayerProps> = ({
         allowFullScreen
       />
 
-      {/* Transparent protective shield: blocks YouTube hover UI, pause-on-click, and external clicks */}
+      {/* Transparent protective shield: blocks YouTube hover UI, pause-on-click, context menu, and external links */}
       <div
         aria-hidden="true"
-        className="absolute inset-0 z-10 pointer-events-auto"
+        onContextMenu={(e) => e.preventDefault()}
+        className="absolute inset-0 z-10 pointer-events-auto bg-transparent"
       />
 
       {/* Discrete unmute button shown ONLY if browser autoplay policy temporarily muted audio */}
