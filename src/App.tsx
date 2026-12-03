@@ -93,7 +93,6 @@ import {
   canTriggerWithCooldown,
   fetchJsonDeduplicated
 } from './utils/requestGuard.ts';
-import { OfflineIndicator } from './components/OfflineIndicator.tsx';
 
 const DEFAULT_PROFILE: InvestorProfile = {
   id: '#EM-INV-4541',
@@ -195,9 +194,6 @@ export default function App() {
     return !isCatalogCacheFresh();
   });
   const [productsLoadError, setProductsLoadError] = useState<string | null>(null);
-  const [isUsingOfflineData, setIsUsingOfflineData] = useState<boolean>(() =>
-    typeof navigator !== 'undefined' && !navigator.onLine ? loadOfflineProducts().length > 0 : false
-  );
 
   const applyServerGroups = useCallback(
     (
@@ -257,10 +253,8 @@ export default function App() {
     if (cachedProducts.length > 0) {
       setProducts(cachedProducts);
       setProductsLoadError(null);
-      setIsUsingOfflineData(true);
       return true;
     }
-    setIsUsingOfflineData(true);
     return false;
   }, [applyServerGroups]);
 
@@ -347,7 +341,6 @@ export default function App() {
           const cachedBoutiques = loadOfflineBoutiques();
           if (cachedBoutiques.length > 0) setMarketplaceBoutiques(cachedBoutiques);
           setProductsLoadError(null);
-          setIsUsingOfflineData(false);
           setIsLoadingProducts(false);
           return;
         }
@@ -389,7 +382,6 @@ export default function App() {
           setProducts(normalizedList);
           saveOfflineProducts(normalizedList);
           setProductsLoadError(null);
-          setIsUsingOfflineData(false);
           applyServerGroups(data.groups);
 
           if (Array.isArray(data.operations)) {
@@ -4504,10 +4496,6 @@ export default function App() {
             if (found) setSelectedProduct(found);
           }
         }}
-      />
-      <OfflineIndicator
-        isUsingOfflineData={isUsingOfflineData}
-        onRetrySync={handleManualCatalogRefresh}
       />
     </div>
   );
