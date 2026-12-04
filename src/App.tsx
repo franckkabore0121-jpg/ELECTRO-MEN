@@ -244,7 +244,6 @@ export default function App() {
     if (cachedConfig) {
       if (cachedConfig.heroVideoUrl) setHeroVideoUrl(cachedConfig.heroVideoUrl);
       if (cachedConfig.formationsVideoUrl) setFormationsVideoUrl(cachedConfig.formationsVideoUrl);
-      if (cachedConfig.customAdminUrl) setAdminCustomUrl(cachedConfig.customAdminUrl);
       if (typeof cachedConfig.isMaintenanceMode === 'boolean') setIsMaintenanceMode(cachedConfig.isMaintenanceMode);
       if (typeof cachedConfig.isInvestorChatOpen === 'boolean') setIsInvestorChatOpen(cachedConfig.isInvestorChatOpen);
     }
@@ -271,6 +270,7 @@ export default function App() {
       heroVideoUrl?: string;
       formationsVideoUrl?: string;
       customAdminUrl?: string;
+      adminUrlVersion?: number;
       isMaintenanceMode?: boolean;
       isInvestorChatOpen?: boolean;
       boutiques?: MarketplaceBoutique[];
@@ -291,6 +291,9 @@ export default function App() {
         setFormationsVideoUrl(configData.formationsVideoUrl);
       }
       if (configData.customAdminUrl) setAdminCustomUrl(configData.customAdminUrl);
+      if (typeof configData.adminUrlVersion === 'number') {
+        setAdminUrlVersion(configData.adminUrlVersion);
+      }
       if (typeof configData.isMaintenanceMode === 'boolean') {
         setIsMaintenanceMode(configData.isMaintenanceMode);
       }
@@ -308,7 +311,6 @@ export default function App() {
       saveOfflineConfig({
         heroVideoUrl: configData.heroVideoUrl,
         formationsVideoUrl: configData.formationsVideoUrl,
-        customAdminUrl: configData.customAdminUrl,
         isMaintenanceMode: configData.isMaintenanceMode,
         isInvestorChatOpen: configData.isInvestorChatOpen
       });
@@ -686,22 +688,18 @@ export default function App() {
     (e) => e.recipientEmail.toLowerCase().trim() === currentEmailKey
   );
 
-  // Admin custom URL with persistent storage
-  const [adminCustomUrl, setAdminCustomUrl] = useState<string>(() => {
-    try {
-      return localStorage.getItem('electromen_admin_url') || '/electromen-gestion';
-    } catch {
-      return '/electromen-gestion';
-    }
-  });
+  // Admin custom URL managed centrally on the server (Neon) without client localStorage persistence
+  const [adminCustomUrl, setAdminCustomUrl] = useState<string>('');
+  const [adminUrlVersion, setAdminUrlVersion] = useState<number>(1);
+  const [retiredRouteBlocked, setRetiredRouteBlocked] = useState<boolean>(false);
 
   useEffect(() => {
     try {
-      localStorage.setItem('electromen_admin_url', adminCustomUrl);
+      localStorage.removeItem('electromen_admin_url');
     } catch {
       // ignore
     }
-  }, [adminCustomUrl]);
+  }, []);
 
   // Site Official Base URL with persistent storage for SEO, Canonical & Sitemaps
   const [siteBaseUrl, setSiteBaseUrl] = useState<string>(() => {
@@ -974,39 +972,84 @@ export default function App() {
     }
   }, [products]);
 
-  // Sync custom URL & /electromenG from browser location on mount & route changes
+  // Verify custom admin URL dynamically against Neon on mount & browser route changes (no static alias or client cache)
   useEffect(() => {
+    let cancelled = false;
     const normalizeRoutePath = (p: string) => (p.replace(/\/+$/, '') || '/').toLowerCase();
-    const isSecretAdminLocation = () => {
-      const currentPath = normalizeRoutePath(window.location.pathname);
-      const currentHash = normalizeRoutePath(window.location.hash.replace(/^#/, ''));
-      const normalizedCustom = normalizeRoutePath(adminCustomUrl || '/electromen-gestion');
-      return (
-        currentPath === normalizedCustom ||
-        currentPath === '/electromeng' ||
-        currentHash === normalizedCustom ||
-        currentHash === '/electromeng'
-      );
+
+    const resolveCandidatePath = (): string | null => {
+      const pathname = normalizeRoutePath(window.location.pathname);
+      if (pathname && pathname !== '/') {
+        return pathname;
+      }
+      const hashRaw = window.location.hash.replace(/^#/, '');
+      if (hashRaw.startsWith('/')) {
+        return normalizeRoutePath(hashRaw.split('?')[0]);
+      }
+      return null;
     };
 
-    const checkPath = () => {
-      if (isSecretAdminLocation()) {
-        if (currentAdminRole) {
-          setCurrentTab('admin');
-          setIsAdminAuthModalOpen(false);
-        } else {
-          setIsAdminAuthModalOpen(true);
+    const checkPath = async () => {
+      const candidatePath = resolveCandidatePath();
+      if (!candidatePath) {
+        if (!cancelled) setRetiredRouteBlocked(false);
+        return;
+      }
+
+      try {
+        const response = await fetch(
+          `/api/admin/route-status?path=${encodeURIComponent(candidatePath)}`,
+          {
+            method: 'GET',
+            cache: 'no-store',
+            credentials: 'same-origin',
+            headers: {
+              'Cache-Control': 'no-cache, no-store, must-revalidate',
+              Pragma: 'no-cache'
+            }
+          }
+        );
+        const data = await response.json().catch(() => null);
+        if (cancelled) return;
+
+        if (typeof data?.adminUrlVersion === 'number') {
+          setAdminUrlVersion(data.adminUrlVersion);
         }
+
+        if (response.status === 404 || response.status === 403 || data?.retired) {
+          setRetiredRouteBlocked(true);
+          setIsAdminAuthModalOpen(false);
+          setCurrentTab((prev) => (prev === 'admin' ? 'accueil' : prev));
+          return;
+        }
+
+        setRetiredRouteBlocked(false);
+        if (response.ok && data?.active) {
+          setAdminCustomUrl(candidatePath);
+          if (currentAdminRole) {
+            setCurrentTab('admin');
+            setIsAdminAuthModalOpen(false);
+          } else {
+            setIsAdminAuthModalOpen(true);
+          }
+        }
+      } catch {
+        // Ignore transient offline failures
       }
     };
-    checkPath();
-    window.addEventListener('popstate', checkPath);
-    window.addEventListener('hashchange', checkPath);
-    return () => {
-      window.removeEventListener('popstate', checkPath);
-      window.removeEventListener('hashchange', checkPath);
+
+    void checkPath();
+    const handleRouteChange = () => {
+      void checkPath();
     };
-  }, [adminCustomUrl, currentAdminRole]);
+    window.addEventListener('popstate', handleRouteChange);
+    window.addEventListener('hashchange', handleRouteChange);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('popstate', handleRouteChange);
+      window.removeEventListener('hashchange', handleRouteChange);
+    };
+  }, [currentAdminRole]);
 
   useEffect(() => {
     let active = true;
@@ -1034,10 +1077,16 @@ export default function App() {
         setCurrentAdminRole(data.user.role);
         setCurrentAdminName(data.user.name);
         setCurrentAdminPermissions(resolveAdminPermissions(data.user.role, data.user.permissions));
+        if (data.customAdminUrl) {
+          setAdminCustomUrl(data.customAdminUrl);
+        }
+        if (typeof data.adminUrlVersion === 'number') {
+          setAdminUrlVersion(data.adminUrlVersion);
+        }
         const currentPath = normalizeRoutePath(window.location.pathname);
-        const normalizedCustom = normalizeRoutePath(adminCustomUrl || '/electromen-gestion');
-        const pathMatchesAdmin = currentPath === normalizedCustom || currentPath === '/electromeng';
-        if (pathMatchesAdmin) {
+        const normalizedActive = data.customAdminUrl ? normalizeRoutePath(data.customAdminUrl) : '';
+        if (normalizedActive && currentPath === normalizedActive) {
+          setRetiredRouteBlocked(false);
           setCurrentTab('admin');
           setIsAdminAuthModalOpen(false);
         }
@@ -1046,7 +1095,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [adminCustomUrl]);
+  }, []);
 
   // Real-Time User Presence Heartbeat (Server Authoritative Tracking)
   useEffect(() => {
@@ -1166,7 +1215,7 @@ export default function App() {
         pageTitle = 'Console d\'Administration & Gestion Centrale (Accès Restreint) - ELECTRO-MEN';
         metaDesc = 'Zone technique réservée aux administrateurs autorisés ELECTRO-MEN.';
         isPrivate = true;
-        canonicalUrl = `${cleanBase}${adminCustomUrl}`;
+        canonicalUrl = adminCustomUrl ? `${cleanBase}${adminCustomUrl}` : cleanBase;
         break;
       default:
         break;
@@ -1668,6 +1717,20 @@ export default function App() {
         setCurrentAdminRole(data.user.role);
         setCurrentAdminName(data.user.name);
         setCurrentAdminPermissions(resolveAdminPermissions(data.user.role, data.user.permissions));
+        if (data.customAdminUrl) {
+          setAdminCustomUrl(data.customAdminUrl);
+        }
+        if (typeof data.adminUrlVersion === 'number') {
+          setAdminUrlVersion(data.adminUrlVersion);
+        }
+        if (data.customAdminUrl) {
+          const normalizedPath = (window.location.pathname.replace(/\/+$/, '') || '/').toLowerCase();
+          const normalizedActive = (String(data.customAdminUrl).replace(/\/+$/, '') || '/').toLowerCase();
+          if (normalizedPath !== '/' && normalizedPath !== normalizedActive) {
+            setRetiredRouteBlocked(true);
+            setCurrentTab((prev) => (prev === 'admin' ? 'accueil' : prev));
+          }
+        }
       } catch {
         // Ignore transient network failures
       }
@@ -3479,7 +3542,7 @@ export default function App() {
         body: JSON.stringify(payload)
       });
       const rawText = await res.text().catch(() => '');
-      let data: { success?: boolean; user?: any; error?: string } | null = null;
+      let data: { success?: boolean; user?: any; customAdminUrl?: string; adminUrlVersion?: number; error?: string } | null = null;
       if (rawText) {
         try {
           data = JSON.parse(rawText);
@@ -3501,11 +3564,14 @@ export default function App() {
       setCurrentAdminRole(data.user.role);
       setCurrentAdminName(data.user.name);
       setCurrentAdminPermissions(resolveAdminPermissions(data.user.role, data.user.permissions));
+      if (data.customAdminUrl) setAdminCustomUrl(data.customAdminUrl);
+      if (typeof data.adminUrlVersion === 'number') setAdminUrlVersion(data.adminUrlVersion);
+      setRetiredRouteBlocked(false);
       setIsAdminAuthModalOpen(false);
       setAdminPassInput('');
       setAdminPinInput('');
       setCurrentTab('admin');
-      const targetUrl = window.location.pathname === '/electromenG' ? '/electromenG' : adminCustomUrl;
+      const targetUrl = data.customAdminUrl || adminCustomUrl || '/';
       window.history.pushState({}, '', targetUrl);
     } catch {
       setAdminAuthError('Impossible de joindre l’API d’authentification (/api/auth/login). Vérifiez votre connexion réseau ou /api/health.');
@@ -3544,7 +3610,7 @@ export default function App() {
         body: JSON.stringify({ email: cleanEmail, password: cleanPass })
       });
       const rawText = await res.text().catch(() => '');
-      let data: { success?: boolean; user?: any; error?: string } | null = null;
+      let data: { success?: boolean; user?: any; customAdminUrl?: string; adminUrlVersion?: number; error?: string } | null = null;
       if (rawText) {
         try {
           data = JSON.parse(rawText);
@@ -3568,11 +3634,14 @@ export default function App() {
       setCurrentAdminRole(data.user.role);
       setCurrentAdminName(data.user.name);
       setCurrentAdminPermissions(resolveAdminPermissions(data.user.role, data.user.permissions));
+      if (data.customAdminUrl) setAdminCustomUrl(data.customAdminUrl);
+      if (typeof data.adminUrlVersion === 'number') setAdminUrlVersion(data.adminUrlVersion);
+      setRetiredRouteBlocked(false);
       setIsAdminAuthModalOpen(false);
       setAdminPassInput('');
       setAdminSetupConfirmPass('');
       setCurrentTab('admin');
-      const targetUrl = window.location.pathname === '/electromenG' ? '/electromenG' : adminCustomUrl;
+      const targetUrl = data.customAdminUrl || adminCustomUrl || '/';
       window.history.pushState({}, '', targetUrl);
     } catch {
       setAdminAuthError('Impossible de joindre l’API d’authentification (/api/auth/setup-admin). Vérifiez votre connexion réseau ou /api/health.');
@@ -3598,15 +3667,54 @@ export default function App() {
           setWalletDefaultAction('depot');
           setIsWalletOpen(true);
         }}
-        onOpenAccount={() => setCurrentTab('profil')}
-        onGoTab={(tab) => setCurrentTab(tab)}
+        onOpenAccount={() => {
+          if (retiredRouteBlocked) {
+            setRetiredRouteBlocked(false);
+            window.history.replaceState({}, '', '/');
+          }
+          setCurrentTab('profil');
+        }}
+        onGoTab={(tab) => {
+          if (retiredRouteBlocked) {
+            setRetiredRouteBlocked(false);
+            if (tab !== 'admin') {
+              window.history.replaceState({}, '', '/');
+            }
+          }
+          setCurrentTab(tab);
+        }}
         onExitAdmin={handleAdminLogout}
         searchQuery={marketplaceSearchQuery}
         onSearchChange={setMarketplaceSearchQuery}
       />
 
       {/* Main Content Viewport */}
-      {isMaintenanceMode && currentTab !== 'admin' ? (
+      {retiredRouteBlocked ? (
+        <main className="max-w-lg mx-auto px-4 py-20 text-center space-y-5 animate-fadeIn">
+          <div className="bg-white border border-slate-200 rounded-3xl p-8 shadow-sm space-y-4">
+            <p className="text-xs font-bold uppercase tracking-widest text-red-600">
+              Erreur 404
+            </p>
+            <h1 className="text-2xl font-extrabold text-slate-900 font-syne">
+              Lien introuvable ou désactivé
+            </h1>
+            <p className="text-sm text-slate-600 leading-relaxed">
+              Ce lien d’administration n’est plus valide ou a été définitivement révoqué suite à une mise à jour de sécurité.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setRetiredRouteBlocked(false);
+                setCurrentTab('accueil');
+                window.history.replaceState({}, '', '/');
+              }}
+              className="inline-flex items-center justify-center px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer transition-colors"
+            >
+              Retour à l’accueil
+            </button>
+          </div>
+        </main>
+      ) : isMaintenanceMode && currentTab !== 'admin' ? (
         <main className="max-w-xl mx-auto px-4 py-20 text-center space-y-6 animate-fadeIn">
           <div className="w-20 h-20 mx-auto rounded-3xl bg-slate-900 border-2 border-amber-400 p-2 flex items-center justify-center shadow-2xl">
             <img
@@ -3847,6 +3955,7 @@ export default function App() {
             currentAdminName={currentAdminName}
             currentAdminPermissions={currentAdminPermissions}
             adminCustomUrl={adminCustomUrl}
+            adminUrlVersion={adminUrlVersion}
             onChangeAdminCustomUrl={async (newUrl) => {
               const response = await fetch('/api/admin/change-url', {
                 method: 'POST',
@@ -3858,8 +3967,13 @@ export default function App() {
               if (!response.ok || !result.success) {
                 throw new Error(result.error || "La mise à jour de l'URL a échoué.");
               }
-              setAdminCustomUrl(newUrl);
-              window.history.replaceState(null, '', newUrl);
+              const nextUrl = result.customAdminUrl || newUrl;
+              setAdminCustomUrl(nextUrl);
+              if (typeof result.adminUrlVersion === 'number') {
+                setAdminUrlVersion(result.adminUrlVersion);
+              }
+              setRetiredRouteBlocked(false);
+              window.history.replaceState(null, '', nextUrl);
             }}
             onChangeAdminMasterPassword={async (newPassword) => {
               const response = await fetch('/api/admin/change-master-password', {
@@ -3990,8 +4104,8 @@ export default function App() {
       </main>
       )}
 
-      {/* Bottom Sticky Navigation for Users (Hidden during Maintenance for normal users) */}
-      {(!isMaintenanceMode || currentTab === 'admin') && (
+      {/* Bottom Sticky Navigation for Users (Hidden during Maintenance or 404 blocks) */}
+      {(!isMaintenanceMode || currentTab === 'admin') && !retiredRouteBlocked && (
         <Navigation currentTab={currentTab} onChangeTab={setCurrentTab} />
       )}
 
@@ -4150,7 +4264,7 @@ export default function App() {
       />
 
       {/* ÉCRAN DE MAINTENANCE TECHNIQUE (SI ACTIVÉ PAR L'ADMINISTRATEUR) */}
-      {isMaintenanceMode && currentTab !== 'admin' && (
+      {isMaintenanceMode && currentTab !== 'admin' && !retiredRouteBlocked && (
         <div className="fixed inset-0 z-50 bg-slate-900 text-white flex flex-col items-center justify-center p-6 text-center animate-fadeIn">
           <div className="max-w-md w-full bg-slate-950 p-6 sm:p-8 rounded-3xl border-2 border-amber-500 shadow-2xl space-y-5">
             <div

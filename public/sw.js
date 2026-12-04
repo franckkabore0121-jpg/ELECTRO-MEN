@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'electromen-pwa-v3';
+const CACHE_VERSION = 'electromen-pwa-v4';
 const APP_SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const MEDIA_CACHE = `${CACHE_VERSION}-media`;
@@ -109,7 +109,7 @@ self.addEventListener('fetch', (event) => {
       (async () => {
         try {
           const networkResponse = await fetch(request);
-          if (networkResponse && networkResponse.ok) {
+          if (networkResponse && networkResponse.ok && networkResponse.headers.get('X-Admin-Route') !== 'active') {
             const shellCache = await caches.open(APP_SHELL_CACHE);
             shellCache.put('/index.html', networkResponse.clone()).catch(() => {});
           }

@@ -132,6 +132,129 @@ export function isSameOriginMutationAllowed(req: Request): boolean {
   return true;
 }
 
+const RESERVED_ADMIN_ROUTE_EXACT = new Set([
+  '/',
+  '/admin',
+  '/electromeng',
+  '/api',
+  '/assets',
+  '/uploads',
+  '/icons',
+  '/index.html',
+  '/sw.js',
+  '/manifest.json',
+  '/robots.txt',
+  '/sitemap.xml',
+  '/favicon.ico',
+  '/favicon.png',
+  '/icon.svg',
+  '/apple-touch-icon.png'
+]);
+
+const RESERVED_ADMIN_ROUTE_PREFIXES = ['/api/', '/assets/', '/uploads/', '/icons/'];
+
+export function normalizeAdminRoutePath(rawPath: string): string {
+  const trimmed = rawPath.trim();
+  if (!trimmed) return '/';
+  const withSlash = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  const withoutTrailing = withSlash.replace(/\/+$/, '') || '/';
+  return withoutTrailing.toLowerCase();
+}
+
+export function validateNewAdminRoutePath(
+  rawInput: unknown,
+  current?: { customAdminUrl?: string; previousAdminUrls?: string[] } | null
+): { valid: true; normalizedPath: string } | { valid: false; status: number; error: string } {
+  if (typeof rawInput !== 'string') {
+    return { valid: false, status: 400, error: 'URL d’administration invalide.' };
+  }
+
+  const trimmed = rawInput.trim();
+  if (!trimmed || trimmed.includes('?') || trimmed.includes('#') || /\s/.test(trimmed)) {
+    return {
+      valid: false,
+      status: 400,
+      error: 'Saisissez un chemin valide sans espaces, paramètres (?) ni ancre (#).'
+    };
+  }
+
+  const withSlash = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  const cleaned = withSlash.replace(/\/+$/, '') || '/';
+  if (
+    cleaned === '/' ||
+    cleaned.includes('//') ||
+    cleaned.split('/').includes('..') ||
+    !/^\/[a-zA-Z0-9][a-zA-Z0-9/_-]{2,63}$/.test(cleaned)
+  ) {
+    return {
+      valid: false,
+      status: 400,
+      error: 'Utilisez un chemin valide de 3 à 64 caractères (lettres, chiffres, tirets ou barres obliques).'
+    };
+  }
+
+  const normalized = normalizeAdminRoutePath(cleaned);
+  if (
+    RESERVED_ADMIN_ROUTE_EXACT.has(normalized) ||
+    RESERVED_ADMIN_ROUTE_PREFIXES.some((prefix) => normalized.startsWith(prefix))
+  ) {
+    return {
+      valid: false,
+      status: 400,
+      error: 'Ce chemin système est réservé et ne peut pas être utilisé comme lien d’administration.'
+    };
+  }
+
+  if (current?.customAdminUrl && normalizeAdminRoutePath(current.customAdminUrl) === normalized) {
+    return {
+      valid: false,
+      status: 400,
+      error: 'Ce chemin est déjà le lien actif de la page d’administration.'
+    };
+  }
+
+  if (
+    Array.isArray(current?.previousAdminUrls) &&
+    current.previousAdminUrls.some((prev) => normalizeAdminRoutePath(prev) === normalized)
+  ) {
+    return {
+      valid: false,
+      status: 409,
+      error: 'Cet ancien lien a été définitivement invalidé et ne peut plus être réutilisé. Choisissez un nouveau chemin.'
+    };
+  }
+
+  return { valid: true, normalizedPath: normalized };
+}
+
+export function isActiveAdminRoutePath(
+  rawPath: string,
+  settings?: { customAdminUrl?: string } | null
+): boolean {
+  if (!settings?.customAdminUrl) return false;
+  return normalizeAdminRoutePath(rawPath) === normalizeAdminRoutePath(settings.customAdminUrl);
+}
+
+export function isRetiredAdminRoutePath(
+  rawPath: string,
+  settings?: { customAdminUrl?: string; previousAdminUrls?: string[] } | null
+): boolean {
+  const normalized = normalizeAdminRoutePath(rawPath);
+  if (settings?.customAdminUrl && normalizeAdminRoutePath(settings.customAdminUrl) === normalized) {
+    return false;
+  }
+  if (normalized === '/admin' || normalized === '/electromeng') {
+    return true;
+  }
+  if (
+    Array.isArray(settings?.previousAdminUrls) &&
+    settings.previousAdminUrls.some((prev) => normalizeAdminRoutePath(prev) === normalized)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function getClientIp(req: Request): string {
   const forwarded = req.headers['x-forwarded-for'];
   if (typeof forwarded === 'string' && forwarded.trim()) {

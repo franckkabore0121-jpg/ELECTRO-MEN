@@ -7,10 +7,14 @@ import {
   generateSecureOtpCode,
   hasUnsafeObjectKeys,
   hashOtpCode,
+  isActiveAdminRoutePath,
+  isRetiredAdminRoutePath,
   isSameOriginMutationAllowed,
+  normalizeAdminRoutePath,
   sanitizePlainText,
   securityHeadersMiddleware,
   validateEmailInput,
+  validateNewAdminRoutePath,
   validatePhoneInput,
   validateSafeId,
   validateSafePositiveInt,
@@ -27,9 +31,12 @@ import {
   createInvestor,
   deleteArchiveRecord,
   findAdminByRole,
+  getAdminSecuritySettings,
+  initializeAdminSecurity,
   initializeUserStore,
   listArchiveRecords,
-  listArchiveRecordsWithPayloads
+  listArchiveRecordsWithPayloads,
+  updateAdminSecuritySettings
 } from './investorStore.ts';
 import {
   FundRequestRuleError,
@@ -446,6 +453,72 @@ describe('server security helpers', () => {
       const clearedCount = await clearArchiveRecords();
       expect(clearedCount).toBe(1);
       expect(await listArchiveRecords()).toEqual([]);
+    } finally {
+      if (prevDbUrl !== undefined) process.env.DATABASE_URL = prevDbUrl;
+    }
+  });
+
+  it('validates new admin URLs, permanently blocks retired/reserved paths, and increments adminUrlVersion', async () => {
+    expect(normalizeAdminRoutePath(' /Mon-Nouvel-Admin/ ')).toBe('/mon-nouvel-admin');
+
+    const current = {
+      customAdminUrl: '/gestion-v2',
+      previousAdminUrls: ['/electromen-gestion', '/gestion-v1']
+    };
+
+    // Empty, invalid, reserved, duplicate active, or retired paths must fail cleanly
+    expect(validateNewAdminRoutePath('', current).valid).toBe(false);
+    expect(validateNewAdminRoutePath('/', current).valid).toBe(false);
+    expect(validateNewAdminRoutePath('/api/secret', current).valid).toBe(false);
+    expect(validateNewAdminRoutePath('/admin', current).valid).toBe(false);
+    expect(validateNewAdminRoutePath('/electromenG', current).valid).toBe(false);
+    expect(validateNewAdminRoutePath('/gestion-v2', current).valid).toBe(false);
+
+    const reuseRetired = validateNewAdminRoutePath('/Electromen-Gestion/', current);
+    expect(reuseRetired.valid).toBe(false);
+    if (!reuseRetired.valid) expect(reuseRetired.status).toBe(409);
+
+    const validNext = validateNewAdminRoutePath('/Portail-Prive-V3/', current);
+    expect(validNext).toEqual({ valid: true, normalizedPath: '/portail-prive-v3' });
+
+    // Active vs retired checks
+    expect(isActiveAdminRoutePath('/GESTION-V2/', current)).toBe(true);
+    expect(isActiveAdminRoutePath('/electromen-gestion', current)).toBe(false);
+    expect(isRetiredAdminRoutePath('/electromen-gestion', current)).toBe(true);
+    expect(isRetiredAdminRoutePath('/gestion-v1', current)).toBe(true);
+    expect(isRetiredAdminRoutePath('/admin', current)).toBe(true);
+    expect(isRetiredAdminRoutePath('/electromenG', current)).toBe(true);
+    expect(isRetiredAdminRoutePath('/gestion-v2', current)).toBe(false);
+    expect(isRetiredAdminRoutePath('/boutiques', current)).toBe(false);
+
+    const prevDbUrl = process.env.DATABASE_URL;
+    delete process.env.DATABASE_URL;
+    try {
+      await initializeUserStore({
+        legacyInvestorFile: 'data/__nonexistent_investors__.json',
+        legacyClientFile: 'data/__nonexistent_clients__.json',
+        legacyAdmins: () => []
+      });
+      await initializeAdminSecurity({
+        customAdminUrl: '/electromen-gestion',
+        masterPasswordHash: 'hash',
+        masterPasswordSalt: 'salt',
+        previousAdminUrls: [],
+        adminUrlVersion: 1
+      });
+      const initial = await getAdminSecuritySettings();
+      expect(initial?.adminUrlVersion).toBe(1);
+
+      await updateAdminSecuritySettings({
+        ...initial!,
+        customAdminUrl: '/portail-prive-v2',
+        previousAdminUrls: ['/electromen-gestion'],
+        adminUrlVersion: 2
+      });
+      const updated = await getAdminSecuritySettings();
+      expect(updated?.customAdminUrl).toBe('/portail-prive-v2');
+      expect(updated?.previousAdminUrls).toContain('/electromen-gestion');
+      expect(updated?.adminUrlVersion).toBe(2);
     } finally {
       if (prevDbUrl !== undefined) process.env.DATABASE_URL = prevDbUrl;
     }

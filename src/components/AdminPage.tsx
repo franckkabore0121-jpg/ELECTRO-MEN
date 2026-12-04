@@ -109,6 +109,7 @@ export interface AdminPageProps {
   currentAdminPermissions?: AdminPermission[];
 
   adminCustomUrl: string;
+  adminUrlVersion?: number;
   onChangeAdminCustomUrl: (newUrl: string) => void | Promise<void>;
   onChangeAdminMasterPassword: (newPassword: string) => Promise<void>;
 
@@ -259,6 +260,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   currentAdminName,
   currentAdminPermissions = [],
   adminCustomUrl,
+  adminUrlVersion = 1,
   onChangeAdminCustomUrl,
   onChangeAdminMasterPassword,
   siteBaseUrl = 'https://electromen.bf',
@@ -584,6 +586,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   // Custom Admin Route edit state
   const [editingUrl, setEditingUrl] = useState(adminCustomUrl);
   const [urlMessage, setUrlMessage] = useState<string | null>(null);
+  const [urlError, setUrlError] = useState<string | null>(null);
+  const [isSavingAdminUrl, setIsSavingAdminUrl] = useState(false);
   const [masterPasswordInput, setMasterPasswordInput] = useState('');
   const [masterPasswordConfirm, setMasterPasswordConfirm] = useState('');
   const [masterPasswordMessage, setMasterPasswordMessage] = useState<string | null>(null);
@@ -1150,18 +1154,54 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   // Handle URL Change (Only Principal Admin)
   const handleSaveUrl = async (e: React.FormEvent) => {
     e.preventDefault();
+    setUrlError(null);
+    setUrlMessage(null);
     if (!isPrincipal) {
-      alert('Seul l’administrateur principal peut modifier l’URL de l’administration.');
+      setUrlError('Seul l’administrateur principal peut modifier l’URL de l’administration.');
       return;
     }
-    let formatted = editingUrl.trim();
-    if (!formatted.startsWith('/')) formatted = `/${formatted}`;
+
+    const raw = editingUrl.trim();
+    if (!raw || raw.includes('?') || raw.includes('#') || /\s/.test(raw)) {
+      setUrlError('Saisissez un chemin valide sans espaces, paramètres (?) ni ancre (#).');
+      return;
+    }
+    const withSlash = raw.startsWith('/') ? raw : `/${raw}`;
+    const formatted = (withSlash.replace(/\/+$/, '') || '/').toLowerCase();
+    if (
+      formatted === '/' ||
+      formatted.includes('//') ||
+      formatted.split('/').includes('..') ||
+      !/^\/[a-z0-9][a-z0-9/_-]{2,63}$/.test(formatted)
+    ) {
+      setUrlError('Utilisez un chemin valide de 3 à 64 caractères (lettres, chiffres, tirets ou /).');
+      return;
+    }
+    if (
+      formatted === '/admin' ||
+      formatted === '/electromeng' ||
+      formatted === '/api' ||
+      formatted.startsWith('/api/') ||
+      formatted.startsWith('/assets/') ||
+      formatted.startsWith('/uploads/')
+    ) {
+      setUrlError('Ce chemin système est réservé et ne peut pas être utilisé.');
+      return;
+    }
+    if (formatted === adminCustomUrl.toLowerCase()) {
+      setUrlError('Ce chemin est déjà votre lien actif.');
+      return;
+    }
+
+    setIsSavingAdminUrl(true);
     try {
       await onChangeAdminCustomUrl(formatted);
-      setUrlMessage(`URL d'administration mise à jour : ${formatted}`);
+      setUrlMessage(`Nouveau lien actif enregistré (${formatted}). L’ancien lien a été définitivement désactivé (404).`);
     } catch (error) {
-      alert(error instanceof Error ? error.message : "La mise à jour de l'URL a échoué.");
+      setUrlError(error instanceof Error ? error.message : "La mise à jour de l'URL a échoué.");
       return;
+    } finally {
+      setIsSavingAdminUrl(false);
     }
     onAddAuditLog({
       author: currentAdminName,
@@ -1172,7 +1212,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       previousState: adminCustomUrl,
       newState: formatted
     });
-    setTimeout(() => setUrlMessage(null), 3000);
+    setTimeout(() => setUrlMessage(null), 5000);
   };
 
   const handleSaveMasterPassword = async (e: React.FormEvent) => {
@@ -9213,14 +9253,24 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     <span className="material-symbols-outlined text-[#b48c1e] text-base">link</span>
                     <span>Modifier l'URL d'Administration</span>
                   </h3>
-                  <span className="text-[10px] bg-amber-50 text-amber-800 border border-amber-200 font-bold px-2 py-0.5 rounded font-mono">
-                    {adminCustomUrl}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] bg-slate-100 text-slate-700 border border-slate-200 font-bold px-2 py-0.5 rounded font-mono">
+                      v{adminUrlVersion}
+                    </span>
+                    <span className="text-[10px] bg-amber-50 text-amber-800 border border-amber-200 font-bold px-2 py-0.5 rounded font-mono">
+                      {adminCustomUrl}
+                    </span>
+                  </div>
                 </div>
 
                 {urlMessage && (
                   <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-semibold">
                     {urlMessage}
+                  </div>
+                )}
+                {urlError && (
+                  <div role="alert" className="p-2.5 rounded-lg bg-red-50 border border-red-300 text-red-700 text-xs font-semibold">
+                    {urlError}
                   </div>
                 )}
 
@@ -9229,20 +9279,25 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     <input
                       type="text"
                       required
+                      disabled={isSavingAdminUrl}
                       value={editingUrl}
-                      onChange={(e) => setEditingUrl(e.target.value)}
-                      placeholder="Ex : /electromen-gestion ou /admin-prive"
-                      className="flex-1 bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs font-mono font-bold text-slate-900 outline-none focus:border-amber-500"
+                      onChange={(e) => {
+                        setEditingUrl(e.target.value);
+                        if (urlError) setUrlError(null);
+                      }}
+                      placeholder="Ex : /espace-gestion-2026"
+                      className="flex-1 bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs font-mono font-bold text-slate-900 outline-none focus:border-amber-500 disabled:opacity-60"
                     />
                     <button
                       type="submit"
-                      className="px-4 py-2 rounded-lg btn-gold-prestige font-bold text-xs text-white cursor-pointer shrink-0"
+                      disabled={isSavingAdminUrl}
+                      className="px-4 py-2 rounded-lg btn-gold-prestige font-bold text-xs text-white cursor-pointer shrink-0 disabled:opacity-50"
                     >
-                      Enregistrer l'URL
+                      {isSavingAdminUrl ? 'Enregistrement…' : "Enregistrer l'URL"}
                     </button>
                   </div>
                   <p className="text-[11px] text-slate-500">
-                    Cette route secrète vous permet d'accéder au panneau d'administration. Les moteurs de recherche sont strictement bloqués via <code>robots.txt</code> et la balise <code>noindex, nofollow</code>.
+                    Un seul lien d’administration est actif à la fois en base Neon. Dès la validation, l’ancien lien est immédiatement révoqué (HTTP 404) et ne pourra plus jamais être réutilisé.
                   </p>
                 </form>
               </div>

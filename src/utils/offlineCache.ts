@@ -28,7 +28,6 @@ export type DomainKey = 'electronique' | 'electrotechnique' | 'informatique';
 export interface OfflineAppConfigSnapshot {
   heroVideoUrl?: string;
   formationsVideoUrl?: string;
-  customAdminUrl?: string;
   isMaintenanceMode?: boolean;
   isInvestorChatOpen?: boolean;
 }

@@ -113,11 +113,15 @@ import {
   generateSecureOtpCode,
   getClientIp,
   hashOtpCode,
+  isActiveAdminRoutePath,
+  isRetiredAdminRoutePath,
   isSameOriginMutationAllowed,
+  normalizeAdminRoutePath,
   rejectMaliciousPayloadMiddleware,
   sanitizePlainText,
   securityHeadersMiddleware,
   validateEmailInput,
+  validateNewAdminRoutePath,
   validatePhoneInput,
   validateSafeId,
   validateSafeNonNegativeInt,
@@ -3273,7 +3277,7 @@ function normalizeProductRecord(raw: unknown): Record<string, unknown> | null {
   };
 }
 
-app.get('/api/catalog-bootstrap', publicCatalogRateLimiter, asyncRoute(async (_req: Request, res: Response) => {
+app.get('/api/catalog-bootstrap', publicCatalogRateLimiter, asyncRoute(async (req: Request, res: Response) => {
   applyNoCacheHeaders(res);
   const [
     rawProducts,
@@ -3285,7 +3289,8 @@ app.get('/api/catalog-bootstrap', publicCatalogRateLimiter, asyncRoute(async (_r
     inventoriesList,
     courses,
     activities,
-    documents
+    documents,
+    authAdmin
   ] = await Promise.all([
     readJson<any[]>(PRODUCTS_FILE, []),
     readJson<Record<string, unknown>>(GROUPS_FILE, {}),
@@ -3296,7 +3301,8 @@ app.get('/api/catalog-bootstrap', publicCatalogRateLimiter, asyncRoute(async (_r
     listOperationInventories(),
     readJson<any[]>(COURSES_FILE, []),
     readJson<InvestorActivity[]>(ACTIVITIES_FILE, []),
-    readJson<InvestorDocument[]>(DOCUMENTS_FILE, [])
+    readJson<InvestorDocument[]>(DOCUMENTS_FILE, []),
+    getAuthenticatedAdmin(req)
   ]);
 
   const products = rawProducts
@@ -3326,7 +3332,8 @@ app.get('/api/catalog-bootstrap', publicCatalogRateLimiter, asyncRoute(async (_r
     activities: activities.filter((a) => a.isPublished !== false),
     documents: documents.filter((d) => d.isPublished !== false),
     config: {
-      customAdminUrl: security?.customAdminUrl || config.customAdminUrl,
+      ...(authAdmin ? { customAdminUrl: security?.customAdminUrl || config.customAdminUrl } : {}),
+      adminUrlVersion: security?.adminUrlVersion ?? 1,
       heroVideoUrl: config.heroVideoUrl || '/assets/videos/electromen-hero.mp4',
       formationsVideoUrl: config.formationsVideoUrl || '/assets/videos/electromen-hero.mp4',
       isMaintenanceMode: Boolean(config.isMaintenanceMode),
@@ -5786,16 +5793,20 @@ app.get('/api/health', publicCatalogRateLimiter, asyncRoute(async (req: Request,
   });
 }));
 
-app.get('/api/admin/config', publicCatalogRateLimiter, asyncRoute(async (_req: Request, res: Response) => {
+app.get('/api/admin/config', publicCatalogRateLimiter, asyncRoute(async (req: Request, res: Response) => {
   applyNoCacheHeaders(res);
-  const config = await loadConfig();
-  const security = await getAdminSecuritySettings();
-  const admins = await listAdmins<ServerAdminUser>();
+  const [config, security, admins, authAdmin] = await Promise.all([
+    loadConfig(),
+    getAdminSecuritySettings(),
+    listAdmins<ServerAdminUser>(),
+    getAuthenticatedAdmin(req)
+  ]);
   const hasPrincipalAdmin = admins.some((admin) => admin.role === 'admin_principal');
   const hasEnvMaster = Boolean(process.env.ADMIN_MASTER_PASSWORD?.trim());
   const hasEnvInitial = Boolean(process.env.ADMIN_INITIAL_EMAIL?.trim() && process.env.ADMIN_INITIAL_PASSWORD?.trim());
   res.json({
-    customAdminUrl: security?.customAdminUrl || config.customAdminUrl,
+    ...(authAdmin ? { customAdminUrl: security?.customAdminUrl || config.customAdminUrl } : {}),
+    adminUrlVersion: security?.adminUrlVersion ?? 1,
     heroVideoUrl: config.heroVideoUrl || '/assets/videos/electromen-hero.mp4',
     formationsVideoUrl: config.formationsVideoUrl || '/assets/videos/electromen-hero.mp4',
     isMaintenanceMode: Boolean(config.isMaintenanceMode),
@@ -5805,6 +5816,30 @@ app.get('/api/admin/config', publicCatalogRateLimiter, asyncRoute(async (_req: R
     hasPrincipalAdmin,
     needsAdminSetup: !hasPrincipalAdmin && !security?.masterPasswordHash && !hasEnvMaster && !hasEnvInitial,
     secondaryAdminsCount: admins.filter((admin) => admin.role === 'admin_secondaire').length
+  });
+}));
+
+app.get('/api/admin/route-status', publicCatalogRateLimiter, asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
+  const rawPath = typeof req.query.path === 'string' ? req.query.path : '/';
+  const security = await getAdminSecuritySettings();
+  const adminUrlVersion = security?.adminUrlVersion ?? 1;
+
+  if (isRetiredAdminRoutePath(rawPath, security)) {
+    return res.status(404).json({
+      success: false,
+      active: false,
+      retired: true,
+      adminUrlVersion,
+      error: 'Ce lien d’administration n’existe pas ou a été définitivement désactivé.'
+    });
+  }
+
+  return res.json({
+    success: true,
+    active: isActiveAdminRoutePath(rawPath, security),
+    retired: false,
+    adminUrlVersion
   });
 }));
 
@@ -5894,6 +5929,7 @@ app.post('/api/auth/setup-admin', authRateLimiter, asyncRoute(async (req: Reques
     });
   }
   const customAdminUrl = security?.customAdminUrl || (await loadConfig()).customAdminUrl;
+  const adminUrlVersion = security?.adminUrlVersion ?? 1;
   const token = await establishUserSession(principalAdmin, req, res, ADMIN_SESSION_COOKIE, 24 * 60 * 60 * 1000);
   await addServerAuditLog(principalAdmin.name, 'setup_initial_admin', `Configuration initiale du compte administrateur principal (${cleanEmail}).`, 'system', principalAdmin.id);
   broadcastDataChanged('admins');
@@ -5910,7 +5946,8 @@ app.post('/api/auth/setup-admin', authRateLimiter, asyncRoute(async (req: Reques
       permissions: getAdminEffectivePermissions(principalAdmin)
     },
     token,
-    customAdminUrl
+    customAdminUrl,
+    adminUrlVersion
   });
 }));
 
@@ -5919,6 +5956,7 @@ app.post('/api/auth/login', authRateLimiter, asyncRoute(async (req: Request, res
   const { email, password, masterPin } = req.body || {};
   const security = await getAdminSecuritySettings();
   const customAdminUrl = security?.customAdminUrl || (await loadConfig()).customAdminUrl;
+  const adminUrlVersion = security?.adminUrlVersion ?? 1;
   const ipKey = `admin-ip:${getClientIp(req)}`;
   const ipRateLimit = checkRateLimit(ipKey);
   if (!ipRateLimit.allowed) {
@@ -5977,7 +6015,8 @@ app.post('/api/auth/login', authRateLimiter, asyncRoute(async (req: Request, res
           permissions: getAdminEffectivePermissions(principal)
         },
         token,
-        customAdminUrl
+        customAdminUrl,
+        adminUrlVersion
       });
     }
 
@@ -6061,7 +6100,8 @@ app.post('/api/auth/login', authRateLimiter, asyncRoute(async (req: Request, res
             permissions: getAdminEffectivePermissions(admin)
           },
           token,
-          customAdminUrl
+          customAdminUrl,
+          adminUrlVersion
         });
       }
     }
@@ -6093,6 +6133,7 @@ app.post('/api/auth/verify', asyncRoute(async (req: Request, res: Response) => {
   if (!token) return res.json({ valid: false });
   const user = await findUserBySession<ServerAdminUser>(crypto.createHash('sha256').update(token).digest('hex'));
   if (user && (user.role === 'admin_principal' || user.role === 'admin_secondaire')) {
+    const security = await getAdminSecuritySettings();
     return res.json({
       valid: true,
       user: {
@@ -6102,7 +6143,8 @@ app.post('/api/auth/verify', asyncRoute(async (req: Request, res: Response) => {
         role: user.role,
         permissions: getAdminEffectivePermissions(user)
       },
-      customAdminUrl: (await getAdminSecuritySettings())?.customAdminUrl || (await loadConfig()).customAdminUrl
+      customAdminUrl: security?.customAdminUrl || (await loadConfig()).customAdminUrl,
+      adminUrlVersion: security?.adminUrlVersion ?? 1
     });
   }
 
@@ -6286,31 +6328,51 @@ app.post('/api/admin/change-master-password', sensitiveActionRateLimiter, asyncR
   return res.json({ success: true, message: 'Le code maître a été modifié.' });
 }));
 
-app.post('/api/admin/change-url', asyncRoute(async (req: Request, res: Response) => {
+app.post('/api/admin/change-url', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
   if (!await hasPrincipalAdminSession(req)) {
     return res.status(403).json({ success: false, error: 'Une session Super-Administrateur est requise.' });
   }
-  const { newUrl } = req.body || {};
-  if (typeof newUrl !== 'string') return res.status(400).json({ success: false, error: 'URL invalide.' });
-
-  let formatted = newUrl.trim();
-  if (!formatted.startsWith('/')) formatted = `/${formatted}`;
-  if (!/^\/[a-zA-Z0-9][a-zA-Z0-9/_-]{2,63}$/.test(formatted) || formatted.includes('//') || formatted.split('/').includes('..')) {
-    return res.status(400).json({ success: false, error: 'Utilisez un chemin simple de 3 à 64 caractères (lettres, chiffres, tirets ou barres obliques).' });
-  }
-  if (formatted === '/api' || formatted.startsWith('/api/')) {
-    return res.status(400).json({ success: false, error: 'Ce chemin est réservé aux routes de l’API.' });
-  }
-
+  const actor = await getAuthenticatedAdmin(req);
   const current = await getAdminSecuritySettings();
   if (!current) return res.status(500).json({ success: false, error: 'Configuration de sécurité introuvable.' });
-  const previousAdminUrls = formatted === current.customAdminUrl
-    ? current.previousAdminUrls
-    : Array.from(new Set([...current.previousAdminUrls, current.customAdminUrl])).filter((url) => url !== formatted);
-  const updated = { ...current, customAdminUrl: formatted, previousAdminUrls };
+
+  const validation = validateNewAdminRoutePath(req.body?.newUrl, current);
+  if (!validation.valid) {
+    return res.status(validation.status).json({ success: false, error: validation.error });
+  }
+
+  const retiredCurrent = normalizeAdminRoutePath(current.customAdminUrl);
+  const previousAdminUrls = Array.from(
+    new Set([...current.previousAdminUrls.map(normalizeAdminRoutePath), retiredCurrent])
+  );
+  const nextVersion = Math.max(1, Number(current.adminUrlVersion) || 1) + 1;
+  const updated = {
+    ...current,
+    customAdminUrl: validation.normalizedPath,
+    previousAdminUrls,
+    adminUrlVersion: nextVersion
+  };
   await updateAdminSecuritySettings(updated);
+
+  const config = await loadConfig();
+  config.customAdminUrl = validation.normalizedPath;
+  await saveConfig(config);
+
+  await addServerAuditLog(
+    actor?.name || 'Admin Principal',
+    'update_admin_url',
+    `Changement du lien d’administration vers ${validation.normalizedPath} (version ${nextVersion}) — ancien lien ${retiredCurrent} invalidé définitivement.`,
+    'role',
+    retiredCurrent
+  );
   broadcastDataChanged('config');
-  res.json({ success: true, customAdminUrl: formatted });
+  return res.json({
+    success: true,
+    customAdminUrl: validation.normalizedPath,
+    adminUrlVersion: nextVersion,
+    invalidatedUrl: retiredCurrent
+  });
 }));
 
 app.post('/api/admin/hero-video', asyncRoute(async (req: Request, res: Response) => {
@@ -7076,6 +7138,49 @@ app.use('/api', (_req: Request, res: Response) => {
   res.status(404).json({ success: false, error: 'Route API introuvable.' });
 });
 
+app.use(asyncRoute(async (req: Request, res: Response, next: NextFunction) => {
+  if (!['GET', 'HEAD'].includes(req.method)) return next();
+  if (
+    req.path.startsWith('/api/') ||
+    req.path.startsWith('/uploads/') ||
+    req.path.startsWith('/assets/') ||
+    req.path.startsWith('/icons/') ||
+    /^\/(@vite|@react-refresh|node_modules|src)\//.test(req.path) ||
+    /\.(js|mjs|css|map|png|jpg|jpeg|webp|gif|svg|ico|woff2?|ttf|json|txt|xml|mp4|webm|mov)$/i.test(req.path)
+  ) {
+    return next();
+  }
+
+  const settings = await getAdminSecuritySettings();
+  if (isRetiredAdminRoutePath(req.path, settings)) {
+    applyNoCacheHeaders(res);
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    return res
+      .status(404)
+      .type('html')
+      .send(
+        '<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>404 — Page introuvable | ELECTRO-MEN</title></head><body style="font-family:system-ui,-apple-system,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;background:#f8fafc;color:#0f172a;margin:0;padding:24px"><main style="max-width:420px;text-align:center;background:#fff;border:1px solid #e2e8f0;border-radius:20px;padding:32px;box-shadow:0 10px 30px rgba(15,23,42,.06)"><p style="font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#dc2626;margin:0 0 8px">Erreur 404</p><h1 style="font-size:22px;margin:0 0 10px">Lien introuvable ou désactivé</h1><p style="font-size:14px;line-height:1.5;color:#475569;margin:0 0 20px">Cette adresse n’est plus valide ou a été définitivement révoquée.</p><a href="/" style="display:inline-block;padding:10px 18px;border-radius:12px;background:#0f172a;color:#fff;text-decoration:none;font-size:13px;font-weight:700">Retour à l’accueil</a></main></body></html>'
+      );
+  }
+
+  if (isActiveAdminRoutePath(req.path, settings)) {
+    applyNoCacheHeaders(res);
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    res.setHeader('X-Admin-Route', 'active');
+  }
+
+  if (process.env.VERCEL) {
+    const distIndex = path.resolve('dist', 'index.html');
+    if (fs.existsSync(distIndex)) {
+      applyNoCacheHeaders(res);
+      const html = await fs.promises.readFile(distIndex, 'utf8');
+      return res.status(200).type('html').send(html);
+    }
+  }
+
+  return next();
+}));
+
 export function formatTechnicalErrorMessage(error: unknown): { code: string; message: string } {
   const chain: Array<{ message?: string; code?: string }> = [];
   let current: unknown = error;
@@ -7257,10 +7362,11 @@ async function initializeServerState(): Promise<AdminConfig> {
     }
   }
   await initializeAdminSecurity({
-    customAdminUrl: config.customAdminUrl || '/electromen-gestion',
+    customAdminUrl: normalizeAdminRoutePath(config.customAdminUrl || '/electromen-gestion'),
     masterPasswordHash: initialMasterPassword.hash,
     masterPasswordSalt: initialMasterPassword.salt,
-    previousAdminUrls: []
+    previousAdminUrls: [],
+    adminUrlVersion: 1
   });
   if (initialMasterPassword.hash) {
     const currentSecurity = await getAdminSecuritySettings();
@@ -7337,18 +7443,6 @@ async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
   const distDir = path.resolve('dist');
   const publicDir = path.resolve('public');
-
-  app.use((req: Request, res: Response, next: NextFunction) => {
-    if (req.method !== 'GET' || req.path.startsWith('/api/')) return next();
-    void getAdminSecuritySettings()
-      .then((settings) => {
-        if (settings?.previousAdminUrls.includes(req.path) || (req.path === '/admin' && settings?.customAdminUrl !== '/admin')) {
-          return res.status(404).send('Not Found');
-        }
-        next();
-      })
-      .catch(next);
-  });
 
   if (isProd) {
     app.use(express.static(distDir));

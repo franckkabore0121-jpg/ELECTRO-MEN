@@ -4,7 +4,7 @@
   "outputDirectory": "dist",
   "functions": {
     "api/index.ts": {
-      "includeFiles": "data/**"
+      "includeFiles": "{data/**,dist/index.html}"
     }
   },
   "headers": [
@@ -127,15 +127,15 @@
     },
     {
       "source": "/uploads/(.*)",
-      "destination": "/api/index?pathname=/uploads/$1"
+      "destination": "/api/index?__pathname=/uploads/$1"
     },
     {
       "source": "/assets/videos/(.*)",
-      "destination": "/api/index?peathname=/assets/videos/$1"
+      "destination": "/api/index?__pathname=/assets/videos/$1"
     },
     {
-      "source": "/(.*)",
-      "destination": "/index.html"
+      "source": "/((?!api/|uploads/|assets/|icons/|favicon|manifest\\.json|sw\\.js|robots\\.txt|sitemap\\.xml|icon\\.svg|pwa-|apple-touch-icon).*)",
+      "destination": "/api/index?__pathname=/$1"
     }
   ]
 }

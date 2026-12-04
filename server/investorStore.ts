@@ -42,6 +42,7 @@ export interface AdminSecuritySettings {
   masterPasswordHash: string;
   masterPasswordSalt: string;
   previousAdminUrls: string[];
+  adminUrlVersion?: number;
 }
 
 export interface OperationInventory {
@@ -556,8 +557,13 @@ export async function initializeUserStore(options: {
         master_password_hash TEXT NOT NULL,
         master_password_salt TEXT NOT NULL,
         previous_admin_urls JSONB NOT NULL DEFAULT '[]'::jsonb,
+        url_version INTEGER NOT NULL DEFAULT 1,
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
+    `);
+    await pool.query(`
+      ALTER TABLE app_admin_security
+      ADD COLUMN IF NOT EXISTS url_version INTEGER NOT NULL DEFAULT 1
     `);
     await pool.query(`
       CREATE TABLE IF NOT EXISTS app_operation_inventory (
@@ -729,22 +735,28 @@ export async function initializeUserStore(options: {
 }
 
 export async function initializeAdminSecurity(settings: AdminSecuritySettings): Promise<void> {
+  const normalizedSettings: AdminSecuritySettings = {
+    ...settings,
+    previousAdminUrls: [...settings.previousAdminUrls],
+    adminUrlVersion: Math.max(1, Number(settings.adminUrlVersion) || 1)
+  };
   if (useMemoryStore) {
     if (!memAdminSecurity) {
-      memAdminSecurity = { ...settings, previousAdminUrls: [...settings.previousAdminUrls] };
+      memAdminSecurity = normalizedSettings;
     }
     return;
   }
   await getPool().query(
     `INSERT INTO app_admin_security
-       (singleton_id, custom_admin_url, master_password_hash, master_password_salt, previous_admin_urls)
-     VALUES (1, $1, $2, $3, $4::jsonb)
+       (singleton_id, custom_admin_url, master_password_hash, master_password_salt, previous_admin_urls, url_version)
+     VALUES (1, $1, $2, $3, $4::jsonb, $5)
      ON CONFLICT (singleton_id) DO NOTHING`,
     [
-      settings.customAdminUrl,
-      settings.masterPasswordHash,
-      settings.masterPasswordSalt,
-      JSON.stringify(settings.previousAdminUrls)
+      normalizedSettings.customAdminUrl,
+      normalizedSettings.masterPasswordHash,
+      normalizedSettings.masterPasswordSalt,
+      JSON.stringify(normalizedSettings.previousAdminUrls),
+      normalizedSettings.adminUrlVersion
     ]
   );
 }
@@ -752,7 +764,11 @@ export async function initializeAdminSecurity(settings: AdminSecuritySettings): 
 export async function getAdminSecuritySettings(): Promise<AdminSecuritySettings | undefined> {
   if (useMemoryStore) {
     return memAdminSecurity
-      ? { ...memAdminSecurity, previousAdminUrls: [...memAdminSecurity.previousAdminUrls] }
+      ? {
+          ...memAdminSecurity,
+          previousAdminUrls: [...memAdminSecurity.previousAdminUrls],
+          adminUrlVersion: Math.max(1, Number(memAdminSecurity.adminUrlVersion) || 1)
+        }
       : undefined;
   }
   const { rows } = await getPool().query<{
@@ -760,8 +776,9 @@ export async function getAdminSecuritySettings(): Promise<AdminSecuritySettings 
     master_password_hash: string;
     master_password_salt: string;
     previous_admin_urls: string[];
+    url_version: number | null;
   }>(
-    `SELECT custom_admin_url, master_password_hash, master_password_salt, previous_admin_urls
+    `SELECT custom_admin_url, master_password_hash, master_password_salt, previous_admin_urls, url_version
      FROM app_admin_security WHERE singleton_id = 1`
   );
   const settings = rows[0];
@@ -770,26 +787,33 @@ export async function getAdminSecuritySettings(): Promise<AdminSecuritySettings 
         customAdminUrl: settings.custom_admin_url,
         masterPasswordHash: settings.master_password_hash,
         masterPasswordSalt: settings.master_password_salt,
-        previousAdminUrls: settings.previous_admin_urls || []
+        previousAdminUrls: Array.isArray(settings.previous_admin_urls) ? settings.previous_admin_urls : [],
+        adminUrlVersion: Math.max(1, Number(settings.url_version) || 1)
       }
     : undefined;
 }
 
 export async function updateAdminSecuritySettings(settings: AdminSecuritySettings): Promise<void> {
+  const version = Math.max(1, Number(settings.adminUrlVersion) || 1);
   if (useMemoryStore) {
-    memAdminSecurity = { ...settings, previousAdminUrls: [...settings.previousAdminUrls] };
+    memAdminSecurity = {
+      ...settings,
+      previousAdminUrls: [...settings.previousAdminUrls],
+      adminUrlVersion: version
+    };
     return;
   }
   await getPool().query(
     `UPDATE app_admin_security
      SET custom_admin_url = $1, master_password_hash = $2, master_password_salt = $3,
-         previous_admin_urls = $4::jsonb, updated_at = NOW()
+         previous_admin_urls = $4::jsonb, url_version = $5, updated_at = NOW()
      WHERE singleton_id = 1`,
     [
       settings.customAdminUrl,
       settings.masterPasswordHash,
       settings.masterPasswordSalt,
-      JSON.stringify(settings.previousAdminUrls)
+      JSON.stringify(settings.previousAdminUrls),
+      version
     ]
   );
 }
