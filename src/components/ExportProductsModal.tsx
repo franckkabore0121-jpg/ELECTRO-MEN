@@ -208,13 +208,21 @@ export const ExportProductsModal: React.FC<ExportProductsModalProps> = ({
     const cleanDate = new Date().toISOString().slice(0, 10);
     const scopeSuffix =
       scope === 'all'
-        ? 'catalogue-complet'
+        ? 'complet'
         : scope === 'filtered'
-        ? 'produits-filtres'
+        ? 'selection-filtree'
         : selectedBoutique;
+    const scopeLabel =
+      scope === 'all'
+        ? 'Catalogue complet ELECTRO-MEN'
+        : scope === 'filtered'
+        ? 'Sélection filtrée'
+        : getBoutiqueLabel(selectedBoutique);
     exportProductsToXlsx(itemsToExport, {
       sheetName: scope === 'all' ? 'Catalogue ELECTRO-MEN' : getBoutiqueLabel(selectedBoutique),
-      filename: `ELECTRO-MEN_Catalogue_${scopeSuffix}_${cleanDate}.xlsx`
+      title: 'Catalogue Produits - ELECTRO-MEN',
+      subtitle: scopeLabel,
+      filename: `catalogue-produits-electromen-${scopeSuffix}-${cleanDate}.xlsx`
     });
 
     showToast(`Fichier Excel (.xlsx) généré (${itemsToExport.length} produit(s)) !`);

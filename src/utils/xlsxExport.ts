@@ -3,6 +3,9 @@ import { Product, getProductStockStatus, getStockStatusLabel } from '../data/moc
 export interface ProductXlsxExportOptions {
   sheetName?: string;
   filename?: string;
+  title?: string;
+  subtitle?: string;
+  exportDate?: Date;
 }
 
 const CRC32_TABLE = (() => {
@@ -40,6 +43,15 @@ function escapeXml(value: string): string {
     .replace(/'/g, '&apos;');
 }
 
+function sanitizeSpreadsheetFormulaText(value: string): string {
+  const normalized = value.replace(/\r\n?/g, '\n').trim();
+  if (!normalized) return '';
+  if (/^[=+\-@\t]/.test(normalized)) {
+    return `'${normalized}`;
+  }
+  return normalized;
+}
+
 function toColumnLetter(indexZeroBased: number): string {
   let n = indexZeroBased + 1;
   let result = '';
@@ -56,28 +68,52 @@ function sanitizeSheetName(raw: string): string {
   return (cleaned || 'Catalogue Produits').slice(0, 31);
 }
 
-function formatBoutiqueName(domain?: string): string {
+function formatBoutiqueShortLabel(domain?: string): string {
   switch (domain) {
     case 'electronique':
-      return 'Boutique Composants Électroniques';
+      return 'Électronique';
     case 'electrotechnique':
-      return 'Boutique Électrotechnique & Puissance';
+      return 'Électrotechnique';
     case 'informatique':
-      return 'Boutique Équipements Informatiques';
+      return 'Informatique';
     default:
-      return 'ELECTRO-MEN';
+      return '';
   }
 }
 
-function formatCharacteristics(product: Product): string {
+function formatProductCategory(product: Product): string {
+  const boutique = formatBoutiqueShortLabel(product.domain);
+  const category = (product.subGroupLabel || product.categoryLabel || product.category || 'Général').trim();
+  if (boutique && category && !category.toLowerCase().includes(boutique.toLowerCase())) {
+    return `${boutique} · ${category}`;
+  }
+  return category || boutique || 'Général';
+}
+
+function formatShortDescription(product: Product): string {
+  const rawDesc = typeof product.description === 'string'
+    ? product.description.replace(/\s+/g, ' ').trim()
+    : '';
   const specs = Array.isArray(product.specs)
-    ? product.specs.map((item) => item.trim()).filter(Boolean)
+    ? product.specs.map((item) => item.replace(/\s+/g, ' ').trim()).filter(Boolean)
     : [];
-  const details = Array.isArray(product.details)
-    ? product.details.map((item) => item.trim()).filter(Boolean)
-    : [];
-  const combined = Array.from(new Set([...specs, ...details]));
-  return combined.join(' | ');
+
+  const baseText = rawDesc || specs.join(' · ');
+  if (!baseText) return '—';
+  if (baseText.length <= 160) return baseText;
+
+  const sliced = baseText.slice(0, 157);
+  const lastSpace = sliced.lastIndexOf(' ');
+  const cleanCut = lastSpace > 90 ? sliced.slice(0, lastSpace) : sliced;
+  return `${cleanCut.trimEnd()}…`;
+}
+
+function formatFrenchExportDate(date: Date): string {
+  return date.toLocaleDateString('fr-FR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric'
+  });
 }
 
 interface ZipEntry {
@@ -104,10 +140,10 @@ function buildStoredZip(entries: ZipEntry[]): Uint8Array {
 
     const localHeader = new Uint8Array(30 + nameBytes.length);
     const lv = new DataView(localHeader.buffer);
-    lv.setUint32(0, 0x04034b50, true); // Local file header signature
-    lv.setUint16(4, 20, true); // Version needed to extract (2.0)
-    lv.setUint16(6, 0x0800, true); // UTF-8 filename flag
-    lv.setUint16(8, 0, true); // Compression method 0 (stored)
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0x0800, true);
+    lv.setUint16(8, 0, true);
     lv.setUint16(10, dosTime, true);
     lv.setUint16(12, dosDate, true);
     lv.setUint32(14, checksum, true);
@@ -121,7 +157,7 @@ function buildStoredZip(entries: ZipEntry[]): Uint8Array {
 
     const centralHeader = new Uint8Array(46 + nameBytes.length);
     const cv = new DataView(centralHeader.buffer);
-    cv.setUint32(0, 0x02014b50, true); // Central directory header signature
+    cv.setUint32(0, 0x02014b50, true);
     cv.setUint16(4, 20, true);
     cv.setUint16(6, 20, true);
     cv.setUint16(8, 0x0800, true);
@@ -147,7 +183,7 @@ function buildStoredZip(entries: ZipEntry[]): Uint8Array {
   const centralSize = centralParts.reduce((acc, part) => acc + part.length, 0);
   const eocd = new Uint8Array(22);
   const ev = new DataView(eocd.buffer);
-  ev.setUint32(0, 0x06054b50, true); // End of central directory signature
+  ev.setUint32(0, 0x06054b50, true);
   ev.setUint16(4, 0, true);
   ev.setUint16(6, 0, true);
   ev.setUint16(8, entries.length, true);
@@ -208,51 +244,42 @@ export function buildProductsXlsxBytes(
   options: ProductXlsxExportOptions = {}
 ): Uint8Array {
   const sheetName = sanitizeSheetName(options.sheetName || 'Catalogue Produits');
+  const exportDate = options.exportDate instanceof Date && !Number.isNaN(options.exportDate.getTime())
+    ? options.exportDate
+    : new Date();
+  const titleText = sanitizeSpreadsheetFormulaText(options.title || 'Catalogue Produits - ELECTRO-MEN');
+  const subtitleParts = [`Date d'exportation : ${formatFrenchExportDate(exportDate)}`];
+  if (options.subtitle && options.subtitle.trim()) {
+    subtitleParts.push(options.subtitle.trim());
+  }
+  const subtitleText = sanitizeSpreadsheetFormulaText(subtitleParts.join(' · '));
 
   const headers = [
-    'N°',
-    'Référence',
     'Nom du produit',
-    'Boutique',
     'Catégorie',
-    'Marque',
-    'Description',
-    'Caractéristiques techniques',
     'Prix (FCFA)',
     'Disponibilité',
-    'Quantité en stock'
+    'Description courte'
   ];
 
   type CellValue = string | number;
-  const rows: CellValue[][] = productsToExport.map((product, index) => {
+  const rows: CellValue[][] = productsToExport.map((product) => {
     const stockStatus = getProductStockStatus(product);
     const availabilityLabel = getStockStatusLabel(stockStatus);
-    const categoryText = product.subGroupLabel || product.categoryLabel || product.category || 'Général';
     const price = Number.isFinite(Number(product.price)) ? Math.max(0, Math.round(Number(product.price))) : 0;
-    const stockQty = stockStatus === 'out_of_stock'
-      ? 0
-      : Number.isFinite(Number(product.stock))
-      ? Math.max(0, Math.round(Number(product.stock)))
-      : 0;
 
     return [
-      index + 1,
-      product.ref || '',
-      product.name || '',
-      formatBoutiqueName(product.domain),
-      categoryText,
-      product.brand || 'ELECTRO-MEN',
-      product.description || '',
-      formatCharacteristics(product),
+      sanitizeSpreadsheetFormulaText(product.name || ''),
+      sanitizeSpreadsheetFormulaText(formatProductCategory(product)),
       price,
-      availabilityLabel,
-      stockQty
+      sanitizeSpreadsheetFormulaText(availabilityLabel),
+      sanitizeSpreadsheetFormulaText(formatShortDescription(product))
     ];
   });
 
-  // Compute clean column widths based on header + cell content length
-  const minWidths = [6, 16, 32, 32, 24, 16, 44, 42, 16, 22, 18];
-  const maxWidths = [8, 24, 48, 36, 32, 24, 60, 56, 20, 26, 20];
+  // Auto-fit column widths strictly based on header + real product rows (no spillover)
+  const minWidths = [26, 22, 15, 20, 36];
+  const maxWidths = [46, 36, 20, 26, 58];
   const colWidths = headers.map((header, colIdx) => {
     let widest = header.length;
     for (const row of rows) {
@@ -265,38 +292,55 @@ export function buildProductsXlsxBytes(
     return Math.min(maxWidths[colIdx], Math.max(minWidths[colIdx], widest + 4));
   });
 
-  const colsXml = colWidths
-    .map((width, idx) => `<col min="${idx + 1}" max="${idx + 1}" width="${width}" customWidth="1"/>`)
-    .join('');
+  // Hide all unused trailing columns beyond the table (F..XFD) so Excel stops cleanly at column E
+  const colsXml = [
+    ...colWidths.map((width, idx) => `<col min="${idx + 1}" max="${idx + 1}" width="${width}" customWidth="1"/>`),
+    `<col min="${headers.length + 1}" max="16384" width="0" hidden="1" customWidth="1"/>`
+  ].join('');
 
   const lastColLetter = toColumnLetter(headers.length - 1);
-  const lastRowNumber = rows.length + 1;
-  const sheetRef = `A1:${lastColLetter}${lastRowNumber}`;
+  const headerRowNum = 3;
+  const firstProductRowNum = 4;
+  const lastProductRowNum = rows.length > 0 ? headerRowNum + rows.length : headerRowNum;
+  const closingRowNum = rows.length > 0 ? lastProductRowNum + 1 : headerRowNum + 1;
+  const sheetRef = `A1:${lastColLetter}${closingRowNum}`;
   const sheetPasswordHash = computeExcelLegacyPasswordHash(generateRandomProtectionPassword());
   const workbookPasswordHash = computeExcelLegacyPasswordHash(generateRandomProtectionPassword());
 
-  // Styles (all locked=1; borders and fills only applied to populated A1:K{lastRowNumber} cells):
-  // 0: Normal default (no border, no fill — cells outside the product table remain unformatted)
-  // 1: header cell (bold white on dark slate #0F172A + thin border)
-  // 2 / 5: body numeric integer #,##0 (right-aligned + thin border, white / subtle zebra)
-  // 3 / 6: body text (wrapText + thin border, white / subtle zebra)
-  // 4 / 7: centered index / status (thin border, white / subtle zebra)
+  // Styles:
+  // 0: Normal default (no border, no fill — cells outside the bounded table stay clean/blank)
+  // 1: Row 1 Title banner (14pt bold white on #0F172A, thin #0F172A border)
+  // 2: Row 2 Export date subtitle (10pt italic #334155 on #F1F5F9, medium bottom #0F172A)
+  // 3: Row 3 Frozen column headers (11pt bold white on #1E293B, medium bottom #0F172A)
+  // 4 / 5: Body text (left-aligned, wrapText, thin #CBD5E1 border, white / #F8FAFC zebra)
+  // 6 / 7: Body price #,##0 (right-aligned, bold #0F172A, thin #CBD5E1 border, white / #F8FAFC zebra)
+  // 8 / 9: Body availability (center-aligned, thin #CBD5E1 border, white / #F8FAFC zebra)
+  // 10: Closing row left ("Total des produits exportés : X" — medium top + THICK bottom #0F172A, #E2E8F0)
+  // 11: Closing row right ("Fin du catalogue" — medium top + THICK bottom #0F172A, #E2E8F0)
   const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
   <numFmts count="1">
     <numFmt numFmtId="164" formatCode="#,##0"/>
   </numFmts>
-  <fonts count="2">
+  <fonts count="7">
     <font><sz val="10"/><color rgb="FF0F172A"/><name val="Calibri"/></font>
+    <font><b/><sz val="14"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
+    <font><i/><sz val="10"/><color rgb="FF334155"/><name val="Calibri"/></font>
     <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
+    <font><b/><sz val="10"/><color rgb="FF0F172A"/><name val="Calibri"/></font>
+    <font><b/><sz val="10.5"/><color rgb="FF0F172A"/><name val="Calibri"/></font>
+    <font><b/><sz val="10"/><color rgb="FF334155"/><name val="Calibri"/></font>
   </fonts>
-  <fills count="4">
+  <fills count="7">
     <fill><patternFill patternType="none"/></fill>
     <fill><patternFill patternType="gray125"/></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FF0F172A"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF1E293B"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFF8FAFC"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFE2E8F0"/></patternFill></fill>
   </fills>
-  <borders count="2">
+  <borders count="6">
     <border><left/><right/><top/><bottom/><diagonal/></border>
     <border>
       <left style="thin"><color rgb="FFCBD5E1"/></left>
@@ -305,40 +349,84 @@ export function buildProductsXlsxBytes(
       <bottom style="thin"><color rgb="FFCBD5E1"/></bottom>
       <diagonal/>
     </border>
+    <border>
+      <left style="thin"><color rgb="FF0F172A"/></left>
+      <right style="thin"><color rgb="FF0F172A"/></right>
+      <top style="thin"><color rgb="FF0F172A"/></top>
+      <bottom style="thin"><color rgb="FF0F172A"/></bottom>
+      <diagonal/>
+    </border>
+    <border>
+      <left style="thin"><color rgb="FFCBD5E1"/></left>
+      <right style="thin"><color rgb="FFCBD5E1"/></right>
+      <top style="thin"><color rgb="FFCBD5E1"/></top>
+      <bottom style="medium"><color rgb="FF0F172A"/></bottom>
+      <diagonal/>
+    </border>
+    <border>
+      <left style="thin"><color rgb="FF334155"/></left>
+      <right style="thin"><color rgb="FF334155"/></right>
+      <top style="thin"><color rgb="FF334155"/></top>
+      <bottom style="medium"><color rgb="FF0F172A"/></bottom>
+      <diagonal/>
+    </border>
+    <border>
+      <left style="thin"><color rgb="FF94A3B8"/></left>
+      <right style="thin"><color rgb="FF94A3B8"/></right>
+      <top style="medium"><color rgb="FF0F172A"/></top>
+      <bottom style="thick"><color rgb="FF0F172A"/></bottom>
+      <diagonal/>
+    </border>
   </borders>
   <cellStyleXfs count="1">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
   </cellStyleXfs>
-  <cellXfs count="8">
+  <cellXfs count="12">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyProtection="1">
       <protection locked="1"/>
     </xf>
-    <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1" applyProtection="1">
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1" applyProtection="1">
       <alignment horizontal="center" vertical="center" wrapText="1"/>
       <protection locked="1"/>
     </xf>
-    <xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1" applyProtection="1">
-      <alignment horizontal="right" vertical="center"/>
+    <xf numFmtId="0" fontId="2" fillId="3" borderId="3" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1" applyProtection="1">
+      <alignment horizontal="center" vertical="center" wrapText="1"/>
+      <protection locked="1"/>
+    </xf>
+    <xf numFmtId="0" fontId="3" fillId="4" borderId="4" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1" applyProtection="1">
+      <alignment horizontal="center" vertical="center" wrapText="1"/>
       <protection locked="1"/>
     </xf>
     <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1" applyProtection="1">
       <alignment horizontal="left" vertical="center" wrapText="1"/>
       <protection locked="1"/>
     </xf>
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1" applyProtection="1">
-      <alignment horizontal="center" vertical="center"/>
-      <protection locked="1"/>
-    </xf>
-    <xf numFmtId="164" fontId="0" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1" applyAlignment="1" applyProtection="1">
-      <alignment horizontal="right" vertical="center"/>
-      <protection locked="1"/>
-    </xf>
-    <xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1" applyProtection="1">
+    <xf numFmtId="0" fontId="0" fillId="5" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1" applyProtection="1">
       <alignment horizontal="left" vertical="center" wrapText="1"/>
       <protection locked="1"/>
     </xf>
-    <xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1" applyProtection="1">
-      <alignment horizontal="center" vertical="center"/>
+    <xf numFmtId="164" fontId="4" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1" applyProtection="1">
+      <alignment horizontal="right" vertical="center"/>
+      <protection locked="1"/>
+    </xf>
+    <xf numFmtId="164" fontId="4" fillId="5" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1" applyProtection="1">
+      <alignment horizontal="right" vertical="center"/>
+      <protection locked="1"/>
+    </xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1" applyProtection="1">
+      <alignment horizontal="center" vertical="center" wrapText="1"/>
+      <protection locked="1"/>
+    </xf>
+    <xf numFmtId="0" fontId="0" fillId="5" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1" applyProtection="1">
+      <alignment horizontal="center" vertical="center" wrapText="1"/>
+      <protection locked="1"/>
+    </xf>
+    <xf numFmtId="0" fontId="5" fillId="6" borderId="5" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1" applyProtection="1">
+      <alignment horizontal="left" vertical="center"/>
+      <protection locked="1"/>
+    </xf>
+    <xf numFmtId="0" fontId="6" fillId="6" borderId="5" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1" applyProtection="1">
+      <alignment horizontal="right" vertical="center"/>
       <protection locked="1"/>
     </xf>
   </cellXfs>
@@ -347,51 +435,110 @@ export function buildProductsXlsxBytes(
   </cellStyles>
 </styleSheet>`;
 
+  const titleRowCellsXml = headers
+    .map((_, colIdx) => {
+      const ref = `${toColumnLetter(colIdx)}1`;
+      if (colIdx === 0) {
+        return `<c r="${ref}" t="inlineStr" s="1"><is><t xml:space="preserve">${escapeXml(titleText)}</t></is></c>`;
+      }
+      return `<c r="${ref}" s="1"/>`;
+    })
+    .join('');
+
+  const subtitleRowCellsXml = headers
+    .map((_, colIdx) => {
+      const ref = `${toColumnLetter(colIdx)}2`;
+      if (colIdx === 0) {
+        return `<c r="${ref}" t="inlineStr" s="2"><is><t xml:space="preserve">${escapeXml(subtitleText)}</t></is></c>`;
+      }
+      return `<c r="${ref}" s="2"/>`;
+    })
+    .join('');
+
   const headerCellsXml = headers
     .map((label, colIdx) => {
-      const ref = `${toColumnLetter(colIdx)}1`;
-      return `<c r="${ref}" t="inlineStr" s="1"><is><t xml:space="preserve">${escapeXml(label)}</t></is></c>`;
+      const ref = `${toColumnLetter(colIdx)}${headerRowNum}`;
+      return `<c r="${ref}" t="inlineStr" s="3"><is><t xml:space="preserve">${escapeXml(label)}</t></is></c>`;
     })
     .join('');
 
   const bodyRowsXml = rows
     .map((row, rowIdx) => {
-      const rowNum = rowIdx + 2;
+      const rowNum = firstProductRowNum + rowIdx;
       const isEvenRow = rowIdx % 2 === 1;
-      const numStyle = isEvenRow ? 5 : 2;
-      const textStyle = isEvenRow ? 6 : 3;
-      const centerStyle = isEvenRow ? 7 : 4;
+      const textStyle = isEvenRow ? 5 : 4;
+      const priceStyle = isEvenRow ? 7 : 6;
+      const centerStyle = isEvenRow ? 9 : 8;
+
+      // Estimate readable row height when wrapped text spans multiple lines
+      let maxLines = 1;
+      row.forEach((val, colIdx) => {
+        if (typeof val === 'string') {
+          const usableWidth = Math.max(12, colWidths[colIdx] - 3);
+          const wrappedLines = Math.max(1, Math.ceil(val.length / usableWidth));
+          if (wrappedLines > maxLines) maxLines = wrappedLines;
+        }
+      });
+      const rowHeight = Math.min(68, Math.max(24, maxLines * 15 + 8));
+
       const cells = row
         .map((val, colIdx) => {
           const ref = `${toColumnLetter(colIdx)}${rowNum}`;
           if (typeof val === 'number') {
-            const styleId = colIdx === 0 ? centerStyle : numStyle;
-            return `<c r="${ref}" s="${styleId}"><v>${val}</v></c>`;
+            return `<c r="${ref}" s="${priceStyle}"><v>${val}</v></c>`;
           }
-          const styleId = colIdx === 9 ? centerStyle : textStyle;
+          const styleId = colIdx === 3 ? centerStyle : textStyle;
           return `<c r="${ref}" t="inlineStr" s="${styleId}"><is><t xml:space="preserve">${escapeXml(val)}</t></is></c>`;
         })
         .join('');
-      return `<row r="${rowNum}" ht="24" customHeight="0">${cells}</row>`;
+
+      return `<row r="${rowNum}" ht="${rowHeight}" customHeight="1">${cells}</row>`;
     })
     .join('');
+
+  const totalLabel = `Total des produits exportés : ${rows.length}`;
+  const closingLabel = 'Fin du catalogue';
+  const closingCellsXml = [
+    `<c r="A${closingRowNum}" t="inlineStr" s="10"><is><t xml:space="preserve">${escapeXml(totalLabel)}</t></is></c>`,
+    `<c r="B${closingRowNum}" s="10"/>`,
+    `<c r="C${closingRowNum}" s="10"/>`,
+    `<c r="D${closingRowNum}" t="inlineStr" s="11"><is><t xml:space="preserve">${escapeXml(closingLabel)}</t></is></c>`,
+    `<c r="E${closingRowNum}" s="11"/>`
+  ].join('');
+
+  const autoFilterXml = rows.length > 0
+    ? `<autoFilter ref="A${headerRowNum}:${lastColLetter}${lastProductRowNum}"/>`
+    : '';
+
+  const mergeCells = [
+    `<mergeCell ref="A1:${lastColLetter}1"/>`,
+    `<mergeCell ref="A2:${lastColLetter}2"/>`,
+    `<mergeCell ref="A${closingRowNum}:C${closingRowNum}"/>`,
+    `<mergeCell ref="D${closingRowNum}:E${closingRowNum}"/>`
+  ];
 
   const sheetXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
   <dimension ref="${sheetRef}"/>
   <sheetViews>
-    <sheetView workbookViewId="0">
-      <pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>
+    <sheetView workbookViewId="0" showGridLines="0">
+      <pane ySplit="3" topLeftCell="A4" activePane="bottomLeft" state="frozen"/>
     </sheetView>
   </sheetViews>
   <sheetFormatPr defaultRowHeight="20"/>
   <cols>${colsXml}</cols>
   <sheetData>
-    <row r="1" ht="28" customHeight="1">${headerCellsXml}</row>
+    <row r="1" ht="30" customHeight="1">${titleRowCellsXml}</row>
+    <row r="2" ht="22" customHeight="1">${subtitleRowCellsXml}</row>
+    <row r="${headerRowNum}" ht="26" customHeight="1">${headerCellsXml}</row>
     ${bodyRowsXml}
+    <row r="${closingRowNum}" ht="26" customHeight="1">${closingCellsXml}</row>
   </sheetData>
   <sheetProtection password="${sheetPasswordHash}" sheet="1" objects="1" scenarios="1" formatCells="1" formatColumns="1" formatRows="1" insertColumns="1" insertRows="1" insertHyperlinks="1" deleteColumns="1" deleteRows="1" sort="1" autoFilter="1" pivotTables="1" selectLockedCells="0" selectUnlockedCells="0"/>
-  <autoFilter ref="${sheetRef}"/>
+  ${autoFilterXml}
+  <mergeCells count="${mergeCells.length}">${mergeCells.join('')}</mergeCells>
+  <pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/>
+  <pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/>
 </worksheet>`;
 
   const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -408,6 +555,7 @@ export function buildProductsXlsxBytes(
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
 </Relationships>`;
 
+  const formulaSheetName = sheetName.replace(/'/g, "''");
   const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <fileSharing readOnlyRecommended="1"/>
@@ -415,6 +563,9 @@ export function buildProductsXlsxBytes(
   <sheets>
     <sheet name="${escapeXml(sheetName)}" sheetId="1" r:id="rId1"/>
   </sheets>
+  <definedNames>
+    <definedName name="_xlnm.Print_Area" localSheetId="0">'${escapeXml(formulaSheetName)}'!\x24A\x241:\x24${lastColLetter}\x24${closingRowNum}</definedName>
+  </definedNames>
 </workbook>`;
 
   const workbookRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -445,7 +596,7 @@ export function exportProductsToXlsx(
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   const today = new Date().toISOString().slice(0, 10);
-  const filename = options.filename || `ELECTRO-MEN_Catalogue_${today}.xlsx`;
+  const filename = options.filename || `catalogue-produits-electromen-${today}.xlsx`;
   link.href = url;
   link.setAttribute('download', filename);
   document.body.appendChild(link);

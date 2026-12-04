@@ -3955,7 +3955,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       if (target.length === 0) return;
                       exportProductsToXlsx(target, {
                         sheetName: isFiltered ? 'Catalogue Filtré' : 'Catalogue Produits',
-                        filename: `ELECTRO-MEN_Catalogue_${isFiltered ? 'Filtre_' : ''}${today}.xlsx`
+                        title: 'Catalogue Produits - ELECTRO-MEN',
+                        subtitle: isFiltered ? 'Sélection filtrée' : 'Catalogue complet',
+                        filename: `catalogue-produits-electromen-${isFiltered ? 'filtre-' : ''}${today}.xlsx`
                       });
                     }}
                     disabled={(productStockFilter === 'all' ? products.length : filteredCatalogProducts.length) === 0}
