@@ -33,6 +33,7 @@ export interface ArchivedRecord {
   label: string;
   parentId?: string;
   archivedAt: string;
+  previewImage?: string;
   payload?: unknown;
 }
 
@@ -810,11 +811,30 @@ export async function createArchiveRecord(record: ArchivedRecord & { payload: un
   );
 }
 
+function extractArchivePreviewImage(entityType: string, payload: unknown): string | undefined {
+  if (!['product', 'course', 'activity'].includes(entityType)) return undefined;
+  if (!payload || typeof payload !== 'object') return undefined;
+  const record = payload as { image?: unknown; imageUrl?: unknown };
+  const candidate = typeof record.image === 'string' && record.image.trim()
+    ? record.image.trim()
+    : typeof record.imageUrl === 'string' && record.imageUrl.trim()
+      ? record.imageUrl.trim()
+      : undefined;
+  if (!candidate) return undefined;
+  if (/^(https?:\/\/|\/uploads\/|data:image\/(?!svg\+xml))/i.test(candidate)) {
+    return candidate;
+  }
+  return undefined;
+}
+
 export async function listArchiveRecords(): Promise<ArchivedRecord[]> {
   if (useMemoryStore) {
     return Array.from(memArchives.values())
       .sort((a, b) => b.archivedAtDate.getTime() - a.archivedAtDate.getTime())
-      .map(({ payload: _payload, archivedAtDate: _date, ...record }) => record);
+      .map(({ payload, archivedAtDate: _date, ...record }) => ({
+        ...record,
+        previewImage: extractArchivePreviewImage(record.entityType, payload)
+      }));
   }
   const { rows } = await getPool().query<{
     id: string;
@@ -823,8 +843,14 @@ export async function listArchiveRecords(): Promise<ArchivedRecord[]> {
     label: string;
     parent_id: string | null;
     archived_at: Date;
+    preview_image: string | null;
   }>(
-    `SELECT id, entity_type, entity_id, label, parent_id, archived_at
+    `SELECT id, entity_type, entity_id, label, parent_id, archived_at,
+            CASE
+              WHEN entity_type IN ('product', 'course', 'activity')
+              THEN COALESCE(NULLIF(payload->>'image', ''), NULLIF(payload->>'imageUrl', ''))
+              ELSE NULL
+            END AS preview_image
      FROM app_archives ORDER BY archived_at DESC`
   );
   return rows.map((row) => ({
@@ -833,6 +859,36 @@ export async function listArchiveRecords(): Promise<ArchivedRecord[]> {
     entityId: row.entity_id,
     label: row.label,
     parentId: row.parent_id || undefined,
+    archivedAt: row.archived_at.toISOString(),
+    previewImage: extractArchivePreviewImage(row.entity_type, { image: row.preview_image })
+  }));
+}
+
+export async function listArchiveRecordsWithPayloads(): Promise<ArchivedRecord[]> {
+  if (useMemoryStore) {
+    return Array.from(memArchives.values())
+      .sort((a, b) => b.archivedAtDate.getTime() - a.archivedAtDate.getTime())
+      .map(({ archivedAtDate: _date, ...record }) => record);
+  }
+  const { rows } = await getPool().query<{
+    id: string;
+    entity_type: string;
+    entity_id: string;
+    label: string;
+    parent_id: string | null;
+    payload: unknown;
+    archived_at: Date;
+  }>(
+    `SELECT id, entity_type, entity_id, label, parent_id, payload, archived_at
+     FROM app_archives ORDER BY archived_at DESC`
+  );
+  return rows.map((row) => ({
+    id: row.id,
+    entityType: row.entity_type,
+    entityId: row.entity_id,
+    label: row.label,
+    parentId: row.parent_id || undefined,
+    payload: row.payload,
     archivedAt: row.archived_at.toISOString()
   }));
 }
@@ -877,6 +933,16 @@ export async function deleteArchiveRecord(id: string): Promise<void> {
     return;
   }
   await getPool().query('DELETE FROM app_archives WHERE id = $1', [id]);
+}
+
+export async function clearArchiveRecords(): Promise<number> {
+  if (useMemoryStore) {
+    const count = memArchives.size;
+    memArchives.clear();
+    return count;
+  }
+  const result = await getPool().query('DELETE FROM app_archives');
+  return result.rowCount ?? 0;
 }
 
 export async function initializeOperationInventory(inventories: OperationInventory[]): Promise<void> {

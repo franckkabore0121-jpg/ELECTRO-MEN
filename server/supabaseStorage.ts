@@ -227,6 +227,130 @@ export async function uploadMediaToSupabaseBucket(
   return { publicUrl: data.publicUrl };
 }
 
+export function extractSupabaseObjectKeyFromUrl(
+  rawUrl: unknown,
+  storage: Pick<SupabaseStorage, 'url' | 'bucket'>
+): string | null {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.startsWith('data:') || trimmed.startsWith('blob:')) return null;
+
+  let rawDecoded = trimmed;
+  try {
+    rawDecoded = decodeURIComponent(trimmed);
+  } catch {
+    return null;
+  }
+  if (/(^|[\\/])\.\.([\\/]|$)/.test(rawDecoded)) return null;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+
+  if (parsed.origin !== storage.url) return null;
+
+  const prefixes = [
+    `/storage/v1/object/public/${storage.bucket}/`,
+    `/storage/v1/object/authenticated/${storage.bucket}/`,
+    `/storage/v1/object/sign/${storage.bucket}/`
+  ];
+  const matchedPrefix = prefixes.find((prefix) => parsed.pathname.startsWith(prefix));
+  if (!matchedPrefix) return null;
+
+  let decodedKey: string;
+  try {
+    decodedKey = decodeURIComponent(parsed.pathname.slice(matchedPrefix.length));
+  } catch {
+    return null;
+  }
+
+  const normalizedKey = decodedKey.replace(/\\/g, '/').replace(/^\/+/, '');
+  if (!normalizedKey) return null;
+  const segments = normalizedKey.split('/');
+  if (segments.some((segment) => !segment || segment === '.' || segment === '..')) {
+    return null;
+  }
+  return normalizedKey;
+}
+
+export function collectSupabaseObjectKeysFromValue(
+  value: unknown,
+  storage: Pick<SupabaseStorage, 'url' | 'bucket'>
+): string[] {
+  const keys = new Set<string>();
+  const visited = new Set<unknown>();
+
+  const walk = (node: unknown, depth: number) => {
+    if (depth > 12 || node === null || node === undefined) return;
+    if (typeof node === 'string') {
+      const key = extractSupabaseObjectKeyFromUrl(node, storage);
+      if (key) keys.add(key);
+      return;
+    }
+    if (typeof node !== 'object') return;
+    if (visited.has(node)) return;
+    visited.add(node);
+
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item, depth + 1);
+      return;
+    }
+
+    for (const child of Object.values(node as Record<string, unknown>)) {
+      walk(child, depth + 1);
+    }
+  };
+
+  walk(value, 0);
+  return Array.from(keys);
+}
+
+export async function removeMediaFromSupabaseBucket(
+  storage: SupabaseStorage,
+  objectKeys: string[]
+): Promise<{ deletedKeys: string[]; failedKeys: Array<{ key: string; message: string }> }> {
+  const cleanKeys = Array.from(
+    new Set(
+      objectKeys
+        .map((key) => (typeof key === 'string' ? key.replace(/\\/g, '/').replace(/^\/+/, '').trim() : ''))
+        .filter((key) => key.length > 0 && !key.split('/').some((seg) => !seg || seg === '.' || seg === '..'))
+    )
+  );
+
+  if (cleanKeys.length === 0) {
+    return { deletedKeys: [], failedKeys: [] };
+  }
+
+  const deletedKeys: string[] = [];
+  const failedKeys: Array<{ key: string; message: string }> = [];
+  const BATCH_SIZE = 100;
+
+  for (let i = 0; i < cleanKeys.length; i += BATCH_SIZE) {
+    const batch = cleanKeys.slice(i, i + BATCH_SIZE);
+    try {
+      const { error } = await storage.client.storage.from(storage.bucket).remove(batch);
+      if (error) {
+        const message = formatSupabaseUploadErrorMessage(error, storage.bucket);
+        for (const key of batch) {
+          failedKeys.push({ key, message });
+        }
+      } else {
+        deletedKeys.push(...batch);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Erreur réseau Supabase Storage';
+      for (const key of batch) {
+        failedKeys.push({ key, message });
+      }
+    }
+  }
+
+  return { deletedKeys, failedKeys };
+}
+
 export function getMediaContentType(filename: string): string | undefined {
   return extensionContentTypes[path.extname(filename).toLowerCase()];
 }

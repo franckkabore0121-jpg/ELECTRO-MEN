@@ -22,9 +22,14 @@ import { hashInvestorPassword, verifyInvestorPassword } from './investorAuth.ts'
 import {
   InsufficientBalanceError,
   adjustInvestorWalletBalance,
+  clearArchiveRecords,
+  createArchiveRecord,
   createInvestor,
+  deleteArchiveRecord,
   findAdminByRole,
-  initializeUserStore
+  initializeUserStore,
+  listArchiveRecords,
+  listArchiveRecordsWithPayloads
 } from './investorStore.ts';
 import {
   FundRequestRuleError,
@@ -385,6 +390,65 @@ describe('server security helpers', () => {
     );
     expect(generic.message).not.toContain('ep-hidden');
     expect(generic.message).not.toContain('pass');
+  });
+
+  it('lists, deletes individually, and clears trash archives safely while hiding sensitive investor payloads', async () => {
+    const prevDbUrl = process.env.DATABASE_URL;
+    delete process.env.DATABASE_URL;
+
+    try {
+      await initializeUserStore({
+        legacyInvestorFile: 'data/__nonexistent_investors__.json',
+        legacyClientFile: 'data/__nonexistent_clients__.json',
+        legacyAdmins: () => []
+      });
+      await clearArchiveRecords();
+
+      await createArchiveRecord({
+        id: 'arch-prod-1',
+        entityType: 'product',
+        entityId: 'prod-1',
+        label: 'Multimètre Fluke',
+        archivedAt: '2026-12-04T10:00:00.000Z',
+        payload: {
+          id: 'prod-1',
+          name: 'Multimètre Fluke',
+          image: 'https://electromen.supabase.co/storage/v1/object/public/electromen-image/uploads/m.webp'
+        }
+      });
+
+      await createArchiveRecord({
+        id: 'arch-inv-1',
+        entityType: 'investor',
+        entityId: 'inv-1',
+        label: 'Investisseur Secret',
+        archivedAt: '2026-12-04T10:05:00.000Z',
+        payload: {
+          id: 'inv-1',
+          email: 'secret@electromen.bf',
+          image: 'https://should-not-leak/avatar.png'
+        }
+      });
+
+      const listed = await listArchiveRecords();
+      expect(listed).toHaveLength(2);
+      expect(listed.find((a) => a.id === 'arch-prod-1')?.previewImage).toContain('uploads/m.webp');
+      expect(listed.find((a) => a.id === 'arch-inv-1')?.previewImage).toBeUndefined();
+      expect(listed.find((a) => a.id === 'arch-inv-1')?.payload).toBeUndefined();
+
+      const withPayloads = await listArchiveRecordsWithPayloads();
+      expect(withPayloads).toHaveLength(2);
+      expect(withPayloads.find((a) => a.id === 'arch-prod-1')?.payload).toBeDefined();
+
+      await deleteArchiveRecord('arch-prod-1');
+      expect(await listArchiveRecords()).toHaveLength(1);
+
+      const clearedCount = await clearArchiveRecords();
+      expect(clearedCount).toBe(1);
+      expect(await listArchiveRecords()).toEqual([]);
+    } finally {
+      if (prevDbUrl !== undefined) process.env.DATABASE_URL = prevDbUrl;
+    }
   });
 });
 

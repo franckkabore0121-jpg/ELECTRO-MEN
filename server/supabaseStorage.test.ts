@@ -1,12 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  collectSupabaseObjectKeysFromValue,
   createMediaObjectKey,
+  extractSupabaseObjectKeyFromUrl,
   formatSupabaseUploadErrorMessage,
   getMediaContentType,
   getSupabaseStorage,
   InvalidMediaUploadError,
   MediaStorageConfigurationError,
   parseBase64MediaUpload,
+  removeMediaFromSupabaseBucket,
   resolveAllowedMediaUpload,
   uploadMediaToSupabaseBucket
 } from './supabaseStorage.ts';
@@ -122,5 +125,77 @@ describe('Supabase media storage helpers', () => {
       contentType: 'video/quicktime',
       extension: '.mov'
     });
+  });
+
+  it('extracts valid Supabase Storage keys from nested archived payloads and ignores external or traversal URLs', () => {
+    const storageRef = { url: 'https://electromen.supabase.co', bucket: 'electromen-image' };
+
+    expect(
+      extractSupabaseObjectKeyFromUrl(
+        'https://electromen.supabase.co/storage/v1/object/public/electromen-image/uploads/prod-1.webp',
+        storageRef
+      )
+    ).toBe('uploads/prod-1.webp');
+
+    expect(
+      extractSupabaseObjectKeyFromUrl(
+        'https://electromen.supabase.co/storage/v1/object/public/other-bucket/uploads/prod-1.webp',
+        storageRef
+      )
+    ).toBeNull();
+
+    expect(
+      extractSupabaseObjectKeyFromUrl(
+        'https://electromen.supabase.co/storage/v1/object/public/electromen-image/uploads/../secret.webp',
+        storageRef
+      )
+    ).toBeNull();
+
+    expect(
+      collectSupabaseObjectKeysFromValue(
+        {
+          image: 'https://electromen.supabase.co/storage/v1/object/public/electromen-image/uploads/a.webp',
+          images: [
+            'https://electromen.supabase.co/storage/v1/object/public/electromen-image/uploads/a.webp',
+            'https://electromen.supabase.co/storage/v1/object/public/electromen-image/uploads/b.webp',
+            'https://cdn.other.example/photo.jpg'
+          ]
+        },
+        storageRef
+      )
+    ).toEqual(['uploads/a.webp', 'uploads/b.webp']);
+  });
+
+  it('deletes object keys from Supabase Storage bucket cleanly via DELETE request', async () => {
+    const secretKey = 'sb_secret_test_key_value';
+    const originalFetch = globalThis.fetch;
+    const mockFetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      expect(headers.get('apikey')).toBe(secretKey);
+      expect(headers.get('authorization')).toBeNull();
+      return new Response(JSON.stringify([{ name: 'uploads/old.webp' }]), {
+        status: 200,
+        headers: { 'content-type': 'application/json' }
+      });
+    });
+    globalThis.fetch = mockFetch as typeof fetch;
+
+    try {
+      const storage = getSupabaseStorage({
+        SUPABASE_URL: 'https://electromen.supabase.co',
+        SUPABASE_SERVICE_ROLE_KEY: secretKey,
+        SUPABASE_STORAGE_BUCKET: 'electromen-image'
+      });
+      const result = await removeMediaFromSupabaseBucket(storage!, [
+        'uploads/old.webp',
+        'uploads/old.webp',
+        '../invalid.webp'
+      ]);
+      expect(result.deletedKeys).toEqual(['uploads/old.webp']);
+      expect(result.failedKeys).toEqual([]);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

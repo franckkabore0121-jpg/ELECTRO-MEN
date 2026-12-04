@@ -100,6 +100,7 @@ export interface AdminArchive {
   label: string;
   parentId?: string;
   archivedAt: string;
+  previewImage?: string;
 }
 
 export interface AdminPageProps {
@@ -248,6 +249,8 @@ export interface AdminPageProps {
   onUpdateBoutiqueFlag?: (boutiqueId: string, newFlag: string, countryName?: string) => void;
   onUpdateBoutiqueLogo?: (boutiqueId: string, logoUrl: string) => void;
 
+  onArchiveRestored?: (entityType: string) => void | Promise<void>;
+
   onExitAdmin: () => void;
 }
 
@@ -347,6 +350,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   marketplaceBoutiques = [],
   onUpdateBoutiqueFlag,
   onUpdateBoutiqueLogo,
+  onArchiveRestored,
   onExitAdmin
 }) => {
   // Navigation tabs in clean white admin
@@ -354,12 +358,38 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     'dashboard' | 'realtime' | 'market' | 'academy' | 'investors' | 'subscriptions' | 'funds' | 'content' | 'audit' | 'roles' | 'archives'
   >('dashboard');
   const isOnline = useOnlineStatus();
+  const [archivesLoading, setArchivesLoading] = useState(false);
+
+  const refreshArchives = async () => {
+    setArchivesLoading(true);
+    try {
+      const response = await fetch(`/api/admin/archives?_t=${Date.now()}`, {
+        cache: 'no-store',
+        credentials: 'same-origin'
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Impossible de charger la corbeille.');
+      if (Array.isArray(data.archives)) {
+        setArchives(data.archives);
+        setArchiveError(null);
+      }
+    } catch (error) {
+      setArchiveError(error instanceof Error ? error.message : 'Impossible de charger la corbeille.');
+    } finally {
+      setArchivesLoading(false);
+    }
+  };
+
   useEffect(() => {
     if (activeTab !== 'archives') return;
     let active = true;
-    const refreshArchives = async () => {
+    const syncArchives = async () => {
+      setArchivesLoading(true);
       try {
-        const response = await fetch('/api/admin/archives', { cache: 'no-store' });
+        const response = await fetch(`/api/admin/archives?_t=${Date.now()}`, {
+          cache: 'no-store',
+          credentials: 'same-origin'
+        });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || 'Impossible de charger la corbeille.');
         if (active && Array.isArray(data.archives)) {
@@ -368,14 +398,25 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         }
       } catch (error) {
         if (active) setArchiveError(error instanceof Error ? error.message : 'Impossible de charger la corbeille.');
+      } finally {
+        if (active) setArchivesLoading(false);
       }
     };
-    void refreshArchives();
+    void syncArchives();
+
+    const isVercelHost =
+      typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app');
+    if (isVercelHost || typeof EventSource === 'undefined') {
+      return () => {
+        active = false;
+      };
+    }
+
     const eventSource = new EventSource('/api/events/stream');
     const onDataChanged = (event: Event) => {
       try {
         const data = JSON.parse((event as MessageEvent).data);
-        if (data.resource === 'archives') void refreshArchives();
+        if (data.resource === 'archives') void syncArchives();
       } catch {
         // Ignore malformed live-data messages; the next event or tab visit will retry.
       }
@@ -954,6 +995,16 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [allocationsTouched, setAllocationsTouched] = useState(false);
   const [archives, setArchives] = useState<AdminArchive[]>([]);
   const [archiveError, setArchiveError] = useState<string | null>(null);
+  const [archiveNotice, setArchiveNotice] = useState<string | null>(null);
+  const [archiveSearch, setArchiveSearch] = useState('');
+  const [archiveTypeFilter, setArchiveTypeFilter] = useState<string>('all');
+  const [busyArchiveId, setBusyArchiveId] = useState<string | null>(null);
+  const [isEmptyingTrash, setIsEmptyingTrash] = useState(false);
+  const [pendingTrashConfirm, setPendingTrashConfirm] = useState<
+    | { mode: 'single'; archive: AdminArchive }
+    | { mode: 'empty'; count: number }
+    | null
+  >(null);
 
   const generateProvisionalPassword = (): string => {
     const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -1441,16 +1492,69 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   };
 
   const handleRestoreArchive = async (archive: AdminArchive) => {
+    setBusyArchiveId(archive.id);
+    setArchiveError(null);
+    setArchiveNotice(null);
     try {
       const response = await fetch(`/api/admin/archives/${encodeURIComponent(archive.id)}/restore`, {
-        method: 'POST'
+        method: 'POST',
+        credentials: 'same-origin'
       });
       const data = await response.json();
       if (!response.ok || !data.success) throw new Error(data.error || 'La restauration a échoué.');
       setArchives((previous) => previous.filter((item) => item.id !== archive.id));
-      setArchiveError(null);
+      setArchiveNotice(data.message || `« ${archive.label} » restauré avec succès.`);
+      await onArchiveRestored?.(archive.entityType);
     } catch (error) {
       setArchiveError(error instanceof Error ? error.message : 'La restauration a échoué.');
+    } finally {
+      setBusyArchiveId(null);
+    }
+  };
+
+  const handlePermanentDeleteArchive = async (archive: AdminArchive) => {
+    setBusyArchiveId(archive.id);
+    setArchiveError(null);
+    setArchiveNotice(null);
+    try {
+      const response = await fetch(`/api/admin/archives/${encodeURIComponent(archive.id)}`, {
+        method: 'DELETE',
+        credentials: 'same-origin'
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        throw new Error(data.error || 'La suppression définitive a échoué.');
+      }
+      setArchives((previous) => previous.filter((item) => item.id !== archive.id));
+      setPendingTrashConfirm(null);
+      setArchiveNotice(data.message || `« ${archive.label} » supprimé définitivement.`);
+    } catch (error) {
+      setArchiveError(error instanceof Error ? error.message : 'La suppression définitive a échoué.');
+    } finally {
+      setBusyArchiveId(null);
+    }
+  };
+
+  const handleEmptyTrash = async () => {
+    setIsEmptyingTrash(true);
+    setArchiveError(null);
+    setArchiveNotice(null);
+    try {
+      const response = await fetch('/api/admin/archives', {
+        method: 'DELETE',
+        credentials: 'same-origin'
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        throw new Error(data.error || 'Impossible de vider la corbeille.');
+      }
+      setArchives([]);
+      setPendingTrashConfirm(null);
+      setArchiveNotice(data.message || 'Corbeille vidée définitivement.');
+    } catch (error) {
+      setArchiveError(error instanceof Error ? error.message : 'Impossible de vider la corbeille.');
+    } finally {
+      setIsEmptyingTrash(false);
     }
   };
 
@@ -9190,62 +9294,245 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       {/* =========================================================================
           TAB: CORBEILLE / ARCHIVES
           ========================================================================= */}
-      {activeTab === 'archives' && (
-        <section className="space-y-4 animate-fadeIn">
-          <div>
-            <h2 className="font-syne text-base sm:text-lg font-bold text-slate-900">Corbeille / Archives</h2>
-            <p className="text-xs text-slate-600 mt-1">Les éléments archivés sont conservés dans PostgreSQL. Restaurer les remet en ligne immédiatement.</p>
-          </div>
-          {archiveError && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-700">{archiveError}</p>}
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
-            {archives.length === 0 ? (
-              <p className="p-8 text-center text-xs text-slate-500">La corbeille est vide.</p>
-            ) : (
-              <div className="divide-y divide-slate-100">
-                {archives.map((archive) => {
-                  const entityLabels: Record<string, string> = {
-                    operation: 'Opération',
-                    offer: 'Offre',
-                    product: 'Produit',
-                    course: 'Formation',
-                    'course-category': 'Catégorie de formation',
-                    activity: 'Activité',
-                    document: 'Document',
-                    investor: 'Compte investisseur',
-                    'admin-user': 'Compte administrateur',
-                    subscription: 'Souscription',
-                    'audit-log': 'Journal d’audit',
-                    'audit-log-batch': 'Lot de journaux d’audit'
-                  };
-                  return (
-                    <div key={archive.id} className="flex flex-col gap-3 p-3 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
-                            {entityLabels[archive.entityType] || archive.entityType}
-                          </span>
-                          <span className="truncate text-xs font-bold text-slate-900">{archive.label}</span>
-                        </div>
-                        <span className="mt-1 block text-[10px] text-slate-500">
-                          Archivé le {new Date(archive.archivedAt).toLocaleString('fr-FR')}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void handleRestoreArchive(archive)}
-                        className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800 transition-colors hover:bg-emerald-100"
-                      >
-                        <span className="material-symbols-outlined text-sm">restore</span>
-                        Restaurer
-                      </button>
-                    </div>
-                  );
-                })}
+      {activeTab === 'archives' && (() => {
+        const entityLabels: Record<string, string> = {
+          operation: 'Opération',
+          offer: 'Offre',
+          product: 'Produit',
+          course: 'Formation',
+          'course-category': 'Catégorie de formation',
+          activity: 'Activité',
+          document: 'Document',
+          investor: 'Compte investisseur',
+          'admin-user': 'Compte administrateur',
+          subscription: 'Souscription',
+          'audit-log': 'Journal d’audit',
+          'audit-log-batch': 'Lot de journaux d’audit'
+        };
+        const availableTypes = Array.from(new Set(archives.map((item) => item.entityType)));
+        const q = archiveSearch.trim().toLowerCase();
+        const filteredArchives = archives.filter((item) => {
+          if (archiveTypeFilter !== 'all' && item.entityType !== archiveTypeFilter) return false;
+          if (!q) return true;
+          const typeLabel = (entityLabels[item.entityType] || item.entityType).toLowerCase();
+          return (
+            item.label.toLowerCase().includes(q) ||
+            item.entityId.toLowerCase().includes(q) ||
+            typeLabel.includes(q)
+          );
+        });
+        const isActionBusy = Boolean(busyArchiveId) || isEmptyingTrash;
+
+        return (
+          <section className="space-y-4 animate-fadeIn">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h2 className="font-syne text-base sm:text-lg font-bold text-slate-900">Corbeille / Archives</h2>
+                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-700">
+                    {archives.length} élément{archives.length > 1 ? 's' : ''}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600 mt-1">
+                  Restaurez un élément pour le remettre actif, ou supprimez définitivement pour effacer la base et nettoyer les images associées dans Supabase Storage.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={archivesLoading || isActionBusy}
+                  onClick={() => void refreshArchives()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  <span className={`material-symbols-outlined text-sm ${archivesLoading ? 'animate-spin' : ''}`}>refresh</span>
+                  Actualiser
+                </button>
+                <button
+                  type="button"
+                  disabled={archives.length === 0 || isActionBusy}
+                  onClick={() => setPendingTrashConfirm({ mode: 'empty', count: archives.length })}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-red-300 bg-red-600 px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <span className="material-symbols-outlined text-sm">delete_forever</span>
+                  {isEmptyingTrash ? 'Vidage en cours...' : 'Vider la corbeille'}
+                </button>
+              </div>
+            </div>
+
+            {archives.length > 0 && (
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <div className="relative flex-1">
+                  <span className="material-symbols-outlined pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-base text-slate-400">
+                    search
+                  </span>
+                  <input
+                    type="text"
+                    value={archiveSearch}
+                    onChange={(e) => setArchiveSearch(e.target.value)}
+                    placeholder="Rechercher dans la corbeille (nom, type, référence)..."
+                    className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-3 text-xs text-slate-800 placeholder:text-slate-400 focus:border-cyan-500 focus:outline-none"
+                  />
+                </div>
+                <select
+                  aria-label="Filtrer par type d’élément"
+                  value={archiveTypeFilter}
+                  onChange={(e) => setArchiveTypeFilter(e.target.value)}
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 focus:border-cyan-500 focus:outline-none"
+                >
+                  <option value="all">Tous les types ({archives.length})</option>
+                  {availableTypes.map((type) => (
+                    <option key={type} value={type}>
+                      {entityLabels[type] || type} ({archives.filter((item) => item.entityType === type).length})
+                    </option>
+                  ))}
+                </select>
               </div>
             )}
-          </div>
-        </section>
-      )}
+
+            {archiveNotice && (
+              <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs font-semibold text-emerald-800 flex items-center gap-2">
+                <span className="material-symbols-outlined text-base">check_circle</span>
+                <span>{archiveNotice}</span>
+              </p>
+            )}
+            {archiveError && (
+              <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-700 flex items-center gap-2">
+                <span className="material-symbols-outlined text-base">error</span>
+                <span>{archiveError}</span>
+              </p>
+            )}
+
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+              {archivesLoading && archives.length === 0 ? (
+                <p className="p-8 text-center text-xs text-slate-500">Chargement de la corbeille...</p>
+              ) : filteredArchives.length === 0 ? (
+                <div className="p-8 text-center space-y-1">
+                  <span className="material-symbols-outlined text-3xl text-slate-300">delete_outline</span>
+                  <p className="text-xs font-semibold text-slate-500">
+                    {archives.length === 0
+                      ? 'La corbeille est vide.'
+                      : 'Aucun élément dans la corbeille ne correspond à votre filtre.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {filteredArchives.map((archive) => {
+                    const isRowBusy = busyArchiveId === archive.id || isEmptyingTrash;
+                    return (
+                      <div key={archive.id} className="flex flex-col gap-3 p-3.5 sm:flex-row sm:items-center sm:justify-between hover:bg-slate-50/70 transition-colors">
+                        <div className="flex items-center gap-3 min-w-0">
+                          {archive.previewImage ? (
+                            <img
+                              src={archive.previewImage}
+                              alt={archive.label}
+                              className="h-11 w-11 shrink-0 rounded-xl border border-slate-200 object-cover bg-slate-100"
+                              loading="lazy"
+                            />
+                          ) : (
+                            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-100 text-slate-500">
+                              <span className="material-symbols-outlined text-lg">inventory_2</span>
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                                {entityLabels[archive.entityType] || archive.entityType}
+                              </span>
+                              <span className="truncate text-xs font-bold text-slate-900">{archive.label}</span>
+                            </div>
+                            <span className="mt-1 block text-[10px] text-slate-500">
+                              Supprimé le {new Date(archive.archivedAt).toLocaleString('fr-FR')}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            disabled={isRowBusy}
+                            onClick={() => void handleRestoreArchive(archive)}
+                            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800 transition-colors hover:bg-emerald-100 disabled:opacity-50"
+                          >
+                            <span className="material-symbols-outlined text-sm">restore</span>
+                            {busyArchiveId === archive.id ? 'Traitement...' : 'Restaurer'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isRowBusy}
+                            onClick={() => setPendingTrashConfirm({ mode: 'single', archive })}
+                            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700 transition-colors hover:bg-red-100 disabled:opacity-50"
+                          >
+                            <span className="material-symbols-outlined text-sm">delete_forever</span>
+                            Supprimer définitivement
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {pendingTrashConfirm && (
+              <div
+                role="dialog"
+                aria-modal="true"
+                className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+              >
+                <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4">
+                  <div className="flex items-start gap-3">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-100 text-red-600">
+                      <span className="material-symbols-outlined text-xl">warning</span>
+                    </div>
+                    <div>
+                      <h3 className="font-syne text-sm font-bold text-slate-900">
+                        {pendingTrashConfirm.mode === 'empty'
+                          ? 'Vider définitivement la corbeille ?'
+                          : 'Supprimer définitivement cet élément ?'}
+                      </h3>
+                      <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                        {pendingTrashConfirm.mode === 'empty' ? (
+                          <>
+                            Vous allez supprimer définitivement les <strong>{pendingTrashConfirm.count}</strong> élément(s) présent(s) dans la corbeille ainsi que leurs images orphelines associées dans Supabase Storage (<code>electromen-image</code>). Cette action est irréversible.
+                          </>
+                        ) : (
+                          <>
+                            L’élément <strong>« {pendingTrashConfirm.archive.label} »</strong> sera effacé de manière irréversible de la base de données, et son éventuel média associé dans Supabase Storage sera supprimé.
+                          </>
+                        )}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={isActionBusy}
+                      onClick={() => setPendingTrashConfirm(null)}
+                      className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                    >
+                      Annuler
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isActionBusy}
+                      onClick={() => {
+                        if (pendingTrashConfirm.mode === 'empty') {
+                          void handleEmptyTrash();
+                        } else {
+                          void handlePermanentDeleteArchive(pendingTrashConfirm.archive);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50"
+                    >
+                      <span className="material-symbols-outlined text-sm">delete_forever</span>
+                      {isActionBusy ? 'Suppression...' : 'Confirmer la suppression'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </section>
+        );
+      })()}
 
 
       {/* =========================================================================

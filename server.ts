@@ -21,6 +21,7 @@ import {
   deleteUser,
   deleteOtherInvestorSessions,
   deleteInvestorSession,
+  clearArchiveRecords,
   deleteArchiveRecord,
   findAdminByRole,
   findArchiveRecord,
@@ -38,6 +39,7 @@ import {
   initializeOperationInventory,
   getAdminSecuritySettings,
   listArchiveRecords,
+  listArchiveRecordsWithPayloads,
   listOperationInventories,
   deleteUserOtp,
   findUserOtp,
@@ -84,13 +86,16 @@ import {
   withInvestorPassword
 } from './server/investorAuth.ts';
 import {
+  collectSupabaseObjectKeysFromValue,
   createMediaObjectKey,
   getSupabaseStorage,
   InvalidMediaUploadError,
   MAX_MEDIA_SIZE_BYTES,
   MediaStorageConfigurationError,
   parseBase64MediaUpload,
+  removeMediaFromSupabaseBucket,
   resolveAllowedMediaUpload,
+  type SupabaseStorage,
   SupabaseStorageUploadError,
   uploadMediaToSupabaseBucket,
   validateMediaBuffer
@@ -5464,13 +5469,100 @@ app.post('/api/admin/total-reset', sensitiveActionRateLimiter, asyncRoute(async 
 // 8. EXISTING SYSTEM & ADMIN CONFIG ROUTES
 // =========================================================================
 
+async function collectReferencedSupabaseObjectKeys(
+  storage: SupabaseStorage,
+  includeRemainingArchives: boolean
+): Promise<Set<string>> {
+  const [
+    products,
+    courses,
+    activities,
+    documents,
+    operations,
+    groups,
+    config,
+    remainingArchives
+  ] = await Promise.all([
+    readJson<unknown[]>(PRODUCTS_FILE, []),
+    readJson<unknown[]>(COURSES_FILE, []),
+    readJson<unknown[]>(ACTIVITIES_FILE, []),
+    readJson<unknown[]>(DOCUMENTS_FILE, []),
+    readJson<unknown[]>(OPERATIONS_FILE, []),
+    readJson<Record<string, unknown>>(GROUPS_FILE, {}),
+    readJson<AdminConfig>(CONFIG_FILE, DEFAULT_CONFIG),
+    includeRemainingArchives ? listArchiveRecordsWithPayloads() : Promise.resolve([] as ArchivedRecord[])
+  ]);
+
+  const referenced = new Set<string>();
+  const datasets: unknown[] = [
+    products,
+    courses,
+    activities,
+    documents,
+    operations,
+    groups,
+    config.boutiques,
+    config.heroVideoUrl,
+    config.formationsVideoUrl,
+    remainingArchives.map((entry) => entry.payload)
+  ];
+
+  for (const data of datasets) {
+    for (const key of collectSupabaseObjectKeysFromValue(data, storage)) {
+      referenced.add(key);
+    }
+  }
+  return referenced;
+}
+
+async function cleanupUnreferencedArchiveMedia(
+  payloads: unknown[],
+  includeRemainingArchives: boolean
+): Promise<{ deletedMediaCount: number; failedMediaCount: number }> {
+  let storage: SupabaseStorage | undefined;
+  try {
+    storage = getSupabaseStorage();
+  } catch {
+    storage = undefined;
+  }
+  if (!storage || payloads.length === 0) {
+    return { deletedMediaCount: 0, failedMediaCount: 0 };
+  }
+
+  const candidateKeys = new Set<string>();
+  for (const payload of payloads) {
+    for (const key of collectSupabaseObjectKeysFromValue(payload, storage)) {
+      candidateKeys.add(key);
+    }
+  }
+  if (candidateKeys.size === 0) {
+    return { deletedMediaCount: 0, failedMediaCount: 0 };
+  }
+
+  const stillReferenced = await collectReferencedSupabaseObjectKeys(storage, includeRemainingArchives);
+  const orphanKeys = Array.from(candidateKeys).filter((key) => !stillReferenced.has(key));
+  if (orphanKeys.length === 0) {
+    return { deletedMediaCount: 0, failedMediaCount: 0 };
+  }
+
+  const result = await removeMediaFromSupabaseBucket(storage, orphanKeys);
+  if (result.failedKeys.length > 0) {
+    console.warn('[Corbeille Supabase cleanup] Échec partiel suppression fichiers:', result.failedKeys);
+  }
+  return {
+    deletedMediaCount: result.deletedKeys.length,
+    failedMediaCount: result.failedKeys.length
+  };
+}
+
 app.get('/api/admin/archives', asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
   const admin = await requireAdminPermission(req, res, 'view_audit');
   if (!admin) return;
   res.json({ archives: await listArchiveRecords() });
 }));
 
-app.post('/api/admin/archives/:id/restore', asyncRoute(async (req: Request, res: Response) => {
+app.post('/api/admin/archives/:id/restore', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
   const admin = await requireAdminPermission(req, res, 'view_audit');
   if (!admin) return;
   const id = validateSafeId(req.params.id);
@@ -5580,8 +5672,88 @@ app.post('/api/admin/archives/:id/restore', asyncRoute(async (req: Request, res:
     return res.status(500).json({ success: false, error: 'La restauration a échoué. L’archive a été conservée.' });
   }
   await deleteArchiveRecord(record.id);
+  await addServerAuditLog(admin.name, 'restore_archive', `Restauration depuis la corbeille : "${record.label}" (${record.entityType})`, 'system', record.entityId);
   broadcastDataChanged('archives');
-  return res.json({ success: true, message: `${record.label} restauré avec succès.` });
+  return res.json({
+    success: true,
+    restoredId: record.id,
+    restoredEntityType: record.entityType,
+    message: `${record.label} restauré avec succès.`
+  });
+}));
+
+app.delete('/api/admin/archives/:id', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
+  const admin = await requireAdminPermission(req, res, 'view_audit');
+  if (!admin) return;
+  const id = validateSafeId(req.params.id);
+  if (!id) return res.status(400).json({ success: false, error: 'Identifiant d’archive invalide.' });
+
+  const record = await findArchiveRecord(id);
+  if (!record) {
+    return res.status(404).json({ success: false, error: 'Élément introuvable dans la corbeille.' });
+  }
+
+  await deleteArchiveRecord(record.id);
+  const mediaCleanup = await cleanupUnreferencedArchiveMedia([record.payload], true);
+
+  await addServerAuditLog(
+    admin.name,
+    'purge_archive',
+    `Suppression définitive de "${record.label}" (${record.entityType})${mediaCleanup.deletedMediaCount > 0 ? ` et ${mediaCleanup.deletedMediaCount} média(s) Supabase` : ''}`,
+    'system',
+    record.entityId
+  );
+  broadcastDataChanged('archives');
+  return res.json({
+    success: true,
+    deletedId: record.id,
+    deletedMediaCount: mediaCleanup.deletedMediaCount,
+    failedMediaCount: mediaCleanup.failedMediaCount,
+    message: mediaCleanup.deletedMediaCount > 0
+      ? `« ${record.label} » supprimé définitivement (${mediaCleanup.deletedMediaCount} média(s) nettoyé(s) dans Supabase Storage).`
+      : `« ${record.label} » supprimé définitivement.`
+  });
+}));
+
+app.delete('/api/admin/archives', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
+  const admin = await requireAdminPermission(req, res, 'view_audit');
+  if (!admin) return;
+
+  const records = await listArchiveRecordsWithPayloads();
+  if (records.length === 0) {
+    return res.json({
+      success: true,
+      deletedCount: 0,
+      deletedMediaCount: 0,
+      failedMediaCount: 0,
+      message: 'La corbeille est déjà vide.'
+    });
+  }
+
+  const deletedCount = await clearArchiveRecords();
+  const mediaCleanup = await cleanupUnreferencedArchiveMedia(
+    records.map((entry) => entry.payload),
+    false
+  );
+
+  await addServerAuditLog(
+    admin.name,
+    'empty_archives',
+    `Vidage complet de la corbeille (${deletedCount} élément(s) supprimé(s)${mediaCleanup.deletedMediaCount > 0 ? `, ${mediaCleanup.deletedMediaCount} média(s) Supabase supprimé(s)` : ''})`,
+    'system'
+  );
+  broadcastDataChanged('archives');
+  return res.json({
+    success: true,
+    deletedCount,
+    deletedMediaCount: mediaCleanup.deletedMediaCount,
+    failedMediaCount: mediaCleanup.failedMediaCount,
+    message: mediaCleanup.deletedMediaCount > 0
+      ? `Corbeille vidée : ${deletedCount} élément(s) et ${mediaCleanup.deletedMediaCount} média(s) supprimés définitivement.`
+      : `Corbeille vidée : ${deletedCount} élément(s) supprimé(s) définitivement.`
+  });
 }));
 
 app.get('/api/health', publicCatalogRateLimiter, asyncRoute(async (req: Request, res: Response) => {

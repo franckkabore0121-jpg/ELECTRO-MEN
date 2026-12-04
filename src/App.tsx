@@ -432,6 +432,8 @@ export default function App() {
     [applyBootstrapConfig, applyServerGroups, hydrateFromOfflineCache]
   );
 
+  const [adminArchiveRefreshNonce, setAdminArchiveRefreshNonce] = useState(0);
+
   const handleManualCatalogRefresh = useCallback(() => {
     if (!canTriggerWithCooldown('manual-catalog-refresh', 3000)) {
       return;
@@ -1897,7 +1899,7 @@ export default function App() {
       eventSource?.close();
       window.removeEventListener('online', handleBackOnline);
     };
-  }, [currentAdminRole, currentAdminPermissions, currentProfile?.email, fetchProductsNow, applyServerGroups, hydrateFromOfflineCache]);
+  }, [currentAdminRole, currentAdminPermissions, currentProfile?.email, adminArchiveRefreshNonce, fetchProductsNow, applyServerGroups, hydrateFromOfflineCache]);
 
   const cartCount = cartItems.reduce((acc, it) => acc + it.quantity, 0);
 
@@ -3956,6 +3958,10 @@ export default function App() {
             marketplaceBoutiques={marketplaceBoutiques}
             onUpdateBoutiqueFlag={handleUpdateBoutiqueFlag}
             onUpdateBoutiqueLogo={handleUpdateBoutiqueLogo}
+            onArchiveRestored={() => {
+              invalidateCatalogCache();
+              setAdminArchiveRefreshNonce((n) => n + 1);
+            }}
             onExitAdmin={handleAdminLogout}
           />
         )}
