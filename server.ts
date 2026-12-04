@@ -32,7 +32,6 @@ import {
   findUserBySession,
   initializeUserStore,
   isMemoryStoreActive,
-  getSafePostgresTarget,
   logPostgresError,
   redactPostgresCredentials,
   initializeAdminSecurity,
@@ -106,15 +105,20 @@ import {
 import {
   bodyParserErrorHandler,
   createRateLimitMiddleware,
+  generateSecureOtpCode,
   getClientIp,
+  hashOtpCode,
+  isSameOriginMutationAllowed,
   rejectMaliciousPayloadMiddleware,
   sanitizePlainText,
+  securityHeadersMiddleware,
   validateEmailInput,
   validatePhoneInput,
   validateSafeId,
   validateSafeNonNegativeInt,
   validateSafePositiveInt,
-  validateSafeUrlOrPath
+  validateSafeUrlOrPath,
+  verifyOtpCodeConstantTime
 } from './server/security.ts';
 import {
   validateStrictEmail,
@@ -122,7 +126,9 @@ import {
 } from './src/utils/validation.ts';
 
 const app = express();
+app.disable('x-powered-by');
 app.set('trust proxy', 1);
+app.use(securityHeadersMiddleware);
 
 app.use((_req: Request, _res: Response, next: NextFunction) => {
   void ensureServerInitialized().then(() => next()).catch(next);
@@ -195,60 +201,57 @@ app.use('/api', (req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
-app.get('/api/events/stream', (req: Request, res: Response) => {
-  applyNoCacheHeaders(res);
-  res.status(200).set({
-    'Content-Type': 'text/event-stream; charset=utf-8',
-    'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
-    'CDN-Cache-Control': 'no-store',
-    'Vercel-CDN-Cache-Control': 'no-store',
-    Connection: process.env.VERCEL ? 'close' : 'keep-alive',
-    'X-Accel-Buffering': 'no'
+app.get('/api/events/stream', (req: Request, res: Response, next: NextFunction) => {
+  sseStreamRateLimiter(req, res, () => {
+    applyNoCacheHeaders(res);
+    res.status(200).set({
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+      'CDN-Cache-Control': 'no-store',
+      'Vercel-CDN-Cache-Control': 'no-store',
+      Connection: process.env.VERCEL ? 'close' : 'keep-alive',
+      'X-Accel-Buffering': 'no'
+    });
+    res.flushHeaders();
+    if (process.env.VERCEL) {
+      res.write(': vercel-serverless-no-sse\n\n');
+      res.end();
+      return;
+    }
+    dataEventClients.add(res);
+    res.write('event: SYNC_REQUIRED\ndata: {}\n\n');
+
+    const heartbeat = setInterval(() => {
+      if (!res.writableEnded) res.write(': heartbeat\n\n');
+    }, 25000);
+
+    const cleanup = () => {
+      clearInterval(heartbeat);
+      dataEventClients.delete(res);
+    };
+    req.on('close', cleanup);
+    res.on('close', cleanup);
   });
-  res.flushHeaders();
-  if (process.env.VERCEL) {
-    res.write(': vercel-serverless-no-sse\n\n');
-    res.end();
-    return;
-  }
-  dataEventClients.add(res);
-  res.write('event: SYNC_REQUIRED\ndata: {}\n\n');
-
-  const heartbeat = setInterval(() => {
-    if (!res.writableEnded) res.write(': heartbeat\n\n');
-  }, 25000);
-
-  const cleanup = () => {
-    clearInterval(heartbeat);
-    dataEventClients.delete(res);
-  };
-  req.on('close', cleanup);
-  res.on('close', cleanup);
 });
 
-app.use(express.json({ limit: '100mb' }));
-app.use(express.urlencoded({ extended: true, limit: '100mb' }));
+const largeJsonParser = express.json({ limit: '20mb' });
+app.use(
+  ['/api/upload', '/api/admin/products/bulk-csv', '/api/admin/products/optimize-images', '/api/admin/products'],
+  largeJsonParser
+);
+app.use(express.json({ limit: '2mb' }));
+app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 app.use(bodyParserErrorHandler);
 app.use(rejectMaliciousPayloadMiddleware);
 app.use('/api', (req: Request, res: Response, next: NextFunction) => {
   if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return next();
-  if (req.headers.authorization || req.headers['x-requested-with']) return next();
   const hasCookie = Boolean(req.headers.cookie && (
     req.headers.cookie.includes('electromen_admin_session=') ||
     req.headers.cookie.includes('electromen_investor_session=') ||
     req.headers.cookie.includes('electromen_client_session=')
   ));
-  if (!hasCookie || !req.headers.origin) return next();
-  try {
-    const originHost = new URL(req.headers.origin).host;
-    const forwardedHost = typeof req.headers['x-forwarded-host'] === 'string'
-      ? req.headers['x-forwarded-host'].split(',')[0].trim()
-      : '';
-    const host = forwardedHost || (typeof req.headers.host === 'string' ? req.headers.host : '');
-    if (host && originHost === host) return next();
-  } catch {
-    // Reject malformed origin header on cookie-authenticated mutations
-  }
+  if (!hasCookie) return next();
+  if (isSameOriginMutationAllowed(req)) return next();
   return res.status(403).json({ success: false, error: 'Origine de requête non autorisée.' });
 });
 
@@ -369,6 +372,44 @@ const heartbeatRateLimiter = createRateLimitMiddleware({
   limitMessage: 'Fréquence de ping trop élevée.'
 });
 
+const publicCatalogRateLimiter = createRateLimitMiddleware({
+  maxRequests: 120,
+  windowMs: 60 * 1000,
+  blockDurationMs: 2 * 60 * 1000,
+  keyFn: (req) => `pub:${getClientIp(req)}`,
+  limitMessage: 'Trop de requêtes automatisées détectées sur le catalogue.',
+  onBlocked: ({ req, key, retryAfterSeconds }) => {
+    recordSecurityAlert(
+      'scraping_rate_limit',
+      `Limitation anti-scraping activée sur ${req.path} (IP ${getClientIp(req)}, blocage ${retryAfterSeconds}s).`,
+      key
+    );
+  }
+});
+
+const sseStreamRateLimiter = createRateLimitMiddleware({
+  maxRequests: 25,
+  windowMs: 60 * 1000,
+  blockDurationMs: 2 * 60 * 1000,
+  keyFn: (req) => `sse:${getClientIp(req)}`,
+  limitMessage: 'Trop de connexions de synchronisation en direct.'
+});
+
+const uploadAndImportRateLimiter = createRateLimitMiddleware({
+  maxRequests: 30,
+  windowMs: 5 * 60 * 1000,
+  blockDurationMs: 5 * 60 * 1000,
+  keyFn: (req) => `upload:${getClientIp(req)}`,
+  limitMessage: 'Trop d’envois de fichiers ou d’imports effectués. Patientez quelques minutes.',
+  onBlocked: ({ req, key, retryAfterSeconds }) => {
+    recordSecurityAlert(
+      'upload_rate_limit',
+      `Rafale d'upload/import bloquée sur ${req.path} (IP ${getClientIp(req)}, ${retryAfterSeconds}s).`,
+      key
+    );
+  }
+});
+
 app.use('/api/admin', (req: Request, res: Response, next: NextFunction) => {
   if (req.method === 'GET' && req.path === '/config') return next();
   void hasAdminSession(req)
@@ -451,7 +492,15 @@ app.get('/uploads/:filename', asyncRoute(async (req: Request, res: Response, nex
   }
   if (!storage) return next();
 
-  const objectKey = createMediaObjectKey('uploads', req.params.filename);
+  let objectKey: string;
+  try {
+    objectKey = createMediaObjectKey('uploads', req.params.filename);
+  } catch (error) {
+    if (error instanceof InvalidMediaUploadError) {
+      return res.status(400).json({ error: error.message });
+    }
+    throw error;
+  }
   const { data } = storage.client.storage.from(storage.bucket).getPublicUrl(objectKey);
   res.redirect(302, data.publicUrl);
 }));
@@ -580,20 +629,39 @@ function verifyMasterCode(code: string, settings: AdminSecuritySettings): boolea
   return false;
 }
 
-// OWASP standard Salted PBKDF2 Password Hashing
+const STRONG_PASSWORD_PBKDF2_ITERATIONS = 310000;
+const LEGACY_PASSWORD_PBKDF2_ITERATIONS = 100000;
+
+// OWASP standard Salted PBKDF2 Password Hashing (310 000 itérations SHA-512)
 function hashPasswordSecure(password: string, salt?: string): { hash: string; salt: string } {
   const userSalt = salt || crypto.randomBytes(16).toString('hex');
-  const hash = crypto.pbkdf2Sync(password.trim(), userSalt, 100000, 64, 'sha512').toString('hex');
+  const hash = crypto.pbkdf2Sync(password.trim(), userSalt, STRONG_PASSWORD_PBKDF2_ITERATIONS, 64, 'sha512').toString('hex');
   return { hash, salt: userSalt };
 }
 
-function verifyPasswordSecure(password: string, hash: string, salt: string): boolean {
-  try {
-    const testHash = crypto.pbkdf2Sync(password.trim(), salt, 100000, 64, 'sha512').toString('hex');
-    return crypto.timingSafeEqual(Buffer.from(testHash, 'hex'), Buffer.from(hash, 'hex'));
-  } catch {
-    return false;
+function verifyPasswordSecure(
+  password: string,
+  hash: string,
+  salt: string,
+  algorithm?: string
+): boolean {
+  if (!password || !hash || !salt) return false;
+  const iterationsList =
+    algorithm === 'pbkdf2-sha512-310k'
+      ? [STRONG_PASSWORD_PBKDF2_ITERATIONS]
+      : [LEGACY_PASSWORD_PBKDF2_ITERATIONS, STRONG_PASSWORD_PBKDF2_ITERATIONS];
+  const storedBuf = Buffer.from(hash, 'hex');
+  for (const iterations of iterationsList) {
+    try {
+      const testBuf = crypto.pbkdf2Sync(password.trim(), salt, iterations, 64, 'sha512');
+      if (testBuf.length === storedBuf.length && crypto.timingSafeEqual(testBuf, storedBuf)) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
   }
+  return false;
 }
 
 function legacyHash(password: string): string {
@@ -847,6 +915,7 @@ export interface ServerClientUser extends StoredUser {
   accountType?: string;
   passwordHash: string;
   passwordSalt: string;
+  passwordAlgorithm?: 'pbkdf2-sha512' | 'pbkdf2-sha512-310k';
   isVerified: boolean;
   registeredDate: string;
   role: 'client';
@@ -1015,7 +1084,7 @@ export interface ServerAdminUser extends StoredUser {
   permissions?: AdminPermission[];
   passwordHash: string;
   passwordSalt?: string;
-  passwordAlgorithm?: 'pbkdf2-sha512';
+  passwordAlgorithm?: 'pbkdf2-sha512' | 'pbkdf2-sha512-310k';
   assignedPasswordPlainText?: string;
   isProtected?: boolean;
   addedDate: string;
@@ -1283,15 +1352,15 @@ app.post('/api/auth/send-otp', otpRegisterRateLimiter, asyncRoute(async (req: Re
     return res.status(400).json({ success: false, error: 'Adresse e-mail valide requise.' });
   }
 
-  const code = Math.floor(100000 + Math.random() * 900000).toString();
-  await saveUserOtp(cleanEmail, code, new Date(Date.now() + 10 * 60 * 1000));
+  const code = generateSecureOtpCode();
+  const hashedCode = hashOtpCode(cleanEmail, code);
+  await saveUserOtp(cleanEmail, hashedCode, new Date(Date.now() + 10 * 60 * 1000));
 
-  console.log(`[ELECTRO-MEN SECURITY OTP] Code généré pour ${cleanEmail} : ${code}`);
-
+  const allowPreviewOtp = !process.env.VERCEL && process.env.NODE_ENV !== 'production';
   return res.json({
     success: true,
     message: `Code de vérification envoyé à ${cleanEmail}. Valable 10 minutes.`,
-    devOtp: code // Available in response for preview/demo verification
+    ...(allowPreviewOtp ? { devOtp: code } : {})
   });
 }));
 
@@ -1378,7 +1447,7 @@ app.post('/api/auth/verify-otp', otpRegisterRateLimiter, asyncRoute(async (req: 
     return res.status(429).json({ success: false, error: 'Nombre maximal de tentatives dépassé. Veuillez générer un nouveau code.' });
   }
 
-  if (entry.code !== rawCode) {
+  if (!verifyOtpCodeConstantTime(cleanEmail, rawCode, entry.code)) {
     return res.status(400).json({ success: false, error: 'Code de vérification incorrect. Veuillez vérifier.' });
   }
 
@@ -1438,7 +1507,8 @@ app.post('/api/auth/register-client', otpRegisterRateLimiter, asyncRoute(async (
 
   const { hash, salt } = hashPasswordSecure(password);
   const fullName = `${cleanLastName.toUpperCase()} ${cleanFirstName}`;
-  const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
+  const otpCode = generateSecureOtpCode();
+  const hashedOtpCode = hashOtpCode(cleanEmail, otpCode);
   const newClient: ServerClientUser = {
     id: crypto.randomUUID(),
     lastName: cleanLastName,
@@ -1450,13 +1520,14 @@ app.post('/api/auth/register-client', otpRegisterRateLimiter, asyncRoute(async (
     accountType: cleanAccountType || 'Client Particulier',
     passwordHash: hash,
     passwordSalt: salt,
+    passwordAlgorithm: 'pbkdf2-sha512-310k',
     isVerified: false, // Must be verified by OTP
     registeredDate: new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }),
     role: 'client'
   };
 
   try {
-    await createUserWithOtp(newClient, otpCode, new Date(Date.now() + 10 * 60 * 1000));
+    await createUserWithOtp(newClient, hashedOtpCode, new Date(Date.now() + 10 * 60 * 1000));
   } catch (error) {
     if ((error as { code?: string }).code === '23505') {
       return res.status(409).json({ success: false, error: 'Un compte utilisateur existe déjà avec cet e-mail ou ce numéro de téléphone.' });
@@ -1465,11 +1536,12 @@ app.post('/api/auth/register-client', otpRegisterRateLimiter, asyncRoute(async (
   }
 
   await addServerAuditLog(fullName, 'register_client', `Création du compte client ${fullName} (${cleanEmail})`, 'client', newClient.id);
+  const allowPreviewOtp = !process.env.VERCEL && process.env.NODE_ENV !== 'production';
 
   return res.status(201).json({
     success: true,
     message: 'Compte client créé avec succès. Veuillez saisir le code OTP envoyé pour vérifier votre adresse e-mail.',
-    devOtp: otpCode,
+    ...(allowPreviewOtp ? { devOtp: otpCode } : {}),
     client: {
       id: newClient.id,
       name: newClient.name,
@@ -1503,10 +1575,20 @@ app.post('/api/auth/login-client', authRateLimiter, asyncRoute(async (req: Reque
     return res.status(401).json({ success: false, error: 'Identifiants invalides.' });
   }
 
-  const isMatch = verifyPasswordSecure(password, client.passwordHash, client.passwordSalt);
+  const isMatch = verifyPasswordSecure(password, client.passwordHash, client.passwordSalt, client.passwordAlgorithm);
   if (!isMatch) {
     recordFailedAttempt(cleanEmail);
     return res.status(401).json({ success: false, error: 'Identifiants invalides.' });
+  }
+
+  if (client.passwordAlgorithm !== 'pbkdf2-sha512-310k') {
+    const upgraded = hashPasswordSecure(password);
+    await updateUser(client.id, {
+      ...client,
+      passwordHash: upgraded.hash,
+      passwordSalt: upgraded.salt,
+      passwordAlgorithm: 'pbkdf2-sha512-310k'
+    });
   }
 
   recordSuccessfulAttempt(cleanEmail);
@@ -2296,7 +2378,16 @@ app.get('/api/profit-distributions', asyncRoute(async (req: Request, res: Respon
     return res.status(401).json({ success: false, error: 'Session requise pour consulter les distributions de gains.' });
   }
   const distributions = await readApplicationData<ServerProfitDistribution[]>('profit-distributions', []);
-  return res.json({ success: true, distributions });
+  const scoped = admin
+    ? distributions
+    : distributions.map((item) => ({
+        ...item,
+        recipientIds:
+          investor && Array.isArray(item.recipientIds) && item.recipientIds.includes(investor.id)
+            ? [investor.id]
+            : []
+      }));
+  return res.json({ success: true, distributions: scoped });
 }));
 
 app.post('/api/admin/profits/distribute', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
@@ -2742,7 +2833,7 @@ app.post('/api/investor/subscribe-shares', sensitiveActionRateLimiter, asyncRout
 // 5. PUBLIC APIS (OPERATIONS, ACTIVITIES, DOCUMENTS - STRICTLY PUBLISHED ONLY)
 // =========================================================================
 
-app.get('/api/operations', asyncRoute(async (_req: Request, res: Response) => {
+app.get('/api/operations', publicCatalogRateLimiter, asyncRoute(async (_req: Request, res: Response) => {
   applyNoCacheHeaders(res);
   const operations = await readJson<InvestmentOperation[]>(OPERATIONS_FILE, []);
   const inventories = new Map((await listOperationInventories()).map((item) => [item.operationId, item]));
@@ -2758,14 +2849,14 @@ app.get('/api/operations', asyncRoute(async (_req: Request, res: Response) => {
   res.json({ operations: publishedOps });
 }));
 
-app.get('/api/activities', asyncRoute(async (_req: Request, res: Response) => {
+app.get('/api/activities', publicCatalogRateLimiter, asyncRoute(async (_req: Request, res: Response) => {
   applyNoCacheHeaders(res);
   const acts = await readJson<InvestorActivity[]>(ACTIVITIES_FILE, []);
   const published = acts.filter((a) => a.isPublished !== false);
   res.json({ activities: published });
 }));
 
-app.get('/api/documents', asyncRoute(async (_req: Request, res: Response) => {
+app.get('/api/documents', publicCatalogRateLimiter, asyncRoute(async (_req: Request, res: Response) => {
   applyNoCacheHeaders(res);
   const docs = await readJson<InvestorDocument[]>(DOCUMENTS_FILE, []);
   const published = docs.filter((d) => d.isPublished !== false);
@@ -3177,7 +3268,7 @@ function normalizeProductRecord(raw: unknown): Record<string, unknown> | null {
   };
 }
 
-app.get('/api/catalog-bootstrap', asyncRoute(async (_req: Request, res: Response) => {
+app.get('/api/catalog-bootstrap', publicCatalogRateLimiter, asyncRoute(async (_req: Request, res: Response) => {
   applyNoCacheHeaders(res);
   const [
     rawProducts,
@@ -3244,7 +3335,7 @@ app.get('/api/catalog-bootstrap', asyncRoute(async (_req: Request, res: Response
   });
 }));
 
-app.get('/api/products', asyncRoute(async (req: Request, res: Response) => {
+app.get('/api/products', publicCatalogRateLimiter, asyncRoute(async (req: Request, res: Response) => {
   applyNoCacheHeaders(res);
   const [rawProducts, storedGroups] = await Promise.all([
     readJson<any[]>(PRODUCTS_FILE, []),
@@ -3258,7 +3349,7 @@ app.get('/api/products', asyncRoute(async (req: Request, res: Response) => {
   res.json({ success: true, products, groups: storedGroups });
 }));
 
-app.get('/api/groups', asyncRoute(async (_req: Request, res: Response) => {
+app.get('/api/groups', publicCatalogRateLimiter, asyncRoute(async (_req: Request, res: Response) => {
   applyNoCacheHeaders(res);
   const groups = await readJson<Record<string, unknown>>(GROUPS_FILE, {});
   res.json({ success: true, groups });
@@ -3337,7 +3428,7 @@ app.post('/api/admin/products', asyncRoute(async (req: Request, res: Response) =
   res.status(201).json({ success: true, product: newProd });
 }));
 
-app.post('/api/admin/products/bulk-csv', asyncRoute(async (req: Request, res: Response) => {
+app.post('/api/admin/products/bulk-csv', uploadAndImportRateLimiter, asyncRoute(async (req: Request, res: Response) => {
   applyNoCacheHeaders(res);
   const admin = await requireAdminPermission(req, res, 'manage_products');
   if (!admin) return;
@@ -3630,7 +3721,7 @@ app.put('/api/admin/products/:id', asyncRoute(async (req: Request, res: Response
   res.json({ success: true, product: products[idx] });
 }));
 
-app.post('/api/admin/products/optimize-images', asyncRoute(async (req: Request, res: Response) => {
+app.post('/api/admin/products/optimize-images', uploadAndImportRateLimiter, asyncRoute(async (req: Request, res: Response) => {
   applyNoCacheHeaders(res);
   const admin = await requireAdminPermission(req, res, 'manage_products');
   if (!admin) return;
@@ -3765,7 +3856,7 @@ function verifyEnrollmentToken(token: unknown, storedHash: unknown): boolean {
   return crypto.timingSafeEqual(actualBuf, expectedBuf);
 }
 
-app.get('/api/courses', asyncRoute(async (_req: Request, res: Response) => {
+app.get('/api/courses', publicCatalogRateLimiter, asyncRoute(async (_req: Request, res: Response) => {
   applyNoCacheHeaders(res);
   const courses = await readJson<any[]>(COURSES_FILE, []);
   res.json({ success: true, courses: courses.map(sanitizeCourseForPublic) });
@@ -4306,7 +4397,7 @@ app.delete('/api/admin/course-enrollments/:id', asyncRoute(async (req: Request, 
 }));
 
 // Category Management API
-app.get('/api/course-categories', asyncRoute(async (_req: Request, res: Response) => {
+app.get('/api/course-categories', publicCatalogRateLimiter, asyncRoute(async (_req: Request, res: Response) => {
   const categories = await readJson<any[]>(COURSE_CATEGORIES_FILE, DEFAULT_COURSE_CATEGORIES);
   res.json({ success: true, categories });
 }));
@@ -4562,7 +4653,9 @@ app.get('/api/admin/investors/:id', asyncRoute(async (req: Request, res: Respons
     'manage_subscriptions'
   ]);
   if (!admin) return;
-  const investor = await findInvestorByIdentifier<ServerInvestorUser>(req.params.id);
+  const identifier = validateSafeId(req.params.id) || validateEmailInput(req.params.id);
+  if (!identifier) return res.status(400).json({ success: false, error: 'Identifiant investisseur invalide.' });
+  const investor = await findInvestorByIdentifier<ServerInvestorUser>(identifier);
   if (!investor) return res.status(404).json({ success: false, error: 'Investisseur introuvable.' });
   const legacyIdentity = investor as ServerInvestorUser & {
     investorId?: unknown;
@@ -4587,7 +4680,9 @@ app.get('/api/admin/investors/:id', asyncRoute(async (req: Request, res: Respons
 app.patch('/api/admin/investors/:id', asyncRoute(async (req: Request, res: Response) => {
   const admin = await requireAdminPermission(req, res, 'manage_investors');
   if (!admin) return;
-  const investor = await findInvestorByIdentifier<ServerInvestorUser>(req.params.id);
+  const identifier = validateSafeId(req.params.id) || validateEmailInput(req.params.id);
+  if (!identifier) return res.status(400).json({ success: false, error: 'Identifiant investisseur invalide.' });
+  const investor = await findInvestorByIdentifier<ServerInvestorUser>(identifier);
   if (!investor) return res.status(404).json({ success: false, error: 'Investisseur introuvable.' });
 
   const body = req.body || {};
@@ -4683,7 +4778,9 @@ app.patch('/api/admin/investors/:id', asyncRoute(async (req: Request, res: Respo
 app.get('/api/admin/investors/:id/password', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
   const admin = await requireAdminPermission(req, res, 'manage_investors_password');
   if (!admin) return;
-  const investor = await findInvestorByIdentifier<ServerInvestorUser>(req.params.id);
+  const identifier = validateSafeId(req.params.id) || validateEmailInput(req.params.id);
+  if (!identifier) return res.status(400).json({ success: false, error: 'Identifiant investisseur invalide.' });
+  const investor = await findInvestorByIdentifier<ServerInvestorUser>(identifier);
   if (!investor) return res.status(404).json({ success: false, error: 'Investisseur introuvable.' });
 
   const escrowedPassword = decryptInvestorEscrowPassword(investor.passwordEscrow);
@@ -4719,12 +4816,14 @@ app.get('/api/admin/investors/:id/password', sensitiveActionRateLimiter, asyncRo
 app.put('/api/admin/investors/:id/password', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
   const admin = await requireAdminPermission(req, res, 'manage_investors_password');
   if (!admin) return;
+  const identifier = validateSafeId(req.params.id) || validateEmailInput(req.params.id);
+  if (!identifier) return res.status(400).json({ success: false, error: 'Identifiant investisseur invalide.' });
   const { password } = req.body || {};
   const cleanPassword = typeof password === 'string' ? password.trim() : '';
   if (cleanPassword.length < 8 || cleanPassword.length > 128) {
     return res.status(400).json({ success: false, error: 'Le mot de passe doit comporter entre 8 et 128 caractères.' });
   }
-  const investor = await findInvestorByIdentifier<ServerInvestorUser>(req.params.id);
+  const investor = await findInvestorByIdentifier<ServerInvestorUser>(identifier);
   if (!investor) return res.status(404).json({ success: false, error: 'Investisseur introuvable.' });
   const normalizedEmail = investor.email.trim().toLowerCase();
   const passwordEscrow = encryptInvestorEscrowPassword(cleanPassword);
@@ -4753,7 +4852,12 @@ app.put('/api/admin/investors/:id/password', sensitiveActionRateLimiter, asyncRo
 app.patch('/api/admin/investors/:id/subscriptions/:subscriptionId', asyncRoute(async (req: Request, res: Response) => {
   const admin = await requireAdminPermission(req, res, 'manage_subscriptions');
   if (!admin) return;
-  const investor = await findInvestorByIdentifier<ServerInvestorUser>(req.params.id);
+  const identifier = validateSafeId(req.params.id) || validateEmailInput(req.params.id);
+  const cleanSubId = validateSafeId(req.params.subscriptionId);
+  if (!identifier || !cleanSubId) {
+    return res.status(400).json({ success: false, error: 'Identifiant investisseur ou souscription invalide.' });
+  }
+  const investor = await findInvestorByIdentifier<ServerInvestorUser>(identifier);
   if (!investor) return res.status(404).json({ success: false, error: 'Investisseur introuvable.' });
   const legacyIdentity = investor as ServerInvestorUser & {
     investorId?: unknown;
@@ -4772,7 +4876,7 @@ app.patch('/api/admin/investors/:id/subscriptions/:subscriptionId', asyncRoute(a
     email: investor.email,
     legacyIds
   });
-  const target = subscriptions.find((item) => item.id === req.params.subscriptionId);
+  const target = subscriptions.find((item) => item.id === cleanSubId);
   if (!target) return res.status(404).json({ success: false, error: 'Souscription introuvable pour cet investisseur.' });
 
   const body = req.body || {};
@@ -4879,7 +4983,8 @@ app.delete('/api/admin/investors/:id', asyncRoute(async (req: Request, res: Resp
     return res.status(403).json({ success: false, error: 'Une session Super-Administrateur est requise pour supprimer un compte.' });
   }
   const admin = await getAuthenticatedAdmin(req);
-  const { id } = req.params;
+  const id = validateSafeId(req.params.id) || validateEmailInput(req.params.id);
+  if (!id) return res.status(400).json({ success: false, error: 'Identifiant investisseur invalide.' });
   const target = await findInvestorByIdentifier<ServerInvestorUser>(id);
   if (!target) {
     return res.status(404).json({ success: false, error: 'Investisseur introuvable.' });
@@ -5297,7 +5402,7 @@ async function buildFullBackup() {
   };
 }
 
-app.get('/api/admin/backup', asyncRoute(async (req: Request, res: Response) => {
+app.get('/api/admin/backup', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
   if (!await hasPrincipalAdminSession(req)) {
     return res.status(403).json({ success: false, error: 'Seul l’administrateur principal peut exporter une sauvegarde complète.' });
   }
@@ -5479,12 +5584,19 @@ app.post('/api/admin/archives/:id/restore', asyncRoute(async (req: Request, res:
   return res.json({ success: true, message: `${record.label} restauré avec succès.` });
 }));
 
-app.get('/api/health', asyncRoute(async (_req: Request, res: Response) => {
+app.get('/api/health', publicCatalogRateLimiter, asyncRoute(async (req: Request, res: Response) => {
   applyNoCacheHeaders(res);
   await checkUserStoreConnection();
+  const admin = await getAuthenticatedAdmin(req);
+  if (!admin) {
+    return res.json({
+      success: true,
+      status: isMemoryStoreActive() ? 'degraded' : 'ok'
+    });
+  }
   const products = await readJson<unknown[]>(PRODUCTS_FILE, []);
   const admins = await listAdmins<ServerAdminUser>();
-  res.json({
+  return res.json({
     success: true,
     storage: isMemoryStoreActive() ? 'memory' : 'postgresql',
     productsCount: Array.isArray(products) ? products.length : 0,
@@ -5502,7 +5614,7 @@ app.get('/api/health', asyncRoute(async (_req: Request, res: Response) => {
   });
 }));
 
-app.get('/api/admin/config', asyncRoute(async (_req: Request, res: Response) => {
+app.get('/api/admin/config', publicCatalogRateLimiter, asyncRoute(async (_req: Request, res: Response) => {
   applyNoCacheHeaders(res);
   const config = await loadConfig();
   const security = await getAdminSecuritySettings();
@@ -5595,7 +5707,7 @@ app.post('/api/auth/setup-admin', authRateLimiter, asyncRoute(async (req: Reques
     permissions: [...ALL_ADMIN_PERMISSIONS],
     passwordHash: hash,
     passwordSalt: salt,
-    passwordAlgorithm: 'pbkdf2-sha512',
+    passwordAlgorithm: 'pbkdf2-sha512-310k',
     isProtected: true,
     addedDate: new Date().toLocaleDateString('fr-FR')
   };
@@ -5739,8 +5851,12 @@ app.post('/api/auth/login', authRateLimiter, asyncRoute(async (req: Request, res
     }
 
     if (admin && (admin.role === 'admin_principal' || admin.role === 'admin_secondaire')) {
-      const storedMatch = admin.passwordAlgorithm === 'pbkdf2-sha512' && admin.passwordSalt
-        ? verifyPasswordSecure(cleanPass, admin.passwordHash, admin.passwordSalt)
+      const hasPbkdf2Hash = Boolean(
+        (admin.passwordAlgorithm === 'pbkdf2-sha512' || admin.passwordAlgorithm === 'pbkdf2-sha512-310k') &&
+        admin.passwordSalt
+      );
+      const storedMatch = hasPbkdf2Hash
+        ? verifyPasswordSecure(cleanPass, admin.passwordHash, admin.passwordSalt!, admin.passwordAlgorithm)
         : admin.passwordHash === legacyHash(cleanPass) || cleanPass === admin.assignedPasswordPlainText;
       const principalMasterMatch = admin.role === 'admin_principal' && (
         Boolean(security && verifyMasterCode(cleanPass, security)) ||
@@ -5751,12 +5867,12 @@ app.post('/api/auth/login', authRateLimiter, asyncRoute(async (req: Request, res
       if (isMatch) {
         recordSuccessfulAttempt(ipKey);
         recordSuccessfulAttempt(emailAttemptKey);
-        if (matchesEnvInitial || admin.assignedPasswordPlainText || !admin.passwordSalt || admin.passwordAlgorithm !== 'pbkdf2-sha512') {
+        if (matchesEnvInitial || admin.assignedPasswordPlainText || !admin.passwordSalt || admin.passwordAlgorithm !== 'pbkdf2-sha512-310k') {
           const { assignedPasswordPlainText: _legacyPassword, ...withoutLegacyPassword } = admin;
           admin = {
             ...withoutLegacyPassword,
             ...hashPasswordSecure(cleanPass),
-            passwordAlgorithm: 'pbkdf2-sha512'
+            passwordAlgorithm: 'pbkdf2-sha512-310k'
           };
           await updateUser(admin.id, admin);
         }
@@ -5839,14 +5955,15 @@ app.get('/api/admin/users', asyncRoute(async (req: Request, res: Response) => {
   res.json(sanitized);
 }));
 
-app.post('/api/admin/users', asyncRoute(async (req: Request, res: Response) => {
+app.post('/api/admin/users', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
   if (!await hasPrincipalAdminSession(req)) {
     return res.status(403).json({ success: false, error: 'Seul l’administrateur principal peut gérer les comptes administrateurs.' });
   }
   const actor = await getAuthenticatedAdmin(req);
-  const { email, name, phone, role, password, permissions } = req.body;
-  if (!email || !email.includes('@')) {
-    return res.status(400).json({ success: false, error: 'Email invalide.' });
+  const { email, name, phone, role, password, permissions } = req.body || {};
+  const cleanEmail = validateEmailInput(email);
+  if (!cleanEmail) {
+    return res.status(400).json({ success: false, error: 'Adresse e-mail invalide.' });
   }
   if (role !== 'admin_secondaire') {
     return res.status(400).json({ success: false, error: 'Seul un rôle administrateur secondaire peut être attribué ici.' });
@@ -5855,7 +5972,20 @@ app.post('/api/admin/users', asyncRoute(async (req: Request, res: Response) => {
     return res.status(400).json({ success: false, error: 'Le mot de passe doit comporter entre 8 et 128 caractères.' });
   }
 
-  const cleanEmail = email.trim().toLowerCase();
+  const cleanPhone =
+    typeof phone === 'string' && phone.trim().length > 0 ? validatePhoneInput(phone) : '';
+  if (cleanPhone === null) {
+    return res.status(400).json({ success: false, error: 'Numéro de téléphone invalide.' });
+  }
+
+  const sanitizedName =
+    name !== undefined && String(name).trim().length > 0
+      ? sanitizePlainText(name, { minLength: 2, maxLength: 80, required: true })
+      : cleanEmail.split('@')[0];
+  if (!sanitizedName) {
+    return res.status(400).json({ success: false, error: 'Nom administrateur invalide.' });
+  }
+
   if (await findUserByEmail<StoredUser>(cleanEmail)) {
     return res.status(409).json({ success: false, error: 'Un compte existe déjà avec cette adresse e-mail.' });
   }
@@ -5863,17 +5993,16 @@ app.post('/api/admin/users', asyncRoute(async (req: Request, res: Response) => {
     ? (sanitizeAdminPermissions(permissions) ?? [])
     : [];
   const { hash, salt } = hashPasswordSecure(password);
-  const assignedName = name ? name.trim() : cleanEmail.split('@')[0];
   const newAdmin: ServerAdminUser = {
     id: crypto.randomUUID(),
-    name: assignedName,
+    name: sanitizedName,
     email: cleanEmail,
-    phone: typeof phone === 'string' ? phone.trim() : '',
+    phone: cleanPhone,
     role,
     permissions: resolvedPermissions,
     passwordHash: hash,
     passwordSalt: salt,
-    passwordAlgorithm: 'pbkdf2-sha512',
+    passwordAlgorithm: 'pbkdf2-sha512-310k',
     isProtected: false,
     addedDate: new Date().toLocaleDateString('fr-FR')
   };
@@ -5946,7 +6075,7 @@ app.patch('/api/admin/users/:id/password', asyncRoute(async (req: Request, res: 
     ...withoutLegacyPassword,
     passwordHash: hash,
     passwordSalt: salt,
-    passwordAlgorithm: 'pbkdf2-sha512'
+    passwordAlgorithm: 'pbkdf2-sha512-310k'
   });
   broadcastDataChanged('admins');
   return res.json({ success: true });
@@ -6049,7 +6178,7 @@ app.post('/api/admin/maintenance', asyncRoute(async (req: Request, res: Response
   res.json({ success: true, isMaintenanceMode: config.isMaintenanceMode });
 }));
 
-app.post('/api/upload', asyncRoute(async (req: Request, res: Response) => {
+app.post('/api/upload', uploadAndImportRateLimiter, asyncRoute(async (req: Request, res: Response) => {
   const admin = await requireAdminAnyPermission(req, res, ['manage_products', 'manage_courses', 'manage_content']);
   if (!admin) return;
 
@@ -6124,7 +6253,7 @@ app.post('/api/upload', asyncRoute(async (req: Request, res: Response) => {
   });
 }));
 
-app.post('/api/upload/signed-url', asyncRoute(async (req: Request, res: Response) => {
+app.post('/api/upload/signed-url', uploadAndImportRateLimiter, asyncRoute(async (req: Request, res: Response) => {
   const admin = await requireAdminAnyPermission(req, res, ['manage_products', 'manage_courses', 'manage_content']);
   if (!admin) return;
 
@@ -6216,6 +6345,7 @@ app.post('/api/upload/signed-url', asyncRoute(async (req: Request, res: Response
 
 app.post(
   '/api/upload/local-video',
+  uploadAndImportRateLimiter,
   express.raw({
     type: ['video/mp4', 'video/webm', 'video/quicktime', 'application/octet-stream'],
     limit: '50mb'
@@ -6506,7 +6636,15 @@ app.get('/assets/videos/:filename', asyncRoute(async (req: Request, res: Respons
     throw error;
   }
   if (storage) {
-    const objectKey = createMediaObjectKey('videos', req.params.filename);
+    let objectKey: string;
+    try {
+      objectKey = createMediaObjectKey('videos', req.params.filename);
+    } catch (error) {
+      if (error instanceof InvalidMediaUploadError) {
+        return res.status(400).json({ error: error.message });
+      }
+      throw error;
+    }
     const { data } = storage.client.storage.from(storage.bucket).getPublicUrl(objectKey);
     return res.redirect(302, data.publicUrl);
   }
@@ -6625,9 +6763,9 @@ function parseDeviceFromUserAgent(ua?: string): { deviceType: 'Mobile' | 'Tablet
   return { deviceType, browser };
 }
 
-// Endpoint: Heartbeat ping from clients
-app.post('/api/presence/heartbeat', heartbeatRateLimiter, (req: Request, res: Response) => {
-  const { sessionId, userId, userName, userEmail, userPhone, userRole, investorStatus, currentTab, pageTitle } = req.body || {};
+// Endpoint: Heartbeat ping from clients (session-verified role binding to prevent role spoofing)
+app.post('/api/presence/heartbeat', heartbeatRateLimiter, asyncRoute(async (req: Request, res: Response) => {
+  const { sessionId, userName, userEmail, userPhone, userRole, currentTab, pageTitle } = req.body || {};
   const cleanSessionId = validateSafeId(sessionId, 80);
   if (!cleanSessionId) {
     return res.status(400).json({ success: false, error: 'Session ID valide requis' });
@@ -6638,22 +6776,46 @@ app.post('/api/presence/heartbeat', heartbeatRateLimiter, (req: Request, res: Re
   const { deviceType, browser } = parseDeviceFromUserAgent(ua);
   const now = Date.now();
 
+  const [authAdmin, authInvestor] = await Promise.all([
+    getAuthenticatedAdmin(req),
+    getAuthenticatedInvestor(req)
+  ]);
+
   const existing = activeSessions.get(cleanSessionId);
   const connectedAt = existing ? existing.connectedAt : now;
 
-  const allowedRoles = new Set(['admin', 'investor', 'client', 'visitor']);
-  const cleanRole = typeof userRole === 'string' && allowedRoles.has(userRole)
-    ? (userRole as ActiveUserSession['userRole'])
-    : (existing?.userRole || 'visitor');
+  let verifiedRole: ActiveUserSession['userRole'] = 'visitor';
+  let verifiedUserId: string | undefined;
+  let verifiedName = sanitizePlainText(userName, { maxLength: 100 }) || existing?.userName || 'Visiteur En Ligne';
+  let verifiedEmail = (userEmail !== undefined ? validateEmailInput(userEmail) : undefined) || existing?.userEmail;
+  let verifiedPhone = (userPhone !== undefined ? validatePhoneInput(userPhone) : undefined) || existing?.userPhone;
+  let verifiedInvestorStatus: string | undefined;
+
+  if (authAdmin) {
+    verifiedRole = 'admin';
+    verifiedUserId = authAdmin.id;
+    verifiedName = authAdmin.name;
+    verifiedEmail = authAdmin.email;
+    verifiedPhone = authAdmin.phone || verifiedPhone;
+  } else if (authInvestor) {
+    verifiedRole = 'investor';
+    verifiedUserId = authInvestor.id;
+    verifiedName = authInvestor.name;
+    verifiedEmail = authInvestor.email;
+    verifiedPhone = authInvestor.phone || verifiedPhone;
+    verifiedInvestorStatus = authInvestor.status;
+  } else if (userRole === 'client') {
+    verifiedRole = 'client';
+  }
 
   const session: ActiveUserSession = {
     sessionId: cleanSessionId,
-    userId: (typeof userId === 'string' && validateSafeId(userId)) || existing?.userId,
-    userName: sanitizePlainText(userName, { maxLength: 100 }) || existing?.userName || 'Visiteur En Ligne',
-    userEmail: (userEmail !== undefined ? validateEmailInput(userEmail) : undefined) || existing?.userEmail,
-    userPhone: (userPhone !== undefined ? validatePhoneInput(userPhone) : undefined) || existing?.userPhone,
-    userRole: cleanRole,
-    investorStatus: sanitizePlainText(investorStatus, { maxLength: 40 }) || existing?.investorStatus,
+    userId: verifiedUserId,
+    userName: verifiedName,
+    userEmail: verifiedEmail,
+    userPhone: verifiedPhone,
+    userRole: verifiedRole,
+    investorStatus: verifiedInvestorStatus,
     currentTab: sanitizePlainText(currentTab, { maxLength: 50 }) || existing?.currentTab || 'accueil',
     pageTitle: sanitizePlainText(pageTitle, { maxLength: 150 }) || existing?.pageTitle || 'Portail ELECTRO-MEN',
     ip: clientIp,
@@ -6670,7 +6832,7 @@ app.post('/api/presence/heartbeat', heartbeatRateLimiter, (req: Request, res: Re
     success: true,
     activeCount: activeSessions.size
   });
-});
+}));
 
 // Endpoint: Explicit leave
 app.post('/api/presence/leave', (req: Request, res: Response) => {
@@ -6743,15 +6905,14 @@ app.use('/api', (_req: Request, res: Response) => {
 });
 
 export function formatTechnicalErrorMessage(error: unknown): { code: string; message: string } {
-  const chain: Array<{ message?: string; code?: string; detail?: string }> = [];
+  const chain: Array<{ message?: string; code?: string }> = [];
   let current: unknown = error;
   for (let depth = 0; depth < 4 && current; depth += 1) {
     if (typeof current === 'object') {
-      const record = current as { message?: unknown; code?: unknown; detail?: unknown; cause?: unknown };
+      const record = current as { message?: unknown; code?: unknown; cause?: unknown };
       chain.push({
         message: typeof record.message === 'string' ? redactPostgresCredentials(record.message) : undefined,
-        code: typeof record.code === 'string' ? record.code : undefined,
-        detail: typeof record.detail === 'string' ? redactPostgresCredentials(record.detail) : undefined
+        code: typeof record.code === 'string' ? record.code : undefined
       });
       current = record.cause;
     } else {
@@ -6763,25 +6924,12 @@ export function formatTechnicalErrorMessage(error: unknown): { code: string; mes
   const codes = Array.from(new Set(chain.map((item) => item.code).filter((c): c is string => Boolean(c))));
   const codeSet = new Set(codes);
   const rawPgCode = codes[codes.length - 1] || codes[0];
-  const pgMessage = [...chain].reverse().find((item) => item.message)?.message;
-  const pgDetail = [...chain].reverse().find((item) => item.detail)?.detail;
   const combinedText = chain.map((item) => item.message || '').join(' | ').toLowerCase();
-  const target = getSafePostgresTarget(process.env.DATABASE_URL);
-  const targetHint = [
-    target.host ? `hôte=${target.host}` : null,
-    target.database ? `base=${target.database}` : null,
-    target.user ? `user=${target.user}` : null
-  ].filter(Boolean).join(', ');
-  const detailSuffix = [
-    rawPgCode ? `code=${rawPgCode}` : null,
-    targetHint || null,
-    pgDetail || pgMessage || null
-  ].filter(Boolean).join(' | ');
 
   if (codeSet.has('28P01') || codeSet.has('28000') || combinedText.includes('password authentication failed')) {
     return {
       code: rawPgCode || 'PG_AUTH_FAILED',
-      message: `Authentification PostgreSQL refusée (${detailSuffix || 'vérifiez DATABASE_URL'}).`
+      message: 'Service base de données momentanément indisponible (erreur d’authentification).'
     };
   }
   if (
@@ -6793,7 +6941,7 @@ export function formatTechnicalErrorMessage(error: unknown): { code: string; mes
   ) {
     return {
       code: rawPgCode || 'PG_SSL_ERROR',
-      message: `Erreur SSL/TLS PostgreSQL (${detailSuffix || 'vérifiez la configuration SSL de DATABASE_URL'}).`
+      message: 'Connexion sécurisée SSL/TLS à la base de données momentanément indisponible.'
     };
   }
   if (
@@ -6804,7 +6952,7 @@ export function formatTechnicalErrorMessage(error: unknown): { code: string; mes
   ) {
     return {
       code: rawPgCode || 'PG_UNREACHABLE',
-      message: `Serveur PostgreSQL injoignable (${detailSuffix || 'vérifiez hôte/port dans DATABASE_URL'}).`
+      message: 'Base de données momentanément injoignable. Veuillez réessayer dans quelques instants.'
     };
   }
   if (
@@ -6814,32 +6962,30 @@ export function formatTechnicalErrorMessage(error: unknown): { code: string; mes
   ) {
     return {
       code: rawPgCode || 'PG_TIMEOUT',
-      message: `Délai de connexion PostgreSQL dépassé (${detailSuffix || 'vérifiez DATABASE_URL'}).`
+      message: 'Délai de réponse du serveur dépassé. Veuillez réessayer.'
     };
   }
   if (codeSet.has('23503')) {
     return {
       code: '23503',
-      message: `Incohérence de référence en base (${detailSuffix || 'app_users.id / payload.id'}).`
+      message: 'Opération impossible en raison d’une référence liée inexistante.'
     };
   }
   if (codeSet.has('42P01') || codeSet.has('42703')) {
     return {
       code: rawPgCode || 'PG_SCHEMA_ERROR',
-      message: `Table ou colonne PostgreSQL manquante (${detailSuffix || 'schéma incomplet'}).`
+      message: 'Structure de données serveur indisponible. Contactez l’administrateur.'
     };
   }
   if (combinedText.includes('non initialisée')) {
     return {
       code: 'DB_NOT_INITIALIZED',
-      message: 'La connexion à la base de données n’est pas initialisée (vérifiez DATABASE_URL).'
+      message: 'La connexion à la base de données n’est pas encore prête.'
     };
   }
   return {
     code: rawPgCode || 'SERVER_ERROR',
-    message: detailSuffix
-      ? `Erreur technique serveur (${detailSuffix}).`
-      : 'Une erreur technique serveur est survenue. Consultez les logs Vercel (/api/health).'
+    message: 'Une erreur technique serveur est survenue. Veuillez réessayer.'
   };
 }
 
@@ -6906,7 +7052,7 @@ async function initializeServerState(): Promise<AdminConfig> {
           role: 'admin_principal',
           passwordHash: hash,
           passwordSalt: salt,
-          passwordAlgorithm: 'pbkdf2-sha512',
+          passwordAlgorithm: 'pbkdf2-sha512-310k',
           isProtected: true,
           addedDate: new Date().toLocaleDateString('fr-FR')
         };
@@ -6922,7 +7068,7 @@ async function initializeServerState(): Promise<AdminConfig> {
       return {
         ...legacyAdmin,
         ...hashPasswordSecure(assignedPasswordPlainText),
-        passwordAlgorithm: 'pbkdf2-sha512'
+        passwordAlgorithm: 'pbkdf2-sha512-310k'
       };
     }) as StoredUser[],
     bootstrapAdmin

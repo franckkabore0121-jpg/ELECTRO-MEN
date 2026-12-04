@@ -2,15 +2,22 @@ import { describe, expect, it } from 'vitest';
 import type { NextFunction, Request, Response } from 'express';
 import {
   SlidingWindowRateLimiter,
+  buildContentSecurityPolicy,
   createRateLimitMiddleware,
+  generateSecureOtpCode,
   hasUnsafeObjectKeys,
+  hashOtpCode,
+  isSameOriginMutationAllowed,
   sanitizePlainText,
+  securityHeadersMiddleware,
   validateEmailInput,
   validatePhoneInput,
   validateSafeId,
   validateSafePositiveInt,
-  validateSafeUrlOrPath
+  validateSafeUrlOrPath,
+  verifyOtpCodeConstantTime
 } from './security.ts';
+import { formatTechnicalErrorMessage } from '../server.ts';
 import { hashInvestorPassword, verifyInvestorPassword } from './investorAuth.ts';
 import {
   InsufficientBalanceError,
@@ -268,5 +275,117 @@ describe('server security helpers', () => {
       if (prevDbUrl !== undefined) process.env.DATABASE_URL = prevDbUrl;
     }
   });
+
+  it('generates 6-digit CSPRNG OTPs, hashes with HMAC-SHA256 bound to email, and verifies in constant time', () => {
+    const code = generateSecureOtpCode();
+    expect(code).toMatch(/^\d{6}$/);
+
+    const hashed = hashOtpCode('Client@Electromen.BF', code);
+    expect(hashed.startsWith('hmac-sha256:')).toBe(true);
+    expect(hashed).not.toContain(code);
+
+    expect(verifyOtpCodeConstantTime('client@electromen.bf', code, hashed)).toBe(true);
+    expect(verifyOtpCodeConstantTime('other@electromen.bf', code, hashed)).toBe(false);
+    expect(verifyOtpCodeConstantTime('client@electromen.bf', '000000', hashed)).toBe(code === '000000');
+    expect(verifyOtpCodeConstantTime('client@electromen.bf', 'abc123', hashed)).toBe(false);
+  });
+
+  it('sets strict HTTP security headers and isolates X-Frame-Options to Vercel edge', () => {
+    const prevVercel = process.env.VERCEL;
+    try {
+      delete process.env.VERCEL;
+      const previewHeaders: Record<string, string> = {};
+      const previewRes = {
+        setHeader: (name: string, val: string) => {
+          previewHeaders[name] = val;
+        }
+      } as unknown as Response;
+      securityHeadersMiddleware(
+        { headers: {}, secure: false } as unknown as Request,
+        previewRes,
+        () => {}
+      );
+      expect(previewHeaders['X-Content-Type-Options']).toBe('nosniff');
+      expect(previewHeaders['Referrer-Policy']).toBe('strict-origin-when-cross-origin');
+      expect(previewHeaders['X-Frame-Options']).toBeUndefined();
+      expect(previewHeaders['Content-Security-Policy']).toContain('https://aistudio.google.com');
+
+      process.env.VERCEL = '1';
+      const vercelHeaders: Record<string, string> = {};
+      const vercelRes = {
+        setHeader: (name: string, val: string) => {
+          vercelHeaders[name] = val;
+        }
+      } as unknown as Response;
+      securityHeadersMiddleware(
+        { headers: { 'x-forwarded-proto': 'https' }, secure: false } as unknown as Request,
+        vercelRes,
+        () => {}
+      );
+      expect(vercelHeaders['X-Frame-Options']).toBe('SAMEORIGIN');
+      expect(vercelHeaders['Strict-Transport-Security']).toContain('max-age=31536000');
+      expect(buildContentSecurityPolicy({ isVercel: true })).toContain("frame-ancestors 'self'");
+    } finally {
+      if (prevVercel !== undefined) process.env.VERCEL = prevVercel;
+      else delete process.env.VERCEL;
+    }
+  });
+
+  it('blocks cross-site cookie mutations based on Sec-Fetch-Site, Origin, and Referer', () => {
+    expect(
+      isSameOriginMutationAllowed({
+        headers: {
+          host: 'electro-men-six.vercel.app',
+          'sec-fetch-site': 'cross-site',
+          origin: 'https://evil.example'
+        }
+      } as unknown as Request)
+    ).toBe(false);
+
+    expect(
+      isSameOriginMutationAllowed({
+        headers: {
+          host: 'electro-men-six.vercel.app',
+          origin: 'https://attacker.example'
+        }
+      } as unknown as Request)
+    ).toBe(false);
+
+    expect(
+      isSameOriginMutationAllowed({
+        headers: {
+          host: 'electro-men-six.vercel.app',
+          referer: 'https://attacker.example/csrf.html'
+        }
+      } as unknown as Request)
+    ).toBe(false);
+
+    expect(
+      isSameOriginMutationAllowed({
+        headers: {
+          'x-forwarded-host': 'electro-men-six.vercel.app',
+          'sec-fetch-site': 'same-origin',
+          origin: 'https://electro-men-six.vercel.app'
+        }
+      } as unknown as Request)
+    ).toBe(true);
+  });
+
+  it('redacts Neon DB hostnames and internal database error details in formatTechnicalErrorMessage', () => {
+    const formatted = formatTechnicalErrorMessage({
+      code: '28P01',
+      message: 'password authentication failed for user "neondb_owner" at ep-cool-sky.aws.neon.tech'
+    });
+    expect(formatted.code).toBe('28P01');
+    expect(formatted.message).not.toContain('neondb_owner');
+    expect(formatted.message).not.toContain('neon.tech');
+
+    const generic = formatTechnicalErrorMessage(
+      new Error('connect ECONNREFUSED 10.0.0.5:5432 postgresql://user:pass@ep-hidden.neon.tech/neondb')
+    );
+    expect(generic.message).not.toContain('ep-hidden');
+    expect(generic.message).not.toContain('pass');
+  });
 });
+
 

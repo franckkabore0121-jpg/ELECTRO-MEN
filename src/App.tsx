@@ -1231,27 +1231,17 @@ export default function App() {
     }
   }, [heroVideoUrl]);
 
-  // Registered Investors state synchronized with server in real-time
-  const [registeredInvestors, setRegisteredInvestors] = useState<RegisteredInvestor[]>(() => {
-    try {
-      const saved = localStorage.getItem('electromen_registered_investors');
-      if (saved) {
-        const parsed = JSON.parse(saved) as Array<RegisteredInvestor & { assignedPassword?: string }>;
-        return parsed.map(({ assignedPassword: _assignedPassword, ...investor }) => investor);
-      }
-    } catch {
-      // fallback
-    }
-    return [];
-  });
+  // Registered Investors state synchronized with server in real-time (memory only, never persisted in localStorage)
+  const [registeredInvestors, setRegisteredInvestors] = useState<RegisteredInvestor[]>([]);
 
   useEffect(() => {
     try {
-      localStorage.setItem('electromen_registered_investors', JSON.stringify(registeredInvestors));
+      localStorage.removeItem('electromen_registered_investors');
+      localStorage.removeItem('electromen_audit_logs');
     } catch {
       // ignore
     }
-  }, [registeredInvestors]);
+  }, []);
 
   // Real-time synchronization of registered investors with server database (admin with permission only)
   useEffect(() => {
@@ -1315,24 +1305,8 @@ export default function App() {
     };
   }, [currentAdminRole, currentAdminPermissions, currentTab]);
 
-  // Audit Logs & Rollback System
-  const [auditLogs, setAuditLogs] = useState<AuditAction[]>(() => {
-    try {
-      const saved = localStorage.getItem('electromen_audit_logs');
-      if (saved) return JSON.parse(saved);
-    } catch {
-      // fallback
-    }
-    return [];
-  });
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('electromen_audit_logs', JSON.stringify(auditLogs));
-    } catch {
-      // ignore
-    }
-  }, [auditLogs]);
+  // Audit Logs & Rollback System (memory only, synchronized with authenticated admin session)
+  const [auditLogs, setAuditLogs] = useState<AuditAction[]>([]);
 
   const handleAddAuditLog = (action: Omit<AuditAction, 'id'>) => {
     const newLog: AuditAction = {
@@ -3350,6 +3324,14 @@ export default function App() {
       setCurrentAdminRole(null);
       setCurrentAdminName('');
       setCurrentAdminPermissions([]);
+      setRegisteredInvestors([]);
+      setAuditLogs([]);
+      try {
+        localStorage.removeItem('electromen_registered_investors');
+        localStorage.removeItem('electromen_audit_logs');
+      } catch {
+        // ignore
+      }
       setCurrentTab('accueil');
       window.history.pushState({}, '', '/');
     } catch {

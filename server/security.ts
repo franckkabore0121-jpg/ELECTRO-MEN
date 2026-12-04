@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { ErrorRequestHandler, NextFunction, Request, Response } from 'express';
 
 const CONTROL_CHARS_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
@@ -9,6 +10,127 @@ const INLINE_EVENT_RE = /\bon[a-z]+\s*=/gi;
 const DANGEROUS_URI_RE = /^(javascript|vbscript|data\s*:\s*text\/html)\s*:/i;
 
 const RESERVED_PROTOTYPE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const EPHEMERAL_OTP_SECRET = crypto.randomBytes(32).toString('hex');
+
+function getOtpHmacSecret(): string {
+  const configured =
+    process.env.OTP_HMAC_SECRET?.trim() ||
+    process.env.INVESTOR_CREDENTIAL_KEY?.trim() ||
+    process.env.DATABASE_URL?.trim();
+  if (configured) {
+    return crypto.createHash('sha256').update(`electromen-otp-v1:${configured}`).digest('hex');
+  }
+  return EPHEMERAL_OTP_SECRET;
+}
+
+export function generateSecureOtpCode(): string {
+  return String(crypto.randomInt(100000, 1000000));
+}
+
+export function hashOtpCode(email: string, code: string): string {
+  const normalizedEmail = email.trim().toLowerCase();
+  const normalizedCode = code.trim();
+  const digest = crypto
+    .createHmac('sha256', getOtpHmacSecret())
+    .update(`${normalizedEmail}:${normalizedCode}`)
+    .digest('hex');
+  return `hmac-sha256:${digest}`;
+}
+
+export function verifyOtpCodeConstantTime(email: string, submittedCode: string, storedValue: string): boolean {
+  if (typeof submittedCode !== 'string' || typeof storedValue !== 'string') {
+    return false;
+  }
+  const cleanCode = submittedCode.trim();
+  if (!/^\d{6}$/.test(cleanCode)) {
+    return false;
+  }
+
+  if (storedValue.startsWith('hmac-sha256:')) {
+    const expected = hashOtpCode(email, cleanCode);
+    const actualBuf = Buffer.from(expected, 'utf8');
+    const storedBuf = Buffer.from(storedValue, 'utf8');
+    return actualBuf.length === storedBuf.length && crypto.timingSafeEqual(actualBuf, storedBuf);
+  }
+
+  const actualDigest = crypto.createHash('sha256').update(cleanCode).digest();
+  const expectedDigest = crypto.createHash('sha256').update(storedValue.trim()).digest();
+  return crypto.timingSafeEqual(actualDigest, expectedDigest);
+}
+
+export function buildContentSecurityPolicy(options: { isVercel?: boolean } = {}): string {
+  const frameAncestors = options.isVercel
+    ? "frame-ancestors 'self'"
+    : "frame-ancestors 'self' https://aistudio.google.com https://*.google.com https://*.googleusercontent.com";
+  return [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline'",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com data:",
+    "img-src 'self' data: blob: https:",
+    "media-src 'self' data: blob: https:",
+    "frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com",
+    "connect-src 'self' https: wss:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    frameAncestors
+  ].join('; ');
+}
+
+export function securityHeadersMiddleware(req: Request, res: Response, next: NextFunction): void {
+  const isVercel = Boolean(process.env.VERCEL);
+  const forwardedProto = typeof req.headers['x-forwarded-proto'] === 'string'
+    ? req.headers['x-forwarded-proto'].split(',')[0].trim().toLowerCase()
+    : '';
+  const isHttps = req.secure || forwardedProto === 'https' || isVercel;
+
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  if (isVercel) {
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  }
+  if (isHttps) {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  res.setHeader('Content-Security-Policy', buildContentSecurityPolicy({ isVercel }));
+  next();
+}
+
+export function isSameOriginMutationAllowed(req: Request): boolean {
+  const secFetchSite = typeof req.headers['sec-fetch-site'] === 'string'
+    ? req.headers['sec-fetch-site'].trim().toLowerCase()
+    : '';
+  if (secFetchSite === 'cross-site') {
+    return false;
+  }
+
+  const forwardedHost = typeof req.headers['x-forwarded-host'] === 'string'
+    ? req.headers['x-forwarded-host'].split(',')[0].trim().toLowerCase()
+    : '';
+  const host = (forwardedHost || (typeof req.headers.host === 'string' ? req.headers.host : '')).toLowerCase();
+
+  const checkHeaderUrlHost = (rawHeader: string | undefined): boolean => {
+    if (!rawHeader) return true;
+    try {
+      const parsed = new URL(rawHeader);
+      return Boolean(host && parsed.host.toLowerCase() === host);
+    } catch {
+      return false;
+    }
+  };
+
+  if (typeof req.headers.origin === 'string') {
+    return checkHeaderUrlHost(req.headers.origin);
+  }
+  if (typeof req.headers.referer === 'string') {
+    return checkHeaderUrlHost(req.headers.referer);
+  }
+  return true;
+}
 
 export function getClientIp(req: Request): string {
   const forwarded = req.headers['x-forwarded-for'];

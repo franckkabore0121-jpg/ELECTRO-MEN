@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { Product } from '../data/mockData.ts';
 import { exportProductsToXlsx } from '../utils/xlsxExport.ts';
 import { exportProductsToCsv } from '../utils/csvProducts.ts';
@@ -34,6 +34,7 @@ export const ExportProductsModal: React.FC<ExportProductsModalProps> = ({
   // Client WhatsApp number (optional, for direct click to WhatsApp)
   const [clientPhone, setClientPhone] = useState<string>('');
   const [copiedToast, setCopiedToast] = useState<string | null>(null);
+  const lastExportAtRef = useRef<number>(0);
 
   // Products filtered by selected boutique
   const boutiqueProducts = useMemo(() => {
@@ -193,6 +194,12 @@ export const ExportProductsModal: React.FC<ExportProductsModalProps> = ({
 
   // EXPORT REAL EXCEL (.xlsx) WORKBOOK (SELECTION, FILTERED OR FULL CATALOG)
   const handleExportXlsx = (scope: 'selected' | 'filtered' | 'all' = 'selected') => {
+    const now = Date.now();
+    if (now - lastExportAtRef.current < 1500) {
+      showToast('Export en cours, veuillez patienter un instant...');
+      return;
+    }
+
     const itemsToExport =
       scope === 'all'
         ? products
@@ -204,6 +211,8 @@ export const ExportProductsModal: React.FC<ExportProductsModalProps> = ({
       alert('Veuillez sélectionner au moins un produit à exporter.');
       return;
     }
+
+    lastExportAtRef.current = now;
 
     const cleanDate = new Date().toISOString().slice(0, 10);
     const scopeSuffix =
@@ -229,6 +238,12 @@ export const ExportProductsModal: React.FC<ExportProductsModalProps> = ({
   };
 
   const handleExportCsv = (scope: 'selected' | 'all' | 'filtered') => {
+    const now = Date.now();
+    if (now - lastExportAtRef.current < 1500) {
+      showToast('Export en cours, veuillez patienter un instant...');
+      return;
+    }
+
     const itemsToExport =
       scope === 'all'
         ? products
@@ -240,6 +255,8 @@ export const ExportProductsModal: React.FC<ExportProductsModalProps> = ({
       alert('Veuillez sélectionner au moins un produit à exporter.');
       return;
     }
+
+    lastExportAtRef.current = now;
 
     const cleanDate = new Date().toISOString().slice(0, 10);
     const scopeSuffix =
