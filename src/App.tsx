@@ -2227,11 +2227,11 @@ export default function App() {
 
   const handleAdminImportProducts = async (
     items: Product[],
-    options: { upsertByRef: boolean; filename: string }
+    options: { upsertByRef: boolean; filename: string; importMode?: 'csv' | 'single' | 'batch' }
   ): Promise<{ createdCount: number; updatedCount: number }> => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       throw new Error(
-        "Connexion Internet requise : l'importation CSV vers PostgreSQL est impossible en mode hors ligne."
+        "Connexion Internet requise : l'importation des produits vers PostgreSQL est impossible en mode hors ligne."
       );
     }
     const normalizedItems = items.map(normalizeClientProduct);
@@ -2245,12 +2245,13 @@ export default function App() {
       body: JSON.stringify({
         products: normalizedItems,
         upsertByRef: options.upsertByRef,
-        filename: options.filename
+        filename: options.filename,
+        importMode: options.importMode || 'csv'
       })
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.success) {
-      throw new Error(data.error || 'L’importation CSV des produits a été refusée par le serveur.');
+      throw new Error(data.error || 'L’importation des produits a été refusée par le serveur.');
     }
     if (Array.isArray(data.products)) {
       const normalizedAll = data.products.map(normalizeClientProduct);

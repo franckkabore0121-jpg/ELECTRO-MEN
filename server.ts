@@ -3351,7 +3351,12 @@ app.post('/api/admin/products/bulk-csv', asyncRoute(async (req: Request, res: Re
   }
 
   const upsertByRef = req.body?.upsertByRef !== false;
-  const cleanFilename = sanitizePlainText(req.body?.filename, { maxLength: 160 }) || 'import.csv';
+  const rawMode = req.body?.importMode;
+  const importMode: 'csv' | 'single' | 'batch' =
+    rawMode === 'single' || rawMode === 'batch' ? rawMode : 'csv';
+  const cleanFilename =
+    sanitizePlainText(req.body?.filename, { maxLength: 160 }) ||
+    (importMode === 'single' ? 'ajout-unitaire' : importMode === 'batch' ? 'import-lot' : 'import.csv');
 
   const existingProducts = await readJson<any[]>(PRODUCTS_FILE, []);
   const nextProducts = [...existingProducts];
@@ -3426,6 +3431,16 @@ app.post('/api/admin/products/bulk-csv', asyncRoute(async (req: Request, res: Re
 
     const cleanBrand = sanitizePlainText(raw.brand, { maxLength: 120 }) || undefined;
     const cleanRefInput = sanitizePlainText(raw.ref, { maxLength: 60 }) || '';
+    const cleanDomain =
+      raw.domain === 'informatique' || raw.domain === 'electrotechnique' || raw.domain === 'electronique'
+        ? raw.domain
+        : null;
+    if (!cleanDomain) {
+      return res.status(400).json({
+        success: false,
+        error: `Ligne ${i + 1} ("${cleanName}") : boutique invalide (electronique, electrotechnique ou informatique).`
+      });
+    }
     const cleanCategory = sanitizePlainText(raw.category, { maxLength: 120 }) || 'electronique';
     const cleanCategoryLabel = sanitizePlainText(raw.categoryLabel, { maxLength: 160 }) || undefined;
     const cleanSubGroup = sanitizePlainText(raw.subGroup, { maxLength: 120 }) || undefined;
@@ -3464,8 +3479,8 @@ app.post('/api/admin/products/bulk-csv', asyncRoute(async (req: Request, res: Re
     const basePayload: Record<string, unknown> = {
       name: cleanName,
       ...(cleanBrand ? { brand: cleanBrand } : {}),
-      ref: cleanRefInput || `ELM-CSV-${Date.now().toString().slice(-5)}-${i + 1}`,
-      domain: raw.domain,
+      ref: cleanRefInput || `ELM-${Date.now().toString().slice(-5)}-${i + 1}`,
+      domain: cleanDomain,
       category: cleanCategory,
       ...(cleanCategoryLabel ? { categoryLabel: cleanCategoryLabel } : {}),
       ...(cleanSubGroup ? { subGroup: cleanSubGroup } : {}),
@@ -3532,10 +3547,12 @@ app.post('/api/admin/products/bulk-csv', asyncRoute(async (req: Request, res: Re
 
   const finalProducts = [...newItems, ...nextProducts];
   await writeJson(PRODUCTS_FILE, finalProducts);
+  const modeAuditLabel =
+    importMode === 'single' ? 'Ajout unitaire' : importMode === 'batch' ? 'Import multiple' : 'Import CSV';
   await addServerAuditLog(
     admin.name,
-    'import_products_csv',
-    `Import CSV (${cleanFilename}) : ${createdCount} créé(s), ${updatedCount} mis à jour`,
+    importMode === 'single' ? 'create_product' : 'import_products_csv',
+    `${modeAuditLabel} (${cleanFilename}) : ${createdCount} créé(s), ${updatedCount} mis à jour`,
     'product'
   );
   broadcastDataChanged('products');

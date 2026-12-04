@@ -40,11 +40,14 @@ import { ProductImage } from './ProductImage.tsx';
 import { useOnlineStatus } from '../utils/pwa.ts';
 import {
   compressImageDataUrl,
-  compressImageFile,
   compressImageSourceToFile,
   estimateDataUrlBytes,
   isHeavyBase64Image
 } from '../utils/imageCompression.ts';
+import {
+  compressAndUploadProductImage,
+  isValidImageFile
+} from '../utils/productImageUpload.ts';
 import {
   uploadVideoDirect,
   validateExternalVideoUrl,
@@ -125,7 +128,7 @@ export interface AdminPageProps {
   onDeleteProduct: (id: string) => void;
   onImportProducts?: (
     items: Product[],
-    options: { upsertByRef: boolean; filename: string }
+    options: { upsertByRef: boolean; filename: string; importMode?: 'csv' | 'single' | 'batch' }
   ) => Promise<{ createdCount: number; updatedCount: number }>;
   onOptimizeImages?: (payload: {
     updates: Array<{ id: string; image: string }>;
@@ -1749,7 +1752,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     }
   };
 
-  // Strict Server-Backed Upload Helper with automatic WebP Canvas compression (< 75 KB) for images
+  // Strict Server-Backed Upload Helper with automatic WebP Canvas compression (< 75 KB, max 760 px) for images
   const uploadFileToServer = async (
     rawFile: File,
     imageOptions?: { maxWidth?: number; maxHeight?: number; maxSizeBytes?: number }
@@ -1761,115 +1764,28 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       throw new Error(msg);
     }
 
-    if (rawFile.type.startsWith('video/') || /\.(mp4|webm|mov)$/i.test(rawFile.name || '')) {
-      throw new Error('Les vidéos doivent passer par le téléversement direct Supabase Storage.');
-    }
-
-    let file = rawFile;
-    let compressedDataUrl: string | null = null;
-    let compressedKb = Math.max(1, Math.round(rawFile.size / 1024));
-
-    const isImageUpload =
-      rawFile.type.startsWith('image/') ||
-      /\.(png|jpe?g|webp|gif|avif|bmp)$/i.test(rawFile.name || '');
-
-    if (isImageUpload && rawFile.type !== 'image/svg+xml') {
-      setUploadStatus({ isUploading: true, message: `Compression WebP de "${rawFile.name}"...` });
-      try {
-        const compressed = await compressImageFile(rawFile, {
-          maxWidth: imageOptions?.maxWidth ?? 800,
-          maxHeight: imageOptions?.maxHeight ?? 800,
-          quality: 0.72,
-          maxSizeBytes: imageOptions?.maxSizeBytes ?? 75 * 1024,
-          preferWebP: true
-        });
-        file = compressed.file;
-        compressedDataUrl = compressed.dataUrl;
-        compressedKb = Math.max(1, Math.round(compressed.sizeBytes / 1024));
-      } catch {
-        // Continue with raw file if browser canvas compression fails
-      }
-    }
-
-    setUploadStatus({
-      isUploading: true,
-      message: `Envoi de "${file.name}" (${compressedKb} Ko)...`
-    });
-
     try {
-      if (file.size > 3 * 1024 * 1024) {
-        const prepRes = await fetch('/api/upload/signed-url', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            filename: file.name,
-            mimeType: file.type
-          })
-        });
-        const prepData = await prepRes.json().catch(() => ({}));
-        if (prepRes.ok && prepData.success && prepData.signedUrl && prepData.publicUrl) {
-          const putRes = await fetch(prepData.signedUrl, {
-            method: 'PUT',
-            headers: {
-              'Content-Type': prepData.contentType || file.type || 'application/octet-stream'
-            },
-            body: file
-          });
-          if (!putRes.ok) {
-            throw new Error(`Échec du téléversement direct vers Supabase Storage (HTTP ${putRes.status}).`);
-          }
-          setUploadStatus({
-            isUploading: false,
-            message: `Fichier enregistré sur Supabase Storage (${compressedKb} Ko).`
-          });
-          return prepData.publicUrl as string;
-        }
-      }
-
-      const base64 = compressedDataUrl || await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = () => reject(new Error('Erreur de lecture du fichier.'));
-        reader.readAsDataURL(file);
+      const result = await compressAndUploadProductImage(rawFile, {
+        maxWidth: imageOptions?.maxWidth ?? 760,
+        maxHeight: imageOptions?.maxHeight ?? 760,
+        maxSizeBytes: imageOptions?.maxSizeBytes ?? 75 * 1024,
+        onProgress: (message) => setUploadStatus({ isUploading: true, message })
       });
 
-      const res = await fetch('/api/upload', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          filename: file.name,
-          fileBase64: base64,
-          mimeType: file.type || undefined
-        })
-      });
+      const kb = Math.max(1, Math.round(result.sizeBytes / 1024));
+      const message =
+        result.storage === 'supabase'
+          ? `Image WebP (${kb} Ko) enregistrée sur Supabase Storage.`
+          : result.storage === 'inline-webp'
+          ? `Image compressée en WebP (${kb} Ko) prête à être enregistrée.`
+          : `Image optimisée (${kb} Ko) enregistrée sur le serveur.`;
 
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.success || !data.url) {
-        // Fallback gracieux uniquement pour les images WebP/JPEG compressées (< 80 Ko) si Supabase Storage n'est pas configuré sur Vercel
-        if (res.status === 503 && compressedDataUrl && (file.size <= 80 * 1024 || compressedDataUrl.length <= 120000)) {
-          setUploadStatus({
-            isUploading: false,
-            message: `Image compressée en WebP (${compressedKb} Ko) prête à être enregistrée.`
-          });
-          return compressedDataUrl;
-        }
-        const errMsg = data?.error || `Échec du téléversement serveur (HTTP ${res.status}).`;
-        setUploadStatus({ isUploading: false, message: errMsg });
-        alert(errMsg);
-        throw new Error(errMsg);
-      }
-
-      const storageLabel = data.storage === 'supabase' ? 'Supabase Storage' : 'serveur';
-      setUploadStatus({
-        isUploading: false,
-        message: `Image optimisée (${compressedKb} Ko) enregistrée sur ${storageLabel}.`
-      });
-      return data.url as string;
+      setUploadStatus({ isUploading: false, message });
+      return result.url;
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : 'Échec de transmission vers le serveur.';
       setUploadStatus({ isUploading: false, message: errMsg });
+      alert(errMsg);
       throw err instanceof Error ? err : new Error(errMsg);
     } finally {
       setTimeout(() => setUploadStatus({ isUploading: false, message: '' }), 3500);
@@ -1881,17 +1797,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
 
-    const isValidImage =
-      file.type.startsWith('image/') ||
-      /\.(png|jpe?g|webp|gif|avif|bmp)$/i.test(file.name || '');
-
-    if (!isValidImage) {
+    if (!isValidImageFile(file)) {
       alert('Veuillez sélectionner un fichier image valide.');
       return;
     }
 
     try {
-      const publicUrl = await uploadFileToServer(file, { maxWidth: 800, maxHeight: 800, maxSizeBytes: 75 * 1024 });
+      const publicUrl = await uploadFileToServer(file, { maxWidth: 760, maxHeight: 760, maxSizeBytes: 75 * 1024 });
       setNewProdImage(publicUrl);
       setNewProdHasRealPhoto(true);
     } catch {
@@ -2195,8 +2107,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     let finalProductImage = newProdHasRealPhoto ? newProdImage.trim() : undefined;
     if (finalProductImage && finalProductImage.startsWith('data:image/')) {
       finalProductImage = await compressImageDataUrl(finalProductImage, {
-        maxWidth: 800,
-        maxHeight: 800,
+        maxWidth: 760,
+        maxHeight: 760,
         quality: 0.72,
         maxSizeBytes: 75 * 1024,
         preferWebP: true
@@ -4093,10 +4005,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       type="button"
                       onClick={() => setIsImportCsvOpen(true)}
                       className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer transition-all shadow-2xs active:scale-95 whitespace-nowrap shrink-0"
-                      title="Importer des produits depuis un fichier CSV vers PostgreSQL"
+                      title="Importer des produits : CSV, ajout unitaire ou import multiple vers Supabase Storage & PostgreSQL"
                     >
                       <span className="material-symbols-outlined text-sm font-bold text-amber-400">upload_file</span>
-                      <span>Importer CSV</span>
+                      <span>Importer des produits</span>
                     </button>
                   )}
                   <button
@@ -9913,7 +9825,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         currentFilteredProducts={filteredCatalogProducts}
       />
 
-      {/* Modal Importation CSV Produits */}
+      {/* Modal Importation Produits (CSV, Unitaire & Lot multiple) */}
       {onImportProducts && (
         <ImportProductsCsvModal
           isOpen={isImportCsvOpen}
@@ -9922,14 +9834,20 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           domainGroups={domainGroups}
           onConfirmImport={async (items, options) => {
             const result = await onImportProducts(items, options);
+            const modeLabel =
+              options.importMode === 'single'
+                ? 'Ajout unitaire réussi'
+                : options.importMode === 'batch'
+                ? 'Import multiple réussi'
+                : `Import CSV réussi (${options.filename})`;
             setCsvImportFeedback(
-              `Import CSV réussi (${options.filename}) : ${result.createdCount} créé(s), ${result.updatedCount} mis à jour dans PostgreSQL.`
+              `${modeLabel} : ${result.createdCount} créé(s), ${result.updatedCount} mis à jour dans PostgreSQL.`
             );
             onAddAuditLog({
               author: currentAdminName,
               date: new Date().toLocaleDateString('fr-FR'),
-              actionType: 'import_products_csv',
-              description: `Import CSV (${options.filename}) : ${result.createdCount} créé(s), ${result.updatedCount} mis à jour`,
+              actionType: options.importMode === 'single' ? 'create_product' : 'import_products_csv',
+              description: `${modeLabel} : ${result.createdCount} créé(s), ${result.updatedCount} mis à jour`,
               entityType: 'product'
             });
             return result;
