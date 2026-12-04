@@ -1769,7 +1769,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     let compressedDataUrl: string | null = null;
     let compressedKb = Math.max(1, Math.round(rawFile.size / 1024));
 
-    if (rawFile.type.startsWith('image/') && rawFile.type !== 'image/svg+xml') {
+    const isImageUpload =
+      rawFile.type.startsWith('image/') ||
+      /\.(png|jpe?g|webp|gif|avif|bmp)$/i.test(rawFile.name || '');
+
+    if (isImageUpload && rawFile.type !== 'image/svg+xml') {
       setUploadStatus({ isUploading: true, message: `Compression WebP de "${rawFile.name}"...` });
       try {
         const compressed = await compressImageFile(rawFile, {
@@ -1837,7 +1841,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         body: JSON.stringify({
           filename: file.name,
           fileBase64: base64,
-          mimeType: file.type
+          mimeType: file.type || undefined
         })
       });
 
@@ -1877,7 +1881,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!file.type.startsWith('image/')) {
+    const isValidImage =
+      file.type.startsWith('image/') ||
+      /\.(png|jpe?g|webp|gif|avif|bmp)$/i.test(file.name || '');
+
+    if (!isValidImage) {
       alert('Veuillez sélectionner un fichier image valide.');
       return;
     }

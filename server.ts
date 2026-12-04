@@ -92,6 +92,8 @@ import {
   MediaStorageConfigurationError,
   parseBase64MediaUpload,
   resolveAllowedMediaUpload,
+  SupabaseStorageUploadError,
+  uploadMediaToSupabaseBucket,
   validateMediaBuffer
 } from './server/supabaseStorage.ts';
 import {
@@ -482,17 +484,14 @@ async function offloadDataImageIfCloudConfigured(
   if (supabaseStorage) {
     try {
       const objectKey = createMediaObjectKey(folder, filename);
-      const { error } = await supabaseStorage.client.storage
-        .from(supabaseStorage.bucket)
-        .upload(objectKey, parsed.buffer, {
-          cacheControl: '2592000',
-          contentType: parsed.contentType,
-          upsert: false
-        });
-      if (!error) {
-        const { data } = supabaseStorage.client.storage.from(supabaseStorage.bucket).getPublicUrl(objectKey);
-        if (data?.publicUrl) return data.publicUrl;
-      }
+      const { publicUrl } = await uploadMediaToSupabaseBucket(
+        supabaseStorage,
+        objectKey,
+        parsed.buffer,
+        parsed.contentType,
+        '2592000'
+      );
+      return publicUrl;
     } catch {
       // Fall back to keeping the compressed lightweight WebP image if Supabase upload is unavailable
     }
@@ -6063,23 +6062,28 @@ app.post('/api/upload', asyncRoute(async (req: Request, res: Response) => {
 
   if (supabaseStorage) {
     const objectKey = createMediaObjectKey(folder, filename);
-    const { error } = await supabaseStorage.client.storage.from(supabaseStorage.bucket).upload(objectKey, parsedUpload.buffer, {
-      cacheControl: '2592000',
-      contentType: parsedUpload.contentType,
-      upsert: false
-    });
-    if (!error) {
-      const { data } = supabaseStorage.client.storage.from(supabaseStorage.bucket).getPublicUrl(objectKey);
+    try {
+      const { publicUrl } = await uploadMediaToSupabaseBucket(
+        supabaseStorage,
+        objectKey,
+        parsedUpload.buffer,
+        parsedUpload.contentType,
+        '2592000'
+      );
       return res.json({
         success: true,
-        url: data.publicUrl,
+        url: publicUrl,
         size: parsedUpload.buffer.length,
         filename,
         storage: 'supabase'
       });
+    } catch (error) {
+      const message = error instanceof SupabaseStorageUploadError
+        ? error.message
+        : 'Échec de l’envoi du fichier vers Supabase Storage.';
+      console.error('Supabase media upload failed:', error instanceof Error ? error.message : error);
+      return res.status(502).json({ success: false, error: message });
     }
-    console.error('Supabase media upload failed:', error.message);
-    return res.status(502).json({ success: false, error: 'Échec de l’envoi du fichier vers Supabase Storage.' });
   }
 
   if (process.env.VERCEL) {

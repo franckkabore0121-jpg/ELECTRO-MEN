@@ -23,6 +23,15 @@ const contentTypeExtensions = Object.fromEntries(
 
 export class MediaStorageConfigurationError extends Error {}
 export class InvalidMediaUploadError extends Error {}
+export class SupabaseStorageUploadError extends Error {
+  readonly statusCode: number;
+
+  constructor(message: string, statusCode = 502) {
+    super(message);
+    this.name = 'SupabaseStorageUploadError';
+    this.statusCode = statusCode;
+  }
+}
 
 export interface ParsedMediaUpload {
   buffer: Buffer;
@@ -33,31 +42,75 @@ export interface ParsedMediaUpload {
 export interface SupabaseStorage {
   client: SupabaseClient;
   bucket: string;
+  url: string;
 }
 
-let cachedStorage: (SupabaseStorage & { url: string; key: string }) | undefined;
+let cachedStorage: (SupabaseStorage & { key: string }) | undefined;
+
+function cleanEnvValue(value: string | undefined): string {
+  const trimmed = (value ?? '').trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function isOpaqueSupabaseApiKey(key: string): boolean {
+  return key.startsWith('sb_secret_') || key.startsWith('sb_publishable_');
+}
+
+function createSupabaseFetch(apiKey: string): typeof fetch | undefined {
+  if (!isOpaqueSupabaseApiKey(apiKey)) {
+    return undefined;
+  }
+
+  // @supabase/supabase-js <= 2.120 passes sb_secret_* inside Authorization: Bearer
+  // on Storage requests (omitApiKeyAsBearer is only wired for functionsFetch).
+  // New-format Supabase keys must be sent in the `apikey` header only.
+  return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const headers = new Headers(init?.headers);
+    if (!headers.has('apikey')) {
+      headers.set('apikey', apiKey);
+    }
+    const authHeader = headers.get('authorization');
+    if (authHeader && authHeader.trim() === `Bearer ${apiKey}`) {
+      headers.delete('authorization');
+    }
+    return fetch(input, { ...init, headers });
+  };
+}
 
 export function getSupabaseStorage(env: NodeJS.ProcessEnv = process.env): SupabaseStorage | undefined {
-  const url = env.SUPABASE_URL?.trim();
-  const key = env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-  if (!url && !key) return undefined;
-  if (!url || !key) {
+  const rawUrl = cleanEnvValue(env.SUPABASE_URL);
+  const key = cleanEnvValue(env.SUPABASE_SERVICE_ROLE_KEY);
+  if (!rawUrl && !key) return undefined;
+  if (!rawUrl || !key) {
     throw new MediaStorageConfigurationError(
       'SUPABASE_URL et SUPABASE_SERVICE_ROLE_KEY doivent être configurées ensemble.'
+    );
+  }
+  if (key.startsWith('sb_publishable_')) {
+    throw new MediaStorageConfigurationError(
+      'SUPABASE_SERVICE_ROLE_KEY contient une clé publique (sb_publishable_...). Utilisez la clé secrète (sb_secret_... ou service_role) du projet Supabase.'
     );
   }
 
   let parsedUrl: URL;
   try {
-    parsedUrl = new URL(url);
+    parsedUrl = new URL(rawUrl);
   } catch {
     throw new MediaStorageConfigurationError('SUPABASE_URL doit être une URL valide.');
   }
   if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
     throw new MediaStorageConfigurationError('SUPABASE_URL doit utiliser HTTP ou HTTPS.');
   }
+  const url = parsedUrl.origin;
 
-  const bucket = env.SUPABASE_STORAGE_BUCKET?.trim() || DEFAULT_STORAGE_BUCKET;
+  const bucket = cleanEnvValue(env.SUPABASE_STORAGE_BUCKET) || DEFAULT_STORAGE_BUCKET;
   if (!/^[a-z0-9][a-z0-9._-]{0,62}$/.test(bucket)) {
     throw new MediaStorageConfigurationError('SUPABASE_STORAGE_BUCKET contient un nom invalide.');
   }
@@ -66,6 +119,7 @@ export function getSupabaseStorage(env: NodeJS.ProcessEnv = process.env): Supaba
     return cachedStorage;
   }
 
+  const customFetch = createSupabaseFetch(key);
   cachedStorage = {
     url,
     key,
@@ -75,10 +129,102 @@ export function getSupabaseStorage(env: NodeJS.ProcessEnv = process.env): Supaba
         autoRefreshToken: false,
         detectSessionInUrl: false,
         persistSession: false
-      }
+      },
+      ...(customFetch ? { global: { fetch: customFetch } } : {})
     })
   };
   return cachedStorage;
+}
+
+export function formatSupabaseUploadErrorMessage(error: unknown, bucket: string): string {
+  const errObj = (error && typeof error === 'object' ? error : {}) as {
+    message?: unknown;
+    error?: unknown;
+    statusCode?: unknown;
+    status?: unknown;
+  };
+  const rawMessage = typeof errObj.message === 'string' ? errObj.message.trim() : '';
+  const rawCode = typeof errObj.error === 'string' ? errObj.error.trim() : '';
+  const detail = [rawMessage, rawCode].filter(Boolean).join(' ').toLowerCase();
+
+  if (detail.includes('bucket') && (detail.includes('not found') || detail.includes('404') || detail.includes('does not exist'))) {
+    return `Le bucket Supabase Storage « ${bucket} » est introuvable dans le projet configuré. Vérifiez SUPABASE_URL et SUPABASE_STORAGE_BUCKET.`;
+  }
+  if (
+    detail.includes('invalid compact jws') ||
+    detail.includes('jwt') ||
+    detail.includes('invalid key') ||
+    detail.includes('unauthorized') ||
+    detail.includes('row-level security') ||
+    detail.includes('rls') ||
+    errObj.statusCode === '401' ||
+    errObj.statusCode === '403' ||
+    errObj.status === 401 ||
+    errObj.status === 403
+  ) {
+    return `Authentification Supabase Storage refusée pour le bucket « ${bucket} ». Vérifiez que SUPABASE_SERVICE_ROLE_KEY contient bien la clé secrète (sb_secret_... ou service_role) du même projet que SUPABASE_URL.`;
+  }
+  if (detail.includes('mime') || detail.includes('content-type') || detail.includes('not supported')) {
+    return `Le bucket Supabase Storage « ${bucket} » refuse ce type de fichier (${rawMessage || 'MIME non autorisé'}). Autorisez image/webp dans les paramètres du bucket.`;
+  }
+  if (detail.includes('payload') || detail.includes('too large') || detail.includes('size')) {
+    return `Le fichier dépasse la taille maximale autorisée par le bucket « ${bucket} ».`;
+  }
+  if (rawMessage) {
+    return `Échec de l’envoi du fichier vers Supabase Storage (${bucket}) : ${rawMessage}`;
+  }
+  return `Échec de l’envoi du fichier vers Supabase Storage (${bucket}).`;
+}
+
+export async function uploadMediaToSupabaseBucket(
+  storage: SupabaseStorage,
+  objectKey: string,
+  buffer: Buffer,
+  contentType: string,
+  cacheControl = '2592000'
+): Promise<{ publicUrl: string }> {
+  const payload = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+  const doUpload = () =>
+    storage.client.storage.from(storage.bucket).upload(objectKey, payload, {
+      cacheControl,
+      contentType,
+      upsert: false
+    });
+
+  let { error } = await doUpload();
+  const initialMsg = (error?.message || '').toLowerCase();
+
+  if (error && initialMsg.includes('bucket') && (initialMsg.includes('not found') || initialMsg.includes('does not exist'))) {
+    const created = await storage.client.storage.createBucket(storage.bucket, {
+      public: true,
+      fileSizeLimit: MAX_MEDIA_SIZE_BYTES
+    });
+    if (!created.error) {
+      ({ error } = await doUpload());
+    }
+  } else if (error && (initialMsg.includes('mime') || initialMsg.includes('not supported'))) {
+    const updated = await storage.client.storage.updateBucket(storage.bucket, {
+      public: true,
+      fileSizeLimit: MAX_MEDIA_SIZE_BYTES,
+      allowedMimeTypes: null as unknown as string[]
+    });
+    if (!updated.error) {
+      ({ error } = await doUpload());
+    }
+  }
+
+  if (error) {
+    throw new SupabaseStorageUploadError(formatSupabaseUploadErrorMessage(error, storage.bucket), 502);
+  }
+
+  const { data } = storage.client.storage.from(storage.bucket).getPublicUrl(objectKey);
+  if (!data?.publicUrl) {
+    throw new SupabaseStorageUploadError(
+      `Fichier envoyé vers « ${storage.bucket} », mais URL publique introuvable.`,
+      502
+    );
+  }
+  return { publicUrl: data.publicUrl };
 }
 
 export function getMediaContentType(filename: string): string | undefined {
@@ -200,9 +346,13 @@ export function parseBase64MediaUpload(
   }
 
   const dataUrlMatch = /^data:([^;,]+)(?:;[^;,]+)*;base64,/.exec(fileBase64);
-  const dataUrlMimeType = dataUrlMatch?.[1].toLowerCase();
-  const suppliedMimeType = typeof declaredMimeType === 'string'
+  const rawDataUrlMime = dataUrlMatch?.[1].toLowerCase();
+  const dataUrlMimeType = rawDataUrlMime ? (mimeTypeAliases[rawDataUrlMime] || rawDataUrlMime) : undefined;
+  const rawSuppliedMime = typeof declaredMimeType === 'string'
     ? declaredMimeType.split(';', 1)[0].trim().toLowerCase()
+    : undefined;
+  const suppliedMimeType = rawSuppliedMime && rawSuppliedMime !== 'application/octet-stream'
+    ? (mimeTypeAliases[rawSuppliedMime] || rawSuppliedMime)
     : undefined;
   if (dataUrlMimeType && suppliedMimeType && dataUrlMimeType !== suppliedMimeType) {
     throw new InvalidMediaUploadError('Le type MIME du fichier est incohérent.');
