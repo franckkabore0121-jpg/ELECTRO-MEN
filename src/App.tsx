@@ -155,6 +155,8 @@ export default function App() {
     return 'accueil';
   });
   const [currentAdminRole, setCurrentAdminRole] = useState<AdminRole | null>(null);
+  const currentAdminRoleRef = useRef<AdminRole | null>(null);
+  currentAdminRoleRef.current = currentAdminRole;
   const [currentAdminName, setCurrentAdminName] = useState<string>('');
   const [currentAdminPermissions, setCurrentAdminPermissions] = useState<AdminPermission[]>([]);
 
@@ -1026,7 +1028,7 @@ export default function App() {
         setRetiredRouteBlocked(false);
         if (response.ok && data?.active) {
           setAdminCustomUrl(candidatePath);
-          if (currentAdminRole) {
+          if (currentAdminRoleRef.current) {
             setCurrentTab('admin');
             setIsAdminAuthModalOpen(false);
           } else {

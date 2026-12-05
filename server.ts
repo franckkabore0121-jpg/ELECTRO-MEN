@@ -420,7 +420,7 @@ const uploadAndImportRateLimiter = createRateLimitMiddleware({
 });
 
 app.use('/api/admin', (req: Request, res: Response, next: NextFunction) => {
-  if (req.method === 'GET' && req.path === '/config') return next();
+  if (req.method === 'GET' && (req.path === '/config' || req.path === '/route-status')) return next();
   void hasAdminSession(req)
     .then((authenticated) => {
       if (!authenticated) {
