@@ -65,10 +65,12 @@ import {
 } from './server/investorStore.ts';
 import type { AdminSecuritySettings, ArchivedRecord, OperationInventory, StoredUser, UserRole } from './server/investorStore.ts';
 import {
+  dispatchTransactionalEmailInBackground,
   EmailDeliveryError,
   EmailDeliveryNotConfiguredError,
   getEmailConfigurationStatus,
   isEmailDeliveryConfigured,
+  registerBackgroundWork,
   sendAccountWelcomeEmail,
   sendClientVerificationOtpEmail,
   sendCourseEnrollmentEmail,
@@ -1511,7 +1513,7 @@ app.post('/api/investor/change-password', sensitiveActionRateLimiter, asyncRoute
       crypto.createHash('sha256').update(token).digest('hex')
     );
   }
-  await trySendTransactionalEmail('investor-password-changed', () =>
+  dispatchTransactionalEmailInBackground('investor-password-changed', () =>
     sendPasswordChangedNotificationEmail({
       to: investor.email,
       recipientName: investor.firstName || investor.name,
@@ -1556,7 +1558,7 @@ app.post('/api/auth/verify-otp', otpRegisterRateLimiter, asyncRoute(async (req: 
   }
   await updateUser(client.id, { ...client, isVerified: true });
 
-  await trySendTransactionalEmail('client-welcome', () =>
+  dispatchTransactionalEmailInBackground('client-welcome', () =>
     sendAccountWelcomeEmail({
       to: client.email,
       recipientName: client.firstName || client.name,
@@ -1643,8 +1645,10 @@ app.post('/api/auth/register-client', otpRegisterRateLimiter, asyncRoute(async (
     throw error;
   }
 
-  await addServerAuditLog(fullName, 'register_client', `Création du compte client ${fullName} (${cleanEmail})`, 'client', newClient.id);
-  const emailResult = await trySendTransactionalEmail('client-register-otp', () =>
+  registerBackgroundWork(
+    addServerAuditLog(fullName, 'register_client', `Création du compte client ${fullName} (${cleanEmail})`, 'client', newClient.id)
+  );
+  const emailDispatched = dispatchTransactionalEmailInBackground('client-register-otp', () =>
     sendClientVerificationOtpEmail({
       to: cleanEmail,
       recipientName: cleanFirstName,
@@ -1656,9 +1660,8 @@ app.post('/api/auth/register-client', otpRegisterRateLimiter, asyncRoute(async (
 
   return res.status(201).json({
     success: true,
-    emailSent: emailResult.sent,
-    ...(emailResult.warning ? { emailWarning: emailResult.warning } : {}),
-    message: emailResult.sent
+    emailSent: emailDispatched,
+    message: emailDispatched
       ? 'Compte client créé avec succès. Veuillez saisir le code OTP envoyé par e-mail pour vérifier votre adresse.'
       : 'Compte client créé avec succès. Veuillez saisir le code OTP pour vérifier votre adresse e-mail.',
     ...(allowPreviewOtp ? { devOtp: otpCode } : {}),
@@ -1818,11 +1821,13 @@ app.post('/api/investor/register', otpRegisterRateLimiter, async (req: Request, 
 
     await createInvestor(newInvestor);
     await establishInvestorSession(newInvestor, req, res);
-    await addServerAuditLog(fullName, 'investor_application', `Nouvelle candidature investisseur : ${fullName} (${cleanEmail})`, 'investor', newInvestor.id);
+    registerBackgroundWork(
+      addServerAuditLog(fullName, 'investor_application', `Nouvelle candidature investisseur : ${fullName} (${cleanEmail})`, 'investor', newInvestor.id)
+    );
     try {
       broadcastPresenceUpdate();
     } catch {}
-    await trySendTransactionalEmail('investor-welcome', () =>
+    dispatchTransactionalEmailInBackground('investor-welcome', () =>
       sendAccountWelcomeEmail({
         to: cleanEmail,
         recipientName: cleanFirstName,
@@ -1997,12 +2002,14 @@ app.post('/api/investor/password-reset/request', passwordResetRequestRateLimiter
     console.info(`[ELECTRO-MEN Dev] Code OTP réinitialisation (${cleanEmail}) : ${otpCode}`);
   }
 
-  await addServerAuditLog(
-    investor.name || cleanEmail,
-    'investor_password_reset_requested',
-    `Demande de code OTP de réinitialisation du mot de passe (${cleanEmail}).`,
-    'investor',
-    investor.id
+  registerBackgroundWork(
+    addServerAuditLog(
+      investor.name || cleanEmail,
+      'investor_password_reset_requested',
+      `Demande de code OTP de réinitialisation du mot de passe (${cleanEmail}).`,
+      'investor',
+      investor.id
+    )
   );
 
   return res.json({
@@ -2146,14 +2153,16 @@ app.post('/api/investor/password-reset/confirm', passwordResetConfirmRateLimiter
   }
 
   recordSuccessfulAttempt(`investor:${cleanEmail}`);
-  await addServerAuditLog(
-    outcome.investor.name || cleanEmail,
-    'investor_password_reset_completed',
-    `Mot de passe investisseur réinitialisé par code OTP (${cleanEmail}).`,
-    'investor',
-    outcome.investor.id
+  registerBackgroundWork(
+    addServerAuditLog(
+      outcome.investor.name || cleanEmail,
+      'investor_password_reset_completed',
+      `Mot de passe investisseur réinitialisé par code OTP (${cleanEmail}).`,
+      'investor',
+      outcome.investor.id
+    )
   );
-  await trySendTransactionalEmail('investor-password-reset-completed', () =>
+  dispatchTransactionalEmailInBackground('investor-password-reset-completed', () =>
     sendPasswordChangedNotificationEmail({
       to: cleanEmail,
       recipientName: outcome.investor.firstName || outcome.investor.name,
@@ -2594,7 +2603,7 @@ app.post('/api/admin/fund-requests/:id/confirm', sensitiveActionRateLimiter, asy
     broadcastDataChanged('fund-requests');
     broadcastDataChanged('investors');
     if (investor.email) {
-      await trySendTransactionalEmail('fund-operation-confirmed', () =>
+      dispatchTransactionalEmailInBackground('fund-operation-confirmed', () =>
         sendFundOperationStatusEmail({
           to: investor.email,
           investorName: investor.firstName || investor.name || target.investorName,
@@ -2668,7 +2677,7 @@ app.post('/api/admin/fund-requests/:id/reject', asyncRoute(async (req: Request, 
     );
     broadcastDataChanged('fund-requests');
     if (rejectedTarget.investorEmail) {
-      await trySendTransactionalEmail('fund-operation-rejected', () =>
+      dispatchTransactionalEmailInBackground('fund-operation-rejected', () =>
         sendFundOperationStatusEmail({
           to: rejectedTarget!.investorEmail,
           investorName: rejectedTarget!.investorName,
@@ -4641,7 +4650,7 @@ app.post('/api/course-enrollments', sensitiveActionRateLimiter, asyncRoute(async
     broadcastDataChanged('investors');
   }
   if (outcome.enrollment.studentEmail) {
-    await trySendTransactionalEmail('course-enrollment-created', () =>
+    dispatchTransactionalEmailInBackground('course-enrollment-created', () =>
       sendCourseEnrollmentEmail({
         to: outcome.enrollment.studentEmail!,
         studentName: outcome.enrollment.studentName,
@@ -4766,7 +4775,7 @@ app.post('/api/admin/course-enrollments/:id/confirm', sensitiveActionRateLimiter
     );
     broadcastDataChanged('course-enrollments');
     if (updated.studentEmail) {
-      await trySendTransactionalEmail('course-enrollment-confirmed', () =>
+      dispatchTransactionalEmailInBackground('course-enrollment-confirmed', () =>
         sendCourseStatusUpdateEmail({
           to: updated.studentEmail!,
           studentName: updated.studentName,
@@ -4816,7 +4825,7 @@ app.post('/api/admin/course-enrollments/:id/reject', sensitiveActionRateLimiter,
   );
   broadcastDataChanged('course-enrollments');
   if (updated.studentEmail) {
-    await trySendTransactionalEmail('course-enrollment-rejected', () =>
+    dispatchTransactionalEmailInBackground('course-enrollment-rejected', () =>
       sendCourseStatusUpdateEmail({
         to: updated.studentEmail!,
         studentName: updated.studentName,
@@ -5427,7 +5436,7 @@ const handleUpdateInvestorStatus = async (req: Request, res: Response) => {
       bloque: 'Bloqué'
     };
     const typedStatus = status as InvestorStatus;
-    await trySendTransactionalEmail('investor-status-updated', () =>
+    dispatchTransactionalEmailInBackground('investor-status-updated', () =>
       sendInvestorStatusUpdateEmail({
         to: updatedInvestor.email,
         investorName: updatedInvestor.firstName || updatedInvestor.name,
@@ -5557,7 +5566,7 @@ app.post('/api/admin/subscriptions/:id/approve', sensitiveActionRateLimiter, asy
     await addServerAuditLog(admin.name, 'approve_subscription', `Approbation souscription ${id} (${updated.investorName})`, 'subscription', id);
     broadcastDataChanged('subscriptions');
     if (updated.investorEmail) {
-      await trySendTransactionalEmail('subscription-approved', () =>
+      dispatchTransactionalEmailInBackground('subscription-approved', () =>
         sendSubscriptionStatusUpdateEmail({
           to: updated.investorEmail,
           investorName: updated.investorName,
@@ -5654,7 +5663,7 @@ app.post('/api/admin/subscriptions/:id/validate', sensitiveActionRateLimiter, as
     broadcastDataChanged('investors');
     broadcastDataChanged('operations');
     if (updated.investorEmail) {
-      await trySendTransactionalEmail('subscription-validated', () =>
+      dispatchTransactionalEmailInBackground('subscription-validated', () =>
         sendSubscriptionStatusUpdateEmail({
           to: updated.investorEmail,
           investorName: updated.investorName,
@@ -5734,7 +5743,7 @@ app.post('/api/admin/subscriptions/:id/reject', sensitiveActionRateLimiter, asyn
     broadcastDataChanged('subscriptions');
     broadcastDataChanged('operations');
     if (updated.investorEmail) {
-      await trySendTransactionalEmail('subscription-rejected', () =>
+      dispatchTransactionalEmailInBackground('subscription-rejected', () =>
         sendSubscriptionStatusUpdateEmail({
           to: updated.investorEmail,
           investorName: updated.investorName,
@@ -7301,7 +7310,7 @@ app.post('/api/custom-orders', sensitiveActionRateLimiter, asyncRoute(async (req
       informatique: 'Équipements Informatiques',
       autre: 'Commande sur mesure'
     };
-    await trySendTransactionalEmail('custom-order-created', () =>
+    dispatchTransactionalEmailInBackground('custom-order-created', () =>
       sendOrderConfirmationEmail({
         to: customerEmail,
         customerName,
@@ -7420,7 +7429,7 @@ app.post('/api/cart-orders', sensitiveActionRateLimiter, asyncRoute(async (req: 
       informatique: 'Boutique Informatique',
       autre: 'Boutique ELECTRO-MEN'
     };
-    await trySendTransactionalEmail('cart-order-created', () =>
+    dispatchTransactionalEmailInBackground('cart-order-created', () =>
       sendOrderConfirmationEmail({
         to: customerEmail,
         customerName,
@@ -7481,7 +7490,7 @@ app.patch('/api/admin/custom-orders/:id/status', asyncRoute(async (req: Request,
       traitee: 'Traitée / Finalisée',
       annulee: 'Annulée'
     };
-    await trySendTransactionalEmail('custom-order-status-updated', () =>
+    dispatchTransactionalEmailInBackground('custom-order-status-updated', () =>
       sendOrderStatusUpdateEmail({
         to: updated.customerEmail!,
         customerName: updated.customerName,

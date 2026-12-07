@@ -1,4 +1,5 @@
-import nodemailer from 'nodemailer';
+import crypto from 'node:crypto';
+import nodemailer, { type Transporter } from 'nodemailer';
 
 export class EmailDeliveryNotConfiguredError extends Error {
   constructor(message = 'Le service d’envoi d’e-mails n’est pas configuré sur le serveur.') {
@@ -346,6 +347,74 @@ function mapSmtpDeliveryError(error: unknown): EmailDeliveryError {
   return new EmailDeliveryError('L’envoi de l’e-mail a échoué momentanément. Veuillez réessayer.');
 }
 
+const SMTP_CONNECTION_TIMEOUT_MS = 5000;
+const SMTP_GREETING_TIMEOUT_MS = 5000;
+const SMTP_SOCKET_TIMEOUT_MS = 8000;
+const RESEND_REQUEST_TIMEOUT_MS = 6000;
+
+interface CachedSmtpTransporter {
+  configKey: string;
+  transporter: Transporter;
+}
+
+let cachedSmtpTransporter: CachedSmtpTransporter | null = null;
+
+export function resetSmtpTransporterCache(): void {
+  if (!cachedSmtpTransporter) return;
+  const previous = cachedSmtpTransporter.transporter;
+  cachedSmtpTransporter = null;
+  try {
+    previous.close?.();
+  } catch {
+    // Ignore close errors from already-closed sockets
+  }
+}
+
+function getOrCreateSmtpTransporter(config: {
+  smtpHost: string;
+  port: number;
+  secure: boolean;
+  smtpUser: string;
+  smtpPass: string;
+}): { transporter: Transporter; reused: boolean } {
+  const passDigest = crypto.createHash('sha256').update(config.smtpPass).digest('hex');
+  const configKey = `${config.smtpHost}|${config.port}|${config.secure}|${config.smtpUser}|${passDigest}`;
+
+  if (cachedSmtpTransporter && cachedSmtpTransporter.configKey === configKey) {
+    return { transporter: cachedSmtpTransporter.transporter, reused: true };
+  }
+
+  resetSmtpTransporterCache();
+
+  const transporter = nodemailer.createTransport({
+    pool: true,
+    maxConnections: 3,
+    maxMessages: 100,
+    host: config.smtpHost,
+    port: config.port,
+    secure: config.secure,
+    ...(config.port === 587 && !config.secure ? { requireTLS: true } : {}),
+    tls: { minVersion: 'TLSv1.2' },
+    auth: {
+      user: config.smtpUser,
+      pass: config.smtpPass
+    },
+    connectionTimeout: SMTP_CONNECTION_TIMEOUT_MS,
+    greetingTimeout: SMTP_GREETING_TIMEOUT_MS,
+    socketTimeout: SMTP_SOCKET_TIMEOUT_MS
+  });
+
+  cachedSmtpTransporter = { configKey, transporter };
+  return { transporter, reused: false };
+}
+
+function isTransientSocketError(error: unknown): boolean {
+  const code = typeof (error as { code?: unknown })?.code === 'string'
+    ? String((error as { code?: unknown }).code).toUpperCase()
+    : '';
+  return ['ECONNRESET', 'EPIPE', 'ESOCKET', 'ETIMEDOUT', 'ECONNECTION'].includes(code);
+}
+
 async function sendEmailMessage(params: {
   to: string;
   subject: string;
@@ -366,7 +435,7 @@ async function sendEmailMessage(params: {
     try {
       response = await fetch('https://api.resend.com/emails', {
         method: 'POST',
-        signal: AbortSignal.timeout(10000),
+        signal: AbortSignal.timeout(RESEND_REQUEST_TIMEOUT_MS),
         headers: {
           Authorization: `Bearer ${resendApiKey}`,
           'Content-Type': 'application/json'
@@ -402,33 +471,54 @@ async function sendEmailMessage(params: {
   const secure = explicitSecure !== undefined ? explicitSecure : port === 465;
   const from = formatFromHeader(configuredFrom, smtpUser);
 
-  const transporter = nodemailer.createTransport({
-    host: smtpHost,
-    port,
-    secure,
-    ...(port === 587 && !secure ? { requireTLS: true } : {}),
-    tls: { minVersion: 'TLSv1.2' },
-    auth: {
-      user: smtpUser,
-      pass: smtpPass
-    },
-    connectionTimeout: 10000,
-    greetingTimeout: 10000,
-    socketTimeout: 15000
-  });
+  const smtpConfig = { smtpHost, port, secure, smtpUser, smtpPass };
+  const mailPayload = {
+    from,
+    to: params.to,
+    subject: params.subject,
+    text: params.text,
+    html: params.html
+  };
+
+  const { transporter, reused } = getOrCreateSmtpTransporter(smtpConfig);
 
   try {
-    await transporter.sendMail({
-      from,
-      to: params.to,
-      subject: params.subject,
-      text: params.text,
-      html: params.html
-    });
+    await transporter.sendMail(mailPayload);
   } catch (error) {
+    resetSmtpTransporterCache();
+    if (reused && isTransientSocketError(error)) {
+      try {
+        const fresh = getOrCreateSmtpTransporter(smtpConfig);
+        await fresh.transporter.sendMail(mailPayload);
+        return;
+      } catch (retryError) {
+        resetSmtpTransporterCache();
+        const retryCode = (retryError as { code?: unknown })?.code;
+        console.error('[ELECTRO-MEN Email] Échec envoi SMTP (après reprise):', retryCode || '', retryError instanceof Error ? retryError.message : String(retryError));
+        throw mapSmtpDeliveryError(retryError);
+      }
+    }
     const errCode = (error as { code?: unknown })?.code;
     console.error('[ELECTRO-MEN Email] Échec envoi SMTP:', errCode || '', error instanceof Error ? error.message : String(error));
     throw mapSmtpDeliveryError(error);
+  }
+}
+
+export function registerBackgroundWork(task: Promise<unknown>): void {
+  const safeTask = task.catch((error) => {
+    console.warn('[ELECTRO-MEN Background] Tâche asynchrone interrompue:', error instanceof Error ? error.message : String(error));
+  });
+  try {
+    const requestContextSymbol = Symbol.for('@vercel/request-context');
+    const contextHolder = (globalThis as Record<symbol, unknown>)[requestContextSymbol] as
+      | { get?: () => { waitUntil?: (promise: Promise<unknown>) => void } | undefined }
+      | undefined;
+    const waitUntilFn = contextHolder?.get?.()?.waitUntil;
+    if (typeof waitUntilFn === 'function') {
+      waitUntilFn(safeTask);
+    }
+  } catch {
+    // Fallback to standard Node microtask execution outside Vercel runtime
   }
 }
 
@@ -447,6 +537,18 @@ export async function trySendTransactionalEmail(
     console.warn(`[ELECTRO-MEN Email] Envoi non bloquant échoué (${context}):`, message);
     return { sent: false, warning: message };
   }
+}
+
+export function dispatchTransactionalEmailInBackground(
+  context: string,
+  sendFn: () => Promise<void>
+): boolean {
+  if (!isEmailDeliveryConfigured()) {
+    return false;
+  }
+  const backgroundPromise = Promise.resolve().then(() => trySendTransactionalEmail(context, sendFn));
+  registerBackgroundWork(backgroundPromise);
+  return true;
 }
 
 export interface PasswordResetOtpEmailParams {

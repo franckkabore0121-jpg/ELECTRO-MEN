@@ -552,10 +552,13 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
     setForgotError(null);
     if (!isResend) setForgotInfo(null);
     setForgotLoading(true);
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 12000);
     try {
       const res = await fetch('/api/investor/password-reset/request', {
         method: 'POST',
         credentials: 'same-origin',
+        signal: controller.signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: cleanEmail })
       });
@@ -575,9 +578,14 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
       setForgotOtp('');
       setForgotStep('otp');
       setForgotResendCooldown(45);
-    } catch {
-      setForgotError('Le serveur est momentanément indisponible. Veuillez réessayer.');
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        setForgotError('L’envoi prend plus de temps que prévu. Veuillez réessayer dans un instant.');
+      } else {
+        setForgotError('Le serveur est momentanément indisponible. Veuillez réessayer.');
+      }
     } finally {
+      window.clearTimeout(timeoutId);
       setForgotLoading(false);
     }
   };
@@ -1307,7 +1315,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                       className="flex-1 py-3 px-4 rounded-xl btn-gold-prestige font-bold text-xs uppercase tracking-wider shadow-md cursor-pointer active:scale-95 flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-wait"
                     >
                       <span className="material-symbols-outlined text-base">send</span>
-                      <span>{forgotLoading ? 'Envoi du code...' : 'Envoyer le code par e-mail'}</span>
+                      <span>{forgotLoading ? 'Envoi...' : 'Envoyer le code par e-mail'}</span>
                     </button>
                   </div>
                 </form>

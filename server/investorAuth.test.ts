@@ -98,10 +98,12 @@ import {
 import { generateSecureOtpCode, hashOtpCode, verifyOtpCodeConstantTime } from './security.ts';
 import nodemailer from 'nodemailer';
 import {
+  dispatchTransactionalEmailInBackground,
   EmailDeliveryError,
   EmailDeliveryNotConfiguredError,
   getEmailConfigurationStatus,
   isEmailDeliveryConfigured,
+  resetSmtpTransporterCache,
   sendAccountWelcomeEmail,
   sendInvestorPasswordResetOtpEmail,
   sendOrderConfirmationEmail,
@@ -429,11 +431,16 @@ describe('investor 3-step OTP password reset flow', () => {
       });
 
       expect(sentMailCalls).toHaveLength(4);
+      expect(transportConfigs).toHaveLength(1);
       expect(transportConfigs[0]).toMatchObject({
+        pool: true,
         host: 'smtp-relay.brevo.com',
         port: 587,
         secure: false,
-        requireTLS: true
+        requireTLS: true,
+        connectionTimeout: 5000,
+        greetingTimeout: 5000,
+        socketTimeout: 8000
       });
 
       for (const mail of sentMailCalls) {
@@ -445,7 +452,66 @@ describe('investor 3-step OTP password reset flow', () => {
         expect(html).not.toContain('<img src=x');
       }
 
+      // Transient socket drop on reused transporter resets cache and retries once cleanly
+      let createCountForRetry = 0;
+      (nodemailer as unknown as { createTransport: typeof nodemailer.createTransport }).createTransport = (() => {
+        createCountForRetry += 1;
+        return {
+          sendMail: async (mail: Record<string, unknown>) => {
+            if (createCountForRetry === 1) {
+              throw Object.assign(new Error('Socket reset'), { code: 'ECONNRESET' });
+            }
+            sentMailCalls.push(mail);
+            return { messageId: 'msg-retry' };
+          }
+        } as unknown as ReturnType<typeof nodemailer.createTransport>;
+      }) as typeof nodemailer.createTransport;
+
+      // Seed cache with first createTransport then trigger ECONNRESET on reused socket
+      resetSmtpTransporterCache();
+      await expect(
+        sendOrderConfirmationEmail({
+          to: 'client@electromen.bf',
+          customerName: 'Initial',
+          reference: 'PAN-111111',
+          itemsSummary: 'Test',
+          quantity: 1
+        })
+      ).rejects.toBeInstanceOf(EmailDeliveryError);
+
+      // Reused transporter that drops with ECONNRESET recovers on retry
+      createCountForRetry = 0;
+      resetSmtpTransporterCache();
+      let retrySendAttempts = 0;
+      (nodemailer as unknown as { createTransport: typeof nodemailer.createTransport }).createTransport = (() => {
+        const instanceIndex = ++createCountForRetry;
+        return {
+          sendMail: async (mail: Record<string, unknown>) => {
+            retrySendAttempts += 1;
+            if (instanceIndex === 1 && retrySendAttempts === 2) {
+              throw Object.assign(new Error('Connection reset'), { code: 'ECONNRESET' });
+            }
+            sentMailCalls.push(mail);
+            return { messageId: `msg-${retrySendAttempts}` };
+          }
+        } as unknown as ReturnType<typeof nodemailer.createTransport>;
+      }) as typeof nodemailer.createTransport;
+
+      await sendAccountWelcomeEmail({
+        to: 'client@electromen.bf',
+        recipientName: 'WarmUser',
+        accountKind: 'client'
+      });
+      await sendAccountWelcomeEmail({
+        to: 'client@electromen.bf',
+        recipientName: 'ReusedRecovered',
+        accountKind: 'client'
+      });
+      expect(createCountForRetry).toBe(2);
+      expect(retrySendAttempts).toBe(3);
+
       // Map SMTP auth errors clearly and verify trySendTransactionalEmail stays non-blocking
+      resetSmtpTransporterCache();
       (nodemailer as unknown as { createTransport: typeof nodemailer.createTransport }).createTransport = (() => ({
         sendMail: async () => {
           const authErr = Object.assign(new Error('Invalid login'), { code: 'EAUTH', responseCode: 535 });
@@ -471,7 +537,31 @@ describe('investor 3-step OTP password reset flow', () => {
       );
       expect(nonBlocking.sent).toBe(false);
       expect(nonBlocking.warning).toContain('SMTP');
+
+      // Background dispatch returns synchronously and never blocks or throws
+      let delayedCompleted = false;
+      (nodemailer as unknown as { createTransport: typeof nodemailer.createTransport }).createTransport = (() => ({
+        sendMail: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 35));
+          delayedCompleted = true;
+          return { messageId: 'bg-ok' };
+        }
+      })) as unknown as typeof nodemailer.createTransport;
+
+      resetSmtpTransporterCache();
+      const dispatched = dispatchTransactionalEmailInBackground('test-bg', () =>
+        sendAccountWelcomeEmail({
+          to: 'client@electromen.bf',
+          recipientName: 'Background',
+          accountKind: 'client'
+        })
+      );
+      expect(dispatched).toBe(true);
+      expect(delayedCompleted).toBe(false);
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      expect(delayedCompleted).toBe(true);
     } finally {
+      resetSmtpTransporterCache();
       (nodemailer as unknown as { createTransport: typeof nodemailer.createTransport }).createTransport = originalCreateTransport;
       for (const k of envKeys) {
         if (savedEnv[k] !== undefined) process.env[k] = savedEnv[k];
