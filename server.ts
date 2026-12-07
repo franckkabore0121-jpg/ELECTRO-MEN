@@ -66,8 +66,21 @@ import {
 import type { AdminSecuritySettings, ArchivedRecord, OperationInventory, StoredUser, UserRole } from './server/investorStore.ts';
 import {
   EmailDeliveryError,
+  EmailDeliveryNotConfiguredError,
+  getEmailConfigurationStatus,
   isEmailDeliveryConfigured,
-  sendInvestorPasswordResetOtpEmail
+  sendAccountWelcomeEmail,
+  sendClientVerificationOtpEmail,
+  sendCourseEnrollmentEmail,
+  sendCourseStatusUpdateEmail,
+  sendFundOperationStatusEmail,
+  sendInvestorPasswordResetOtpEmail,
+  sendInvestorStatusUpdateEmail,
+  sendOrderConfirmationEmail,
+  sendOrderStatusUpdateEmail,
+  sendPasswordChangedNotificationEmail,
+  sendSubscriptionStatusUpdateEmail,
+  trySendTransactionalEmail
 } from './server/emailService.ts';
 import {
   appendApplicationRecord,
@@ -907,13 +920,14 @@ function checkRateLimit(key: string): { allowed: boolean; remainingSeconds?: num
   return { allowed: true };
 }
 
-function recordFailedAttempt(key: string): void {
+function recordFailedAttempt(key: string): number {
   const record = loginAttempts[key] || { count: 0 };
   record.count += 1;
   if (record.count >= 5) {
     record.lockedUntil = Date.now() + 15 * 60 * 1000; // 15 min lock
   }
   loginAttempts[key] = record;
+  return record.count;
 }
 
 function recordSuccessfulAttempt(key: string): void {
@@ -1191,7 +1205,7 @@ export interface ServerCustomOrder {
   budgetFcfa?: number;
   status: 'nouvelle' | 'en_cours' | 'traitee' | 'annulee';
   adminNote?: string;
-  source: 'boutique' | 'messagerie';
+  source: 'boutique' | 'messagerie' | 'panier';
   createdAt: string;
   updatedAt?: string;
 }
@@ -1419,10 +1433,24 @@ app.post('/api/auth/send-otp', otpRegisterRateLimiter, asyncRoute(async (req: Re
   const hashedCode = hashOtpCode(cleanEmail, code);
   await saveUserOtp(cleanEmail, hashedCode, new Date(Date.now() + 10 * 60 * 1000));
 
+  const existingClient = await findUserByEmail<ServerClientUser>(cleanEmail);
+  const emailResult = await trySendTransactionalEmail('client-otp-resend', () =>
+    sendClientVerificationOtpEmail({
+      to: cleanEmail,
+      recipientName: existingClient?.firstName || existingClient?.name,
+      code,
+      expiresMinutes: 10
+    })
+  );
+
   const allowPreviewOtp = !process.env.VERCEL && process.env.NODE_ENV !== 'production';
   return res.json({
     success: true,
-    message: `Code de vérification envoyé à ${cleanEmail}. Valable 10 minutes.`,
+    emailSent: emailResult.sent,
+    ...(emailResult.warning ? { emailWarning: emailResult.warning } : {}),
+    message: emailResult.sent
+      ? `Code de vérification envoyé par e-mail à ${cleanEmail}. Valable 10 minutes.`
+      : `Code de vérification généré pour ${cleanEmail} (valable 10 minutes).`,
     ...(allowPreviewOtp ? { devOtp: code } : {})
   });
 }));
@@ -1483,6 +1511,13 @@ app.post('/api/investor/change-password', sensitiveActionRateLimiter, asyncRoute
       crypto.createHash('sha256').update(token).digest('hex')
     );
   }
+  await trySendTransactionalEmail('investor-password-changed', () =>
+    sendPasswordChangedNotificationEmail({
+      to: investor.email,
+      recipientName: investor.firstName || investor.name,
+      methodLabel: 'Modification depuis votre espace investisseur'
+    })
+  );
   return res.json({ success: true, message: 'Votre mot de passe a été modifié.' });
 }));
 
@@ -1520,6 +1555,16 @@ app.post('/api/auth/verify-otp', otpRegisterRateLimiter, asyncRoute(async (req: 
     return res.status(404).json({ success: false, error: 'Compte client introuvable.' });
   }
   await updateUser(client.id, { ...client, isVerified: true });
+
+  await trySendTransactionalEmail('client-welcome', () =>
+    sendAccountWelcomeEmail({
+      to: client.email,
+      recipientName: client.firstName || client.name,
+      accountKind: 'client',
+      phone: client.phone,
+      statusLabel: 'Compte client actif et vérifié'
+    })
+  );
 
   return res.json({ success: true, message: 'Adresse e-mail vérifiée avec succès.' });
 }));
@@ -1599,11 +1644,23 @@ app.post('/api/auth/register-client', otpRegisterRateLimiter, asyncRoute(async (
   }
 
   await addServerAuditLog(fullName, 'register_client', `Création du compte client ${fullName} (${cleanEmail})`, 'client', newClient.id);
+  const emailResult = await trySendTransactionalEmail('client-register-otp', () =>
+    sendClientVerificationOtpEmail({
+      to: cleanEmail,
+      recipientName: cleanFirstName,
+      code: otpCode,
+      expiresMinutes: 10
+    })
+  );
   const allowPreviewOtp = !process.env.VERCEL && process.env.NODE_ENV !== 'production';
 
   return res.status(201).json({
     success: true,
-    message: 'Compte client créé avec succès. Veuillez saisir le code OTP envoyé pour vérifier votre adresse e-mail.',
+    emailSent: emailResult.sent,
+    ...(emailResult.warning ? { emailWarning: emailResult.warning } : {}),
+    message: emailResult.sent
+      ? 'Compte client créé avec succès. Veuillez saisir le code OTP envoyé par e-mail pour vérifier votre adresse.'
+      : 'Compte client créé avec succès. Veuillez saisir le code OTP pour vérifier votre adresse e-mail.',
     ...(allowPreviewOtp ? { devOtp: otpCode } : {}),
     client: {
       id: newClient.id,
@@ -1765,6 +1822,15 @@ app.post('/api/investor/register', otpRegisterRateLimiter, async (req: Request, 
     try {
       broadcastPresenceUpdate();
     } catch {}
+    await trySendTransactionalEmail('investor-welcome', () =>
+      sendAccountWelcomeEmail({
+        to: cleanEmail,
+        recipientName: cleanFirstName,
+        accountKind: 'investor',
+        phone: cleanPhone,
+        statusLabel: 'En attente d’approbation administrative'
+      })
+    );
 
     return res.status(201).json({
       success: true,
@@ -1810,8 +1876,12 @@ app.post('/api/investor/login', authRateLimiter, async (req: Request, res: Respo
       verifyInvestorPassword(trimmedPassword, investor)
     );
     if (!investor || (!matchedExact && !matchedTrimmed)) {
-      recordFailedAttempt(attemptKey);
-      return res.status(401).json({ success: false, error: 'Adresse e-mail ou mot de passe incorrect.' });
+      const failedAttempts = recordFailedAttempt(attemptKey);
+      return res.status(401).json({
+        success: false,
+        failedAttempts,
+        error: 'Adresse e-mail ou mot de passe incorrect.'
+      });
     }
     if (investor.status === 'bloque' || investor.status === 'suspendu') {
       return res.status(403).json({ success: false, error: 'Ce compte investisseur est temporairement suspendu. Contactez l’administrateur.' });
@@ -1873,10 +1943,11 @@ app.post('/api/investor/password-reset/request', passwordResetRequestRateLimiter
   }
 
   const requireEmailService = Boolean(process.env.VERCEL || process.env.NODE_ENV === 'production');
-  if (requireEmailService && !isEmailDeliveryConfigured()) {
+  const emailConfig = getEmailConfigurationStatus();
+  if (emailConfig.incomplete || (requireEmailService && !emailConfig.configured)) {
     return res.status(503).json({
       success: false,
-      error: 'Le service d’envoi d’e-mails n’est pas encore configuré sur le serveur.'
+      error: emailConfig.errorMessage || 'Le service d’envoi d’e-mails n’est pas encore configuré sur le serveur.'
     });
   }
 
@@ -1898,7 +1969,7 @@ app.post('/api/investor/password-reset/request', passwordResetRequestRateLimiter
 
   await saveInvestorPasswordResetOtp(cleanEmail, otpHash, otpExpiresAt);
 
-  if (isEmailDeliveryConfigured()) {
+  if (emailConfig.configured) {
     try {
       await sendInvestorPasswordResetOtpEmail({
         to: cleanEmail,
@@ -1908,10 +1979,16 @@ app.post('/api/investor/password-reset/request', passwordResetRequestRateLimiter
       });
     } catch (error) {
       await deleteInvestorPasswordReset(cleanEmail).catch(() => {});
+      if (error instanceof EmailDeliveryNotConfiguredError) {
+        return res.status(503).json({
+          success: false,
+          error: error.message
+        });
+      }
       if (error instanceof EmailDeliveryError) {
         return res.status(502).json({
           success: false,
-          error: 'L’envoi de l’e-mail de vérification a échoué momentanément. Veuillez réessayer.'
+          error: error.message
         });
       }
       throw error;
@@ -2075,6 +2152,13 @@ app.post('/api/investor/password-reset/confirm', passwordResetConfirmRateLimiter
     `Mot de passe investisseur réinitialisé par code OTP (${cleanEmail}).`,
     'investor',
     outcome.investor.id
+  );
+  await trySendTransactionalEmail('investor-password-reset-completed', () =>
+    sendPasswordChangedNotificationEmail({
+      to: cleanEmail,
+      recipientName: outcome.investor.firstName || outcome.investor.name,
+      methodLabel: 'Réinitialisation par code OTP'
+    })
   );
 
   return res.json({
@@ -2509,6 +2593,18 @@ app.post('/api/admin/fund-requests/:id/confirm', sensitiveActionRateLimiter, asy
     );
     broadcastDataChanged('fund-requests');
     broadcastDataChanged('investors');
+    if (investor.email) {
+      await trySendTransactionalEmail('fund-operation-confirmed', () =>
+        sendFundOperationStatusEmail({
+          to: investor.email,
+          investorName: investor.firstName || investor.name || target.investorName,
+          reference: target.reference,
+          operationType: target.type,
+          amountFcfa: target.amount,
+          approved: true
+        })
+      );
+    }
 
     return res.json({
       success: true,
@@ -2571,6 +2667,19 @@ app.post('/api/admin/fund-requests/:id/reject', asyncRoute(async (req: Request, 
       id
     );
     broadcastDataChanged('fund-requests');
+    if (rejectedTarget.investorEmail) {
+      await trySendTransactionalEmail('fund-operation-rejected', () =>
+        sendFundOperationStatusEmail({
+          to: rejectedTarget!.investorEmail,
+          investorName: rejectedTarget!.investorName,
+          reference: rejectedTarget!.reference,
+          operationType: rejectedTarget!.type,
+          amountFcfa: rejectedTarget!.amount,
+          approved: false,
+          reason
+        })
+      );
+    }
 
     return res.json({ success: true, request: updatedReq });
   } finally {
@@ -4531,6 +4640,19 @@ app.post('/api/course-enrollments', sensitiveActionRateLimiter, asyncRoute(async
   if (outcome.walletBalance !== undefined) {
     broadcastDataChanged('investors');
   }
+  if (outcome.enrollment.studentEmail) {
+    await trySendTransactionalEmail('course-enrollment-created', () =>
+      sendCourseEnrollmentEmail({
+        to: outcome.enrollment.studentEmail!,
+        studentName: outcome.enrollment.studentName,
+        reference: outcome.enrollment.reference,
+        courseTitle: outcome.enrollment.courseTitle,
+        amountFcfa: outcome.enrollment.amount,
+        paymentMethod: outcome.enrollment.paymentMethod,
+        statusLabel: outcome.enrollment.status
+      })
+    );
+  }
 
   return res.status(201).json({
     success: true,
@@ -4643,6 +4765,17 @@ app.post('/api/admin/course-enrollments/:id/confirm', sensitiveActionRateLimiter
       id
     );
     broadcastDataChanged('course-enrollments');
+    if (updated.studentEmail) {
+      await trySendTransactionalEmail('course-enrollment-confirmed', () =>
+        sendCourseStatusUpdateEmail({
+          to: updated.studentEmail!,
+          studentName: updated.studentName,
+          reference: updated.reference,
+          courseTitle: updated.courseTitle,
+          approved: true
+        })
+      );
+    }
     return res.json({
       success: true,
       enrollment: toPublicCourseEnrollment(updated, course?.accessUrl)
@@ -4682,6 +4815,18 @@ app.post('/api/admin/course-enrollments/:id/reject', sensitiveActionRateLimiter,
     id
   );
   broadcastDataChanged('course-enrollments');
+  if (updated.studentEmail) {
+    await trySendTransactionalEmail('course-enrollment-rejected', () =>
+      sendCourseStatusUpdateEmail({
+        to: updated.studentEmail!,
+        studentName: updated.studentName,
+        reference: updated.reference,
+        courseTitle: updated.courseTitle,
+        approved: false,
+        reason
+      })
+    );
+  }
   return res.json({ success: true, enrollment: toPublicCourseEnrollment(updated) });
 }));
 
@@ -5272,6 +5417,25 @@ const handleUpdateInvestorStatus = async (req: Request, res: Response) => {
   try {
     broadcastPresenceUpdate();
   } catch {}
+  if (status !== oldStatus && updatedInvestor.email) {
+    const statusLabels: Record<InvestorStatus, string> = {
+      demande_non_soumise: 'Demande non soumise',
+      en_attente: 'En attente d’examen',
+      approuve: 'Approuvé',
+      refuse: 'Refusé',
+      suspendu: 'Suspendu',
+      bloque: 'Bloqué'
+    };
+    const typedStatus = status as InvestorStatus;
+    await trySendTransactionalEmail('investor-status-updated', () =>
+      sendInvestorStatusUpdateEmail({
+        to: updatedInvestor.email,
+        investorName: updatedInvestor.firstName || updatedInvestor.name,
+        statusLabel: statusLabels[typedStatus] || String(typedStatus),
+        reason: updatedInvestor.statusReason
+      })
+    );
+  }
 
   res.json({ success: true, investor: publicInvestor(updatedInvestor) });
 };
@@ -5392,6 +5556,18 @@ app.post('/api/admin/subscriptions/:id/approve', sensitiveActionRateLimiter, asy
     }
     await addServerAuditLog(admin.name, 'approve_subscription', `Approbation souscription ${id} (${updated.investorName})`, 'subscription', id);
     broadcastDataChanged('subscriptions');
+    if (updated.investorEmail) {
+      await trySendTransactionalEmail('subscription-approved', () =>
+        sendSubscriptionStatusUpdateEmail({
+          to: updated.investorEmail,
+          investorName: updated.investorName,
+          operationTitle: updated.operationTitle,
+          shares: updated.shares,
+          amountFcfa: updated.totalAmount,
+          statusLabel: 'Approuvée — En attente de règlement'
+        })
+      );
+    }
     return res.json({ success: true, subscription: updated });
   } finally {
     processingSubscriptions.delete(id);
@@ -5477,6 +5653,19 @@ app.post('/api/admin/subscriptions/:id/validate', sensitiveActionRateLimiter, as
     broadcastDataChanged('subscriptions');
     broadcastDataChanged('investors');
     broadcastDataChanged('operations');
+    if (updated.investorEmail) {
+      await trySendTransactionalEmail('subscription-validated', () =>
+        sendSubscriptionStatusUpdateEmail({
+          to: updated.investorEmail,
+          investorName: updated.investorName,
+          operationTitle: updated.operationTitle,
+          shares: updated.shares,
+          amountFcfa: updated.totalAmount,
+          statusLabel: 'Paiement validé — Parts attribuées',
+          note: `Mode de règlement : ${cleanMethod}`
+        })
+      );
+    }
     return res.json({ success: true, subscription: updated });
   } finally {
     processingSubscriptions.delete(id);
@@ -5544,6 +5733,18 @@ app.post('/api/admin/subscriptions/:id/reject', sensitiveActionRateLimiter, asyn
     await addServerAuditLog(admin.name, 'reject_subscription', `Refus souscription ${id} (${updated.investorName})`, 'subscription', id);
     broadcastDataChanged('subscriptions');
     broadcastDataChanged('operations');
+    if (updated.investorEmail) {
+      await trySendTransactionalEmail('subscription-rejected', () =>
+        sendSubscriptionStatusUpdateEmail({
+          to: updated.investorEmail,
+          investorName: updated.investorName,
+          operationTitle: updated.operationTitle,
+          shares: updated.shares,
+          amountFcfa: updated.totalAmount,
+          statusLabel: 'Refusée'
+        })
+      );
+    }
     return res.json({ success: true, subscription: updated });
   } finally {
     processingSubscriptions.delete(id);
@@ -7093,6 +7294,147 @@ app.post('/api/custom-orders', sensitiveActionRateLimiter, asyncRoute(async (req
     'system',
     order.id
   );
+  if (customerEmail) {
+    const domainLabels: Record<ServerCustomOrder['domain'], string> = {
+      electronique: 'Composants Électroniques',
+      electrotechnique: 'Électrotechnique & Puissance',
+      informatique: 'Équipements Informatiques',
+      autre: 'Commande sur mesure'
+    };
+    await trySendTransactionalEmail('custom-order-created', () =>
+      sendOrderConfirmationEmail({
+        to: customerEmail,
+        customerName,
+        reference: order.reference,
+        itemsSummary: articleTitle,
+        quantity: parsedQty,
+        amountFcfa: budgetFcfa,
+        domainLabel: domainLabels[domain]
+      })
+    );
+  }
+  return res.status(201).json({ success: true, order });
+}));
+
+app.post('/api/cart-orders', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
+  const body = req.body || {};
+  const customerName = sanitizePlainText(body.customerName, { minLength: 2, maxLength: 80, required: true });
+  const customerPhone = validatePhoneInput(body.customerPhone);
+  const rawEmail = typeof body.customerEmail === 'string' ? body.customerEmail.trim() : '';
+  const customerEmail = rawEmail ? validateEmailInput(rawEmail) : undefined;
+  if (rawEmail && !customerEmail) {
+    return res.status(400).json({ success: false, error: 'Adresse e-mail invalide.' });
+  }
+  const deliveryAddress = sanitizePlainText(body.deliveryAddress, { maxLength: 250 }) || 'À préciser avec le vendeur';
+  if (!customerName || !customerPhone) {
+    return res.status(400).json({
+      success: false,
+      error: 'Veuillez renseigner votre nom complet et un numéro WhatsApp valide.'
+    });
+  }
+
+  const rawItems = Array.isArray(body.items) ? body.items.slice(0, 50) : [];
+  if (rawItems.length === 0) {
+    return res.status(400).json({ success: false, error: 'Votre panier est vide.' });
+  }
+
+  const rawProducts = await readJson<any[]>(PRODUCTS_FILE, []);
+  const catalogById = new Map<string, Record<string, unknown>>();
+  for (const rawProduct of rawProducts) {
+    const normalized = normalizeProductRecord(rawProduct);
+    if (normalized && typeof normalized.id === 'string') {
+      catalogById.set(normalized.id, normalized);
+    }
+  }
+
+  const resolvedLines: Array<{ title: string; ref: string; quantity: number; unitPrice: number; domain: string }> = [];
+  let totalQuantity = 0;
+  let authoritativeSubtotal = 0;
+
+  for (const item of rawItems) {
+    const productId = validateSafeId(item?.productId);
+    const quantity = validateSafePositiveInt(item?.quantity, { min: 1, max: 1000 });
+    if (!productId || quantity === null) {
+      return res.status(400).json({ success: false, error: 'Article ou quantité invalide dans le panier.' });
+    }
+    const product = catalogById.get(productId);
+    if (!product) {
+      return res.status(404).json({ success: false, error: 'Un article du panier est introuvable dans le catalogue.' });
+    }
+    const title = typeof product.name === 'string' && product.name ? product.name : 'Article ELECTRO-MEN';
+    const ref = typeof product.ref === 'string' ? product.ref : productId;
+    const unitPrice = typeof product.price === 'number' && Number.isFinite(product.price) ? Math.max(0, product.price) : 0;
+    const dom = typeof product.domain === 'string' ? product.domain : 'autre';
+    resolvedLines.push({ title, ref, quantity, unitPrice, domain: dom });
+    totalQuantity += quantity;
+    authoritativeSubtotal += unitPrice * quantity;
+  }
+
+  const allowedDomains = new Set(['electronique', 'electrotechnique', 'informatique', 'autre']);
+  const primaryDomain = typeof body.domain === 'string' && allowedDomains.has(body.domain)
+    ? (body.domain as ServerCustomOrder['domain'])
+    : (allowedDomains.has(resolvedLines[0].domain) ? (resolvedLines[0].domain as ServerCustomOrder['domain']) : 'autre');
+
+  const itemsSummary = resolvedLines.length === 1
+    ? `${resolvedLines[0].title} (${resolvedLines[0].ref})`
+    : `${resolvedLines[0].title} et ${resolvedLines.length - 1} autre(s) article(s)`;
+  const description = [
+    `Livraison : ${deliveryAddress}`,
+    ...resolvedLines.map(
+      (line, index) =>
+        `${index + 1}. ${line.title} (Réf: ${line.ref}) — Qté: ${line.quantity} × ${line.unitPrice.toLocaleString('fr-FR')} FCFA`
+    )
+  ].join('\n');
+
+  const now = new Date();
+  const order: ServerCustomOrder = {
+    id: `pan-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+    reference: `PAN-${Math.floor(100000 + Math.random() * 900000)}`,
+    customerName,
+    customerPhone,
+    ...(customerEmail ? { customerEmail } : {}),
+    domain: primaryDomain,
+    articleTitle: itemsSummary.slice(0, 140),
+    description: description.slice(0, 2000),
+    quantity: totalQuantity,
+    budgetFcfa: authoritativeSubtotal,
+    status: 'nouvelle',
+    source: 'panier',
+    createdAt: now.toISOString()
+  };
+
+  await appendApplicationRecord('custom-orders', order);
+  broadcastDataChanged('custom-orders');
+  await addServerAuditLog(
+    customerName,
+    'create_cart_order',
+    `Commande panier (${order.reference}) : ${resolvedLines.length} référence(s), ${totalQuantity} article(s), ${authoritativeSubtotal.toLocaleString('fr-FR')} FCFA`,
+    'system',
+    order.id
+  );
+
+  if (customerEmail) {
+    const domainLabels: Record<ServerCustomOrder['domain'], string> = {
+      electronique: 'Boutique Électronique',
+      electrotechnique: 'Boutique Électrotechnique',
+      informatique: 'Boutique Informatique',
+      autre: 'Boutique ELECTRO-MEN'
+    };
+    await trySendTransactionalEmail('cart-order-created', () =>
+      sendOrderConfirmationEmail({
+        to: customerEmail,
+        customerName,
+        reference: order.reference,
+        itemsSummary,
+        quantity: totalQuantity,
+        amountFcfa: authoritativeSubtotal,
+        domainLabel: domainLabels[primaryDomain],
+        nextStepText:
+          'Votre commande a été préparée pour finalisation WhatsApp avec notre conseiller boutique (frais de livraison et règlement convenus ensemble).'
+      })
+    );
+  }
+
   return res.status(201).json({ success: true, order });
 }));
 
@@ -7132,6 +7474,24 @@ app.patch('/api/admin/custom-orders/:id/status', asyncRoute(async (req: Request,
     'system',
     id
   );
+  if (updated.customerEmail) {
+    const orderStatusLabels: Record<ServerCustomOrder['status'], string> = {
+      nouvelle: 'Enregistrée',
+      en_cours: 'En cours de traitement',
+      traitee: 'Traitée / Finalisée',
+      annulee: 'Annulée'
+    };
+    await trySendTransactionalEmail('custom-order-status-updated', () =>
+      sendOrderStatusUpdateEmail({
+        to: updated.customerEmail!,
+        customerName: updated.customerName,
+        reference: updated.reference,
+        articleTitle: updated.articleTitle,
+        statusLabel: orderStatusLabels[updated.status] || updated.status,
+        adminNote: updated.adminNote
+      })
+    );
+  }
   return res.json({ success: true, order: updated });
 }));
 

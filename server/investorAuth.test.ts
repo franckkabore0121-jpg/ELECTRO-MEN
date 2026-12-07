@@ -96,10 +96,18 @@ import {
   saveInvestorPasswordResetOtp
 } from './investorStore.ts';
 import { generateSecureOtpCode, hashOtpCode, verifyOtpCodeConstantTime } from './security.ts';
+import nodemailer from 'nodemailer';
 import {
+  EmailDeliveryError,
   EmailDeliveryNotConfiguredError,
+  getEmailConfigurationStatus,
   isEmailDeliveryConfigured,
-  sendInvestorPasswordResetOtpEmail
+  sendAccountWelcomeEmail,
+  sendInvestorPasswordResetOtpEmail,
+  sendOrderConfirmationEmail,
+  sendOrderStatusUpdateEmail,
+  sendPasswordChangedNotificationEmail,
+  trySendTransactionalEmail
 } from './emailService.ts';
 
 type TestInvestorUser = StoredUser &
@@ -301,11 +309,12 @@ describe('investor 3-step OTP password reset flow', () => {
         expiresMinutes: 10
       });
 
-      const parsed = JSON.parse(sentBody) as { html: string; to: string[] };
+      const parsed = JSON.parse(sentBody) as { html: string; text: string; to: string[] };
       expect(parsed.to).toEqual(['inv@electromen.bf']);
       expect(parsed.html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
       expect(parsed.html).not.toContain('<script>');
       expect(parsed.html).toContain('482910');
+      expect(parsed.text).toContain('482910');
     } finally {
       globalThis.fetch = prevFetch;
       if (prevResend !== undefined) process.env.RESEND_API_KEY = prevResend;
@@ -316,6 +325,158 @@ describe('investor 3-step OTP password reset flow', () => {
       else delete process.env.SMTP_USER;
       if (prevSmtpPass !== undefined) process.env.SMTP_PASS = prevSmtpPass;
       else delete process.env.SMTP_PASS;
+    }
+  });
+
+  it('detects incomplete or placeholder SMTP configurations and parses quoted env values', () => {
+    const emptyStatus = getEmailConfigurationStatus({} as NodeJS.ProcessEnv);
+    expect(emptyStatus.configured).toBe(false);
+    expect(emptyStatus.incomplete).toBe(false);
+
+    const incompleteStatus = getEmailConfigurationStatus({
+      SMTP_HOST: 'smtp-relay.brevo.com',
+      SMTP_PORT: '587',
+      SMTP_USER: 'user@smtp-brevo.com',
+      EMAIL_FROM: 'noreply@electromen.bf'
+    } as unknown as NodeJS.ProcessEnv);
+    expect(incompleteStatus.configured).toBe(false);
+    expect(incompleteStatus.incomplete).toBe(true);
+    expect(incompleteStatus.missingFields).toContain('SMTP_PASS');
+    expect(incompleteStatus.errorMessage).toContain('SMTP_PASS');
+
+    const placeholderStatus = getEmailConfigurationStatus({
+      SMTP_HOST: 'smtp.example.com',
+      SMTP_USER: 'your_user',
+      SMTP_PASS: 'your_pass'
+    } as unknown as NodeJS.ProcessEnv);
+    expect(placeholderStatus.configured).toBe(false);
+
+    const validQuotedStatus = getEmailConfigurationStatus({
+      EMAIL_FROM: '"noreply@electromen.bf"',
+      SMTP_HOST: '"smtp-relay.brevo.com"',
+      SMTP_PORT: '"587"',
+      SMTP_SECURE: '"false"',
+      SMTP_USER: '"c729cf001@smtp-brevo.com"',
+      SMTP_PASS: '"real-smtp-secret-value"'
+    } as unknown as NodeJS.ProcessEnv);
+    expect(validQuotedStatus).toMatchObject({
+      configured: true,
+      incomplete: false,
+      provider: 'smtp',
+      missingFields: []
+    });
+  });
+
+  it('sends classic, clean, placeholder-free transactional emails via SMTP and maps delivery errors cleanly', async () => {
+    const envKeys = ['RESEND_API_KEY', 'EMAIL_FROM', 'SMTP_HOST', 'SMTP_PORT', 'SMTP_SECURE', 'SMTP_USER', 'SMTP_PASS'] as const;
+    const savedEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
+    const originalCreateTransport = nodemailer.createTransport;
+
+    const sentMailCalls: Array<Record<string, unknown>> = [];
+    const transportConfigs: Array<Record<string, unknown>> = [];
+
+    try {
+      delete process.env.RESEND_API_KEY;
+      process.env.EMAIL_FROM = '"franck@electromen.bf"';
+      process.env.SMTP_HOST = '"smtp-relay.brevo.com"';
+      process.env.SMTP_PORT = '587';
+      process.env.SMTP_SECURE = 'false';
+      process.env.SMTP_USER = 'smtp-user@brevo.com';
+      process.env.SMTP_PASS = 'super-secret-pass';
+
+      (nodemailer as unknown as { createTransport: typeof nodemailer.createTransport }).createTransport = ((
+        config: Record<string, unknown>
+      ) => {
+        transportConfigs.push(config);
+        return {
+          sendMail: async (mail: Record<string, unknown>) => {
+            sentMailCalls.push(mail);
+            return { messageId: 'msg-1' };
+          }
+        } as unknown as ReturnType<typeof nodemailer.createTransport>;
+      }) as typeof nodemailer.createTransport;
+
+      await sendAccountWelcomeEmail({
+        to: 'client@electromen.bf',
+        recipientName: 'Aminata {{test}} <img src=x onerror=alert(1)>',
+        accountKind: 'client',
+        phone: '+226 65 48 47 38'
+      });
+
+      await sendOrderConfirmationEmail({
+        to: 'client@electromen.bf',
+        customerName: 'Moussa',
+        reference: 'PAN-102030',
+        itemsSummary: 'Oscilloscope numérique 100MHz',
+        quantity: 2,
+        amountFcfa: 250000,
+        domainLabel: 'Boutique Électronique'
+      });
+
+      await sendPasswordChangedNotificationEmail({
+        to: 'inv@electromen.bf',
+        recipientName: 'Salif',
+        methodLabel: 'Réinitialisation par code OTP'
+      });
+
+      await sendOrderStatusUpdateEmail({
+        to: 'client@electromen.bf',
+        customerName: 'Moussa',
+        reference: 'PAN-102030',
+        articleTitle: 'Oscilloscope numérique 100MHz',
+        statusLabel: 'Traitée / Finalisée',
+        adminNote: 'Disponible en boutique'
+      });
+
+      expect(sentMailCalls).toHaveLength(4);
+      expect(transportConfigs[0]).toMatchObject({
+        host: 'smtp-relay.brevo.com',
+        port: 587,
+        secure: false,
+        requireTLS: true
+      });
+
+      for (const mail of sentMailCalls) {
+        const html = String(mail.html || '');
+        const text = String(mail.text || '');
+        expect(html).toContain('ELECTRO-MEN');
+        expect(html).not.toMatch(/\{\{[^}]*\}\}/);
+        expect(text).not.toMatch(/\{\{[^}]*\}\}/);
+        expect(html).not.toContain('<img src=x');
+      }
+
+      // Map SMTP auth errors clearly and verify trySendTransactionalEmail stays non-blocking
+      (nodemailer as unknown as { createTransport: typeof nodemailer.createTransport }).createTransport = (() => ({
+        sendMail: async () => {
+          const authErr = Object.assign(new Error('Invalid login'), { code: 'EAUTH', responseCode: 535 });
+          throw authErr;
+        }
+      })) as unknown as typeof nodemailer.createTransport;
+
+      await expect(
+        sendInvestorPasswordResetOtpEmail({
+          to: 'inv@electromen.bf',
+          recipientName: 'Salif',
+          code: '123456',
+          expiresMinutes: 10
+        })
+      ).rejects.toBeInstanceOf(EmailDeliveryError);
+
+      const nonBlocking = await trySendTransactionalEmail('test-non-blocking', () =>
+        sendAccountWelcomeEmail({
+          to: 'client@electromen.bf',
+          recipientName: 'Salif',
+          accountKind: 'client'
+        })
+      );
+      expect(nonBlocking.sent).toBe(false);
+      expect(nonBlocking.warning).toContain('SMTP');
+    } finally {
+      (nodemailer as unknown as { createTransport: typeof nodemailer.createTransport }).createTransport = originalCreateTransport;
+      for (const k of envKeys) {
+        if (savedEnv[k] !== undefined) process.env[k] = savedEnv[k];
+        else delete process.env[k];
+      }
     }
   });
 });

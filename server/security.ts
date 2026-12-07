@@ -12,11 +12,23 @@ const DANGEROUS_URI_RE = /^(javascript|vbscript|data\s*:\s*text\/html)\s*:/i;
 const RESERVED_PROTOTYPE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const EPHEMERAL_OTP_SECRET = crypto.randomBytes(32).toString('hex');
 
+function cleanEnvSecret(raw: string | undefined): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  let cleaned = raw.trim();
+  if (
+    (cleaned.startsWith('"') && cleaned.endsWith('"') && cleaned.length >= 2) ||
+    (cleaned.startsWith("'") && cleaned.endsWith("'") && cleaned.length >= 2)
+  ) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  return cleaned || undefined;
+}
+
 function getOtpHmacSecret(): string {
   const configured =
-    process.env.OTP_HMAC_SECRET?.trim() ||
-    process.env.INVESTOR_CREDENTIAL_KEY?.trim() ||
-    process.env.DATABASE_URL?.trim();
+    cleanEnvSecret(process.env.OTP_HMAC_SECRET) ||
+    cleanEnvSecret(process.env.INVESTOR_CREDENTIAL_KEY) ||
+    cleanEnvSecret(process.env.DATABASE_URL);
   if (configured) {
     return crypto.createHash('sha256').update(`electromen-otp-v1:${configured}`).digest('hex');
   }

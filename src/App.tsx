@@ -4127,6 +4127,7 @@ export default function App() {
         }
         clientDefaultName={currentProfile?.name || ''}
         clientDefaultPhone={currentProfile?.phone || ''}
+        clientDefaultEmail={currentProfile?.email || ''}
         onUpdateQuantity={handleUpdateQuantity}
         onRemoveItem={handleRemoveItem}
         onClearCart={handleClearCart}

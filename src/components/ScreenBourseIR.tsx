@@ -105,6 +105,9 @@ interface ScreenBourseIRProps {
   documents?: InvestorDocument[];
 }
 
+const investorFailedLoginByEmailCache = new Map<string, number>();
+let investorSessionFailedLoginsCache = 0;
+
 export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
   currentProfile,
   onInvestorSessionChange,
@@ -160,6 +163,10 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loginSuccessBanner, setLoginSuccessBanner] = useState<string | null>(null);
   const [loginLoading, setLoginLoading] = useState(false);
+  const [failedLoginByEmail, setFailedLoginByEmail] = useState<Record<string, number>>(() =>
+    Object.fromEntries(investorFailedLoginByEmailCache.entries())
+  );
+  const [sessionFailedLogins, setSessionFailedLogins] = useState<number>(() => investorSessionFailedLoginsCache);
 
   // 3-Step Forgot Password OTP State (resetToken kept strictly in React state memory)
   const [forgotStep, setForgotStep] = useState<'email' | 'otp' | 'new_password'>('email');
@@ -432,15 +439,40 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
     }
   };
 
+  const normalizedLoginEmail = loginEmail.trim().toLowerCase();
+  const currentLoginFailureCount = normalizedLoginEmail
+    ? Math.max(failedLoginByEmail[normalizedLoginEmail] ?? 0, sessionFailedLogins >= 2 ? sessionFailedLogins : 0)
+    : sessionFailedLogins;
+  const canShowForgotPassword = currentLoginFailureCount >= 2;
+
+  const resetLoginFailureCount = (targetEmail?: string) => {
+    const cleanTarget = (targetEmail ?? '').trim().toLowerCase();
+    investorSessionFailedLoginsCache = 0;
+    setSessionFailedLogins(0);
+    if (cleanTarget) {
+      investorFailedLoginByEmailCache.delete(cleanTarget);
+      setFailedLoginByEmail((prev) => {
+        if (!(cleanTarget in prev)) return prev;
+        const next = { ...prev };
+        delete next[cleanTarget];
+        return next;
+      });
+    }
+  };
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
     setLoginSuccessBanner(null);
     setLoginPasswordError(null);
 
-    const passwordCheck = validateStrongPassword(loginPassword.trim());
-    if (!passwordCheck.isValid) {
-      setLoginPasswordError(INVESTOR_PASSWORD_ERROR);
+    const cleanEmail = loginEmail.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setLoginError('Veuillez saisir une adresse e-mail valide.');
+      return;
+    }
+    if (!loginPassword.trim()) {
+      setLoginPasswordError('Veuillez saisir votre mot de passe.');
       return;
     }
 
@@ -452,15 +484,30 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          email: loginEmail.trim().toLowerCase(),
+          email: cleanEmail,
           password: loginPassword.trim()
         })
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success || !data.investor) {
+        if (res.status === 401 || res.status === 400 || res.status === 429) {
+          const nextSessionCount = investorSessionFailedLoginsCache + 1;
+          investorSessionFailedLoginsCache = nextSessionCount;
+          setSessionFailedLogins(nextSessionCount);
+
+          const serverFailures = typeof data.failedAttempts === 'number' ? data.failedAttempts : 0;
+          const prevForEmail = investorFailedLoginByEmailCache.get(cleanEmail) ?? 0;
+          const nextForEmail = res.status === 429 ? Math.max(prevForEmail + 1, 2) : Math.max(prevForEmail + 1, serverFailures);
+          investorFailedLoginByEmailCache.set(cleanEmail, nextForEmail);
+          setFailedLoginByEmail((prev) => ({
+            ...prev,
+            [cleanEmail]: nextForEmail
+          }));
+        }
         setLoginError(data.error || 'Adresse e-mail ou mot de passe incorrect.');
         return;
       }
+      resetLoginFailureCount(cleanEmail);
       setActiveInvestor(data.investor);
       setIsLoggedIn(true);
       setLoginPassword('');
@@ -610,6 +657,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
         setForgotError(data.error || 'La réinitialisation du mot de passe a échoué.');
         return;
       }
+      resetLoginFailureCount(cleanEmail);
       setForgotResetToken('');
       setForgotNewPassword('');
       setForgotConfirmPassword('');
@@ -1443,18 +1491,20 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                 placeholder="Votre mot de passe"
                 autoComplete="current-password"
                 error={loginPasswordError}
-                showHint={true}
+                showHint={false}
               />
 
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={openForgotPasswordFlow}
-                  className="text-[11px] font-bold text-amber-700 hover:text-amber-800 hover:underline cursor-pointer"
-                >
-                  Mot de passe oublié ?
-                </button>
-              </div>
+              {canShowForgotPassword && (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={openForgotPasswordFlow}
+                    className="text-[11px] font-bold text-amber-700 hover:text-amber-800 hover:underline cursor-pointer"
+                  >
+                    Mot de passe oublié ?
+                  </button>
+                </div>
+              )}
 
               {loginError && (
                 <div className="p-2.5 rounded-lg bg-red-50 border border-red-300 text-red-700 text-xs font-semibold">

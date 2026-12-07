@@ -35,6 +35,8 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
   const [step, setStep] = useState<'form' | 'otp' | 'success'>('form');
   const [otpCode, setOtpCode] = useState('');
   const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
+  const [emailWarning, setEmailWarning] = useState<string | null>(null);
+  const [otpStatusInfo, setOtpStatusInfo] = useState<string | null>(null);
   const [pendingClient, setPendingClient] = useState<any>(null);
 
   const [loading, setLoading] = useState(false);
@@ -108,6 +110,8 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
 
       setPendingClient(data.client);
       setDevOtpHint(data.devOtp || null);
+      setEmailWarning(data.emailWarning || null);
+      setOtpStatusInfo(data.emailSent ? `Un code de vérification à 6 chiffres a été envoyé par e-mail à ${email.trim().toLowerCase()}.` : null);
       setStep('otp');
     } catch (err: any) {
       setErrorMessage(err.message || 'Impossible de contacter le serveur sécurisé.');
@@ -228,6 +232,8 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
 
   const handleResendOtp = async () => {
     setErrorMessage(null);
+    setEmailWarning(null);
+    setOtpStatusInfo(null);
     try {
       const res = await fetch('/api/auth/send-otp', {
         method: 'POST',
@@ -235,11 +241,20 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
         body: JSON.stringify({ email: email.trim().toLowerCase() })
       });
       const data = await res.json();
+      if (!res.ok || !data.success) {
+        setErrorMessage(data.error || 'Impossible de renvoyer le code de vérification.');
+        return;
+      }
       if (data.devOtp) {
         setDevOtpHint(data.devOtp);
       }
-    } catch (e) {
-      // ignore
+      if (data.emailWarning) {
+        setEmailWarning(data.emailWarning);
+      } else if (data.message) {
+        setOtpStatusInfo(data.message);
+      }
+    } catch {
+      setErrorMessage('Le serveur est momentanément indisponible pour renvoyer le code.');
     }
   };
 
@@ -510,6 +525,18 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
                   Un code sécurisé à 6 chiffres a été généré pour <strong>{email}</strong>.
                 </p>
               </div>
+
+              {otpStatusInfo && (
+                <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl text-[11px] text-emerald-800 font-medium text-center">
+                  {otpStatusInfo}
+                </div>
+              )}
+
+              {emailWarning && (
+                <div className="p-2.5 bg-amber-50 border border-amber-300 rounded-xl text-[11px] text-amber-900 font-medium">
+                  L’e-mail de confirmation n’a pas pu être envoyé pour le moment ({emailWarning}).
+                </div>
+              )}
 
               {devOtpHint && (
                 <div className="p-3 bg-emerald-50 border border-emerald-300 rounded-xl text-center space-y-1">

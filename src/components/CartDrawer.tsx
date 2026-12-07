@@ -18,6 +18,7 @@ interface CartDrawerProps {
   onClearCart: () => void;
   clientDefaultName?: string;
   clientDefaultPhone?: string;
+  clientDefaultEmail?: string;
   deliveryZones?: DeliveryZone[];
 }
 
@@ -31,6 +32,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   onClearCart,
   clientDefaultName = '',
   clientDefaultPhone = '',
+  clientDefaultEmail = '',
   deliveryZones: _deliveryZones = DELIVERY_ZONES
 }) => {
   const [deliveryAddressInput, setDeliveryAddressInput] = useState('');
@@ -40,6 +42,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   // Client Details
   const [customerName, setCustomerName] = useState(clientDefaultName || 'Franck Kaboré');
   const [customerPhone, setCustomerPhone] = useState(clientDefaultPhone || '65 48 47 38');
+  const [customerEmail, setCustomerEmail] = useState(clientDefaultEmail || '');
   const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -47,7 +50,10 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     if (clientDefaultPhone) {
       setCustomerPhone(clientDefaultPhone.replace('+226', '').trim());
     }
-  }, [clientDefaultName, clientDefaultPhone]);
+    if (clientDefaultEmail) {
+      setCustomerEmail(clientDefaultEmail);
+    }
+  }, [clientDefaultName, clientDefaultPhone, clientDefaultEmail]);
 
   if (!isOpen) return null;
 
@@ -143,6 +149,29 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     orderText += `• Sous-total articles : ${subtotal.toLocaleString('fr-FR')} FCFA\n`;
     orderText += `• Frais de livraison : À négocier directement avec le vendeur\n\n`;
     orderText += `Bonjour ${destinationContact.service}, je souhaite valider cette commande et convenir avec vous des modalités de livraison et de règlement. Merci !`;
+
+    const cleanEmail = customerEmail.trim().toLowerCase();
+    const formattedPhone = customerPhone.trim().startsWith('+')
+      ? customerPhone.trim()
+      : `+226 ${customerPhone.trim()}`;
+
+    void fetch('/api/cart-orders', {
+      method: 'POST',
+      credentials: 'same-origin',
+      keepalive: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customerName: customerName.trim(),
+        customerPhone: formattedPhone,
+        ...(cleanEmail ? { customerEmail: cleanEmail } : {}),
+        deliveryAddress: deliveryAddressInput.trim(),
+        domain: targetDepartment,
+        items: items.map((it) => ({
+          productId: it.product.id,
+          quantity: Math.max(1, Math.floor(Number(it.quantity) || 1))
+        }))
+      })
+    }).catch(() => {});
 
     const cleanDestNumber = destinationContact.number.replace('+', '').trim();
     const encoded = encodeURIComponent(orderText);
@@ -303,6 +332,19 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                         className="flex-1 bg-white border border-slate-200 rounded-r-lg p-2 text-xs text-slate-900 focus:border-amber-500 outline-none font-mono"
                       />
                     </div>
+                  </div>
+
+                  <div>
+                    <label className="text-[11px] text-slate-600 font-semibold block mb-0.5">
+                      E-mail de confirmation (optionnel)
+                    </label>
+                    <input
+                      type="email"
+                      value={customerEmail}
+                      onChange={(e) => setCustomerEmail(e.target.value)}
+                      placeholder="nom@exemple.com"
+                      className="w-full bg-white border border-slate-200 rounded-lg p-2 text-xs text-slate-900 focus:border-amber-500 outline-none"
+                    />
                   </div>
                 </div>
 
