@@ -624,3 +624,25 @@ export function validatePersonData(data: {
 
   return { isValid: true };
 }
+
+export function sanitizeSafeNavigationUrl(rawUrl: unknown): string | null {
+  if (typeof rawUrl !== 'string') return null;
+  if (/[\u0000-\u001F\u007F]/.test(rawUrl)) return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+
+  if (trimmed.startsWith('/')) {
+    if (trimmed.startsWith('//') || trimmed.split('/').includes('..')) return null;
+    return trimmed;
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}

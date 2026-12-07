@@ -1,16 +1,20 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { InvestorProfile } from '../data/mockData.ts';
 import { validatePersonData } from '../utils/validation.ts';
 
 interface CreateAccountModalProps {
   isOpen: boolean;
+  isAuthenticated?: boolean;
   onClose: () => void;
+  onRedirectAuthenticated?: () => void;
   onAccountCreated: (profile: InvestorProfile) => void;
 }
 
 export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
   isOpen,
+  isAuthenticated = false,
   onClose,
+  onRedirectAuthenticated,
   onAccountCreated
 }) => {
   // Mode: 'register' | 'login'
@@ -41,13 +45,25 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
 
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [duplicateEmailConflict, setDuplicateEmailConflict] = useState(false);
   const [successProfile, setSuccessProfile] = useState<InvestorProfile | null>(null);
 
-  if (!isOpen) return null;
+  useEffect(() => {
+    if (isOpen && isAuthenticated) {
+      if (onRedirectAuthenticated) {
+        onRedirectAuthenticated();
+      } else {
+        onClose();
+      }
+    }
+  }, [isOpen, isAuthenticated, onClose, onRedirectAuthenticated]);
+
+  if (!isOpen || isAuthenticated) return null;
 
   const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
+    setDuplicateEmailConflict(false);
 
     // Identity validation
     const validation = validatePersonData({
@@ -103,7 +119,21 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
       const data = await res.json();
 
       if (!res.ok || !data.success) {
-        setErrorMessage(data.error || 'Erreur lors de l’inscription.');
+        if (res.status === 403 && data.alreadyAuthenticated) {
+          if (onRedirectAuthenticated) {
+            onRedirectAuthenticated();
+          } else {
+            onClose();
+          }
+          setLoading(false);
+          return;
+        }
+        if (res.status === 409 || data.duplicateEmail) {
+          setDuplicateEmailConflict(true);
+          setErrorMessage(data.error || 'Un compte existe déjà avec cette adresse e-mail. Veuillez vous connecter.');
+        } else {
+          setErrorMessage(data.error || 'Erreur lors de l’inscription.');
+        }
         setLoading(false);
         return;
       }
@@ -299,6 +329,7 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
               onClick={() => {
                 setMode('register');
                 setErrorMessage(null);
+                setDuplicateEmailConflict(false);
               }}
               className={`pb-2.5 px-4 font-bold text-xs uppercase tracking-wider border-b-2 cursor-pointer transition-all ${
                 mode === 'register'
@@ -313,6 +344,7 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
               onClick={() => {
                 setMode('login');
                 setErrorMessage(null);
+                setDuplicateEmailConflict(false);
               }}
               className={`pb-2.5 px-4 font-bold text-xs uppercase tracking-wider border-b-2 cursor-pointer transition-all ${
                 mode === 'login'
@@ -328,9 +360,25 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
         {/* Content */}
         <div className="p-5 overflow-y-auto no-scrollbar space-y-4 text-xs text-slate-600">
           {errorMessage && (
-            <div className="p-3 rounded-xl bg-red-50 border-2 border-red-300 text-red-700 font-semibold text-xs flex items-center gap-2 animate-fadeIn">
-              <span className="material-symbols-outlined text-base text-red-600 shrink-0">error</span>
-              <span className="leading-relaxed">{errorMessage}</span>
+            <div className="p-3 rounded-xl bg-red-50 border-2 border-red-300 text-red-700 font-semibold text-xs space-y-2 animate-fadeIn">
+              <div className="flex items-center gap-2">
+                <span className="material-symbols-outlined text-base text-red-600 shrink-0">error</span>
+                <span className="leading-relaxed">{errorMessage}</span>
+              </div>
+              {duplicateEmailConflict && mode === 'register' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoginEmail(email.trim().toLowerCase());
+                    setMode('login');
+                    setErrorMessage(null);
+                    setDuplicateEmailConflict(false);
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold cursor-pointer transition-colors"
+                >
+                  Se connecter avec cet e-mail
+                </button>
+              )}
             </div>
           )}
 
@@ -558,9 +606,11 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
                 </label>
                 <input
                   type="text"
+                  inputMode="numeric"
                   maxLength={6}
+                  autoComplete="one-time-code"
                   value={otpCode}
-                  onChange={(e) => setOtpCode(e.target.value)}
+                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                   placeholder="000000"
                   className="w-full text-center tracking-[0.5em] font-mono text-xl font-bold bg-slate-50 border-2 border-slate-300 rounded-xl py-3 text-slate-900 focus:bg-white focus:border-amber-500 outline-none"
                 />

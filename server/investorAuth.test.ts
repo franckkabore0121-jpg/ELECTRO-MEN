@@ -336,7 +336,9 @@ describe('investor 3-step OTP password reset flow', () => {
       expect(payload.to[0].email).toBe('inv@electromen.bf');
       expect(payload.htmlContent).toContain('739104');
       expect(payload.htmlContent).not.toContain('<script>');
+      expect(payload.htmlContent).not.toMatch(/valable\s*10\s*minutes|10\s*minutes/i);
       expect(payload.textContent).toContain('739104');
+      expect(payload.textContent).not.toMatch(/valable\s*10\s*minutes|10\s*minutes/i);
 
       // Maps Brevo 401 cleanly to EmailDeliveryError
       globalThis.fetch = (async () => {

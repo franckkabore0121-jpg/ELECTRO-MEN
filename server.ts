@@ -361,6 +361,14 @@ const otpRegisterRateLimiter = createRateLimitMiddleware({
   }
 });
 
+const otpVerifyRateLimiter = createRateLimitMiddleware({
+  maxRequests: 30,
+  windowMs: 10 * 60 * 1000,
+  blockDurationMs: 10 * 60 * 1000,
+  keyFn: (req) => `otp-verify:${getClientIp(req)}`,
+  limitMessage: 'Trop de tentatives de vérification de code OTP.'
+});
+
 const passwordResetRequestRateLimiter = createRateLimitMiddleware({
   maxRequests: 6,
   windowMs: 15 * 60 * 1000,
@@ -388,7 +396,7 @@ const passwordResetEmailCooldownLimiter = new SlidingWindowRateLimiter({
 });
 
 const passwordResetVerifyRateLimiter = createRateLimitMiddleware({
-  maxRequests: 12,
+  maxRequests: 30,
   windowMs: 10 * 60 * 1000,
   blockDurationMs: 10 * 60 * 1000,
   keyFn: (req) => `pwreset-ver:${getClientIp(req)}`,
@@ -886,6 +894,23 @@ async function getAuthenticatedInvestor(req: Request): Promise<ServerInvestorUse
   if (!token) return undefined;
   const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
   return findInvestorBySession<ServerInvestorUser>(tokenHash);
+}
+
+async function getAuthenticatedClient(req: Request): Promise<ServerClientUser | undefined> {
+  const token = getRequestCookie(req, CLIENT_SESSION_COOKIE);
+  if (!token) return undefined;
+  const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+  const user = await findUserBySession<ServerClientUser>(tokenHash);
+  return user && user.role === 'client' ? user : undefined;
+}
+
+async function hasAnyActiveSession(req: Request): Promise<boolean> {
+  const [admin, investor, client] = await Promise.all([
+    getAuthenticatedAdmin(req),
+    getAuthenticatedInvestor(req),
+    getAuthenticatedClient(req)
+  ]);
+  return Boolean(admin || investor || client);
 }
 
 async function establishInvestorSession(investor: ServerInvestorUser, req: Request, res: Response): Promise<void> {
@@ -1426,6 +1451,13 @@ async function addServerAuditLog(author: string, actionType: string, description
 // =========================================================================
 
 app.post('/api/auth/send-otp', otpRegisterRateLimiter, asyncRoute(async (req: Request, res: Response) => {
+  if (await hasAnyActiveSession(req)) {
+    return res.status(403).json({
+      success: false,
+      alreadyAuthenticated: true,
+      error: 'Vous êtes déjà connecté(e). Déconnectez-vous avant de créer un nouveau compte.'
+    });
+  }
   const cleanEmail = validateEmailInput(req.body?.email);
   if (!cleanEmail) {
     return res.status(400).json({ success: false, error: 'Adresse e-mail valide requise.' });
@@ -1451,8 +1483,8 @@ app.post('/api/auth/send-otp', otpRegisterRateLimiter, asyncRoute(async (req: Re
     emailSent: emailResult.sent,
     ...(emailResult.warning ? { emailWarning: emailResult.warning } : {}),
     message: emailResult.sent
-      ? `Code de vérification envoyé par e-mail à ${cleanEmail}. Valable 10 minutes.`
-      : `Code de vérification généré pour ${cleanEmail} (valable 10 minutes).`,
+      ? `Code de vérification envoyé par e-mail à ${cleanEmail}.`
+      : `Code de vérification généré pour ${cleanEmail}.`,
     ...(allowPreviewOtp ? { devOtp: code } : {})
   });
 }));
@@ -1523,7 +1555,14 @@ app.post('/api/investor/change-password', sensitiveActionRateLimiter, asyncRoute
   return res.json({ success: true, message: 'Votre mot de passe a été modifié.' });
 }));
 
-app.post('/api/auth/verify-otp', otpRegisterRateLimiter, asyncRoute(async (req: Request, res: Response) => {
+app.post('/api/auth/verify-otp', otpVerifyRateLimiter, asyncRoute(async (req: Request, res: Response) => {
+  if (await hasAnyActiveSession(req)) {
+    return res.status(403).json({
+      success: false,
+      alreadyAuthenticated: true,
+      error: 'Vous êtes déjà connecté(e). Déconnectez-vous avant de créer un nouveau compte.'
+    });
+  }
   const cleanEmail = validateEmailInput(req.body?.email);
   const rawCode = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
   if (!cleanEmail || !/^\d{6}$/.test(rawCode)) {
@@ -1536,7 +1575,7 @@ app.post('/api/auth/verify-otp', otpRegisterRateLimiter, asyncRoute(async (req: 
     return res.status(400).json({ success: false, error: 'Aucun code généré pour cette adresse ou code expiré. Demandez un nouveau code.' });
   }
 
-  if (Date.now() > entry.expiresAt.getTime()) {
+  if (Date.now() > new Date(entry.expiresAt).getTime()) {
     await deleteUserOtp(cleanEmail);
     return res.status(400).json({ success: false, error: 'Ce code a expiré. Veuillez en générer un nouveau.' });
   }
@@ -1557,6 +1596,7 @@ app.post('/api/auth/verify-otp', otpRegisterRateLimiter, asyncRoute(async (req: 
     return res.status(404).json({ success: false, error: 'Compte client introuvable.' });
   }
   await updateUser(client.id, { ...client, isVerified: true });
+  await establishUserSession(client, req, res, CLIENT_SESSION_COOKIE, INVESTOR_SESSION_DURATION_MS);
 
   dispatchTransactionalEmailInBackground('client-welcome', () =>
     sendAccountWelcomeEmail({
@@ -1576,6 +1616,14 @@ app.post('/api/auth/verify-otp', otpRegisterRateLimiter, asyncRoute(async (req: 
 // =========================================================================
 
 app.post('/api/auth/register-client', otpRegisterRateLimiter, asyncRoute(async (req: Request, res: Response) => {
+  if (await hasAnyActiveSession(req)) {
+    return res.status(403).json({
+      success: false,
+      alreadyAuthenticated: true,
+      error: 'Vous êtes déjà connecté(e). Déconnectez-vous avant de créer un nouveau compte.'
+    });
+  }
+
   const { lastName, firstName, email, phone, city, accountType, password, termsAccepted } = req.body || {};
 
   if (termsAccepted !== true) {
@@ -1612,7 +1660,11 @@ app.post('/api/auth/register-client', otpRegisterRateLimiter, asyncRoute(async (
   }
 
   if (await findUserByEmail<StoredUser>(cleanEmail)) {
-    return res.status(409).json({ success: false, error: 'Un compte utilisateur existe déjà avec cette adresse e-mail. Veuillez vous connecter.' });
+    return res.status(409).json({
+      success: false,
+      duplicateEmail: true,
+      error: 'Un compte existe déjà avec cette adresse e-mail. Veuillez vous connecter.'
+    });
   }
 
   const { hash, salt } = hashPasswordSecure(password);
@@ -1640,7 +1692,11 @@ app.post('/api/auth/register-client', otpRegisterRateLimiter, asyncRoute(async (
     await createUserWithOtp(newClient, hashedOtpCode, new Date(Date.now() + 10 * 60 * 1000));
   } catch (error) {
     if ((error as { code?: string }).code === '23505') {
-      return res.status(409).json({ success: false, error: 'Un compte utilisateur existe déjà avec cet e-mail ou ce numéro de téléphone.' });
+      return res.status(409).json({
+        success: false,
+        duplicateEmail: true,
+        error: 'Un compte utilisateur existe déjà avec cet e-mail ou ce numéro de téléphone. Veuillez vous connecter.'
+      });
     }
     throw error;
   }
@@ -1740,15 +1796,23 @@ function investorConflictMessage(error: unknown): string | null {
   const databaseError = error as { code?: string; constraint?: string };
   if (databaseError.code !== '23505') return null;
   if (databaseError.constraint?.includes('email')) {
-    return 'Un compte investisseur existe déjà avec cette adresse e-mail.';
+    return 'Un compte existe déjà avec cette adresse e-mail. Veuillez vous connecter.';
   }
   if (databaseError.constraint?.includes('phone')) {
-    return 'Un compte investisseur existe déjà avec ce numéro de téléphone.';
+    return 'Un compte existe déjà avec ce numéro de téléphone. Veuillez vous connecter.';
   }
-  return 'Cet identifiant investisseur est déjà utilisé. Veuillez réessayer.';
+  return 'Cet identifiant est déjà utilisé. Veuillez vous connecter.';
 }
 
 app.post('/api/investor/register', otpRegisterRateLimiter, async (req: Request, res: Response) => {
+  if (await hasAnyActiveSession(req)) {
+    return res.status(403).json({
+      success: false,
+      alreadyAuthenticated: true,
+      error: 'Vous êtes déjà connecté(e). Déconnectez-vous avant de créer un nouveau compte.'
+    });
+  }
+
   const { lastName, firstName, email, phone, password, termsAccepted } = req.body || {};
   if (
     typeof lastName !== 'string' ||
@@ -1788,8 +1852,12 @@ app.post('/api/investor/register', otpRegisterRateLimiter, async (req: Request, 
   }
 
   try {
-    if (await findInvestorByEmail<ServerInvestorUser>(cleanEmail)) {
-      return res.status(409).json({ success: false, error: 'Un compte investisseur existe déjà avec cette adresse e-mail.' });
+    if (await findUserByEmail<StoredUser>(cleanEmail)) {
+      return res.status(409).json({
+        success: false,
+        duplicateEmail: true,
+        error: 'Un compte existe déjà avec cette adresse e-mail. Veuillez vous connecter.'
+      });
     }
 
     const { hash, salt } = hashInvestorPassword(password);
@@ -1845,9 +1913,14 @@ app.post('/api/investor/register', otpRegisterRateLimiter, async (req: Request, 
   } catch (error) {
     const conflictMessage = investorConflictMessage(error);
     if (conflictMessage) {
-      return res.status(409).json({ success: false, error: conflictMessage });
+      const constraint = (error as { constraint?: string }).constraint || '';
+      return res.status(409).json({
+        success: false,
+        ...(constraint.includes('email') ? { duplicateEmail: true } : {}),
+        error: conflictMessage
+      });
     }
-    console.error('Investor registration failed:', error);
+    logPostgresError('Investor registration', error, process.env.DATABASE_URL);
     return res.status(500).json({ success: false, error: 'La création du compte a échoué. Veuillez réessayer.' });
   }
 });
@@ -1957,7 +2030,7 @@ app.post('/api/investor/password-reset/request', passwordResetRequestRateLimiter
   }
 
   const neutralMessage =
-    'Si un compte investisseur est associé à cette adresse e-mail, un code de vérification à 6 chiffres vient d’être envoyé (valable 10 minutes).';
+    'Si un compte investisseur est associé à cette adresse e-mail, un code de vérification à 6 chiffres vient d’être envoyé.';
 
   const investor = await findInvestorByEmail<ServerInvestorUser>(cleanEmail);
   if (!investor || investor.status === 'bloque' || investor.status === 'suspendu') {
@@ -2038,7 +2111,7 @@ app.post('/api/investor/password-reset/verify-otp', passwordResetVerifyRateLimit
     });
   }
 
-  if (Date.now() > entry.otpExpiresAt.getTime()) {
+  if (Date.now() > new Date(entry.otpExpiresAt).getTime()) {
     await deleteInvestorPasswordReset(cleanEmail);
     return res.status(400).json({
       success: false,
@@ -2219,7 +2292,12 @@ app.post('/api/investor/logout', async (req: Request, res: Response) => {
     if (token) {
       await deleteInvestorSession(crypto.createHash('sha256').update(token).digest('hex'));
     }
+    const clientToken = getRequestCookie(req, CLIENT_SESSION_COOKIE);
+    if (clientToken) {
+      await deleteInvestorSession(crypto.createHash('sha256').update(clientToken).digest('hex'));
+    }
     clearInvestorSessionCookie(req, res);
+    clearHttpOnlySessionCookie(req, res, CLIENT_SESSION_COOKIE);
     return res.json({ success: true });
   } catch (error) {
     console.error('Investor logout failed:', error);
@@ -5384,7 +5462,11 @@ app.patch('/api/admin/investors/:id/subscriptions/:subscriptionId', asyncRoute(a
 app.get('/api/investor/status/:idOrEmail', asyncRoute(async (req: Request, res: Response) => {
   const sessionInvestor = await getAuthenticatedInvestor(req);
   if (!sessionInvestor) return res.status(401).json({ success: false, error: 'Session expirée. Veuillez vous reconnecter.' });
-  if (req.params.idOrEmail.toLowerCase() !== sessionInvestor.id.toLowerCase()) {
+  const requestedIdentifier = req.params.idOrEmail.trim().toLowerCase();
+  if (
+    requestedIdentifier !== sessionInvestor.id.toLowerCase() &&
+    requestedIdentifier !== sessionInvestor.email.trim().toLowerCase()
+  ) {
     return res.status(403).json({ success: false, error: 'Accès refusé à ce compte investisseur.' });
   }
   return res.json({ success: true, investor: publicInvestor(sessionInvestor) });
@@ -7668,9 +7750,10 @@ app.post('/api/presence/heartbeat', heartbeatRateLimiter, asyncRoute(async (req:
   const { deviceType, browser } = parseDeviceFromUserAgent(ua);
   const now = Date.now();
 
-  const [authAdmin, authInvestor] = await Promise.all([
+  const [authAdmin, authInvestor, authClient] = await Promise.all([
     getAuthenticatedAdmin(req),
-    getAuthenticatedInvestor(req)
+    getAuthenticatedInvestor(req),
+    getAuthenticatedClient(req)
   ]);
 
   const existing = activeSessions.get(cleanSessionId);
@@ -7696,8 +7779,12 @@ app.post('/api/presence/heartbeat', heartbeatRateLimiter, asyncRoute(async (req:
     verifiedEmail = authInvestor.email;
     verifiedPhone = authInvestor.phone || verifiedPhone;
     verifiedInvestorStatus = authInvestor.status;
-  } else if (userRole === 'client') {
+  } else if (authClient) {
     verifiedRole = 'client';
+    verifiedUserId = authClient.id;
+    verifiedName = authClient.name;
+    verifiedEmail = authClient.email;
+    verifiedPhone = authClient.phone || verifiedPhone;
   }
 
   const session: ActiveUserSession = {

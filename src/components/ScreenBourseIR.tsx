@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { InvestmentProject, InvestorProfile, InvestorActivity, InvestorDocument } from '../data/mockData.ts';
 import {
   INVESTOR_PASSWORD_ERROR,
+  sanitizeSafeNavigationUrl,
   validatePersonData,
   validateStrictEmail,
   validateStrongPassword
@@ -76,6 +77,7 @@ interface InvestorSubscriptionHistory {
 
 interface ScreenBourseIRProps {
   currentProfile?: InvestorProfile | null;
+  isAdminAuthenticated?: boolean;
   onInvestorSessionChange?: (investor: InvestorProfile | null) => void;
   onOpenPdfContract: (investorData: { name: string; phone: string; shares: number; total: number; id: string }) => void;
   onGoTab: (tab: any) => void;
@@ -110,8 +112,10 @@ let investorSessionFailedLoginsCache = 0;
 
 export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
   currentProfile,
+  isAdminAuthenticated = false,
   onInvestorSessionChange,
   onOpenPdfContract,
+  onGoTab,
   onRequestSubscription,
   onOpenPayment,
   onOpenWallet,
@@ -140,7 +144,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
     }
   });
   const [authMode, setAuthMode] = useState<'login' | 'register' | 'forgot_password'>(() =>
-    hasSeenInvestorAccount ? 'login' : 'register'
+    hasSeenInvestorAccount || Boolean(currentProfile || isAdminAuthenticated) ? 'login' : 'register'
   );
   const [isCustomOrderOpen, setIsCustomOrderOpen] = useState(false);
 
@@ -155,6 +159,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
   const [regTermsAccepted, setRegTermsAccepted] = useState(false);
   const [regLoading, setRegLoading] = useState(false);
   const [regError, setRegError] = useState<string | null>(null);
+  const [regDuplicateEmail, setRegDuplicateEmail] = useState(false);
 
   // Login Form State
   const [loginEmail, setLoginEmail] = useState('');
@@ -212,6 +217,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
         if (res.ok && data.success && data.investor) {
           setActiveInvestor(data.investor);
           setIsLoggedIn(true);
+          setAuthMode('login');
           onInvestorSessionChange?.({
             id: data.investor.id,
             name: data.investor.name,
@@ -239,6 +245,16 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
       isMounted = false;
     };
   }, []);
+
+  const hasExistingSession = Boolean((isLoggedIn && activeInvestor) || currentProfile || isAdminAuthenticated);
+
+  useEffect(() => {
+    if (hasExistingSession && authMode === 'register') {
+      setAuthMode('login');
+      setRegError(null);
+      setRegDuplicateEmail(false);
+    }
+  }, [hasExistingSession, authMode]);
 
   useEffect(() => {
     if (forgotResendCooldown <= 0) return;
@@ -343,6 +359,11 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
   // Handle Investor Registration
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (hasExistingSession) {
+      setAuthMode('login');
+      onGoTab(isAdminAuthenticated ? 'admin' : currentProfile ? 'profil' : 'accueil');
+      return;
+    }
     setRegError(null);
     setRegPasswordError(null);
 
@@ -385,6 +406,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
     }
 
     const normalizedEmail = regEmail.trim().toLowerCase();
+    setRegDuplicateEmail(false);
     setRegLoading(true);
 
     try {
@@ -408,7 +430,17 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
       const data = await res.json();
 
       if (!res.ok || !data.success) {
-        setRegError(data.error || 'La création du compte a échoué.');
+        if (res.status === 403 && data.alreadyAuthenticated) {
+          setAuthMode('login');
+          onGoTab(isAdminAuthenticated ? 'admin' : currentProfile ? 'profil' : 'accueil');
+          return;
+        }
+        if (res.status === 409 || data.duplicateEmail) {
+          setRegDuplicateEmail(true);
+          setRegError(data.error || 'Un compte existe déjà avec cette adresse e-mail. Veuillez vous connecter.');
+        } else {
+          setRegError(data.error || 'La création du compte a échoué.');
+        }
         return;
       }
 
@@ -422,6 +454,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
       };
       setActiveInvestor(investor);
       setIsLoggedIn(true);
+      setAuthMode('login');
       onInvestorSessionChange?.({
         id: investor.id,
         name: investor.name,
@@ -1110,38 +1143,72 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
               >
                 Se connecter
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthMode('register');
-                  setLoginError(null);
-                  setLoginSuccessBanner(null);
-                  setRegError(null);
-                  setForgotError(null);
-                }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                  authMode === 'register'
-                    ? 'bg-amber-500 text-slate-950 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Créer un compte
-              </button>
+                {!hasExistingSession && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode('register');
+                      setLoginError(null);
+                      setLoginSuccessBanner(null);
+                      setRegError(null);
+                      setRegDuplicateEmail(false);
+                      setForgotError(null);
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                      authMode === 'register'
+                        ? 'bg-amber-500 text-slate-950 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Créer un compte
+                  </button>
+                )}
             </div>
           </div>
 
+          {hasExistingSession && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <span className="font-medium">
+                Vous avez déjà une session active{currentProfile?.name ? ` (${currentProfile.name})` : ''}.
+              </span>
+              <button
+                type="button"
+                onClick={() => onGoTab(isAdminAuthenticated ? 'admin' : currentProfile ? 'profil' : 'accueil')}
+                className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold text-[11px] shrink-0 cursor-pointer transition-colors"
+              >
+                Accéder à mon espace
+              </button>
+            </div>
+          )}
+
           {authLoading ? (
             <div className="py-6 text-center text-xs text-slate-500">Vérification de votre session...</div>
-          ) : authMode === 'register' ? (
+          ) : authMode === 'register' && !hasExistingSession ? (
                 <form onSubmit={handleRegister} className="space-y-3.5 text-xs">
                   <div className="p-3 bg-amber-50 rounded-xl border border-amber-300 text-amber-950 font-medium">
                     Renseignez vos informations réelles. Un compte unique est créé après vérification des coordonnées et vous accédez immédiatement à votre espace investisseur.
                   </div>
 
                   {regError && (
-                    <div className="p-3 rounded-xl bg-red-50 border border-red-300 text-red-700 text-xs font-semibold flex items-center gap-2">
-                      <span className="material-symbols-outlined text-sm shrink-0">error</span>
-                      <span>{regError}</span>
+                    <div className="p-3 rounded-xl bg-red-50 border border-red-300 text-red-700 text-xs font-semibold space-y-2">
+                      <div className="flex items-center gap-2">
+                        <span className="material-symbols-outlined text-sm shrink-0">error</span>
+                        <span>{regError}</span>
+                      </div>
+                      {regDuplicateEmail && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLoginEmail(regEmail.trim().toLowerCase());
+                            setAuthMode('login');
+                            setRegError(null);
+                            setRegDuplicateEmail(false);
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold cursor-pointer transition-colors"
+                        >
+                          Se connecter avec cet e-mail
+                        </button>
+                      )}
                     </div>
                   )}
 
@@ -1306,7 +1373,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
               {forgotStep === 'email' && (
                 <form onSubmit={handleForgotRequestOtpSubmit} className="space-y-3.5">
                   <p className="text-xs text-slate-600 leading-relaxed">
-                    Entrez l’adresse e-mail de votre compte investisseur. Nous vous enverrons un code de vérification à 6 chiffres valable 10 minutes.
+                    Entrez l’adresse e-mail de votre compte investisseur. Nous vous enverrons un code de vérification à 6 chiffres.
                   </p>
                   <div>
                     <label htmlFor="investor-forgot-email" className="text-[11px] font-bold uppercase text-slate-700 block mb-1">
@@ -2513,8 +2580,11 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                       <div
                         key={doc.id}
                         onClick={() => {
-                          if (doc.url || doc.fileUrl) {
-                            window.open(doc.url || doc.fileUrl, '_blank');
+                          const safeDocUrl = sanitizeSafeNavigationUrl(doc.url || doc.fileUrl);
+                          if (safeDocUrl) {
+                            window.open(safeDocUrl, '_blank', 'noopener,noreferrer');
+                          } else if (doc.url || doc.fileUrl) {
+                            alert('Ce lien de document n’est pas autorisé.');
                           } else if (activeInvestor) {
                             onOpenPdfContract({
                               name: activeInvestor.name,

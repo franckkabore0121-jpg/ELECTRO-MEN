@@ -1517,6 +1517,13 @@ export default function App() {
   const [isEmailsOpen, setIsEmailsOpen] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [isCreateAccountOpen, setIsCreateAccountOpen] = useState(false);
+  const isSessionAuthenticated = Boolean(currentProfile || currentAdminRole);
+
+  useEffect(() => {
+    if (isSessionAuthenticated && isCreateAccountOpen) {
+      setIsCreateAccountOpen(false);
+    }
+  }, [isSessionAuthenticated, isCreateAccountOpen]);
   const [enrollingCourse, setEnrollingCourse] = useState<Course | null>(null);
   const [userCourseEnrollments, setUserCourseEnrollments] = useState<CourseEnrollment[]>([]);
   const [adminCourseEnrollments, setAdminCourseEnrollments] = useState<CourseEnrollment[]>([]);
@@ -3766,7 +3773,7 @@ export default function App() {
             projects={projects}
             heroVideoUrl={heroVideoUrl}
             onGoTab={(tab) => setCurrentTab(tab)}
-            onOpenCreateAccount={() => setIsCreateAccountOpen(true)}
+            onOpenCreateAccount={!isSessionAuthenticated ? () => setIsCreateAccountOpen(true) : undefined}
             onOpenSearchModal={() => setIsSearchOpen(true)}
             onSelectProduct={(prod) => setSelectedProduct(prod)}
             onAddToCart={(prod) => handleAddToCart(prod, 1)}
@@ -3885,6 +3892,7 @@ export default function App() {
         {currentTab === 'bourse' && (
           <ScreenBourseIR
             currentProfile={currentProfile}
+            isAdminAuthenticated={Boolean(currentAdminRole)}
             onInvestorSessionChange={setCurrentProfile}
             onOpenPdfContract={handleOpenPdfContract}
             onGoTab={(tab) => setCurrentTab(tab)}
@@ -3945,7 +3953,11 @@ export default function App() {
               onOpenPdf={() => setIsPdfOpen(true)}
               onOpenVideo={() => setIsVideoOpen(true)}
               onGoTab={(tab) => setCurrentTab(tab)}
-              onLogout={() => setCurrentTab('bourse')}
+              onOpenCreateAccount={!isSessionAuthenticated ? () => setIsCreateAccountOpen(true) : undefined}
+              onLogout={() => {
+                setCurrentProfile(null);
+                setCurrentTab('bourse');
+              }}
             />
           );
         })()}
@@ -4134,8 +4146,13 @@ export default function App() {
       />
 
       <CreateAccountModal
-        isOpen={isCreateAccountOpen}
+        isOpen={isCreateAccountOpen && !isSessionAuthenticated}
+        isAuthenticated={isSessionAuthenticated}
         onClose={() => setIsCreateAccountOpen(false)}
+        onRedirectAuthenticated={() => {
+          setIsCreateAccountOpen(false);
+          setCurrentTab(currentAdminRole ? 'admin' : currentProfile ? 'profil' : 'accueil');
+        }}
         onAccountCreated={(newProfile) => {
           setCurrentProfile(newProfile);
           setIsCreateAccountOpen(false);

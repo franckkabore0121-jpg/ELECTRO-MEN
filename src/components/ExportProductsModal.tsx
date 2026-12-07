@@ -189,7 +189,7 @@ export const ExportProductsModal: React.FC<ExportProductsModalProps> = ({
     if (cleanPhone) {
       url = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(text)}`;
     }
-    window.open(url, '_blank');
+    window.open(url, '_blank', 'noopener,noreferrer');
   };
 
   // EXPORT REAL EXCEL (.xlsx) WORKBOOK (SELECTION, FILTERED OR FULL CATALOG)

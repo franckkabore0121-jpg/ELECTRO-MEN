@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Course, CourseEnrollment } from '../data/mockData.ts';
 import { extractYouTubeVideoId, isYouTubeShortsUrl } from '../utils/youtube.ts';
+import { sanitizeSafeNavigationUrl } from '../utils/validation.ts';
 import { YouTubeCleanPlayer } from './YouTubeCleanPlayer.tsx';
 
 interface ScreenSolutionsProps {
@@ -541,16 +542,18 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
 
           {/* Bouton simple d'inscription ou lien débloqué après paiement */}
           <div>
-            {selectedEnrollment?.status === 'Confirmé' ? (
+            {selectedEnrollment?.status === 'Confirmé' ? (() => {
+              const safeSelectedAccessUrl = sanitizeSafeNavigationUrl(selectedEnrollment.accessUrl);
+              return (
               <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
                 <div className="space-y-1 min-w-0">
                   <span className="font-semibold text-emerald-800 inline-flex items-center gap-1">
                     <span className="material-symbols-outlined text-sm">check_circle</span>
                     <span>Accès validé</span>
                   </span>
-                  {selectedEnrollment.accessUrl ? (
+                  {safeSelectedAccessUrl ? (
                     <p className="font-mono text-[11px] text-slate-700 break-all">
-                      {selectedEnrollment.accessUrl}
+                      {safeSelectedAccessUrl}
                     </p>
                   ) : (
                     <p className="text-[11px] text-slate-600">
@@ -559,10 +562,10 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
                   )}
                 </div>
 
-                {selectedEnrollment.accessUrl && (
+                {safeSelectedAccessUrl && (
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <a
-                      href={selectedEnrollment.accessUrl}
+                      href={safeSelectedAccessUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="px-4 py-2 rounded-lg bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
@@ -573,7 +576,7 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
                     <button
                       type="button"
                       onClick={() =>
-                        handleCopyAccessUrl(selectedCourse.id, selectedEnrollment.accessUrl!)
+                        handleCopyAccessUrl(selectedCourse.id, safeSelectedAccessUrl)
                       }
                       className="px-3.5 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
                     >
@@ -587,7 +590,8 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
                   </div>
                 )}
               </div>
-            ) : selectedEnrollment?.status === 'En attente' ? (
+              );
+            })() : selectedEnrollment?.status === 'En attente' ? (
               <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
                 <div className="space-y-0.5">
                   <span className="font-semibold text-amber-900 block">
@@ -644,7 +648,9 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
           </h2>
 
           <div className="space-y-2.5">
-            {activeUserEnrollments.map(({ course, enrollment }) => (
+            {activeUserEnrollments.map(({ course, enrollment }) => {
+              const safeAccessUrl = sanitizeSafeNavigationUrl(enrollment.accessUrl);
+              return (
               <div
                 key={enrollment.id}
                 className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
@@ -662,18 +668,18 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
                       {enrollment.status}
                     </span>
                   </div>
-                  {enrollment.status === 'Confirmé' && enrollment.accessUrl && (
+                  {enrollment.status === 'Confirmé' && safeAccessUrl && (
                     <p className="font-mono text-[11px] text-slate-600 break-all">
-                      {enrollment.accessUrl}
+                      {safeAccessUrl}
                     </p>
                   )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  {enrollment.status === 'Confirmé' && enrollment.accessUrl ? (
+                  {enrollment.status === 'Confirmé' && safeAccessUrl ? (
                     <>
                       <a
-                        href={enrollment.accessUrl}
+                        href={safeAccessUrl}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="px-4 py-2 rounded-lg bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
@@ -683,7 +689,7 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
                       </a>
                       <button
                         type="button"
-                        onClick={() => handleCopyAccessUrl(course.id, enrollment.accessUrl!)}
+                        onClick={() => handleCopyAccessUrl(course.id, safeAccessUrl)}
                         className="px-3.5 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                       >
                         <span>

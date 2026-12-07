@@ -195,6 +195,14 @@ function sanitizeEmailText(value: unknown, fallback = ''): string {
   return cleaned || fallback;
 }
 
+function sanitizeSingleLineEmailText(value: unknown, fallback = ''): string {
+  const cleaned = sanitizeEmailText(value, '')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned || fallback;
+}
+
 function escapeHtml(value: string): string {
   return value
     .replace(/&/g, '&amp;')
@@ -227,14 +235,14 @@ function buildClassicEmailContent(
   subject: string,
   template: ClassicEmailTemplateInput
 ): { subject: string; text: string; html: string } {
-  const cleanSubject = sanitizeEmailText(subject, 'Notification ELECTRO-MEN');
-  const cleanSubtitle = sanitizeEmailText(template.subtitle, 'ELECTRO-MEN • Ouagadougou');
-  const cleanGreeting = sanitizeEmailText(template.greeting, 'Bonjour,');
+  const cleanSubject = sanitizeSingleLineEmailText(subject, 'Notification ELECTRO-MEN');
+  const cleanSubtitle = sanitizeSingleLineEmailText(template.subtitle, 'ELECTRO-MEN • Ouagadougou');
+  const cleanGreeting = sanitizeSingleLineEmailText(template.greeting, 'Bonjour,');
   const cleanIntro = sanitizeEmailText(template.intro);
   const cleanRows = (template.summaryRows || [])
     .map((row) => ({
-      label: sanitizeEmailText(row.label),
-      value: sanitizeEmailText(row.value)
+      label: sanitizeSingleLineEmailText(row.label),
+      value: sanitizeSingleLineEmailText(row.value)
     }))
     .filter((row) => row.label && row.value);
   const cleanParagraphs = (template.bodyParagraphs || [])
@@ -247,11 +255,11 @@ function buildClassicEmailContent(
 
   const textLines: string[] = [cleanGreeting, '', cleanIntro];
   if (template.highlightCode?.code) {
-    textLines.push('', `${sanitizeEmailText(template.highlightCode.label)} : ${sanitizeEmailText(template.highlightCode.code)}`);
+    textLines.push('', `${sanitizeSingleLineEmailText(template.highlightCode.label)} : ${sanitizeSingleLineEmailText(template.highlightCode.code)}`);
   }
   if (cleanRows.length > 0) {
     if (template.summaryTitle) {
-      textLines.push('', `${sanitizeEmailText(template.summaryTitle)} :`);
+      textLines.push('', `${sanitizeSingleLineEmailText(template.summaryTitle)} :`);
     } else {
       textLines.push('');
     }
@@ -449,13 +457,23 @@ async function sendEmailMessage(params: {
     throw new EmailDeliveryNotConfiguredError(status.errorMessage);
   }
 
+  const cleanRecipient = sanitizeSingleLineEmailText(params.to);
+  if (!cleanRecipient || /[<>\r\n]/.test(cleanRecipient) || !looksLikeEmailAddress(cleanRecipient)) {
+    throw new EmailDeliveryError('Adresse e-mail destinataire invalide.');
+  }
+  const cleanSubjectHeader = sanitizeSingleLineEmailText(params.subject, 'Notification ELECTRO-MEN');
+
   const startedAt = Date.now();
   const configuredFrom = cleanEnvValue(process.env.EMAIL_FROM);
 
   if (status.provider === 'brevo') {
     const brevoApiKey = cleanEnvValue(process.env.BREVO_API_KEY);
-    const sender = parseSenderIdentity(configuredFrom, cleanEnvValue(process.env.SMTP_USER));
-    const cleanToName = sanitizeEmailText(params.recipientName, '');
+    const rawSender = parseSenderIdentity(configuredFrom, cleanEnvValue(process.env.SMTP_USER));
+    const sender = {
+      name: sanitizeSingleLineEmailText(rawSender.name, 'ELECTRO-MEN'),
+      email: sanitizeSingleLineEmailText(rawSender.email)
+    };
+    const cleanToName = sanitizeSingleLineEmailText(params.recipientName, '');
 
     let response: Response;
     try {
@@ -471,11 +489,11 @@ async function sendEmailMessage(params: {
           sender,
           to: [
             {
-              email: params.to,
+              email: cleanRecipient,
               ...(cleanToName ? { name: cleanToName } : {})
             }
           ],
-          subject: params.subject,
+          subject: cleanSubjectHeader,
           htmlContent: params.html,
           textContent: params.text
         })
@@ -520,9 +538,9 @@ async function sendEmailMessage(params: {
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
-          from,
-          to: [params.to],
-          subject: params.subject,
+          from: sanitizeSingleLineEmailText(from),
+          to: [cleanRecipient],
+          subject: cleanSubjectHeader,
           text: params.text,
           html: params.html
         })
@@ -555,13 +573,13 @@ async function sendEmailMessage(params: {
   const parsedPort = Number(rawPort || (explicitSecure === false ? '587' : '465'));
   const port = Number.isSafeInteger(parsedPort) && parsedPort > 0 && parsedPort <= 65535 ? parsedPort : 587;
   const secure = explicitSecure !== undefined ? explicitSecure : port === 465;
-  const from = formatFromHeader(configuredFrom, smtpUser);
+  const from = sanitizeSingleLineEmailText(formatFromHeader(configuredFrom, smtpUser));
 
   const smtpConfig = { smtpHost, port, secure, smtpUser, smtpPass };
   const mailPayload = {
     from,
-    to: params.to,
-    subject: params.subject,
+    to: cleanRecipient,
+    subject: cleanSubjectHeader,
     text: params.text,
     html: params.html
   };
@@ -652,7 +670,6 @@ export async function sendInvestorPasswordResetOtpEmail(
   params: PasswordResetOtpEmailParams
 ): Promise<void> {
   const safeName = sanitizeEmailText(params.recipientName, 'Investisseur');
-  const minutes = Math.max(1, Math.round(params.expiresMinutes));
   const content = buildClassicEmailContent(
     'ELECTRO-MEN - Code de réinitialisation de mot de passe',
     {
@@ -664,7 +681,7 @@ export async function sendInvestorPasswordResetOtpEmail(
         code: params.code
       },
       bodyParagraphs: [
-        `Ce code est valable pendant ${minutes} minutes. Ne le partagez avec personne.`,
+        'Ne partagez ce code avec personne.',
         'Si vous n’êtes pas à l’origine de cette demande, vous pouvez ignorer cet e-mail : votre mot de passe actuel reste inchangé.'
       ],
       closingNote: 'Cordialement, L’équipe ELECTRO-MEN.'
@@ -680,7 +697,6 @@ export async function sendClientVerificationOtpEmail(params: {
   expiresMinutes?: number;
 }): Promise<void> {
   const safeName = sanitizeEmailText(params.recipientName, 'Client');
-  const minutes = Math.max(1, Math.round(params.expiresMinutes ?? 10));
   const content = buildClassicEmailContent(
     'ELECTRO-MEN - Vérification de votre adresse e-mail',
     {
@@ -692,13 +708,13 @@ export async function sendClientVerificationOtpEmail(params: {
         code: params.code
       },
       bodyParagraphs: [
-        `Ce code expire dans ${minutes} minutes.`,
+        'Saisissez ce code dans l’application pour finaliser votre vérification. Ne le partagez avec personne.',
         'Si vous n’avez pas créé de compte sur ELECTRO-MEN, ignorez simplement ce message.'
       ],
       closingNote: 'Cordialement, L’équipe ELECTRO-MEN.'
     }
   );
-  await sendEmailMessage({ to: params.to, ...content });
+  await sendEmailMessage({ to: params.to, recipientName: safeName, ...content });
 }
 
 export async function sendAccountWelcomeEmail(params: {
