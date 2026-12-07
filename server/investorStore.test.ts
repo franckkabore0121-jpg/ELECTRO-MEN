@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Client } from 'pg';
 import {
   buildPostgresPoolConfig,
   getSafePostgresTarget,
+  initializeUserStore,
+  isMemoryStoreActive,
+  isPlaceholderDatabaseUrl,
   redactPostgresCredentials,
   sanitizeDatabaseUrlInput
 } from './investorStore.ts';
@@ -80,5 +83,36 @@ describe('buildPostgresPoolConfig', () => {
     );
     expect(verified.ssl).toBeUndefined();
     expect(verified.connectionString).toContain('sslmode=verify-full');
+  });
+
+  it('identifies template placeholder DATABASE_URL values and falls back cleanly in preview without PG error logs', async () => {
+    expect(isPlaceholderDatabaseUrl('postgresql://USER:PASSWORD@HOST:5432/DATABASE?sslmode=require')).toBe(true);
+    expect(isPlaceholderDatabaseUrl('postgresql://user:pass@your-neon-host.neon.tech/dbname')).toBe(true);
+    expect(isPlaceholderDatabaseUrl('postgresql://neondb_owner:npg_real@ep-cool-rain-123456.us-east-2.aws.neon.tech/neondb?sslmode=require')).toBe(false);
+    expect(isPlaceholderDatabaseUrl('postgresql://postgres:secret@localhost:5432/electromen')).toBe(false);
+
+    const prevDbUrl = process.env.DATABASE_URL;
+    const prevVercel = process.env.VERCEL;
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    try {
+      delete process.env.VERCEL;
+      process.env.DATABASE_URL = 'postgresql://USER:PASSWORD@HOST:5432/DATABASE?sslmode=require';
+      await initializeUserStore({
+        legacyInvestorFile: 'data/__nonexistent_investors_placeholder__.json',
+        legacyClientFile: 'data/__nonexistent_clients_placeholder__.json',
+        legacyAdmins: () => []
+      });
+      expect(isMemoryStoreActive()).toBe(true);
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+      warnSpy.mockRestore();
+      if (prevDbUrl !== undefined) process.env.DATABASE_URL = prevDbUrl;
+      else delete process.env.DATABASE_URL;
+      if (prevVercel !== undefined) process.env.VERCEL = prevVercel;
+      else delete process.env.VERCEL;
+    }
   });
 });

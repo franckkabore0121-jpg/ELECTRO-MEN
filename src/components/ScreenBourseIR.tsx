@@ -136,7 +136,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
       return false;
     }
   });
-  const [authMode, setAuthMode] = useState<'login' | 'register'>(() =>
+  const [authMode, setAuthMode] = useState<'login' | 'register' | 'forgot_password'>(() =>
     hasSeenInvestorAccount ? 'login' : 'register'
   );
   const [isCustomOrderOpen, setIsCustomOrderOpen] = useState(false);
@@ -158,7 +158,21 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
   const [loginPassword, setLoginPassword] = useState('');
   const [loginPasswordError, setLoginPasswordError] = useState<string | null>(null);
   const [loginError, setLoginError] = useState<string | null>(null);
+  const [loginSuccessBanner, setLoginSuccessBanner] = useState<string | null>(null);
   const [loginLoading, setLoginLoading] = useState(false);
+
+  // 3-Step Forgot Password OTP State (resetToken kept strictly in React state memory)
+  const [forgotStep, setForgotStep] = useState<'email' | 'otp' | 'new_password'>('email');
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [forgotOtp, setForgotOtp] = useState('');
+  const [forgotResetToken, setForgotResetToken] = useState('');
+  const [forgotNewPassword, setForgotNewPassword] = useState('');
+  const [forgotConfirmPassword, setForgotConfirmPassword] = useState('');
+  const [forgotNewPasswordError, setForgotNewPasswordError] = useState<string | null>(null);
+  const [forgotLoading, setForgotLoading] = useState(false);
+  const [forgotError, setForgotError] = useState<string | null>(null);
+  const [forgotInfo, setForgotInfo] = useState<string | null>(null);
+  const [forgotResendCooldown, setForgotResendCooldown] = useState(0);
 
   const [activeInvestor, setActiveInvestor] = useState<RegisteredInvestor | null>(null);
   const [subscriptionHistory, setSubscriptionHistory] = useState<InvestorSubscriptionHistory[]>([]);
@@ -217,6 +231,14 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
       isMounted = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (forgotResendCooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setForgotResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [forgotResendCooldown]);
 
   useEffect(() => {
     if (!isLoggedIn || !activeInvestor) {
@@ -413,6 +435,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
+    setLoginSuccessBanner(null);
     setLoginPasswordError(null);
 
     const passwordCheck = validateStrongPassword(loginPassword.trim());
@@ -455,6 +478,155 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
       setLoginError('La connexion est momentanément indisponible. Veuillez réessayer.');
     } finally {
       setLoginLoading(false);
+    }
+  };
+
+  const openForgotPasswordFlow = () => {
+    setAuthMode('forgot_password');
+    setForgotStep('email');
+    setForgotEmail(loginEmail.trim());
+    setForgotOtp('');
+    setForgotResetToken('');
+    setForgotNewPassword('');
+    setForgotConfirmPassword('');
+    setForgotNewPasswordError(null);
+    setForgotError(null);
+    setForgotInfo(null);
+    setLoginError(null);
+    setLoginSuccessBanner(null);
+  };
+
+  const submitForgotRequestOtp = async (isResend = false) => {
+    const cleanEmail = forgotEmail.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setForgotError('Veuillez saisir une adresse e-mail valide.');
+      return;
+    }
+    setForgotError(null);
+    if (!isResend) setForgotInfo(null);
+    setForgotLoading(true);
+    try {
+      const res = await fetch('/api/investor/password-reset/request', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: cleanEmail })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        if (typeof data.retryAfterSeconds === 'number' && data.retryAfterSeconds > 0) {
+          setForgotResendCooldown(data.retryAfterSeconds);
+        }
+        setForgotError(data.error || 'Impossible d’envoyer le code de réinitialisation.');
+        return;
+      }
+      setForgotEmail(cleanEmail);
+      setForgotInfo(
+        data.message ||
+          'Si un compte investisseur est associé à cette adresse e-mail, un code à 6 chiffres vient d’être envoyé.'
+      );
+      setForgotOtp('');
+      setForgotStep('otp');
+      setForgotResendCooldown(45);
+    } catch {
+      setForgotError('Le serveur est momentanément indisponible. Veuillez réessayer.');
+    } finally {
+      setForgotLoading(false);
+    }
+  };
+
+  const handleForgotRequestOtpSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitForgotRequestOtp(false);
+  };
+
+  const handleForgotVerifyOtpSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanEmail = forgotEmail.trim().toLowerCase();
+    const cleanCode = forgotOtp.replace(/\D/g, '').trim();
+    if (!/^\d{6}$/.test(cleanCode)) {
+      setForgotError('Saisissez le code à 6 chiffres reçu par e-mail.');
+      return;
+    }
+    setForgotError(null);
+    setForgotLoading(true);
+    try {
+      const res = await fetch('/api/investor/password-reset/verify-otp', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: cleanEmail, code: cleanCode })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success || typeof data.resetToken !== 'string') {
+        setForgotError(data.error || 'Code de vérification invalide ou expiré.');
+        return;
+      }
+      setForgotResetToken(data.resetToken);
+      setForgotOtp('');
+      setForgotInfo(data.message || 'Code vérifié. Définissez votre nouveau mot de passe.');
+      setForgotStep('new_password');
+    } catch {
+      setForgotError('Impossible de vérifier le code pour le moment. Veuillez réessayer.');
+    } finally {
+      setForgotLoading(false);
+    }
+  };
+
+  const handleForgotConfirmPasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setForgotError(null);
+    setForgotNewPasswordError(null);
+    const cleanEmail = forgotEmail.trim().toLowerCase();
+    const strengthCheck = validateStrongPassword(forgotNewPassword, { email: cleanEmail });
+    if (!strengthCheck.isValid) {
+      setForgotNewPasswordError(INVESTOR_PASSWORD_ERROR);
+      return;
+    }
+    if (forgotNewPassword !== forgotConfirmPassword) {
+      setForgotError('La confirmation du mot de passe ne correspond pas.');
+      return;
+    }
+    if (!forgotResetToken) {
+      setForgotError('Session de réinitialisation expirée. Veuillez recommencer.');
+      setForgotStep('email');
+      return;
+    }
+    setForgotLoading(true);
+    try {
+      const res = await fetch('/api/investor/password-reset/confirm', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: cleanEmail,
+          resetToken: forgotResetToken,
+          newPassword: forgotNewPassword,
+          confirmPassword: forgotConfirmPassword
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        setForgotError(data.error || 'La réinitialisation du mot de passe a échoué.');
+        return;
+      }
+      setForgotResetToken('');
+      setForgotNewPassword('');
+      setForgotConfirmPassword('');
+      setForgotOtp('');
+      setForgotStep('email');
+      setForgotInfo(null);
+      setLoginEmail(cleanEmail);
+      setLoginPassword('');
+      setLoginError(null);
+      setLoginSuccessBanner(
+        data.message || 'Votre mot de passe a été réinitialisé avec succès. Connectez-vous.'
+      );
+      setAuthMode('login');
+    } catch {
+      setForgotError('Impossible d’enregistrer le nouveau mot de passe pour le moment.');
+    } finally {
+      setForgotLoading(false);
     }
   };
 
@@ -826,9 +998,15 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
         <section className="max-w-xl mx-auto p-5 sm:p-6 bg-white rounded-2xl border-2 border-amber-400 shadow-xl space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
             <div className="flex items-center gap-2">
-              <span className="material-symbols-outlined text-amber-600 text-2xl">account_circle</span>
+              <span className="material-symbols-outlined text-amber-600 text-2xl">
+                {authMode === 'forgot_password' ? 'lock_reset' : 'account_circle'}
+              </span>
               <h2 className="font-syne text-lg font-extrabold text-slate-900">
-                {authMode === 'register' ? 'Devenir Investisseur ELECTRO-MEN' : 'Connexion Investisseur'}
+                {authMode === 'register'
+                  ? 'Devenir Investisseur ELECTRO-MEN'
+                  : authMode === 'forgot_password'
+                  ? 'Réinitialisation du mot de passe'
+                  : 'Connexion Investisseur'}
               </h2>
             </div>
             <div className="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200 self-start sm:self-auto">
@@ -838,9 +1016,10 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                   setAuthMode('login');
                   setLoginError(null);
                   setRegError(null);
+                  setForgotError(null);
                 }}
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                  authMode === 'login'
+                  authMode === 'login' || authMode === 'forgot_password'
                     ? 'bg-slate-900 text-white shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
@@ -852,7 +1031,9 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                 onClick={() => {
                   setAuthMode('register');
                   setLoginError(null);
+                  setLoginSuccessBanner(null);
                   setRegError(null);
+                  setForgotError(null);
                 }}
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                   authMode === 'register'
@@ -1022,8 +1203,220 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                     <span>{regLoading ? 'Création du compte...' : 'Créer mon compte et accéder à mon espace'}</span>
                   </button>
                 </form>
+          ) : authMode === 'forgot_password' ? (
+            <div className="space-y-4 text-xs">
+              {forgotInfo && (
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-medium flex items-start gap-2">
+                  <span className="material-symbols-outlined text-base text-emerald-700 shrink-0">mark_email_read</span>
+                  <span>{forgotInfo}</span>
+                </div>
+              )}
+
+              {forgotError && (
+                <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-300 text-red-700 text-xs font-semibold flex items-start gap-2">
+                  <span className="material-symbols-outlined text-base shrink-0">error</span>
+                  <span>{forgotError}</span>
+                </div>
+              )}
+
+              {forgotStep === 'email' && (
+                <form onSubmit={handleForgotRequestOtpSubmit} className="space-y-3.5">
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Entrez l’adresse e-mail de votre compte investisseur. Nous vous enverrons un code de vérification à 6 chiffres valable 10 minutes.
+                  </p>
+                  <div>
+                    <label htmlFor="investor-forgot-email" className="text-[11px] font-bold uppercase text-slate-700 block mb-1">
+                      Adresse e-mail
+                    </label>
+                    <input
+                      id="investor-forgot-email"
+                      type="email"
+                      required
+                      autoComplete="email"
+                      value={forgotEmail}
+                      onChange={(e) => {
+                        setForgotEmail(e.target.value);
+                        if (forgotError) setForgotError(null);
+                      }}
+                      placeholder="nom@exemple.com"
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs text-slate-900 focus:bg-white focus:border-amber-500 outline-none"
+                    />
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthMode('login');
+                        setForgotError(null);
+                      }}
+                      className="sm:w-1/3 py-3 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer transition-colors"
+                    >
+                      Retour
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={forgotLoading}
+                      className="flex-1 py-3 px-4 rounded-xl btn-gold-prestige font-bold text-xs uppercase tracking-wider shadow-md cursor-pointer active:scale-95 flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-wait"
+                    >
+                      <span className="material-symbols-outlined text-base">send</span>
+                      <span>{forgotLoading ? 'Envoi du code...' : 'Envoyer le code par e-mail'}</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {forgotStep === 'otp' && (
+                <form onSubmit={handleForgotVerifyOtpSubmit} className="space-y-3.5">
+                  <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                    <span className="text-[11px] text-slate-700 truncate font-medium">
+                      E-mail : <strong className="text-slate-900">{forgotEmail}</strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setForgotStep('email');
+                        setForgotOtp('');
+                        setForgotError(null);
+                        setForgotInfo(null);
+                      }}
+                      className="text-[11px] font-bold text-amber-700 hover:underline shrink-0 cursor-pointer"
+                    >
+                      Modifier
+                    </button>
+                  </div>
+
+                  <div>
+                    <label htmlFor="investor-forgot-otp" className="text-[11px] font-bold uppercase text-slate-700 block mb-1">
+                      Code de vérification à 6 chiffres
+                    </label>
+                    <input
+                      id="investor-forgot-otp"
+                      type="text"
+                      inputMode="numeric"
+                      pattern="\d{6}"
+                      maxLength={6}
+                      required
+                      autoComplete="one-time-code"
+                      value={forgotOtp}
+                      onChange={(e) => {
+                        setForgotOtp(e.target.value.replace(/\D/g, '').slice(0, 6));
+                        if (forgotError) setForgotError(null);
+                      }}
+                      placeholder="••••••"
+                      className="w-full bg-slate-50 border border-slate-300 rounded-xl p-3 text-center font-mono text-lg font-extrabold tracking-[0.5em] text-slate-900 focus:bg-white focus:border-amber-500 outline-none"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between text-[11px]">
+                    <button
+                      type="button"
+                      disabled={forgotResendCooldown > 0 || forgotLoading}
+                      onClick={() => submitForgotRequestOtp(true)}
+                      className="font-bold text-amber-700 hover:text-amber-800 disabled:text-slate-400 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      {forgotResendCooldown > 0
+                        ? `Renvoyer un code dans ${forgotResendCooldown}s`
+                        : 'Renvoyer un nouveau code'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthMode('login');
+                        setForgotError(null);
+                      }}
+                      className="text-slate-500 hover:text-slate-800 font-semibold cursor-pointer"
+                    >
+                      Annuler
+                    </button>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={forgotLoading || forgotOtp.length !== 6}
+                    className="w-full py-3.5 px-4 rounded-xl btn-gold-prestige font-bold text-xs uppercase tracking-wider shadow-md cursor-pointer active:scale-95 flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed"
+                  >
+                    <span className="material-symbols-outlined text-base">verified_user</span>
+                    <span>{forgotLoading ? 'Vérification...' : 'Vérifier le code'}</span>
+                  </button>
+                </form>
+              )}
+
+              {forgotStep === 'new_password' && (
+                <form onSubmit={handleForgotConfirmPasswordSubmit} className="space-y-3.5">
+                  <InvestorPasswordInput
+                    id="investor-forgot-new-password"
+                    label="Nouveau mot de passe *"
+                    value={forgotNewPassword}
+                    onChange={(value) => {
+                      setForgotNewPassword(value);
+                      if (forgotNewPasswordError) setForgotNewPasswordError(null);
+                      if (forgotError) setForgotError(null);
+                    }}
+                    placeholder="Choisissez un mot de passe solide"
+                    autoComplete="new-password"
+                    error={forgotNewPasswordError}
+                    showHint={true}
+                    inputClassName="font-mono"
+                  />
+
+                  <InvestorPasswordInput
+                    id="investor-forgot-confirm-password"
+                    label="Confirmer le nouveau mot de passe *"
+                    value={forgotConfirmPassword}
+                    onChange={(value) => {
+                      setForgotConfirmPassword(value);
+                      if (forgotError) setForgotError(null);
+                    }}
+                    placeholder="Répétez le nouveau mot de passe"
+                    autoComplete="new-password"
+                    showHint={false}
+                    error={
+                      forgotConfirmPassword.length > 0 && forgotNewPassword !== forgotConfirmPassword
+                        ? 'Les mots de passe ne correspondent pas.'
+                        : null
+                    }
+                    inputClassName={`font-mono ${
+                      forgotConfirmPassword.length > 0 && forgotNewPassword === forgotConfirmPassword
+                        ? 'border-emerald-400 focus:border-emerald-500'
+                        : ''
+                    }`}
+                  />
+
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthMode('login');
+                        setForgotResetToken('');
+                        setForgotNewPassword('');
+                        setForgotConfirmPassword('');
+                        setForgotError(null);
+                      }}
+                      className="sm:w-1/3 py-3 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer transition-colors"
+                    >
+                      Annuler
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={forgotLoading}
+                      className="flex-1 py-3 px-4 rounded-xl btn-gold-prestige font-bold text-xs uppercase tracking-wider shadow-md cursor-pointer active:scale-95 flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-wait"
+                    >
+                      <span className="material-symbols-outlined text-base">lock_reset</span>
+                      <span>{forgotLoading ? 'Enregistrement...' : 'Enregistrer le nouveau mot de passe'}</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
           ) : (
             <form onSubmit={handleLogin} className="space-y-3.5 text-xs">
+              {loginSuccessBanner && (
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-900 text-xs font-semibold flex items-start gap-2">
+                  <span className="material-symbols-outlined text-base text-emerald-700 shrink-0">check_circle</span>
+                  <span>{loginSuccessBanner}</span>
+                </div>
+              )}
+
               <div>
                 <label className="text-[11px] font-bold uppercase text-slate-700 block mb-1">
                   Adresse e-mail
@@ -1052,6 +1445,16 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                 error={loginPasswordError}
                 showHint={true}
               />
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={openForgotPasswordFlow}
+                  className="text-[11px] font-bold text-amber-700 hover:text-amber-800 hover:underline cursor-pointer"
+                >
+                  Mot de passe oublié ?
+                </button>
+              </div>
 
               {loginError && (
                 <div className="p-2.5 rounded-lg bg-red-50 border border-red-300 text-red-700 text-xs font-semibold">

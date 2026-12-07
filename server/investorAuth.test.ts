@@ -78,3 +78,245 @@ describe('investor password credentials', () => {
     expect(decryptInvestorEscrowPassword(record.passwordEscrow)).toBe(generated);
   });
 });
+
+import crypto from 'node:crypto';
+import {
+  type StoredUser,
+  clearUserOtps,
+  consumeInvestorPasswordResetAndUpdatePassword,
+  createInvestor,
+  createInvestorSession,
+  deleteInvestorPasswordReset,
+  findInvestorByEmail,
+  findInvestorBySession,
+  findInvestorPasswordReset,
+  incrementInvestorPasswordResetAttempts,
+  initializeUserStore,
+  issueInvestorPasswordResetToken,
+  saveInvestorPasswordResetOtp
+} from './investorStore.ts';
+import { generateSecureOtpCode, hashOtpCode, verifyOtpCodeConstantTime } from './security.ts';
+import {
+  EmailDeliveryNotConfiguredError,
+  isEmailDeliveryConfigured,
+  sendInvestorPasswordResetOtpEmail
+} from './emailService.ts';
+
+type TestInvestorUser = StoredUser &
+  InvestorPasswordRecord & {
+    status: string;
+    role: 'investor';
+    passwordEscrow?: ReturnType<typeof encryptInvestorEscrowPassword>;
+  };
+
+function buildTestInvestor(id: string, email: string, phone: string, status: string, password: string): TestInvestorUser {
+  const base: TestInvestorUser = {
+    id,
+    email,
+    phone,
+    status,
+    role: 'investor'
+  };
+  return withInvestorPassword(base, password);
+}
+
+describe('investor 3-step OTP password reset flow', () => {
+  it('completes OTP generation, verification, single-use reset token consumption, session revocation, and login verification', async () => {
+    const prevDbUrl = process.env.DATABASE_URL;
+    delete process.env.DATABASE_URL;
+
+    try {
+      await initializeUserStore({
+        legacyInvestorFile: 'data/__nonexistent_investors_reset__.json',
+        legacyClientFile: 'data/__nonexistent_clients_reset__.json',
+        legacyAdmins: () => []
+      });
+      await clearUserOtps();
+
+      const email = 'reset.investor@electromen.bf';
+      const oldPassword = 'OldSecurePassword123!';
+      const newPassword = 'NewSecurePassword456!';
+
+      await createInvestor(buildTestInvestor('inv-reset-1', email, '+22670001122', 'approuve', oldPassword));
+
+      const activeSessionTokenHash = crypto.createHash('sha256').update('old-session-token').digest('hex');
+      await createInvestorSession(activeSessionTokenHash, 'inv-reset-1', new Date(Date.now() + 3600_000));
+      expect(await findInvestorBySession(activeSessionTokenHash)).toBeDefined();
+
+      // Step 1: Generate & store hashed 6-digit OTP (never plaintext)
+      const otpCode = generateSecureOtpCode();
+      expect(otpCode).toMatch(/^\d{6}$/);
+      const otpHash = hashOtpCode(email, otpCode);
+      expect(otpHash).not.toContain(otpCode);
+
+      await saveInvestorPasswordResetOtp(email, otpHash, new Date(Date.now() + 10 * 60 * 1000));
+      const storedReset = await findInvestorPasswordReset(email);
+      expect(storedReset).toBeDefined();
+      expect(storedReset?.otpHash).toBe(otpHash);
+
+      // Wrong OTP fails constant-time check and increments attempts
+      const wrongCode = otpCode === '123456' ? '654321' : '123456';
+      expect(verifyOtpCodeConstantTime(email, wrongCode, storedReset!.otpHash)).toBe(false);
+      expect(await incrementInvestorPasswordResetAttempts(email)).toBe(1);
+
+      // Step 2: Correct OTP verifies and issues single-use resetToken while invalidating the OTP
+      expect(verifyOtpCodeConstantTime(email, otpCode, storedReset!.otpHash)).toBe(true);
+      const rawResetToken = crypto.randomBytes(32).toString('hex');
+      const resetTokenHash = crypto.createHash('sha256').update(rawResetToken).digest('hex');
+      const issued = await issueInvestorPasswordResetToken(
+        email,
+        resetTokenHash,
+        new Date(Date.now() + 10 * 60 * 1000)
+      );
+      expect(issued).toBe(true);
+
+      // OTP cannot be verified a second time
+      const afterTokenIssue = await findInvestorPasswordReset(email);
+      expect(afterTokenIssue?.otpHash).toBe('');
+      expect(await issueInvestorPasswordResetToken(email, 'another-hash', new Date(Date.now() + 60_000))).toBe(false);
+
+      // Step 3: Wrong resetToken fails
+      const wrongTokenOutcome = await consumeInvestorPasswordResetAndUpdatePassword<TestInvestorUser>({
+        email,
+        resetTokenHash: crypto.createHash('sha256').update('wrong-token').digest('hex'),
+        buildUpdatedInvestor: (current) => withInvestorPassword(current, newPassword)
+      });
+      expect(wrongTokenOutcome).toEqual({ ok: false, reason: 'invalid_or_expired' });
+
+      // Valid resetToken succeeds, updates password hash, deletes reset entry, and revokes old sessions
+      const successOutcome = await consumeInvestorPasswordResetAndUpdatePassword<TestInvestorUser>({
+        email,
+        resetTokenHash,
+        buildUpdatedInvestor: (current) => ({
+          ...withInvestorPassword(current, newPassword),
+          passwordEscrow: encryptInvestorEscrowPassword(newPassword)
+        })
+      });
+      expect(successOutcome.ok).toBe(true);
+      expect(await findInvestorPasswordReset(email)).toBeUndefined();
+      expect(await findInvestorBySession(activeSessionTokenHash)).toBeUndefined();
+
+      // Replaying the same resetToken fails (strictly single-use)
+      const replayOutcome = await consumeInvestorPasswordResetAndUpdatePassword<TestInvestorUser>({
+        email,
+        resetTokenHash,
+        buildUpdatedInvestor: (current) => withInvestorPassword(current, 'AnotherPass789!')
+      });
+      expect(replayOutcome).toEqual({ ok: false, reason: 'invalid_or_expired' });
+
+      // Updated investor logs in immediately with new password and old password is rejected
+      const updatedInvestor = await findInvestorByEmail<TestInvestorUser>(email);
+      expect(updatedInvestor).toBeDefined();
+      expect(verifyInvestorPassword(newPassword, updatedInvestor!)).toBe(true);
+      expect(verifyInvestorPassword(oldPassword, updatedInvestor!)).toBe(false);
+    } finally {
+      if (prevDbUrl !== undefined) process.env.DATABASE_URL = prevDbUrl;
+    }
+  }, 20000);
+
+  it('rejects reset token consumption for blocked accounts and expired tokens', async () => {
+    const prevDbUrl = process.env.DATABASE_URL;
+    delete process.env.DATABASE_URL;
+
+    try {
+      await initializeUserStore({
+        legacyInvestorFile: 'data/__nonexistent_investors_reset2__.json',
+        legacyClientFile: 'data/__nonexistent_clients_reset2__.json',
+        legacyAdmins: () => []
+      });
+      await clearUserOtps();
+
+      const email = 'blocked.investor@electromen.bf';
+      await createInvestor(buildTestInvestor('inv-reset-blocked', email, '+22670003344', 'bloque', 'InitialPass123!'));
+
+      const otpHash = hashOtpCode(email, '123456');
+      await saveInvestorPasswordResetOtp(email, otpHash, new Date(Date.now() + 60_000));
+      const tokenHash = crypto.createHash('sha256').update('blocked-token').digest('hex');
+      await issueInvestorPasswordResetToken(email, tokenHash, new Date(Date.now() + 60_000));
+
+      const blockedResult = await consumeInvestorPasswordResetAndUpdatePassword<TestInvestorUser>({
+        email,
+        resetTokenHash: tokenHash,
+        buildUpdatedInvestor: (current) => withInvestorPassword(current, 'ShouldNotWork123!')
+      });
+      expect(blockedResult).toEqual({ ok: false, reason: 'account_unavailable' });
+
+      // Expired reset token is rejected
+      const activeEmail = 'expired.token@electromen.bf';
+      await createInvestor(
+        buildTestInvestor('inv-reset-expired', activeEmail, '+22670005566', 'approuve', 'InitialPass123!')
+      );
+      await saveInvestorPasswordResetOtp(activeEmail, hashOtpCode(activeEmail, '654321'), new Date(Date.now() + 60_000));
+      const expiredTokenHash = crypto.createHash('sha256').update('expired-token').digest('hex');
+      await issueInvestorPasswordResetToken(activeEmail, expiredTokenHash, new Date(Date.now() - 1000));
+
+      const expiredResult = await consumeInvestorPasswordResetAndUpdatePassword<TestInvestorUser>({
+        email: activeEmail,
+        resetTokenHash: expiredTokenHash,
+        buildUpdatedInvestor: (current) => withInvestorPassword(current, 'ShouldNotWork123!')
+      });
+      expect(expiredResult).toEqual({ ok: false, reason: 'invalid_or_expired' });
+      await deleteInvestorPasswordReset(activeEmail);
+    } finally {
+      if (prevDbUrl !== undefined) process.env.DATABASE_URL = prevDbUrl;
+    }
+  });
+
+  it('detects missing email configuration and HTML-escapes recipient data when sending via Resend', async () => {
+    const prevResend = process.env.RESEND_API_KEY;
+    const prevSmtpHost = process.env.SMTP_HOST;
+    const prevSmtpUser = process.env.SMTP_USER;
+    const prevSmtpPass = process.env.SMTP_PASS;
+    const prevFetch = globalThis.fetch;
+
+    try {
+      delete process.env.RESEND_API_KEY;
+      delete process.env.SMTP_HOST;
+      delete process.env.SMTP_USER;
+      delete process.env.SMTP_PASS;
+
+      expect(isEmailDeliveryConfigured()).toBe(false);
+      await expect(
+        sendInvestorPasswordResetOtpEmail({
+          to: 'inv@electromen.bf',
+          recipientName: 'Aminata',
+          code: '482910',
+          expiresMinutes: 10
+        })
+      ).rejects.toBeInstanceOf(EmailDeliveryNotConfiguredError);
+
+      process.env.RESEND_API_KEY = 're_test_dummy_key';
+      expect(isEmailDeliveryConfigured()).toBe(true);
+
+      let sentBody = '';
+      globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+        sentBody = String(init?.body || '');
+        return new Response(JSON.stringify({ id: 'email_123' }), { status: 200 });
+      }) as typeof fetch;
+
+      await sendInvestorPasswordResetOtpEmail({
+        to: 'inv@electromen.bf',
+        recipientName: '<script>alert(1)</script>',
+        code: '482910',
+        expiresMinutes: 10
+      });
+
+      const parsed = JSON.parse(sentBody) as { html: string; to: string[] };
+      expect(parsed.to).toEqual(['inv@electromen.bf']);
+      expect(parsed.html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+      expect(parsed.html).not.toContain('<script>');
+      expect(parsed.html).toContain('482910');
+    } finally {
+      globalThis.fetch = prevFetch;
+      if (prevResend !== undefined) process.env.RESEND_API_KEY = prevResend;
+      else delete process.env.RESEND_API_KEY;
+      if (prevSmtpHost !== undefined) process.env.SMTP_HOST = prevSmtpHost;
+      else delete process.env.SMTP_HOST;
+      if (prevSmtpUser !== undefined) process.env.SMTP_USER = prevSmtpUser;
+      else delete process.env.SMTP_USER;
+      if (prevSmtpPass !== undefined) process.env.SMTP_PASS = prevSmtpPass;
+      else delete process.env.SMTP_PASS;
+    }
+  });
+});
+

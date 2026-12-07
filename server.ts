@@ -10,6 +10,7 @@ import {
   closeInvestorStore,
   checkUserStoreConnection,
   clearUserOtps,
+  consumeInvestorPasswordResetAndUpdatePassword,
   createArchiveRecord,
   createUser,
   createUserWithOtp,
@@ -17,6 +18,7 @@ import {
   createInvestorSession,
   createUserSession,
   deleteInvestor,
+  deleteInvestorPasswordReset,
   deleteInvestorSessions,
   deleteUser,
   deleteOtherInvestorSessions,
@@ -28,11 +30,14 @@ import {
   findInvestorByEmail,
   findInvestorByIdentifier,
   findInvestorBySession,
+  findInvestorPasswordReset,
   findUserByEmail,
   findUserById,
   findUserBySession,
+  incrementInvestorPasswordResetAttempts,
   initializeUserStore,
   isMemoryStoreActive,
+  issueInvestorPasswordResetToken,
   logPostgresError,
   redactPostgresCredentials,
   initializeAdminSecurity,
@@ -51,6 +56,7 @@ import {
   replaceUsersByRole,
   reserveOperationShares,
   releaseOperationShares,
+  saveInvestorPasswordResetOtp,
   saveUserOtp,
   updateUser,
   updateInvestor,
@@ -58,6 +64,11 @@ import {
   updateOperationInventory
 } from './server/investorStore.ts';
 import type { AdminSecuritySettings, ArchivedRecord, OperationInventory, StoredUser, UserRole } from './server/investorStore.ts';
+import {
+  EmailDeliveryError,
+  isEmailDeliveryConfigured,
+  sendInvestorPasswordResetOtpEmail
+} from './server/emailService.ts';
 import {
   appendApplicationRecord,
   type AtomicCourseEnrollmentRecord,
@@ -120,6 +131,7 @@ import {
   rejectMaliciousPayloadMiddleware,
   sanitizePlainText,
   securityHeadersMiddleware,
+  SlidingWindowRateLimiter,
   validateEmailInput,
   validateNewAdminRoutePath,
   validatePhoneInput,
@@ -332,6 +344,48 @@ const otpRegisterRateLimiter = createRateLimitMiddleware({
       );
     }
   }
+});
+
+const passwordResetRequestRateLimiter = createRateLimitMiddleware({
+  maxRequests: 6,
+  windowMs: 15 * 60 * 1000,
+  minIntervalMs: 5000,
+  blockDurationMs: 15 * 60 * 1000,
+  keyFn: (req) => `pwreset-req:${getClientIp(req)}`,
+  limitMessage: 'Trop de demandes de réinitialisation effectuées.',
+  cooldownMessage: 'Veuillez patienter quelques secondes avant de redemander un code.',
+  onBlocked: ({ req, key, reason }) => {
+    if (reason === 'limit') {
+      recordSecurityAlert(
+        'password_reset_rate_limit',
+        `Demandes excessives de réinitialisation mot de passe depuis IP ${getClientIp(req)}.`,
+        key
+      );
+    }
+  }
+});
+
+const passwordResetEmailCooldownLimiter = new SlidingWindowRateLimiter({
+  maxRequests: 5,
+  windowMs: 30 * 60 * 1000,
+  minIntervalMs: 45 * 1000,
+  blockDurationMs: 15 * 60 * 1000
+});
+
+const passwordResetVerifyRateLimiter = createRateLimitMiddleware({
+  maxRequests: 12,
+  windowMs: 10 * 60 * 1000,
+  blockDurationMs: 10 * 60 * 1000,
+  keyFn: (req) => `pwreset-ver:${getClientIp(req)}`,
+  limitMessage: 'Trop de tentatives de vérification de code OTP.'
+});
+
+const passwordResetConfirmRateLimiter = createRateLimitMiddleware({
+  maxRequests: 8,
+  windowMs: 10 * 60 * 1000,
+  blockDurationMs: 15 * 60 * 1000,
+  keyFn: (req) => `pwreset-cfm:${getClientIp(req)}`,
+  limitMessage: 'Trop de tentatives de confirmation du mot de passe.'
 });
 
 const fundRequestRateLimiter = createRateLimitMiddleware({
@@ -1793,6 +1847,241 @@ app.post('/api/investor/login', authRateLimiter, async (req: Request, res: Respo
     return res.status(500).json({ success: false, error: 'La connexion est momentanément indisponible.' });
   }
 });
+
+const INVESTOR_OTP_TTL_MS = 10 * 60 * 1000;
+const INVESTOR_RESET_TOKEN_TTL_MS = 10 * 60 * 1000;
+const INVESTOR_OTP_MAX_ATTEMPTS = 5;
+
+app.post('/api/investor/password-reset/request', passwordResetRequestRateLimiter, asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
+  const cleanEmail = validateEmailInput(req.body?.email);
+  if (!cleanEmail) {
+    return res.status(400).json({
+      success: false,
+      error: 'Veuillez saisir une adresse e-mail valide.'
+    });
+  }
+
+  const emailLimit = passwordResetEmailCooldownLimiter.checkAndRecord(`pwreset-email:${cleanEmail}`);
+  if (!emailLimit.allowed) {
+    res.setHeader('Retry-After', String(emailLimit.retryAfterSeconds));
+    return res.status(429).json({
+      success: false,
+      retryAfterSeconds: emailLimit.retryAfterSeconds,
+      error: `Veuillez patienter ${emailLimit.retryAfterSeconds} secondes avant de demander un nouveau code.`
+    });
+  }
+
+  const requireEmailService = Boolean(process.env.VERCEL || process.env.NODE_ENV === 'production');
+  if (requireEmailService && !isEmailDeliveryConfigured()) {
+    return res.status(503).json({
+      success: false,
+      error: 'Le service d’envoi d’e-mails n’est pas encore configuré sur le serveur.'
+    });
+  }
+
+  const neutralMessage =
+    'Si un compte investisseur est associé à cette adresse e-mail, un code de vérification à 6 chiffres vient d’être envoyé (valable 10 minutes).';
+
+  const investor = await findInvestorByEmail<ServerInvestorUser>(cleanEmail);
+  if (!investor || investor.status === 'bloque' || investor.status === 'suspendu') {
+    return res.json({
+      success: true,
+      message: neutralMessage,
+      expiresInSeconds: INVESTOR_OTP_TTL_MS / 1000
+    });
+  }
+
+  const otpCode = generateSecureOtpCode();
+  const otpHash = hashOtpCode(cleanEmail, otpCode);
+  const otpExpiresAt = new Date(Date.now() + INVESTOR_OTP_TTL_MS);
+
+  await saveInvestorPasswordResetOtp(cleanEmail, otpHash, otpExpiresAt);
+
+  if (isEmailDeliveryConfigured()) {
+    try {
+      await sendInvestorPasswordResetOtpEmail({
+        to: cleanEmail,
+        recipientName: investor.firstName || investor.name,
+        code: otpCode,
+        expiresMinutes: 10
+      });
+    } catch (error) {
+      await deleteInvestorPasswordReset(cleanEmail).catch(() => {});
+      if (error instanceof EmailDeliveryError) {
+        return res.status(502).json({
+          success: false,
+          error: 'L’envoi de l’e-mail de vérification a échoué momentanément. Veuillez réessayer.'
+        });
+      }
+      throw error;
+    }
+  } else if (!process.env.VERCEL && process.env.NODE_ENV !== 'production') {
+    console.info(`[ELECTRO-MEN Dev] Code OTP réinitialisation (${cleanEmail}) : ${otpCode}`);
+  }
+
+  await addServerAuditLog(
+    investor.name || cleanEmail,
+    'investor_password_reset_requested',
+    `Demande de code OTP de réinitialisation du mot de passe (${cleanEmail}).`,
+    'investor',
+    investor.id
+  );
+
+  return res.json({
+    success: true,
+    message: neutralMessage,
+    expiresInSeconds: INVESTOR_OTP_TTL_MS / 1000
+  });
+}));
+
+app.post('/api/investor/password-reset/verify-otp', passwordResetVerifyRateLimiter, asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
+  const cleanEmail = validateEmailInput(req.body?.email);
+  const rawCode = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+  if (!cleanEmail || !/^\d{6}$/.test(rawCode)) {
+    return res.status(400).json({
+      success: false,
+      error: 'Veuillez saisir votre adresse e-mail et le code à 6 chiffres.'
+    });
+  }
+
+  const entry = await findInvestorPasswordReset(cleanEmail);
+  if (!entry || !entry.otpHash) {
+    return res.status(400).json({
+      success: false,
+      error: 'Aucun code actif trouvé pour cette adresse e-mail. Veuillez demander un nouveau code.'
+    });
+  }
+
+  if (Date.now() > entry.otpExpiresAt.getTime()) {
+    await deleteInvestorPasswordReset(cleanEmail);
+    return res.status(400).json({
+      success: false,
+      error: 'Ce code a expiré. Veuillez demander un nouveau code.'
+    });
+  }
+
+  const attempts = await incrementInvestorPasswordResetAttempts(cleanEmail);
+  if (attempts > INVESTOR_OTP_MAX_ATTEMPTS) {
+    await deleteInvestorPasswordReset(cleanEmail);
+    return res.status(429).json({
+      success: false,
+      error: 'Nombre maximal de tentatives dépassé. Veuillez demander un nouveau code.'
+    });
+  }
+
+  if (!verifyOtpCodeConstantTime(cleanEmail, rawCode, entry.otpHash)) {
+    const remaining = Math.max(0, INVESTOR_OTP_MAX_ATTEMPTS - attempts);
+    if (remaining === 0) {
+      await deleteInvestorPasswordReset(cleanEmail);
+      return res.status(429).json({
+        success: false,
+        error: 'Nombre maximal de tentatives dépassé. Veuillez demander un nouveau code.'
+      });
+    }
+    return res.status(400).json({
+      success: false,
+      error: `Code OTP incorrect (${remaining} tentative${remaining > 1 ? 's' : ''} restante${remaining > 1 ? 's' : ''}).`
+    });
+  }
+
+  const rawResetToken = crypto.randomBytes(32).toString('hex');
+  const resetTokenHash = crypto.createHash('sha256').update(rawResetToken).digest('hex');
+  const resetTokenExpiresAt = new Date(Date.now() + INVESTOR_RESET_TOKEN_TTL_MS);
+
+  const issued = await issueInvestorPasswordResetToken(cleanEmail, resetTokenHash, resetTokenExpiresAt);
+  if (!issued) {
+    return res.status(400).json({
+      success: false,
+      error: 'Ce code a déjà été utilisé. Veuillez demander un nouveau code.'
+    });
+  }
+
+  return res.json({
+    success: true,
+    resetToken: rawResetToken,
+    expiresInSeconds: INVESTOR_RESET_TOKEN_TTL_MS / 1000,
+    message: 'Code vérifié. Vous pouvez maintenant définir votre nouveau mot de passe.'
+  });
+}));
+
+app.post('/api/investor/password-reset/confirm', passwordResetConfirmRateLimiter, asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
+  const { email, resetToken, newPassword, confirmPassword } = req.body || {};
+  const cleanEmail = validateEmailInput(email);
+  if (!cleanEmail) {
+    return res.status(400).json({
+      success: false,
+      error: 'Adresse e-mail invalide.'
+    });
+  }
+
+  if (typeof resetToken !== 'string' || !/^[a-f0-9]{64}$/i.test(resetToken.trim())) {
+    return res.status(400).json({
+      success: false,
+      error: 'Jeton de réinitialisation invalide ou expiré. Veuillez recommencer la procédure.'
+    });
+  }
+
+  if (typeof newPassword !== 'string') {
+    return res.status(400).json({
+      success: false,
+      error: 'Veuillez saisir un nouveau mot de passe valide.'
+    });
+  }
+
+  if (confirmPassword !== undefined && newPassword !== confirmPassword) {
+    return res.status(400).json({
+      success: false,
+      error: 'La confirmation du mot de passe ne correspond pas.'
+    });
+  }
+
+  const strengthCheck = validateStrongPassword(newPassword, { email: cleanEmail });
+  if (!strengthCheck.isValid) {
+    return res.status(400).json({
+      success: false,
+      error: strengthCheck.error || 'Le nouveau mot de passe ne respecte pas les exigences de sécurité.'
+    });
+  }
+
+  const resetTokenHash = crypto.createHash('sha256').update(resetToken.trim().toLowerCase()).digest('hex');
+  const passwordEscrow = encryptInvestorEscrowPassword(newPassword);
+
+  const outcome = await consumeInvestorPasswordResetAndUpdatePassword<ServerInvestorUser>({
+    email: cleanEmail,
+    resetTokenHash,
+    buildUpdatedInvestor: (current) => ({
+      ...withInvestorPassword(current, newPassword),
+      passwordEscrow
+    })
+  });
+
+  if (!outcome.ok) {
+    return res.status(400).json({
+      success: false,
+      error:
+        outcome.reason === 'account_unavailable'
+          ? 'Ce compte ne peut pas être réinitialisé actuellement. Contactez l’administrateur.'
+          : 'Jeton de réinitialisation invalide, expiré ou déjà utilisé. Veuillez demander un nouveau code.'
+    });
+  }
+
+  recordSuccessfulAttempt(`investor:${cleanEmail}`);
+  await addServerAuditLog(
+    outcome.investor.name || cleanEmail,
+    'investor_password_reset_completed',
+    `Mot de passe investisseur réinitialisé par code OTP (${cleanEmail}).`,
+    'investor',
+    outcome.investor.id
+  );
+
+  return res.json({
+    success: true,
+    message: 'Votre mot de passe a été réinitialisé avec succès. Vous pouvez maintenant vous connecter.'
+  });
+}));
 
 app.get('/api/investor/me', async (req: Request, res: Response) => {
   try {

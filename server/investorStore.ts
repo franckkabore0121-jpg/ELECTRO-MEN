@@ -55,9 +55,21 @@ let pool: Pool | undefined;
 let useMemoryStore = false;
 
 // In-memory fallback stores (used when DATABASE_URL is missing or PostgreSQL is unreachable)
+export interface InvestorPasswordResetRecord {
+  emailNormalized: string;
+  otpHash: string;
+  otpExpiresAt: Date;
+  otpAttempts: number;
+  resetTokenHash: string | null;
+  resetTokenExpiresAt: Date | null;
+  resetTokenUsed: boolean;
+  requestedAt: Date;
+}
+
 const memUsers = new Map<string, StoredUser>();
 const memSessions = new Map<string, { userId: string; expiresAt: Date }>();
 const memOtps = new Map<string, { code: string; expiresAt: Date; attempts: number }>();
+const memPasswordResets = new Map<string, InvestorPasswordResetRecord>();
 const memArchives = new Map<string, ArchivedRecord & { archivedAtDate: Date }>();
 const memOperationInventories = new Map<string, OperationInventory>();
 let memAdminSecurity: AdminSecuritySettings | undefined;
@@ -283,6 +295,7 @@ function initializeMemoryUserStore(options: {
   memUsers.clear();
   memSessions.clear();
   memOtps.clear();
+  memPasswordResets.clear();
   memArchives.clear();
   memOperationInventories.clear();
   memAdminSecurity = undefined;
@@ -325,6 +338,37 @@ export function sanitizeDatabaseUrlInput(raw: string | undefined): string | unde
     cleaned = cleaned.slice(1, -1).trim();
   }
   return cleaned || undefined;
+}
+
+export function isPlaceholderDatabaseUrl(connectionString?: string): boolean {
+  const cleaned = sanitizeDatabaseUrlInput(connectionString);
+  if (!cleaned) return false;
+  try {
+    const parsed = new URL(cleaned);
+    const host = parsed.hostname.trim().toLowerCase();
+    const user = decodeURIComponent(parsed.username || '').trim().toLowerCase();
+    const pass = decodeURIComponent(parsed.password || '').trim().toLowerCase();
+    const db = parsed.pathname.replace(/^\//, '').trim().toLowerCase();
+    if (!host) return true;
+    if (
+      host === 'host' ||
+      host === 'hostname' ||
+      host === 'your-host' ||
+      host === 'your_host' ||
+      host === 'your-neon-host' ||
+      host.includes('placeholder') ||
+      /[<>[\]{}]/.test(host) ||
+      /^ep-xxx\b/.test(host)
+    ) {
+      return true;
+    }
+    if (user === 'user' && (pass === 'password' || db === 'database' || db === 'dbname')) {
+      return true;
+    }
+    return false;
+  } catch {
+    return /[<>[\]{}]/.test(cleaned) || /@HOST(?::\d+)?\//i.test(cleaned);
+  }
 }
 
 function stripSslModeQueryParam(connectionString: string): string {
@@ -494,14 +538,18 @@ export async function initializeUserStore(options: {
   bootstrapAdmin?: StoredUser;
 }): Promise<void> {
   const connectionString = sanitizeDatabaseUrlInput(process.env.DATABASE_URL);
-  if (!connectionString) {
-    console.warn('[AI Studio] DATABASE_URL non configurée — utilisation du stockage en mémoire.');
+  const isVercel = Boolean(process.env.VERCEL);
+  if (!connectionString || (!isVercel && isPlaceholderDatabaseUrl(connectionString))) {
+    console.warn(
+      connectionString
+        ? '[AI Studio] DATABASE_URL contient une valeur d’exemple — utilisation du stockage en mémoire.'
+        : '[AI Studio] DATABASE_URL non configurée — utilisation du stockage en mémoire.'
+    );
     initializeMemoryUserStore(options);
     return;
   }
 
   useMemoryStore = false;
-  const isVercel = Boolean(process.env.VERCEL);
   pool = new Pool(buildPostgresPoolConfig(connectionString, isVercel));
   pool.on('error', (poolErr) => {
     logPostgresError('pg.Pool', poolErr, connectionString);
@@ -537,6 +585,24 @@ export async function initializeUserStore(options: {
         expires_at TIMESTAMPTZ NOT NULL,
         attempts INTEGER NOT NULL DEFAULT 0
       )
+    `);
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS investor_password_resets (
+        email_normalized TEXT PRIMARY KEY,
+        otp_hash TEXT NOT NULL,
+        otp_expires_at TIMESTAMPTZ NOT NULL,
+        otp_attempts INTEGER NOT NULL DEFAULT 0,
+        reset_token_hash TEXT,
+        reset_token_expires_at TIMESTAMPTZ,
+        reset_token_used BOOLEAN NOT NULL DEFAULT FALSE,
+        requested_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    await pool.query(`
+      CREATE INDEX IF NOT EXISTS investor_password_resets_token_idx
+      ON investor_password_resets (reset_token_hash)
+      WHERE reset_token_hash IS NOT NULL
     `);
     await pool.query(`
       CREATE TABLE IF NOT EXISTS app_archives (
@@ -723,13 +789,17 @@ export async function initializeUserStore(options: {
       }
     }
   } catch (error) {
-    logPostgresError('initializeUserStore', error, connectionString);
     await pool.end().catch(() => {});
     pool = undefined;
     if (process.env.VERCEL) {
+      logPostgresError('initializeUserStore', error, connectionString);
       throw error;
     }
-    console.warn('[AI Studio] PostgreSQL indisponible — basculement vers le stockage en mémoire:', (error as Error).message);
+    const rawMessage = error instanceof Error ? error.message : String(error);
+    console.warn(
+      '[AI Studio] PostgreSQL indisponible — basculement vers le stockage en mémoire:',
+      redactPostgresCredentials(rawMessage)
+    );
     initializeMemoryUserStore(options);
   }
 }
@@ -1631,9 +1701,258 @@ export async function deleteUserOtp(email: string): Promise<void> {
 export async function clearUserOtps(): Promise<void> {
   if (useMemoryStore) {
     memOtps.clear();
+    memPasswordResets.clear();
     return;
   }
   await getPool().query('DELETE FROM user_otps');
+  await getPool().query('DELETE FROM investor_password_resets');
+}
+
+export async function saveInvestorPasswordResetOtp(
+  email: string,
+  otpHash: string,
+  otpExpiresAt: Date
+): Promise<void> {
+  const normalizedEmail = normalizeInvestorEmail(email);
+  if (useMemoryStore) {
+    memPasswordResets.set(normalizedEmail, {
+      emailNormalized: normalizedEmail,
+      otpHash,
+      otpExpiresAt,
+      otpAttempts: 0,
+      resetTokenHash: null,
+      resetTokenExpiresAt: null,
+      resetTokenUsed: false,
+      requestedAt: new Date()
+    });
+    return;
+  }
+  await getPool().query(
+    `INSERT INTO investor_password_resets
+       (email_normalized, otp_hash, otp_expires_at, otp_attempts, reset_token_hash, reset_token_expires_at, reset_token_used, requested_at, updated_at)
+     VALUES ($1, $2, $3, 0, NULL, NULL, FALSE, NOW(), NOW())
+     ON CONFLICT (email_normalized)
+     DO UPDATE SET
+       otp_hash = EXCLUDED.otp_hash,
+       otp_expires_at = EXCLUDED.otp_expires_at,
+       otp_attempts = 0,
+       reset_token_hash = NULL,
+       reset_token_expires_at = NULL,
+       reset_token_used = FALSE,
+       requested_at = NOW(),
+       updated_at = NOW()`,
+    [normalizedEmail, otpHash, otpExpiresAt]
+  );
+}
+
+export async function findInvestorPasswordReset(
+  email: string
+): Promise<InvestorPasswordResetRecord | undefined> {
+  const normalizedEmail = normalizeInvestorEmail(email);
+  if (useMemoryStore) {
+    const record = memPasswordResets.get(normalizedEmail);
+    return record ? { ...record } : undefined;
+  }
+  const { rows } = await getPool().query<{
+    email_normalized: string;
+    otp_hash: string;
+    otp_expires_at: Date;
+    otp_attempts: number;
+    reset_token_hash: string | null;
+    reset_token_expires_at: Date | null;
+    reset_token_used: boolean;
+    requested_at: Date;
+  }>(
+    `SELECT email_normalized, otp_hash, otp_expires_at, otp_attempts,
+            reset_token_hash, reset_token_expires_at, reset_token_used, requested_at
+     FROM investor_password_resets
+     WHERE email_normalized = $1
+     LIMIT 1`,
+    [normalizedEmail]
+  );
+  const row = rows[0];
+  return row
+    ? {
+        emailNormalized: row.email_normalized,
+        otpHash: row.otp_hash,
+        otpExpiresAt: row.otp_expires_at,
+        otpAttempts: row.otp_attempts,
+        resetTokenHash: row.reset_token_hash,
+        resetTokenExpiresAt: row.reset_token_expires_at,
+        resetTokenUsed: Boolean(row.reset_token_used),
+        requestedAt: row.requested_at
+      }
+    : undefined;
+}
+
+export async function incrementInvestorPasswordResetAttempts(email: string): Promise<number> {
+  const normalizedEmail = normalizeInvestorEmail(email);
+  if (useMemoryStore) {
+    const record = memPasswordResets.get(normalizedEmail);
+    if (!record) return 0;
+    record.otpAttempts += 1;
+    return record.otpAttempts;
+  }
+  const { rows } = await getPool().query<{ otp_attempts: number }>(
+    `UPDATE investor_password_resets
+     SET otp_attempts = otp_attempts + 1, updated_at = NOW()
+     WHERE email_normalized = $1
+     RETURNING otp_attempts`,
+    [normalizedEmail]
+  );
+  return rows[0]?.otp_attempts ?? 0;
+}
+
+export async function issueInvestorPasswordResetToken(
+  email: string,
+  resetTokenHash: string,
+  resetTokenExpiresAt: Date
+): Promise<boolean> {
+  const normalizedEmail = normalizeInvestorEmail(email);
+  if (useMemoryStore) {
+    const record = memPasswordResets.get(normalizedEmail);
+    if (!record || !record.otpHash) return false;
+    record.otpHash = '';
+    record.otpExpiresAt = new Date(0);
+    record.otpAttempts = 0;
+    record.resetTokenHash = resetTokenHash;
+    record.resetTokenExpiresAt = resetTokenExpiresAt;
+    record.resetTokenUsed = false;
+    return true;
+  }
+  const result = await getPool().query(
+    `UPDATE investor_password_resets
+     SET otp_hash = '',
+         otp_expires_at = TO_TIMESTAMP(0),
+         otp_attempts = 0,
+         reset_token_hash = $2,
+         reset_token_expires_at = $3,
+         reset_token_used = FALSE,
+         updated_at = NOW()
+     WHERE email_normalized = $1 AND otp_hash <> ''`,
+    [normalizedEmail, resetTokenHash, resetTokenExpiresAt]
+  );
+  return (result.rowCount ?? 0) === 1;
+}
+
+export async function deleteInvestorPasswordReset(email: string): Promise<void> {
+  const normalizedEmail = normalizeInvestorEmail(email);
+  if (useMemoryStore) {
+    memPasswordResets.delete(normalizedEmail);
+    return;
+  }
+  await getPool().query('DELETE FROM investor_password_resets WHERE email_normalized = $1', [normalizedEmail]);
+}
+
+export async function consumeInvestorPasswordResetAndUpdatePassword<T extends StoredUser>(params: {
+  email: string;
+  resetTokenHash: string;
+  buildUpdatedInvestor: (current: T) => T;
+}): Promise<{ ok: true; investor: T } | { ok: false; reason: 'invalid_or_expired' | 'account_unavailable' }> {
+  const normalizedEmail = normalizeInvestorEmail(params.email);
+  if (useMemoryStore) {
+    const record = memPasswordResets.get(normalizedEmail);
+    if (
+      !record ||
+      record.resetTokenUsed ||
+      !record.resetTokenHash ||
+      record.resetTokenHash !== params.resetTokenHash ||
+      !record.resetTokenExpiresAt ||
+      record.resetTokenExpiresAt.getTime() <= Date.now()
+    ) {
+      return { ok: false, reason: 'invalid_or_expired' };
+    }
+    let targetUser: StoredUser | undefined;
+    for (const candidate of memUsers.values()) {
+      if (candidate.role === 'investor' && normalizeInvestorEmail(candidate.email) === normalizedEmail) {
+        targetUser = candidate;
+        break;
+      }
+    }
+    if (!targetUser) {
+      memPasswordResets.delete(normalizedEmail);
+      return { ok: false, reason: 'account_unavailable' };
+    }
+    const status = (targetUser as StoredUser & { status?: string }).status;
+    if (status === 'bloque' || status === 'suspendu') {
+      memPasswordResets.delete(normalizedEmail);
+      return { ok: false, reason: 'account_unavailable' };
+    }
+
+    const updated = params.buildUpdatedInvestor(cloneUser(targetUser) as unknown as T);
+    memUsers.set(targetUser.id, cloneUser({ ...updated, role: 'investor' } as StoredUser));
+    memPasswordResets.delete(normalizedEmail);
+    for (const [token, session] of memSessions.entries()) {
+      if (session.userId === targetUser.id) memSessions.delete(token);
+    }
+    return { ok: true, investor: updated };
+  }
+
+  const client = await getPool().connect();
+  try {
+    await client.query('BEGIN');
+    const { rows: resetRows } = await client.query<{
+      reset_token_hash: string | null;
+      reset_token_expires_at: Date | null;
+      reset_token_used: boolean;
+    }>(
+      `SELECT reset_token_hash, reset_token_expires_at, reset_token_used
+       FROM investor_password_resets
+       WHERE email_normalized = $1
+       FOR UPDATE`,
+      [normalizedEmail]
+    );
+    const resetRow = resetRows[0];
+    if (
+      !resetRow ||
+      resetRow.reset_token_used ||
+      !resetRow.reset_token_hash ||
+      resetRow.reset_token_hash !== params.resetTokenHash ||
+      !resetRow.reset_token_expires_at ||
+      resetRow.reset_token_expires_at.getTime() <= Date.now()
+    ) {
+      await client.query('COMMIT');
+      return { ok: false, reason: 'invalid_or_expired' };
+    }
+
+    const { rows: userRows } = await client.query<{ id: string; payload: T }>(
+      `SELECT id, payload
+       FROM app_users
+       WHERE role = 'investor' AND email_normalized = $1
+       FOR UPDATE`,
+      [normalizedEmail]
+    );
+    const userRow = userRows[0];
+    if (!userRow) {
+      await client.query('DELETE FROM investor_password_resets WHERE email_normalized = $1', [normalizedEmail]);
+      await client.query('COMMIT');
+      return { ok: false, reason: 'account_unavailable' };
+    }
+
+    const status = (userRow.payload as T & { status?: string }).status;
+    if (status === 'bloque' || status === 'suspendu') {
+      await client.query('DELETE FROM investor_password_resets WHERE email_normalized = $1', [normalizedEmail]);
+      await client.query('COMMIT');
+      return { ok: false, reason: 'account_unavailable' };
+    }
+
+    const updated = params.buildUpdatedInvestor(userRow.payload);
+    await client.query(
+      `UPDATE app_users
+       SET payload = $2::jsonb
+       WHERE id = $1`,
+      [userRow.id, JSON.stringify({ ...updated, role: 'investor' })]
+    );
+    await client.query('DELETE FROM investor_password_resets WHERE email_normalized = $1', [normalizedEmail]);
+    await client.query('DELETE FROM app_sessions WHERE user_id = $1', [userRow.id]);
+    await client.query('COMMIT');
+    return { ok: true, investor: updated };
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 export async function closeInvestorStore(): Promise<void> {
