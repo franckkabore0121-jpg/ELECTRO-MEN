@@ -272,7 +272,96 @@ describe('investor 3-step OTP password reset flow', () => {
     }
   });
 
+  it('prioritizes Brevo HTTP API when BREVO_API_KEY is configured and detects incomplete sender configuration', async () => {
+    const envKeys = ['BREVO_API_KEY', 'RESEND_API_KEY', 'EMAIL_FROM', 'SMTP_HOST', 'SMTP_USER', 'SMTP_PASS'] as const;
+    const savedEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
+    const prevFetch = globalThis.fetch;
+
+    try {
+      const missingSenderStatus = getEmailConfigurationStatus({
+        BREVO_API_KEY: 'xkeysib-test-token'
+      } as unknown as NodeJS.ProcessEnv);
+      expect(missingSenderStatus.configured).toBe(false);
+      expect(missingSenderStatus.incomplete).toBe(true);
+      expect(missingSenderStatus.missingFields).toContain('EMAIL_FROM');
+
+      const validBrevoStatus = getEmailConfigurationStatus({
+        BREVO_API_KEY: 'xkeysib-test-token',
+        EMAIL_FROM: 'ELECTRO-MEN <noreply@electromen.bf>',
+        SMTP_HOST: 'smtp-relay.brevo.com',
+        SMTP_USER: 'smtp-user@brevo.com',
+        SMTP_PASS: 'smtp-pass'
+      } as unknown as NodeJS.ProcessEnv);
+      expect(validBrevoStatus).toMatchObject({
+        configured: true,
+        incomplete: false,
+        provider: 'brevo',
+        missingFields: []
+      });
+
+      process.env.BREVO_API_KEY = '"xkeysib-test-token"';
+      process.env.EMAIL_FROM = '"ELECTRO-MEN <noreply@electromen.bf>"';
+      process.env.SMTP_HOST = 'smtp-relay.brevo.com';
+      process.env.SMTP_USER = 'smtp-user@brevo.com';
+      process.env.SMTP_PASS = 'smtp-pass';
+
+      let capturedUrl = '';
+      let capturedHeaders: Record<string, string> = {};
+      let capturedBody = '';
+
+      globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+        capturedUrl = String(url);
+        capturedHeaders = (init?.headers || {}) as Record<string, string>;
+        capturedBody = String(init?.body || '');
+        return new Response(JSON.stringify({ messageId: '<brevo-123@relay>' }), { status: 201 });
+      }) as typeof fetch;
+
+      await sendInvestorPasswordResetOtpEmail({
+        to: 'inv@electromen.bf',
+        recipientName: 'Aminata <script>alert(1)</script>',
+        code: '739104',
+        expiresMinutes: 10
+      });
+
+      expect(capturedUrl).toBe('https://api.brevo.com/v3/smtp/email');
+      expect(capturedHeaders['api-key']).toBe('xkeysib-test-token');
+      const payload = JSON.parse(capturedBody) as {
+        sender: { name: string; email: string };
+        to: Array<{ email: string; name?: string }>;
+        subject: string;
+        htmlContent: string;
+        textContent: string;
+      };
+      expect(payload.sender).toEqual({ name: 'ELECTRO-MEN', email: 'noreply@electromen.bf' });
+      expect(payload.to[0].email).toBe('inv@electromen.bf');
+      expect(payload.htmlContent).toContain('739104');
+      expect(payload.htmlContent).not.toContain('<script>');
+      expect(payload.textContent).toContain('739104');
+
+      // Maps Brevo 401 cleanly to EmailDeliveryError
+      globalThis.fetch = (async () => {
+        return new Response(JSON.stringify({ message: 'Key not found' }), { status: 401 });
+      }) as typeof fetch;
+
+      await expect(
+        sendInvestorPasswordResetOtpEmail({
+          to: 'inv@electromen.bf',
+          recipientName: 'Aminata',
+          code: '739104',
+          expiresMinutes: 10
+        })
+      ).rejects.toBeInstanceOf(EmailDeliveryError);
+    } finally {
+      globalThis.fetch = prevFetch;
+      for (const k of envKeys) {
+        if (savedEnv[k] !== undefined) process.env[k] = savedEnv[k];
+        else delete process.env[k];
+      }
+    }
+  });
+
   it('detects missing email configuration and HTML-escapes recipient data when sending via Resend', async () => {
+    const prevBrevo = process.env.BREVO_API_KEY;
     const prevResend = process.env.RESEND_API_KEY;
     const prevSmtpHost = process.env.SMTP_HOST;
     const prevSmtpUser = process.env.SMTP_USER;
@@ -280,6 +369,7 @@ describe('investor 3-step OTP password reset flow', () => {
     const prevFetch = globalThis.fetch;
 
     try {
+      delete process.env.BREVO_API_KEY;
       delete process.env.RESEND_API_KEY;
       delete process.env.SMTP_HOST;
       delete process.env.SMTP_USER;
@@ -319,6 +409,8 @@ describe('investor 3-step OTP password reset flow', () => {
       expect(parsed.text).toContain('482910');
     } finally {
       globalThis.fetch = prevFetch;
+      if (prevBrevo !== undefined) process.env.BREVO_API_KEY = prevBrevo;
+      else delete process.env.BREVO_API_KEY;
       if (prevResend !== undefined) process.env.RESEND_API_KEY = prevResend;
       else delete process.env.RESEND_API_KEY;
       if (prevSmtpHost !== undefined) process.env.SMTP_HOST = prevSmtpHost;
@@ -370,7 +462,7 @@ describe('investor 3-step OTP password reset flow', () => {
   });
 
   it('sends classic, clean, placeholder-free transactional emails via SMTP and maps delivery errors cleanly', async () => {
-    const envKeys = ['RESEND_API_KEY', 'EMAIL_FROM', 'SMTP_HOST', 'SMTP_PORT', 'SMTP_SECURE', 'SMTP_USER', 'SMTP_PASS'] as const;
+    const envKeys = ['BREVO_API_KEY', 'RESEND_API_KEY', 'EMAIL_FROM', 'SMTP_HOST', 'SMTP_PORT', 'SMTP_SECURE', 'SMTP_USER', 'SMTP_PASS'] as const;
     const savedEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
     const originalCreateTransport = nodemailer.createTransport;
 
@@ -378,6 +470,7 @@ describe('investor 3-step OTP password reset flow', () => {
     const transportConfigs: Array<Record<string, unknown>> = [];
 
     try {
+      delete process.env.BREVO_API_KEY;
       delete process.env.RESEND_API_KEY;
       process.env.EMAIL_FROM = '"franck@electromen.bf"';
       process.env.SMTP_HOST = '"smtp-relay.brevo.com"';
@@ -438,9 +531,9 @@ describe('investor 3-step OTP password reset flow', () => {
         port: 587,
         secure: false,
         requireTLS: true,
-        connectionTimeout: 5000,
-        greetingTimeout: 5000,
-        socketTimeout: 8000
+        connectionTimeout: 4000,
+        greetingTimeout: 4000,
+        socketTimeout: 6000
       });
 
       for (const mail of sentMailCalls) {

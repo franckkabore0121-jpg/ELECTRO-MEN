@@ -180,6 +180,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
   const [forgotError, setForgotError] = useState<string | null>(null);
   const [forgotInfo, setForgotInfo] = useState<string | null>(null);
   const [forgotResendCooldown, setForgotResendCooldown] = useState(0);
+  const forgotRequestAbortRef = React.useRef<AbortController | null>(null);
 
   const [activeInvestor, setActiveInvestor] = useState<RegisteredInvestor | null>(null);
   const [subscriptionHistory, setSubscriptionHistory] = useState<InvestorSubscriptionHistory[]>([]);
@@ -528,7 +529,16 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
     }
   };
 
+  const cancelPendingForgotRequest = () => {
+    if (forgotRequestAbortRef.current) {
+      forgotRequestAbortRef.current.abort();
+      forgotRequestAbortRef.current = null;
+    }
+    setForgotLoading(false);
+  };
+
   const openForgotPasswordFlow = () => {
+    cancelPendingForgotRequest();
     setAuthMode('forgot_password');
     setForgotStep('email');
     setForgotEmail(loginEmail.trim());
@@ -549,11 +559,19 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
       setForgotError('Veuillez saisir une adresse e-mail valide.');
       return;
     }
+    if (forgotRequestAbortRef.current) {
+      forgotRequestAbortRef.current.abort();
+    }
     setForgotError(null);
-    if (!isResend) setForgotInfo(null);
+    setForgotInfo('Envoi en cours...');
     setForgotLoading(true);
     const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 12000);
+    forgotRequestAbortRef.current = controller;
+    let timedOut = false;
+    const timeoutId = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 12000);
     try {
       const res = await fetch('/api/investor/password-reset/request', {
         method: 'POST',
@@ -567,6 +585,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
         if (typeof data.retryAfterSeconds === 'number' && data.retryAfterSeconds > 0) {
           setForgotResendCooldown(data.retryAfterSeconds);
         }
+        setForgotInfo(null);
         setForgotError(data.error || 'Impossible d’envoyer le code de réinitialisation.');
         return;
       }
@@ -575,17 +594,26 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
         data.message ||
           'Si un compte investisseur est associé à cette adresse e-mail, un code à 6 chiffres vient d’être envoyé.'
       );
-      setForgotOtp('');
+      if (!isResend) {
+        setForgotOtp('');
+      }
       setForgotStep('otp');
       setForgotResendCooldown(45);
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') {
-        setForgotError('L’envoi prend plus de temps que prévu. Veuillez réessayer dans un instant.');
+        setForgotInfo(null);
+        if (timedOut) {
+          setForgotError('L’envoi prend plus de temps que prévu. Veuillez réessayer dans un instant.');
+        }
       } else {
+        setForgotInfo(null);
         setForgotError('Le serveur est momentanément indisponible. Veuillez réessayer.');
       }
     } finally {
       window.clearTimeout(timeoutId);
+      if (forgotRequestAbortRef.current === controller) {
+        forgotRequestAbortRef.current = null;
+      }
       setForgotLoading(false);
     }
   };
@@ -1302,8 +1330,10 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                     <button
                       type="button"
                       onClick={() => {
+                        cancelPendingForgotRequest();
                         setAuthMode('login');
                         setForgotError(null);
+                        setForgotInfo(null);
                       }}
                       className="sm:w-1/3 py-3 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer transition-colors"
                     >
@@ -1312,10 +1342,10 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                     <button
                       type="submit"
                       disabled={forgotLoading}
-                      className="flex-1 py-3 px-4 rounded-xl btn-gold-prestige font-bold text-xs uppercase tracking-wider shadow-md cursor-pointer active:scale-95 flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-wait"
+                      className="flex-1 py-3 px-4 rounded-xl btn-gold-prestige font-bold text-xs uppercase tracking-wider shadow-md cursor-pointer active:scale-95 flex items-center justify-center gap-2 disabled:opacity-70"
                     >
                       <span className="material-symbols-outlined text-base">send</span>
-                      <span>{forgotLoading ? 'Envoi...' : 'Envoyer le code par e-mail'}</span>
+                      <span>{forgotLoading ? 'Envoi en cours...' : 'Envoyer le code par e-mail'}</span>
                     </button>
                   </div>
                 </form>
@@ -1330,6 +1360,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                     <button
                       type="button"
                       onClick={() => {
+                        cancelPendingForgotRequest();
                         setForgotStep('email');
                         setForgotOtp('');
                         setForgotError(null);
@@ -1370,15 +1401,19 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                       onClick={() => submitForgotRequestOtp(true)}
                       className="font-bold text-amber-700 hover:text-amber-800 disabled:text-slate-400 disabled:cursor-not-allowed cursor-pointer"
                     >
-                      {forgotResendCooldown > 0
+                      {forgotLoading
+                        ? 'Envoi en cours...'
+                        : forgotResendCooldown > 0
                         ? `Renvoyer un code dans ${forgotResendCooldown}s`
                         : 'Renvoyer un nouveau code'}
                     </button>
                     <button
                       type="button"
                       onClick={() => {
+                        cancelPendingForgotRequest();
                         setAuthMode('login');
                         setForgotError(null);
+                        setForgotInfo(null);
                       }}
                       className="text-slate-500 hover:text-slate-800 font-semibold cursor-pointer"
                     >

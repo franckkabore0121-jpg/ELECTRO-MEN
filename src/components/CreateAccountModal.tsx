@@ -233,7 +233,7 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
   const handleResendOtp = async () => {
     setErrorMessage(null);
     setEmailWarning(null);
-    setOtpStatusInfo(null);
+    setOtpStatusInfo('Envoi en cours...');
     try {
       const res = await fetch('/api/auth/send-otp', {
         method: 'POST',
@@ -242,6 +242,7 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
       });
       const data = await res.json();
       if (!res.ok || !data.success) {
+        setOtpStatusInfo(null);
         setErrorMessage(data.error || 'Impossible de renvoyer le code de vérification.');
         return;
       }
@@ -249,11 +250,13 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
         setDevOtpHint(data.devOtp);
       }
       if (data.emailWarning) {
+        setOtpStatusInfo(null);
         setEmailWarning(data.emailWarning);
       } else if (data.message) {
         setOtpStatusInfo(data.message);
       }
     } catch {
+      setOtpStatusInfo(null);
       setErrorMessage('Le serveur est momentanément indisponible pour renvoyer le code.');
     }
   };

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import nodemailer, { type Transporter } from 'nodemailer';
+import { waitUntil } from '@vercel/functions';
 
 export class EmailDeliveryNotConfiguredError extends Error {
   constructor(message = 'Le service d’envoi d’e-mails n’est pas configuré sur le serveur.') {
@@ -18,7 +19,7 @@ export class EmailDeliveryError extends Error {
 export interface EmailConfigurationStatus {
   configured: boolean;
   incomplete: boolean;
-  provider: 'resend' | 'smtp' | null;
+  provider: 'brevo' | 'resend' | 'smtp' | null;
   missingFields: string[];
   errorMessage: string;
 }
@@ -66,6 +67,30 @@ function formatFromHeader(configuredFrom: string, fallbackEmail: string): string
   return `ELECTRO-MEN <${candidate}>`;
 }
 
+function parseSenderIdentity(
+  configuredFrom: string,
+  fallbackEmail: string
+): { name: string; email: string } {
+  const candidate = (configuredFrom || fallbackEmail).trim();
+  if (!candidate) {
+    return { name: 'ELECTRO-MEN', email: '' };
+  }
+  const ltIdx = candidate.indexOf('<');
+  const gtIdx = candidate.lastIndexOf('>');
+  if (ltIdx !== -1 && gtIdx > ltIdx) {
+    const rawName = candidate.slice(0, ltIdx).replace(/^["']|["']$/g, '').trim();
+    const rawEmail = candidate.slice(ltIdx + 1, gtIdx).trim();
+    return {
+      name: rawName || 'ELECTRO-MEN',
+      email: rawEmail
+    };
+  }
+  return {
+    name: 'ELECTRO-MEN',
+    email: candidate
+  };
+}
+
 function looksLikeEmailAddress(value: string): boolean {
   const extracted = value.includes('<') && value.includes('>')
     ? value.slice(value.indexOf('<') + 1, value.indexOf('>')).trim()
@@ -74,6 +99,30 @@ function looksLikeEmailAddress(value: string): boolean {
 }
 
 export function getEmailConfigurationStatus(env: NodeJS.ProcessEnv = process.env): EmailConfigurationStatus {
+  const brevoKey = cleanEnvValue(env.BREVO_API_KEY);
+  const emailFrom = cleanEnvValue(env.EMAIL_FROM);
+  const smtpUser = cleanEnvValue(env.SMTP_USER);
+
+  if (brevoKey && !isPlaceholderValue(brevoKey)) {
+    const senderCandidate = emailFrom || (looksLikeEmailAddress(smtpUser) ? smtpUser : '');
+    if (!senderCandidate || !looksLikeEmailAddress(senderCandidate)) {
+      return {
+        configured: false,
+        incomplete: true,
+        provider: null,
+        missingFields: ['EMAIL_FROM'],
+        errorMessage: 'La configuration d’envoi d’e-mails (Brevo) est incomplète (EMAIL_FROM). Contactez l’administrateur.'
+      };
+    }
+    return {
+      configured: true,
+      incomplete: false,
+      provider: 'brevo',
+      missingFields: [],
+      errorMessage: ''
+    };
+  }
+
   const resendKey = cleanEnvValue(env.RESEND_API_KEY);
   if (resendKey && !isPlaceholderValue(resendKey)) {
     return {
@@ -86,10 +135,8 @@ export function getEmailConfigurationStatus(env: NodeJS.ProcessEnv = process.env
   }
 
   const smtpHost = cleanEnvValue(env.SMTP_HOST);
-  const smtpUser = cleanEnvValue(env.SMTP_USER);
   const smtpPass = cleanEnvValue(env.SMTP_PASS);
   const smtpPort = cleanEnvValue(env.SMTP_PORT);
-  const emailFrom = cleanEnvValue(env.EMAIL_FROM);
 
   const hasAnySmtp = Boolean(
     (smtpHost && !isPlaceholderValue(smtpHost)) ||
@@ -130,7 +177,7 @@ export function getEmailConfigurationStatus(env: NodeJS.ProcessEnv = process.env
     configured: false,
     incomplete: false,
     provider: null,
-    missingFields: ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS'],
+    missingFields: ['BREVO_API_KEY'],
     errorMessage: 'Le service d’envoi d’e-mails n’est pas encore configuré sur le serveur.'
   };
 }
@@ -269,56 +316,30 @@ function buildClassicEmailContent(
     )
     .join('');
 
-  const html = `<!doctype html>
-<html lang="fr">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>${escapeHtml(cleanSubject)}</title>
-</head>
-<body style="margin:0;padding:24px 12px;background-color:#f4f5f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1e293b;">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;">
-    <tr>
-      <td align="center">
-        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
-          <tr>
-            <td style="padding:18px 24px;background-color:#1e293b;color:#ffffff;border-bottom:3px solid #d97706;">
-              <div style="font-size:17px;font-weight:700;letter-spacing:0.04em;">ELECTRO-MEN</div>
-              <div style="font-size:12px;color:#cbd5e1;margin-top:3px;">${escapeHtml(cleanSubtitle)}</div>
-            </td>
-          </tr>
-          <tr>
-            <td style="padding:24px;">
-              <p style="margin:0 0 14px 0;font-size:14px;line-height:1.6;color:#0f172a;font-weight:600;">
-                ${escapeHtml(cleanGreeting)}
-              </p>
-              <p style="margin:0 0 14px 0;font-size:14px;line-height:1.6;color:#334155;">
-                ${escapeHtml(cleanIntro)}
-              </p>
-              ${highlightHtml}
-              ${summaryHtml}
-              ${paragraphsHtml}
-              <p style="margin:18px 0 0 0;font-size:13px;line-height:1.6;color:#475569;">
-                ${escapeHtml(cleanClosing)}
-              </p>
-            </td>
-          </tr>
-          <tr>
-            <td style="padding:14px 24px;background-color:#f8fafc;border-top:1px solid #e2e8f0;font-size:11px;line-height:1.5;color:#64748b;">
-              ELECTRO-MEN — Message automatique, merci de ne pas y répondre directement.
-            </td>
-          </tr>
-        </table>
-      </td>
-    </tr>
-  </table>
-</body>
-</html>`;
+  const compactHtml = [
+    '<!doctype html><html lang="fr"><head><meta charset="utf-8">',
+    `<title>${escapeHtml(cleanSubject)}</title></head>`,
+    '<body style="margin:0;padding:20px 12px;background:#f4f5f7;font-family:Arial,Helvetica,sans-serif;color:#1e293b;">',
+    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;"><tr><td align="center">',
+    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#fff;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">',
+    '<tr><td style="padding:16px 22px;background:#1e293b;color:#fff;border-bottom:3px solid #d97706;">',
+    `<div style="font-size:16px;font-weight:700;letter-spacing:0.04em;">ELECTRO-MEN</div><div style="font-size:12px;color:#cbd5e1;margin-top:2px;">${escapeHtml(cleanSubtitle)}</div>`,
+    '</td></tr><tr><td style="padding:22px;">',
+    `<p style="margin:0 0 12px 0;font-size:14px;line-height:1.5;color:#0f172a;font-weight:600;">${escapeHtml(cleanGreeting)}</p>`,
+    `<p style="margin:0 0 12px 0;font-size:14px;line-height:1.5;color:#334155;">${escapeHtml(cleanIntro)}</p>`,
+    highlightHtml.replace(/\n\s+/g, ''),
+    summaryHtml.replace(/\n\s+/g, ''),
+    paragraphsHtml,
+    `<p style="margin:16px 0 0 0;font-size:13px;line-height:1.5;color:#475569;">${escapeHtml(cleanClosing)}</p>`,
+    '</td></tr><tr><td style="padding:12px 22px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:11px;line-height:1.4;color:#64748b;">',
+    'ELECTRO-MEN — Message automatique, merci de ne pas y répondre directement.',
+    '</td></tr></table></td></tr></table></body></html>'
+  ].join('');
 
   return {
     subject: cleanSubject,
     text: textLines.join('\n'),
-    html
+    html: compactHtml
   };
 }
 
@@ -347,10 +368,11 @@ function mapSmtpDeliveryError(error: unknown): EmailDeliveryError {
   return new EmailDeliveryError('L’envoi de l’e-mail a échoué momentanément. Veuillez réessayer.');
 }
 
-const SMTP_CONNECTION_TIMEOUT_MS = 5000;
-const SMTP_GREETING_TIMEOUT_MS = 5000;
-const SMTP_SOCKET_TIMEOUT_MS = 8000;
+const BREVO_API_TIMEOUT_MS = 5000;
 const RESEND_REQUEST_TIMEOUT_MS = 6000;
+const SMTP_CONNECTION_TIMEOUT_MS = 4000;
+const SMTP_GREETING_TIMEOUT_MS = 4000;
+const SMTP_SOCKET_TIMEOUT_MS = 6000;
 
 interface CachedSmtpTransporter {
   configKey: string;
@@ -417,6 +439,7 @@ function isTransientSocketError(error: unknown): boolean {
 
 async function sendEmailMessage(params: {
   to: string;
+  recipientName?: string;
   subject: string;
   text: string;
   html: string;
@@ -426,7 +449,63 @@ async function sendEmailMessage(params: {
     throw new EmailDeliveryNotConfiguredError(status.errorMessage);
   }
 
+  const startedAt = Date.now();
   const configuredFrom = cleanEnvValue(process.env.EMAIL_FROM);
+
+  if (status.provider === 'brevo') {
+    const brevoApiKey = cleanEnvValue(process.env.BREVO_API_KEY);
+    const sender = parseSenderIdentity(configuredFrom, cleanEnvValue(process.env.SMTP_USER));
+    const cleanToName = sanitizeEmailText(params.recipientName, '');
+
+    let response: Response;
+    try {
+      response = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        signal: AbortSignal.timeout(BREVO_API_TIMEOUT_MS),
+        headers: {
+          'api-key': brevoApiKey,
+          'Content-Type': 'application/json',
+          Accept: 'application/json'
+        },
+        body: JSON.stringify({
+          sender,
+          to: [
+            {
+              email: params.to,
+              ...(cleanToName ? { name: cleanToName } : {})
+            }
+          ],
+          subject: params.subject,
+          htmlContent: params.html,
+          textContent: params.text
+        })
+      });
+    } catch (error) {
+      const durationMs = Date.now() - startedAt;
+      console.error(
+        `[ELECTRO-MEN Email] Erreur réseau API Brevo (${durationMs}ms):`,
+        error instanceof Error ? error.message : String(error)
+      );
+      throw new EmailDeliveryError('Impossible de joindre le service d’envoi d’e-mails. Veuillez réessayer.');
+    }
+
+    if (!response.ok) {
+      const durationMs = Date.now() - startedAt;
+      const details = await response.text().catch(() => '');
+      console.error(
+        `[ELECTRO-MEN Email] Échec API Brevo (${durationMs}ms):`,
+        response.status,
+        details.slice(0, 200)
+      );
+      if (response.status === 401 || response.status === 403) {
+        throw new EmailDeliveryError('L’authentification à l’API d’e-mails Brevo a échoué.');
+      }
+      throw new EmailDeliveryError('L’envoi de l’e-mail via Brevo a échoué momentanément.');
+    }
+
+    console.info(`[ELECTRO-MEN Email] Envoi réussi via API Brevo en ${Date.now() - startedAt}ms`);
+    return;
+  }
 
   if (status.provider === 'resend') {
     const resendApiKey = cleanEnvValue(process.env.RESEND_API_KEY);
@@ -449,15 +528,22 @@ async function sendEmailMessage(params: {
         })
       });
     } catch (error) {
-      console.error('[ELECTRO-MEN Email] Erreur réseau Resend:', error instanceof Error ? error.message : String(error));
+      const durationMs = Date.now() - startedAt;
+      console.error(
+        `[ELECTRO-MEN Email] Erreur réseau Resend (${durationMs}ms):`,
+        error instanceof Error ? error.message : String(error)
+      );
       throw new EmailDeliveryError('Impossible de joindre le service d’envoi d’e-mails. Veuillez réessayer.');
     }
 
     if (!response.ok) {
+      const durationMs = Date.now() - startedAt;
       const details = await response.text().catch(() => '');
-      console.error('[ELECTRO-MEN Email] Échec envoi Resend:', response.status, details.slice(0, 200));
+      console.error(`[ELECTRO-MEN Email] Échec envoi Resend (${durationMs}ms):`, response.status, details.slice(0, 200));
       throw new EmailDeliveryError('L’envoi de l’e-mail via le service de messagerie a échoué.');
     }
+
+    console.info(`[ELECTRO-MEN Email] Envoi réussi via Resend en ${Date.now() - startedAt}ms`);
     return;
   }
 
@@ -484,22 +570,32 @@ async function sendEmailMessage(params: {
 
   try {
     await transporter.sendMail(mailPayload);
+    console.info(`[ELECTRO-MEN Email] Envoi réussi via SMTP en ${Date.now() - startedAt}ms`);
   } catch (error) {
     resetSmtpTransporterCache();
     if (reused && isTransientSocketError(error)) {
       try {
         const fresh = getOrCreateSmtpTransporter(smtpConfig);
         await fresh.transporter.sendMail(mailPayload);
+        console.info(`[ELECTRO-MEN Email] Envoi réussi via SMTP (reprise) en ${Date.now() - startedAt}ms`);
         return;
       } catch (retryError) {
         resetSmtpTransporterCache();
         const retryCode = (retryError as { code?: unknown })?.code;
-        console.error('[ELECTRO-MEN Email] Échec envoi SMTP (après reprise):', retryCode || '', retryError instanceof Error ? retryError.message : String(retryError));
+        console.error(
+          `[ELECTRO-MEN Email] Échec envoi SMTP (après reprise, ${Date.now() - startedAt}ms):`,
+          retryCode || '',
+          retryError instanceof Error ? retryError.message : String(retryError)
+        );
         throw mapSmtpDeliveryError(retryError);
       }
     }
     const errCode = (error as { code?: unknown })?.code;
-    console.error('[ELECTRO-MEN Email] Échec envoi SMTP:', errCode || '', error instanceof Error ? error.message : String(error));
+    console.error(
+      `[ELECTRO-MEN Email] Échec envoi SMTP (${Date.now() - startedAt}ms):`,
+      errCode || '',
+      error instanceof Error ? error.message : String(error)
+    );
     throw mapSmtpDeliveryError(error);
   }
 }
@@ -509,16 +605,9 @@ export function registerBackgroundWork(task: Promise<unknown>): void {
     console.warn('[ELECTRO-MEN Background] Tâche asynchrone interrompue:', error instanceof Error ? error.message : String(error));
   });
   try {
-    const requestContextSymbol = Symbol.for('@vercel/request-context');
-    const contextHolder = (globalThis as Record<symbol, unknown>)[requestContextSymbol] as
-      | { get?: () => { waitUntil?: (promise: Promise<unknown>) => void } | undefined }
-      | undefined;
-    const waitUntilFn = contextHolder?.get?.()?.waitUntil;
-    if (typeof waitUntilFn === 'function') {
-      waitUntilFn(safeTask);
-    }
+    waitUntil(safeTask);
   } catch {
-    // Fallback to standard Node microtask execution outside Vercel runtime
+    // Fallback to standard Node async execution outside Vercel runtime
   }
 }
 
@@ -529,12 +618,13 @@ export async function trySendTransactionalEmail(
   if (!isEmailDeliveryConfigured()) {
     return { sent: false };
   }
+  const startedAt = Date.now();
   try {
     await sendFn();
     return { sent: true };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    console.warn(`[ELECTRO-MEN Email] Envoi non bloquant échoué (${context}):`, message);
+    console.warn(`[ELECTRO-MEN Email] Envoi non bloquant échoué (${context}, ${Date.now() - startedAt}ms):`, message);
     return { sent: false, warning: message };
   }
 }
@@ -580,7 +670,7 @@ export async function sendInvestorPasswordResetOtpEmail(
       closingNote: 'Cordialement, L’équipe ELECTRO-MEN.'
     }
   );
-  await sendEmailMessage({ to: params.to, ...content });
+  await sendEmailMessage({ to: params.to, recipientName: safeName, ...content });
 }
 
 export async function sendClientVerificationOtpEmail(params: {
