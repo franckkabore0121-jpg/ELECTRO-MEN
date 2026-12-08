@@ -1,4 +1,15 @@
 import React, { useState, useEffect } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Info,
+  KeyRound,
+  LogIn,
+  MailCheck,
+  Send,
+  ShieldCheck,
+  UserPlus
+} from 'lucide-react';
 import { InvestmentProject, InvestorProfile, InvestorActivity, InvestorDocument } from '../data/mockData.ts';
 import {
   INVESTOR_PASSWORD_ERROR,
@@ -136,27 +147,18 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [authLoading, setAuthLoading] = useState(true);
 
-  const [hasSeenInvestorAccount, setHasSeenInvestorAccount] = useState(() => {
-    try {
-      return localStorage.getItem('electromen_investor_account_seen') === 'true';
-    } catch {
-      return false;
-    }
-  });
-  const [authMode, setAuthMode] = useState<'login' | 'register' | 'forgot_password'>(() =>
-    hasSeenInvestorAccount || Boolean(currentProfile || isAdminAuthenticated) ? 'login' : 'register'
-  );
+  const [authMode, setAuthMode] = useState<'login' | 'register' | 'forgot_password'>('login');
   const [isCustomOrderOpen, setIsCustomOrderOpen] = useState(false);
+
+  const [showLegalModal, setShowLegalModal] = useState<'cgu' | 'privacy' | null>(null);
 
   // Registration Form State (no username, real name & prenom validation)
   const [regLastName, setRegLastName] = useState('');
   const [regFirstName, setRegFirstName] = useState('');
-  const [regPhone, setRegPhone] = useState(currentProfile?.phone || '');
   const [regEmail, setRegEmail] = useState(currentProfile?.email || '');
   const [regPassword, setRegPassword] = useState('');
   const [regPasswordConfirm, setRegPasswordConfirm] = useState('');
   const [regPasswordError, setRegPasswordError] = useState<string | null>(null);
-  const [regTermsAccepted, setRegTermsAccepted] = useState(false);
   const [regLoading, setRegLoading] = useState(false);
   const [regError, setRegError] = useState<string | null>(null);
   const [regDuplicateEmail, setRegDuplicateEmail] = useState(false);
@@ -200,7 +202,6 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
   const [isChangingPassword, setIsChangingPassword] = useState(false);
 
   const rememberInvestorAccount = () => {
-    setHasSeenInvestorAccount(true);
     try {
       localStorage.setItem('electromen_investor_account_seen', 'true');
     } catch {
@@ -371,7 +372,8 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
       lastName: regLastName,
       firstName: regFirstName,
       email: regEmail,
-      phone: regPhone
+      phone: '',
+      allowEmptyPhone: true
     });
 
     if (!validation.isValid) {
@@ -400,19 +402,11 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
       return;
     }
 
-    if (!regTermsAccepted) {
-      setRegError('Vous devez accepter les Conditions Générales et la Charte des Investisseurs.');
-      return;
-    }
-
     const normalizedEmail = regEmail.trim().toLowerCase();
     setRegDuplicateEmail(false);
     setRegLoading(true);
 
     try {
-      const cleanDigits = regPhone.replace(/\D/g, '');
-      const formattedPhone = cleanDigits.startsWith('226') ? `+${cleanDigits}` : `+226 ${cleanDigits}`;
-
       const res = await fetch('/api/investor/register', {
         method: 'POST',
         credentials: 'same-origin',
@@ -421,7 +415,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
           lastName: regLastName.trim(),
           firstName: regFirstName.trim(),
           email: normalizedEmail,
-          phone: formattedPhone,
+          phone: '',
           password: regPassword,
           termsAccepted: true
         })
@@ -1060,140 +1054,117 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
   }, [activeInvestor, projects]);
 
   return (
-    <div className="space-y-6 pb-12 animate-fadeIn text-[#0f172a] bg-white">
-      {/* =========================================================================
-          EN-TÊTE INVESTISSEURS : DÉCORÉE PAR LE LOGO OFFICIEL DE L'ENTREPRISE
-          ========================================================================= */}
-      {/* =========================================================================
-          EN-TÊTE INVESTISSEURS : CASE ÉPURÉE (DEMANDE UTILISATEUR)
-          "ELECTRO-MEN / Prix par opération / Espace & Tableau de Bord des Investisseurs"
-          ========================================================================= */}
-      <section className="p-4 sm:p-5 bg-white rounded-2xl border-2 border-amber-400 shadow-sm space-y-3">
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left">
-          <div className="space-y-1">
-            <h2 className="font-syne text-xl sm:text-2xl font-black text-slate-900 uppercase">
-              ELECTRO-MEN
-            </h2>
-            <div className="text-amber-800 font-extrabold text-sm sm:text-base font-mono">
-              Prix et quota définis par opération
-            </div>
-            <h1 className="font-syne text-sm sm:text-base font-bold text-slate-700">
-              Espace &amp; Tableau de Bord des Investissements
-            </h1>
-          </div>
-
-          {/* Boutons Références de Compte et Déconnexion */}
-          {isLoggedIn && (
-            <div className="flex flex-wrap items-center justify-center sm:justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setShowAccountModal(true)}
-                className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors"
-              >
-                <span className="material-symbols-outlined text-sm text-amber-600">badge</span>
-                <span>Références du Compte</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="px-3 py-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors"
-              >
-                <span className="material-symbols-outlined text-sm">logout</span>
-                <span>Déconnexion</span>
-              </button>
-            </div>
-          )}
-        </div>
-      </section>
-
+    <div
+      className={
+        isLoggedIn && activeInvestor
+          ? 'space-y-6 pb-12 animate-fadeIn text-[#0f172a] bg-white'
+          : 'pb-12 animate-fadeIn text-[#0f172a]'
+      }
+    >
       {/* =========================================================================
           SI L'INVESTISSEUR N'EST PAS CONNECTÉ :
-          CRÉATION DE COMPTE (AVEC MOT DE PASSE AUTOMATIQUEMENT ATTRIBUÉ ET ACCESSIBLE À L'ADMIN)
+          UNE SEULE CARTE BLANCHE ÉPURÉE SANS EN-TÊTE NI DOUBLE BORDURE
           ========================================================================= */}
       {!isLoggedIn || !activeInvestor ? (
-        <section className="max-w-xl mx-auto p-5 sm:p-6 bg-white rounded-2xl border-2 border-amber-400 shadow-xl space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
-            <div className="flex items-center gap-2">
-              <span className="material-symbols-outlined text-amber-600 text-2xl">
-                {authMode === 'forgot_password' ? 'lock_reset' : 'account_circle'}
-              </span>
-              <h2 className="font-syne text-lg font-extrabold text-slate-900">
-                {authMode === 'register'
-                  ? 'Devenir Investisseur ELECTRO-MEN'
-                  : authMode === 'forgot_password'
-                  ? 'Réinitialisation du mot de passe'
-                  : 'Connexion Investisseur'}
-              </h2>
-            </div>
-            <div className="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200 self-start sm:self-auto">
+        <div className="pt-3 sm:pt-6 pb-6 px-2 sm:px-4">
+          <section className="max-w-[440px] mx-auto bg-white rounded-2xl border-2 border-amber-400/80 shadow-[0_8px_28px_rgba(15,23,42,0.07)] overflow-hidden">
+            {/* Barre d'onglets en haut de la carte */}
+            <div
+              role="tablist"
+              aria-label="Authentification investisseur"
+              className={`grid ${hasExistingSession ? 'grid-cols-1' : 'grid-cols-2'} border-b border-slate-200 bg-white`}
+            >
               <button
                 type="button"
+                role="tab"
+                aria-selected={authMode === 'login' || authMode === 'forgot_password'}
                 onClick={() => {
+                  cancelPendingForgotRequest();
                   setAuthMode('login');
                   setLoginError(null);
                   setRegError(null);
                   setForgotError(null);
                 }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                className={`relative h-[52px] px-4 text-[14px] whitespace-nowrap transition-colors cursor-pointer active:scale-100 focus-visible:outline-[#b8860b] ${
                   authMode === 'login' || authMode === 'forgot_password'
-                    ? 'bg-slate-900 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'text-[#9a720e] font-bold'
+                    : 'text-slate-600 hover:text-slate-900 font-medium'
                 }`}
               >
-                Se connecter
+                <span>Se connecter</span>
+                {(authMode === 'login' || authMode === 'forgot_password') && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute bottom-0 inset-x-0 h-[3px] bg-[#d4af37]"
+                  />
+                )}
               </button>
-                {!hasExistingSession && (
+
+              {!hasExistingSession && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={authMode === 'register'}
+                  onClick={() => {
+                    cancelPendingForgotRequest();
+                    setAuthMode('register');
+                    setLoginError(null);
+                    setLoginSuccessBanner(null);
+                    setRegError(null);
+                    setRegDuplicateEmail(false);
+                    setForgotError(null);
+                  }}
+                  className={`relative h-[52px] px-4 text-[14px] whitespace-nowrap transition-colors cursor-pointer active:scale-100 focus-visible:outline-[#b8860b] ${
+                    authMode === 'register'
+                      ? 'text-[#9a720e] font-bold'
+                      : 'text-slate-600 hover:text-slate-900 font-medium'
+                  }`}
+                >
+                  <span>Créer un compte</span>
+                  {authMode === 'register' && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute bottom-0 inset-x-0 h-[3px] bg-[#d4af37]"
+                    />
+                  )}
+                </button>
+              )}
+            </div>
+
+            <div className="p-6 sm:p-8 space-y-5">
+              {hasExistingSession && (
+                <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-slate-800 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <span className="font-medium leading-relaxed">
+                    Vous avez déjà une session active{currentProfile?.name ? ` (${currentProfile.name})` : ''}.
+                  </span>
                   <button
                     type="button"
-                    onClick={() => {
-                      setAuthMode('register');
-                      setLoginError(null);
-                      setLoginSuccessBanner(null);
-                      setRegError(null);
-                      setRegDuplicateEmail(false);
-                      setForgotError(null);
-                    }}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                      authMode === 'register'
-                        ? 'bg-amber-500 text-slate-950 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
+                    onClick={() => onGoTab(isAdminAuthenticated ? 'admin' : currentProfile ? 'profil' : 'accueil')}
+                    className="px-3.5 py-2 rounded-lg bg-[#b8860b] hover:bg-[#996515] text-white font-semibold text-xs shrink-0 cursor-pointer transition-colors focus-visible:outline-[#b8860b]"
                   >
-                    Créer un compte
+                    Accéder à mon espace
                   </button>
-                )}
-            </div>
-          </div>
+                </div>
+              )}
 
-          {hasExistingSession && (
-            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <span className="font-medium">
-                Vous avez déjà une session active{currentProfile?.name ? ` (${currentProfile.name})` : ''}.
-              </span>
-              <button
-                type="button"
-                onClick={() => onGoTab(isAdminAuthenticated ? 'admin' : currentProfile ? 'profil' : 'accueil')}
-                className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold text-[11px] shrink-0 cursor-pointer transition-colors"
-              >
-                Accéder à mon espace
-              </button>
-            </div>
-          )}
-
-          {authLoading ? (
-            <div className="py-6 text-center text-xs text-slate-500">Vérification de votre session...</div>
-          ) : authMode === 'register' && !hasExistingSession ? (
-                <form onSubmit={handleRegister} className="space-y-3.5 text-xs">
-                  <div className="p-3 bg-amber-50 rounded-xl border border-amber-300 text-amber-950 font-medium">
-                    Renseignez vos informations réelles. Un compte unique est créé après vérification des coordonnées et vous accédez immédiatement à votre espace investisseur.
+              {authLoading ? (
+                <div className="py-8 text-center text-sm text-slate-500">Vérification de votre session...</div>
+              ) : authMode === 'register' && !hasExistingSession ? (
+                <form onSubmit={handleRegister} className="space-y-4">
+                  <div>
+                    <h2 className="text-[24px] sm:text-[26px] font-bold tracking-tight text-slate-900 leading-tight">
+                      Rejoignez l&apos;espace Investisseurs
+                    </h2>
+                    <p className="mt-1.5 text-[14px] text-slate-500 leading-relaxed">
+                      Créez votre compte pour suivre vos participations et accéder à votre espace investisseur.
+                    </p>
                   </div>
 
                   {regError && (
-                    <div className="p-3 rounded-xl bg-red-50 border border-red-300 text-red-700 text-xs font-semibold space-y-2">
-                      <div className="flex items-center gap-2">
-                        <span className="material-symbols-outlined text-sm shrink-0">error</span>
-                        <span>{regError}</span>
+                    <div role="alert" className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium space-y-2.5">
+                      <div className="flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.75} aria-hidden="true" />
+                        <span className="leading-relaxed">{regError}</span>
                       </div>
                       {regDuplicateEmail && (
                         <button
@@ -1204,7 +1175,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                             setRegError(null);
                             setRegDuplicateEmail(false);
                           }}
-                          className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold cursor-pointer transition-colors"
+                          className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer transition-colors"
                         >
                           Se connecter avec cet e-mail
                         </button>
@@ -1212,58 +1183,44 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                     </div>
                   )}
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="text-[11px] font-bold uppercase text-slate-700 block mb-1">
-                        Nom de Famille Réel *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={regLastName}
-                        onChange={(e) => setRegLastName(e.target.value)}
-                        placeholder="Ex: OUEDRAOGO"
-                        className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs text-slate-900 focus:bg-white focus:border-amber-500 outline-none uppercase font-bold"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="text-[11px] font-bold uppercase text-slate-700 block mb-1">
-                        Prénom(s) Réel(s) *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={regFirstName}
-                        onChange={(e) => setRegFirstName(e.target.value)}
-                        placeholder="Ex: Ibrahim"
-                        className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs text-slate-900 focus:bg-white focus:border-amber-500 outline-none font-medium"
-                      />
-                    </div>
-                  </div>
-
                   <div>
-                    <label className="text-[11px] font-bold uppercase text-slate-700 block mb-1">
-                      Numéro WhatsApp Réel *
+                    <label htmlFor="investor-reg-firstname" className="block text-[13px] font-semibold text-slate-800 mb-1.5">
+                      <span>Prénom</span>
+                      <span className="text-rose-600 ml-1" aria-hidden="true">*</span>
                     </label>
-                    <div className="flex">
-                      <span className="px-3 bg-slate-100 border border-r-0 border-slate-200 rounded-l-xl text-slate-700 font-bold flex items-center">
-                        🇧🇫 +226
-                      </span>
-                      <input
-                        type="tel"
-                        required
-                        value={regPhone}
-                        onChange={(e) => setRegPhone(e.target.value)}
-                        placeholder="70 00 00 00"
-                        className="flex-1 bg-slate-50 border border-slate-200 rounded-r-xl p-2.5 text-xs text-slate-900 outline-none focus:bg-white focus:border-amber-500"
-                      />
-                    </div>
+                    <input
+                      id="investor-reg-firstname"
+                      type="text"
+                      required
+                      autoComplete="given-name"
+                      value={regFirstName}
+                      onChange={(e) => setRegFirstName(e.target.value)}
+                      placeholder="Votre prénom"
+                      className="w-full h-[46px] bg-[#F3F4F6] border border-slate-200 rounded-lg px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition-all"
+                    />
                   </div>
 
                   <div>
-                    <label className="text-[11px] font-bold uppercase text-slate-700 block mb-1">
-                      Adresse Email Réelle *
+                    <label htmlFor="investor-reg-lastname" className="block text-[13px] font-semibold text-slate-800 mb-1.5">
+                      <span>Nom</span>
+                      <span className="text-rose-600 ml-1" aria-hidden="true">*</span>
+                    </label>
+                    <input
+                      id="investor-reg-lastname"
+                      type="text"
+                      required
+                      autoComplete="family-name"
+                      value={regLastName}
+                      onChange={(e) => setRegLastName(e.target.value)}
+                      placeholder="Votre nom"
+                      className="w-full h-[46px] bg-[#F3F4F6] border border-slate-200 rounded-lg px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition-all"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="investor-reg-email" className="block text-[13px] font-semibold text-slate-800 mb-1.5">
+                      <span>Adresse email</span>
+                      <span className="text-rose-600 ml-1" aria-hidden="true">*</span>
                     </label>
                     {(() => {
                       const trimmedEmail = regEmail.trim();
@@ -1271,22 +1228,24 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                       return (
                         <>
                           <input
+                            id="investor-reg-email"
                             type="email"
                             required
+                            autoComplete="email"
                             value={regEmail}
                             onChange={(e) => setRegEmail(e.target.value)}
-                            placeholder="nom@exemple.com"
-                            className={`w-full bg-slate-50 border rounded-xl p-2.5 text-xs text-slate-900 focus:bg-white outline-none transition-colors ${
+                            placeholder="vous@exemple.fr"
+                            className={`w-full h-[46px] bg-[#F3F4F6] border rounded-lg px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white outline-none transition-all ${
                               emailCheck && !emailCheck.isValid
-                                ? 'border-red-400 focus:border-red-500'
+                                ? 'border-red-400 focus:border-red-500 focus:ring-2 focus:ring-red-500/15'
                                 : emailCheck?.isValid
-                                ? 'border-emerald-400 focus:border-emerald-500'
-                                : 'border-slate-200 focus:border-amber-500'
+                                ? 'border-emerald-400 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20'
+                                : 'border-slate-200 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20'
                             }`}
                           />
                           {emailCheck && !emailCheck.isValid && (
-                            <p className="mt-1 text-[11px] text-red-600 font-medium flex items-center gap-1">
-                              <span className="material-symbols-outlined text-[14px]">info</span>
+                            <p className="mt-1.5 text-xs text-red-600 font-medium flex items-center gap-1.5">
+                              <Info className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                               <span>{emailCheck.error}</span>
                             </p>
                           )}
@@ -1295,353 +1254,449 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                     })()}
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
-                    <InvestorPasswordInput
-                      id="investor-reg-password"
-                      label="Mot de passe *"
-                      value={regPassword}
-                      onChange={(value) => {
-                        setRegPassword(value);
-                        if (regPasswordError) setRegPasswordError(null);
-                      }}
-                      placeholder="Votre mot de passe"
-                      autoComplete="new-password"
-                      error={regPasswordError}
-                      showHint={true}
-                      inputClassName="font-mono"
-                    />
+                  <InvestorPasswordInput
+                    id="investor-reg-password"
+                    label="Mot de passe"
+                    requiredMark={true}
+                    variant="clean"
+                    value={regPassword}
+                    onChange={(value) => {
+                      setRegPassword(value);
+                      if (regPasswordError) setRegPasswordError(null);
+                    }}
+                    placeholder="8 caractères minimum"
+                    autoComplete="new-password"
+                    error={regPasswordError}
+                    showHint={true}
+                    hintText="Au moins 8 caractères, avec des chiffres et des lettres."
+                  />
 
-                    <InvestorPasswordInput
-                      id="investor-reg-password-confirm"
-                      label="Confirmation *"
-                      value={regPasswordConfirm}
-                      onChange={setRegPasswordConfirm}
-                      placeholder="Répétez le mot de passe"
-                      autoComplete="new-password"
-                      showHint={false}
-                      error={
-                        regPasswordConfirm.length > 0 && regPassword !== regPasswordConfirm
-                          ? 'Les mots de passe ne correspondent pas.'
-                          : null
-                      }
-                      inputClassName={`font-mono ${
-                        regPasswordConfirm.length > 0 && regPassword === regPasswordConfirm
-                          ? 'border-emerald-400 focus:border-emerald-500'
-                          : ''
-                      }`}
-                    />
-                  </div>
+                  <InvestorPasswordInput
+                    id="investor-reg-password-confirm"
+                    label="Confirmer le mot de passe"
+                    requiredMark={true}
+                    variant="clean"
+                    value={regPasswordConfirm}
+                    onChange={setRegPasswordConfirm}
+                    placeholder="Retapez votre mot de passe"
+                    autoComplete="new-password"
+                    showHint={false}
+                    error={
+                      regPasswordConfirm.length > 0 && regPassword !== regPasswordConfirm
+                        ? 'Les mots de passe ne correspondent pas.'
+                        : null
+                    }
+                    inputClassName={
+                      regPasswordConfirm.length > 0 && regPassword === regPasswordConfirm
+                        ? 'border-emerald-400 focus:border-emerald-500'
+                        : ''
+                    }
+                  />
 
-                  <div className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200">
-                    <input
-                      type="checkbox"
-                      id="terms-investor"
-                      checked={regTermsAccepted}
-                      onChange={(e) => setRegTermsAccepted(e.target.checked)}
-                      className="mt-0.5 rounded text-amber-600 focus:ring-amber-500"
-                    />
-                    <label htmlFor="terms-investor" className="text-[11px] text-slate-700 leading-snug">
-                      J'atteste sur l'honneur l'exactitude de mes informations et j'accepte les Conditions Générales et la Charte des Investisseurs ELECTRO-MEN.
-                    </label>
-                  </div>
+                  <p className="text-center text-xs text-slate-600 leading-relaxed pt-1">
+                    En créant un compte, vous acceptez nos{' '}
+                    <button
+                      type="button"
+                      onClick={() => setShowLegalModal('cgu')}
+                      className="text-[#9a720e] hover:text-[#785706] font-semibold hover:underline cursor-pointer active:scale-100 focus-visible:outline-[#b8860b]"
+                    >
+                      Conditions générales d&apos;utilisation
+                    </button>{' '}
+                    et notre{' '}
+                    <button
+                      type="button"
+                      onClick={() => setShowLegalModal('privacy')}
+                      className="text-[#9a720e] hover:text-[#785706] font-semibold hover:underline cursor-pointer active:scale-100 focus-visible:outline-[#b8860b]"
+                    >
+                      Politique de confidentialité
+                    </button>
+                    .
+                  </p>
 
                   <button
                     type="submit"
                     disabled={regLoading}
-                    className="w-full py-3.5 px-4 rounded-xl btn-gold-prestige font-bold text-xs uppercase tracking-wider shadow-md cursor-pointer active:scale-95 flex items-center justify-center gap-2"
+                    className="w-full h-[46px] px-4 rounded-lg bg-[#b8860b] hover:bg-[#996515] text-white font-semibold text-[14px] border-0 shadow-xs cursor-pointer flex items-center justify-center gap-2 transition-colors active:scale-[0.99] focus-visible:outline-[#b8860b]"
                   >
-                    <span className="material-symbols-outlined text-base">verified</span>
-                    <span>{regLoading ? 'Création du compte...' : 'Créer mon compte et accéder à mon espace'}</span>
+                    <UserPlus className="w-[17px] h-[17px] shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                    <span>{regLoading ? 'Création du compte...' : 'Créer mon compte'}</span>
                   </button>
-                </form>
-          ) : authMode === 'forgot_password' ? (
-            <div className="space-y-4 text-xs">
-              {forgotInfo && (
-                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-medium flex items-start gap-2">
-                  <span className="material-symbols-outlined text-base text-emerald-700 shrink-0">mark_email_read</span>
-                  <span>{forgotInfo}</span>
-                </div>
-              )}
 
-              {forgotError && (
-                <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-300 text-red-700 text-xs font-semibold flex items-start gap-2">
-                  <span className="material-symbols-outlined text-base shrink-0">error</span>
-                  <span>{forgotError}</span>
-                </div>
-              )}
-
-              {forgotStep === 'email' && (
-                <form onSubmit={handleForgotRequestOtpSubmit} className="space-y-3.5">
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    Entrez l’adresse e-mail de votre compte investisseur. Nous vous enverrons un code de vérification à 6 chiffres.
+                  <p className="text-center text-[13px] text-slate-600 pt-1">
+                    Déjà un compte ?{' '}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthMode('login');
+                        setRegError(null);
+                        setRegDuplicateEmail(false);
+                      }}
+                      className="text-[#9a720e] hover:text-[#785706] font-semibold hover:underline cursor-pointer active:scale-100 focus-visible:outline-[#b8860b]"
+                    >
+                      Se connecter
+                    </button>
                   </p>
+                </form>
+              ) : authMode === 'forgot_password' ? (
+                <div className="space-y-4">
                   <div>
-                    <label htmlFor="investor-forgot-email" className="text-[11px] font-bold uppercase text-slate-700 block mb-1">
-                      Adresse e-mail
+                    <h2 className="text-[24px] font-bold tracking-tight text-slate-900 leading-tight">
+                      Mot de passe oublié
+                    </h2>
+                    <p className="mt-1.5 text-[14px] text-slate-500 leading-relaxed">
+                      Réinitialisez l&apos;accès à votre espace investisseur par code de vérification.
+                    </p>
+                  </div>
+
+                  {forgotInfo && (
+                    <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-medium flex items-start gap-2">
+                      <MailCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" strokeWidth={1.75} aria-hidden="true" />
+                      <span className="leading-relaxed">{forgotInfo}</span>
+                    </div>
+                  )}
+
+                  {forgotError && (
+                    <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.75} aria-hidden="true" />
+                      <span className="leading-relaxed">{forgotError}</span>
+                    </div>
+                  )}
+
+                  {forgotStep === 'email' && (
+                    <form onSubmit={handleForgotRequestOtpSubmit} className="space-y-4">
+                      <p className="text-xs text-slate-600 leading-relaxed">
+                        Entrez l’adresse e-mail de votre compte investisseur. Nous vous enverrons un code de vérification à 6 chiffres.
+                      </p>
+                      <div>
+                        <label htmlFor="investor-forgot-email" className="block text-[13px] font-semibold text-slate-800 mb-1.5">
+                          <span>Adresse email</span>
+                          <span className="text-rose-600 ml-1" aria-hidden="true">*</span>
+                        </label>
+                        <input
+                          id="investor-forgot-email"
+                          type="email"
+                          required
+                          autoComplete="email"
+                          value={forgotEmail}
+                          onChange={(e) => {
+                            setForgotEmail(e.target.value);
+                            if (forgotError) setForgotError(null);
+                          }}
+                          placeholder="vous@exemple.fr"
+                          className="w-full h-[46px] bg-[#F3F4F6] border border-slate-200 rounded-lg px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition-all"
+                        />
+                      </div>
+                      <div className="flex flex-col sm:flex-row gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            cancelPendingForgotRequest();
+                            setAuthMode('login');
+                            setForgotError(null);
+                            setForgotInfo(null);
+                          }}
+                          className="sm:w-1/3 h-[46px] px-4 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-[14px] cursor-pointer transition-colors active:scale-[0.99]"
+                        >
+                          Retour
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={forgotLoading}
+                          className="flex-1 h-[46px] px-4 rounded-lg bg-[#b8860b] hover:bg-[#996515] text-white font-semibold text-[14px] border-0 shadow-xs cursor-pointer flex items-center justify-center gap-2 transition-colors active:scale-[0.99] focus-visible:outline-[#b8860b]"
+                        >
+                          <Send className="w-[16px] h-[16px] shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                          <span>{forgotLoading ? 'Envoi en cours...' : 'Envoyer le code'}</span>
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {forgotStep === 'otp' && (
+                    <form onSubmit={handleForgotVerifyOtpSubmit} className="space-y-4">
+                      <div className="flex items-center justify-between gap-2 p-3 rounded-lg bg-[#F3F4F6] border border-slate-200">
+                        <span className="text-xs text-slate-700 truncate font-medium">
+                          E-mail : <strong className="text-slate-900">{forgotEmail}</strong>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            cancelPendingForgotRequest();
+                            setForgotStep('email');
+                            setForgotOtp('');
+                            setForgotError(null);
+                            setForgotInfo(null);
+                          }}
+                          className="text-xs font-semibold text-[#9a720e] hover:underline shrink-0 cursor-pointer active:scale-100"
+                        >
+                          Modifier
+                        </button>
+                      </div>
+
+                      <div>
+                        <label htmlFor="investor-forgot-otp" className="block text-[13px] font-semibold text-slate-800 mb-1.5">
+                          <span>Code de vérification à 6 chiffres</span>
+                          <span className="text-rose-600 ml-1" aria-hidden="true">*</span>
+                        </label>
+                        <input
+                          id="investor-forgot-otp"
+                          type="text"
+                          inputMode="numeric"
+                          pattern="\d{6}"
+                          maxLength={6}
+                          required
+                          autoComplete="one-time-code"
+                          value={forgotOtp}
+                          onChange={(e) => {
+                            setForgotOtp(e.target.value.replace(/\D/g, '').slice(0, 6));
+                            if (forgotError) setForgotError(null);
+                          }}
+                          placeholder="••••••"
+                          className="w-full h-[46px] bg-[#F3F4F6] border border-slate-200 rounded-lg px-3.5 text-center font-mono text-lg font-bold tracking-[0.5em] text-slate-900 focus:bg-white focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition-all"
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between text-xs">
+                        <button
+                          type="button"
+                          disabled={forgotResendCooldown > 0 || forgotLoading}
+                          onClick={() => submitForgotRequestOtp(true)}
+                          className="font-semibold text-[#9a720e] hover:text-[#785706] disabled:text-slate-400 disabled:cursor-not-allowed cursor-pointer active:scale-100"
+                        >
+                          {forgotLoading
+                            ? 'Envoi en cours...'
+                            : forgotResendCooldown > 0
+                            ? `Renvoyer un code dans ${forgotResendCooldown}s`
+                            : 'Renvoyer un nouveau code'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            cancelPendingForgotRequest();
+                            setAuthMode('login');
+                            setForgotError(null);
+                            setForgotInfo(null);
+                          }}
+                          className="text-slate-500 hover:text-slate-800 font-semibold cursor-pointer active:scale-100"
+                        >
+                          Annuler
+                        </button>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={forgotLoading || forgotOtp.length !== 6}
+                        className="w-full h-[46px] px-4 rounded-lg bg-[#b8860b] hover:bg-[#996515] text-white font-semibold text-[14px] border-0 shadow-xs cursor-pointer flex items-center justify-center gap-2 transition-colors active:scale-[0.99] focus-visible:outline-[#b8860b]"
+                      >
+                        <ShieldCheck className="w-[17px] h-[17px] shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                        <span>{forgotLoading ? 'Vérification...' : 'Vérifier le code'}</span>
+                      </button>
+                    </form>
+                  )}
+
+                  {forgotStep === 'new_password' && (
+                    <form onSubmit={handleForgotConfirmPasswordSubmit} className="space-y-4">
+                      <InvestorPasswordInput
+                        id="investor-forgot-new-password"
+                        label="Nouveau mot de passe"
+                        requiredMark={true}
+                        variant="clean"
+                        value={forgotNewPassword}
+                        onChange={(value) => {
+                          setForgotNewPassword(value);
+                          if (forgotNewPasswordError) setForgotNewPasswordError(null);
+                          if (forgotError) setForgotError(null);
+                        }}
+                        placeholder="8 caractères minimum"
+                        autoComplete="new-password"
+                        error={forgotNewPasswordError}
+                        showHint={true}
+                      />
+
+                      <InvestorPasswordInput
+                        id="investor-forgot-confirm-password"
+                        label="Confirmer le nouveau mot de passe"
+                        requiredMark={true}
+                        variant="clean"
+                        value={forgotConfirmPassword}
+                        onChange={(value) => {
+                          setForgotConfirmPassword(value);
+                          if (forgotError) setForgotError(null);
+                        }}
+                        placeholder="Retapez votre nouveau mot de passe"
+                        autoComplete="new-password"
+                        showHint={false}
+                        error={
+                          forgotConfirmPassword.length > 0 && forgotNewPassword !== forgotConfirmPassword
+                            ? 'Les mots de passe ne correspondent pas.'
+                            : null
+                        }
+                        inputClassName={
+                          forgotConfirmPassword.length > 0 && forgotNewPassword === forgotConfirmPassword
+                            ? 'border-emerald-400 focus:border-emerald-500'
+                            : ''
+                        }
+                      />
+
+                      <div className="flex flex-col sm:flex-row gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAuthMode('login');
+                            setForgotResetToken('');
+                            setForgotNewPassword('');
+                            setForgotConfirmPassword('');
+                            setForgotError(null);
+                          }}
+                          className="sm:w-1/3 h-[46px] px-4 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-[14px] cursor-pointer transition-colors active:scale-[0.99]"
+                        >
+                          Annuler
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={forgotLoading}
+                          className="flex-1 h-[46px] px-4 rounded-lg bg-[#b8860b] hover:bg-[#996515] text-white font-semibold text-[14px] border-0 shadow-xs cursor-pointer flex items-center justify-center gap-2 transition-colors active:scale-[0.99] focus-visible:outline-[#b8860b]"
+                        >
+                          <KeyRound className="w-[17px] h-[17px] shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                          <span>{forgotLoading ? 'Enregistrement...' : 'Enregistrer'}</span>
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </div>
+              ) : (
+                <form onSubmit={handleLogin} className="space-y-4">
+                  <div>
+                    <h2 className="text-[26px] font-bold tracking-tight text-slate-900 leading-tight">
+                      Bonjour !
+                    </h2>
+                    <p className="mt-1.5 text-[14px] text-slate-500 leading-relaxed">
+                      Connectez-vous pour accéder à votre espace investisseur.
+                    </p>
+                  </div>
+
+                  {loginSuccessBanner && (
+                    <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-medium flex items-start gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" strokeWidth={1.75} aria-hidden="true" />
+                      <span className="leading-relaxed">{loginSuccessBanner}</span>
+                    </div>
+                  )}
+
+                  <div>
+                    <label htmlFor="investor-login-email" className="block text-[13px] font-semibold text-slate-800 mb-1.5">
+                      <span>Adresse email</span>
+                      <span className="text-rose-600 ml-1" aria-hidden="true">*</span>
                     </label>
                     <input
-                      id="investor-forgot-email"
+                      id="investor-login-email"
                       type="email"
                       required
-                      autoComplete="email"
-                      value={forgotEmail}
-                      onChange={(e) => {
-                        setForgotEmail(e.target.value);
-                        if (forgotError) setForgotError(null);
-                      }}
-                      placeholder="nom@exemple.com"
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs text-slate-900 focus:bg-white focus:border-amber-500 outline-none"
-                    />
-                  </div>
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        cancelPendingForgotRequest();
-                        setAuthMode('login');
-                        setForgotError(null);
-                        setForgotInfo(null);
-                      }}
-                      className="sm:w-1/3 py-3 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer transition-colors"
-                    >
-                      Retour
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={forgotLoading}
-                      className="flex-1 py-3 px-4 rounded-xl btn-gold-prestige font-bold text-xs uppercase tracking-wider shadow-md cursor-pointer active:scale-95 flex items-center justify-center gap-2 disabled:opacity-70"
-                    >
-                      <span className="material-symbols-outlined text-base">send</span>
-                      <span>{forgotLoading ? 'Envoi en cours...' : 'Envoyer le code par e-mail'}</span>
-                    </button>
-                  </div>
-                </form>
-              )}
-
-              {forgotStep === 'otp' && (
-                <form onSubmit={handleForgotVerifyOtpSubmit} className="space-y-3.5">
-                  <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200">
-                    <span className="text-[11px] text-slate-700 truncate font-medium">
-                      E-mail : <strong className="text-slate-900">{forgotEmail}</strong>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        cancelPendingForgotRequest();
-                        setForgotStep('email');
-                        setForgotOtp('');
-                        setForgotError(null);
-                        setForgotInfo(null);
-                      }}
-                      className="text-[11px] font-bold text-amber-700 hover:underline shrink-0 cursor-pointer"
-                    >
-                      Modifier
-                    </button>
-                  </div>
-
-                  <div>
-                    <label htmlFor="investor-forgot-otp" className="text-[11px] font-bold uppercase text-slate-700 block mb-1">
-                      Code de vérification à 6 chiffres
-                    </label>
-                    <input
-                      id="investor-forgot-otp"
-                      type="text"
-                      inputMode="numeric"
-                      pattern="\d{6}"
-                      maxLength={6}
-                      required
-                      autoComplete="one-time-code"
-                      value={forgotOtp}
-                      onChange={(e) => {
-                        setForgotOtp(e.target.value.replace(/\D/g, '').slice(0, 6));
-                        if (forgotError) setForgotError(null);
-                      }}
-                      placeholder="••••••"
-                      className="w-full bg-slate-50 border border-slate-300 rounded-xl p-3 text-center font-mono text-lg font-extrabold tracking-[0.5em] text-slate-900 focus:bg-white focus:border-amber-500 outline-none"
+                      autoComplete="username"
+                      value={loginEmail}
+                      onChange={(e) => setLoginEmail(e.target.value)}
+                      placeholder="vous@exemple.fr"
+                      className="w-full h-[46px] bg-[#F3F4F6] border border-slate-200 rounded-lg px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition-all"
                     />
                   </div>
 
-                  <div className="flex items-center justify-between text-[11px]">
-                    <button
-                      type="button"
-                      disabled={forgotResendCooldown > 0 || forgotLoading}
-                      onClick={() => submitForgotRequestOtp(true)}
-                      className="font-bold text-amber-700 hover:text-amber-800 disabled:text-slate-400 disabled:cursor-not-allowed cursor-pointer"
-                    >
-                      {forgotLoading
-                        ? 'Envoi en cours...'
-                        : forgotResendCooldown > 0
-                        ? `Renvoyer un code dans ${forgotResendCooldown}s`
-                        : 'Renvoyer un nouveau code'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        cancelPendingForgotRequest();
-                        setAuthMode('login');
-                        setForgotError(null);
-                        setForgotInfo(null);
-                      }}
-                      className="text-slate-500 hover:text-slate-800 font-semibold cursor-pointer"
-                    >
-                      Annuler
-                    </button>
-                  </div>
+                  <InvestorPasswordInput
+                    id="investor-login-password"
+                    label="Mot de passe"
+                    requiredMark={true}
+                    variant="clean"
+                    value={loginPassword}
+                    onChange={(value) => {
+                      setLoginPassword(value);
+                      if (loginPasswordError) setLoginPasswordError(null);
+                    }}
+                    placeholder="Votre mot de passe"
+                    autoComplete="current-password"
+                    error={loginPasswordError}
+                    showHint={false}
+                  />
+
+                  {canShowForgotPassword && (
+                    <div className="flex justify-end -mt-1">
+                      <button
+                        type="button"
+                        onClick={openForgotPasswordFlow}
+                        className="text-[13px] font-medium text-[#9a720e] hover:text-[#785706] hover:underline cursor-pointer active:scale-100 focus-visible:outline-[#b8860b]"
+                      >
+                        Mot de passe oublié ?
+                      </button>
+                    </div>
+                  )}
+
+                  {loginError && (
+                    <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.75} aria-hidden="true" />
+                      <span className="leading-relaxed">{loginError}</span>
+                    </div>
+                  )}
 
                   <button
                     type="submit"
-                    disabled={forgotLoading || forgotOtp.length !== 6}
-                    className="w-full py-3.5 px-4 rounded-xl btn-gold-prestige font-bold text-xs uppercase tracking-wider shadow-md cursor-pointer active:scale-95 flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed"
+                    disabled={loginLoading}
+                    className="w-full h-[46px] px-4 rounded-lg bg-[#b8860b] hover:bg-[#996515] text-white font-semibold text-[14px] border-0 shadow-xs cursor-pointer flex items-center justify-center gap-2 transition-colors active:scale-[0.99] focus-visible:outline-[#b8860b]"
                   >
-                    <span className="material-symbols-outlined text-base">verified_user</span>
-                    <span>{forgotLoading ? 'Vérification...' : 'Vérifier le code'}</span>
+                    <LogIn className="w-[17px] h-[17px] shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                    <span>{loginLoading ? 'Connexion...' : 'Se connecter'}</span>
                   </button>
-                </form>
-              )}
 
-              {forgotStep === 'new_password' && (
-                <form onSubmit={handleForgotConfirmPasswordSubmit} className="space-y-3.5">
-                  <InvestorPasswordInput
-                    id="investor-forgot-new-password"
-                    label="Nouveau mot de passe *"
-                    value={forgotNewPassword}
-                    onChange={(value) => {
-                      setForgotNewPassword(value);
-                      if (forgotNewPasswordError) setForgotNewPasswordError(null);
-                      if (forgotError) setForgotError(null);
-                    }}
-                    placeholder="Choisissez un mot de passe solide"
-                    autoComplete="new-password"
-                    error={forgotNewPasswordError}
-                    showHint={true}
-                    inputClassName="font-mono"
-                  />
-
-                  <InvestorPasswordInput
-                    id="investor-forgot-confirm-password"
-                    label="Confirmer le nouveau mot de passe *"
-                    value={forgotConfirmPassword}
-                    onChange={(value) => {
-                      setForgotConfirmPassword(value);
-                      if (forgotError) setForgotError(null);
-                    }}
-                    placeholder="Répétez le nouveau mot de passe"
-                    autoComplete="new-password"
-                    showHint={false}
-                    error={
-                      forgotConfirmPassword.length > 0 && forgotNewPassword !== forgotConfirmPassword
-                        ? 'Les mots de passe ne correspondent pas.'
-                        : null
-                    }
-                    inputClassName={`font-mono ${
-                      forgotConfirmPassword.length > 0 && forgotNewPassword === forgotConfirmPassword
-                        ? 'border-emerald-400 focus:border-emerald-500'
-                        : ''
-                    }`}
-                  />
-
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAuthMode('login');
-                        setForgotResetToken('');
-                        setForgotNewPassword('');
-                        setForgotConfirmPassword('');
-                        setForgotError(null);
-                      }}
-                      className="sm:w-1/3 py-3 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer transition-colors"
-                    >
-                      Annuler
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={forgotLoading}
-                      className="flex-1 py-3 px-4 rounded-xl btn-gold-prestige font-bold text-xs uppercase tracking-wider shadow-md cursor-pointer active:scale-95 flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-wait"
-                    >
-                      <span className="material-symbols-outlined text-base">lock_reset</span>
-                      <span>{forgotLoading ? 'Enregistrement...' : 'Enregistrer le nouveau mot de passe'}</span>
-                    </button>
-                  </div>
+                  {!hasExistingSession && (
+                    <p className="text-center text-[13px] text-slate-600 pt-1">
+                      Pas encore de compte ?{' '}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAuthMode('register');
+                          setLoginError(null);
+                          setLoginSuccessBanner(null);
+                          setRegError(null);
+                          setRegDuplicateEmail(false);
+                        }}
+                        className="text-[#9a720e] hover:text-[#785706] font-semibold hover:underline cursor-pointer active:scale-100 focus-visible:outline-[#b8860b]"
+                      >
+                        Créer un compte
+                      </button>
+                    </p>
+                  )}
                 </form>
               )}
             </div>
-          ) : (
-            <form onSubmit={handleLogin} className="space-y-3.5 text-xs">
-              {loginSuccessBanner && (
-                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-900 text-xs font-semibold flex items-start gap-2">
-                  <span className="material-symbols-outlined text-base text-emerald-700 shrink-0">check_circle</span>
-                  <span>{loginSuccessBanner}</span>
-                </div>
-              )}
-
-              <div>
-                <label className="text-[11px] font-bold uppercase text-slate-700 block mb-1">
-                  Adresse e-mail
-                </label>
-                <input
-                  type="email"
-                  required
-                  autoComplete="username"
-                  value={loginEmail}
-                  onChange={(e) => setLoginEmail(e.target.value)}
-                  placeholder="nom@exemple.com"
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs text-slate-900 focus:bg-white focus:border-amber-500 outline-none"
-                />
-              </div>
-
-              <InvestorPasswordInput
-                id="investor-login-password"
-                label="Mot de passe"
-                value={loginPassword}
-                onChange={(value) => {
-                  setLoginPassword(value);
-                  if (loginPasswordError) setLoginPasswordError(null);
-                }}
-                placeholder="Votre mot de passe"
-                autoComplete="current-password"
-                error={loginPasswordError}
-                showHint={false}
-              />
-
-              {canShowForgotPassword && (
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    onClick={openForgotPasswordFlow}
-                    className="text-[11px] font-bold text-amber-700 hover:text-amber-800 hover:underline cursor-pointer"
-                  >
-                    Mot de passe oublié ?
-                  </button>
-                </div>
-              )}
-
-              {loginError && (
-                <div className="p-2.5 rounded-lg bg-red-50 border border-red-300 text-red-700 text-xs font-semibold">
-                  {loginError}
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={loginLoading}
-                className="w-full py-3.5 px-4 rounded-xl btn-gold-prestige font-bold text-xs uppercase tracking-wider shadow-md cursor-pointer active:scale-95 flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-wait"
-              >
-                <span className="material-symbols-outlined text-base">login</span>
-                <span>{loginLoading ? 'Connexion...' : 'Se connecter à mon espace investisseur'}</span>
-              </button>
-            </form>
-          )}
-        </section>
+          </section>
+        </div>
       ) : (
         /* =========================================================================
-            SI CONNECTÉ : L'INTERFACE STRUCTURÉE AVEC LES 4 BOUTONS DEMANDÉS :
-            1. Bouton : Opérations en cours & Participation
-            2. Bouton : Tableau de bord (Somme investie & Bénéfices)
-            3. Bouton : Activités de l'entreprise (Photos de réussite & Documents)
-            4. Bouton : Messagerie entre investisseurs
+            SI CONNECTÉ : EN-TÊTE + INTERFACE STRUCTURÉE AVEC LES 4 BOUTONS
             ========================================================================= */
         <div className="space-y-6">
+          <section className="p-4 sm:p-5 bg-white rounded-2xl border-2 border-amber-400 shadow-sm">
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left">
+              <h2 className="font-syne text-xl sm:text-2xl font-black text-slate-900 uppercase">
+                ELECTRO-MEN
+              </h2>
+
+              <div className="flex flex-wrap items-center justify-center sm:justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAccountModal(true)}
+                  className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors"
+                >
+                  <span className="material-symbols-outlined text-sm text-amber-600">badge</span>
+                  <span>Références du Compte</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="px-3 py-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                >
+                  <span className="material-symbols-outlined text-sm">logout</span>
+                  <span>Déconnexion</span>
+                </button>
+              </div>
+            </div>
+          </section>
           {/* BARRE DE NAVIGATION DES 4 BOUTONS OFFICIELS DE L'INTERFACE INVESTISSEURS */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             {/* BOUTON 1 : OPÉRATIONS EN COURS */}
@@ -2851,7 +2906,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                 </div>
                 <div className="flex justify-between items-center py-1.5 border-b border-slate-100">
                   <span className="text-slate-500">WhatsApp / Tél :</span>
-                  <span className="font-semibold text-slate-900">{activeInvestor.phone}</span>
+                  <span className="font-semibold text-slate-900">{activeInvestor.phone || 'Non renseigné'}</span>
                 </div>
                 <div className="flex justify-between items-center py-1.5 border-b border-slate-100">
                   <span className="text-slate-500">Email :</span>
@@ -2901,6 +2956,73 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
         defaultCustomerPhone={activeInvestor?.phone}
         defaultCustomerEmail={activeInvestor?.email}
       />
+
+      {showLegalModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowLegalModal(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="investor-legal-modal-title"
+            className="w-full max-w-lg bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+              <h3 id="investor-legal-modal-title" className="text-base font-bold text-slate-900">
+                {showLegalModal === 'cgu'
+                  ? "Conditions générales d'utilisation — Espace Investisseurs"
+                  : 'Politique de confidentialité — ELECTRO-MEN'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowLegalModal(null)}
+                aria-label="Fermer"
+                className="w-8 h-8 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 flex items-center justify-center cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-lg">close</span>
+              </button>
+            </div>
+            <div className="p-5 space-y-3 text-xs text-slate-700 leading-relaxed max-h-[65vh] overflow-y-auto">
+              {showLegalModal === 'cgu' ? (
+                <>
+                  <p>
+                    L&apos;espace Investisseurs ELECTRO-MEN est réservé aux personnes physiques ou morales souhaitant consulter et suivre les opérations de financement participatif proposées par l&apos;entreprise.
+                  </p>
+                  <p>
+                    Chaque compte est personnel, unique et soumis à une vérification administrative avant l&apos;ouverture des droits de souscription. L&apos;utilisateur s&apos;engage à fournir des informations d&apos;identité exactes et à préserver la confidentialité de ses identifiants.
+                  </p>
+                  <p>
+                    Toute tentative d&apos;accès non autorisé, d&apos;usurpation d&apos;identité ou de création de comptes multiples peut entraîner la suspension immédiate du compte concerné.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p>
+                    Les données recueillies lors de votre inscription (prénom, nom, adresse e-mail et historique de participation) sont utilisées exclusivement pour la gestion de votre compte investisseur, la sécurité des accès et le suivi de vos opérations.
+                  </p>
+                  <p>
+                    Vos mots de passe sont chiffrés et hachés côté serveur, vos sessions sont protégées par jetons sécurisés, et aucune information personnelle n&apos;est vendue ou cédée à des tiers à des fins commerciales.
+                  </p>
+                  <p>
+                    Vous pouvez demander la mise à jour ou la suppression de vos informations personnelles auprès de l&apos;administration ELECTRO-MEN.
+                  </p>
+                </>
+              )}
+            </div>
+            <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setShowLegalModal(null)}
+                className="px-4 py-2 rounded-lg bg-[#b8860b] hover:bg-[#996515] text-white text-xs font-semibold cursor-pointer"
+              >
+                Fermer
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

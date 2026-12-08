@@ -248,6 +248,7 @@ export default function App() {
       if (cachedConfig.formationsVideoUrl) setFormationsVideoUrl(cachedConfig.formationsVideoUrl);
       if (typeof cachedConfig.isMaintenanceMode === 'boolean') setIsMaintenanceMode(cachedConfig.isMaintenanceMode);
       if (typeof cachedConfig.isInvestorChatOpen === 'boolean') setIsInvestorChatOpen(cachedConfig.isInvestorChatOpen);
+      if (typeof cachedConfig.isInvestmentsOpen === 'boolean') setIsInvestmentsOpen(cachedConfig.isInvestmentsOpen);
     }
 
     const cachedProducts = loadOfflineProducts();
@@ -275,6 +276,7 @@ export default function App() {
       adminUrlVersion?: number;
       isMaintenanceMode?: boolean;
       isInvestorChatOpen?: boolean;
+      isInvestmentsOpen?: boolean;
       boutiques?: MarketplaceBoutique[];
       needsAdminSetup?: boolean;
     }) => {
@@ -302,6 +304,9 @@ export default function App() {
       if (typeof configData.isInvestorChatOpen === 'boolean') {
         setIsInvestorChatOpen(configData.isInvestorChatOpen);
       }
+      if (typeof configData.isInvestmentsOpen === 'boolean') {
+        setIsInvestmentsOpen(configData.isInvestmentsOpen);
+      }
       if (Array.isArray(configData.boutiques) && configData.boutiques.length > 0) {
         const normalizedBoutiques = configData.boutiques.map((b) => ({
           ...b,
@@ -314,7 +319,8 @@ export default function App() {
         heroVideoUrl: configData.heroVideoUrl,
         formationsVideoUrl: configData.formationsVideoUrl,
         isMaintenanceMode: configData.isMaintenanceMode,
-        isInvestorChatOpen: configData.isInvestorChatOpen
+        isInvestorChatOpen: configData.isInvestorChatOpen,
+        isInvestmentsOpen: configData.isInvestmentsOpen
       });
       if (typeof configData.needsAdminSetup === 'boolean') {
         setNeedsAdminSetup(configData.needsAdminSetup);
@@ -367,6 +373,7 @@ export default function App() {
             customAdminUrl?: string;
             isMaintenanceMode?: boolean;
             isInvestorChatOpen?: boolean;
+            isInvestmentsOpen?: boolean;
             boutiques?: MarketplaceBoutique[];
             needsAdminSetup?: boolean;
           };
@@ -1580,6 +1587,58 @@ export default function App() {
       return false;
     }
   });
+
+  // Investments Availability (ouvert/fermé)
+  const [isInvestmentsOpen, setIsInvestmentsOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('electromen_investments_open') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('electromen_investments_open', isInvestmentsOpen ? 'true' : 'false');
+    } catch {
+      // ignore
+    }
+  }, [isInvestmentsOpen]);
+
+  const handleToggleInvestmentsOpen = async () => {
+    const nextState = !isInvestmentsOpen;
+    try {
+      const response = await fetch('/api/admin/investments/status', {
+        method: 'PATCH',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ isInvestmentsOpen: nextState })
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        alert(data.error || 'Modification du statut des investissements refusée.');
+        return;
+      }
+      setIsInvestmentsOpen(Boolean(data.isInvestmentsOpen));
+    } catch {
+      alert('Impossible de joindre le serveur pour modifier l’état des investissements.');
+    }
+  };
+
+  const hasExplicitlyClosedAllProjects =
+    projects.length > 0 &&
+    !projects.some(
+      (p) =>
+        p.isPublished !== false &&
+        (p.offerStatus === 'Ouvert' || (!p.offerStatus && p.status !== 'completed'))
+    );
+  const areInvestmentsAvailable = isInvestmentsOpen && !hasExplicitlyClosedAllProjects;
+
+  useEffect(() => {
+    if (!areInvestmentsAvailable && currentTab === 'bourse') {
+      setCurrentTab(currentProfile ? 'profil' : 'accueil');
+    }
+  }, [areInvestmentsAvailable, currentTab, currentProfile]);
 
   const handleToggleMaintenanceMode = async (active: boolean) => {
     const previous = isMaintenanceMode;
@@ -2815,7 +2874,9 @@ export default function App() {
   };
 
   const handleSelectProject = (_project: InvestmentProject) => {
-    setCurrentTab('bourse');
+    if (areInvestmentsAvailable) {
+      setCurrentTab('bourse');
+    }
   };
 
   const handleAdminUpdateInvestorStatus = async (investorId: string, status: any, reason?: string) => {
@@ -3660,7 +3721,11 @@ export default function App() {
   };
 
   return (
-    <div className="bg-white text-slate-900 min-h-screen font-jakarta selection:bg-[#d4af37] selection:text-slate-950 relative pb-24">
+    <div
+      className={`${
+        currentTab === 'bourse' && !currentProfile ? 'bg-[#faf9f5]' : 'bg-white'
+      } text-slate-900 min-h-screen font-jakarta selection:bg-[#d4af37] selection:text-slate-950 relative pb-24`}
+    >
       {/* Top Header & Ticker */}
       <Header
         currentTab={currentTab}
@@ -3668,6 +3733,8 @@ export default function App() {
         emailsCount={personalEmails.length}
         notificationsCount={unreadNotificationsCount}
         isAdminMode={currentTab === 'admin'}
+        isAuthenticated={Boolean(currentProfile)}
+        investmentsOpen={areInvestmentsAvailable}
         onOpenCart={() => setIsCartOpen(true)}
         onOpenSearch={() => setIsSearchOpen(true)}
         onOpenEmails={() => setIsEmailsOpen(true)}
@@ -3889,7 +3956,7 @@ export default function App() {
         )}
 
         {/* PAGE 3 : BOURSE IR & ACTIONNARIAT (ESPACE INVESTISSEURS) */}
-        {currentTab === 'bourse' && (
+        {currentTab === 'bourse' && areInvestmentsAvailable && (
           <ScreenBourseIR
             currentProfile={currentProfile}
             isAdminAuthenticated={Boolean(currentAdminRole)}
@@ -3953,10 +4020,11 @@ export default function App() {
               onOpenPdf={() => setIsPdfOpen(true)}
               onOpenVideo={() => setIsVideoOpen(true)}
               onGoTab={(tab) => setCurrentTab(tab)}
+              investmentsOpen={areInvestmentsAvailable}
               onOpenCreateAccount={!isSessionAuthenticated ? () => setIsCreateAccountOpen(true) : undefined}
               onLogout={() => {
                 setCurrentProfile(null);
-                setCurrentTab('bourse');
+                setCurrentTab(areInvestmentsAvailable ? 'bourse' : 'accueil');
               }}
             />
           );
@@ -4051,6 +4119,8 @@ export default function App() {
             onRelaunchAuditAction={handleRelaunchAuditAction}
             isMaintenanceMode={isMaintenanceMode}
             onToggleMaintenanceMode={handleToggleMaintenanceMode}
+            isInvestmentsOpen={isInvestmentsOpen}
+            onToggleInvestmentsOpen={handleToggleInvestmentsOpen}
             onDistributeProfits={handleDistributeProfits}
             customGroups={customGroups}
             onAddCustomGroup={handleAddCustomGroup}
@@ -4120,7 +4190,12 @@ export default function App() {
 
       {/* Bottom Sticky Navigation for Users (Hidden during Maintenance or 404 blocks) */}
       {(!isMaintenanceMode || currentTab === 'admin') && !retiredRouteBlocked && (
-        <Navigation currentTab={currentTab} onChangeTab={setCurrentTab} />
+        <Navigation
+          currentTab={currentTab}
+          isAuthenticated={Boolean(currentProfile)}
+          investmentsOpen={areInvestmentsAvailable}
+          onChangeTab={setCurrentTab}
+        />
       )}
 
       {/* Slide-in & Modal Dialogs */}

@@ -174,6 +174,8 @@ export interface AdminPageProps {
 
   isInvestorChatOpen?: boolean;
   onToggleInvestorChat?: () => void;
+  isInvestmentsOpen?: boolean;
+  onToggleInvestmentsOpen?: () => void;
   investorMessages?: InvestorMessage[];
   onSendAdminMessage?: (text: string) => void | Promise<void>;
 
@@ -293,6 +295,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   projects = [],
   onUpdateProject,
   onAddProject,
+  isInvestmentsOpen = true,
+  onToggleInvestmentsOpen,
   registeredInvestors,
   onUpdateInvestorStatus,
   walletsByEmail,
@@ -6661,6 +6665,23 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
             {(hasPerm('manage_operations') || hasPerm('manage_subscriptions')) && (
               <div className="flex flex-wrap items-center gap-2">
+                {hasPerm('manage_operations') && onToggleInvestmentsOpen && (
+                  <button
+                    type="button"
+                    onClick={onToggleInvestmentsOpen}
+                    className={`py-2 px-3.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-sm transition-colors ${
+                      isInvestmentsOpen
+                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 hover:bg-emerald-200'
+                        : 'bg-red-100 text-red-800 border border-red-300 hover:bg-red-200'
+                    }`}
+                  >
+                    <span className="material-symbols-outlined text-sm">
+                      {isInvestmentsOpen ? 'lock_open' : 'lock'}
+                    </span>
+                    <span>Investissements : {isInvestmentsOpen ? 'Ouverts' : 'Fermés'}</span>
+                  </button>
+                )}
+
                 {hasPerm('manage_operations') && (
                   <button
                     type="button"

@@ -962,12 +962,18 @@ function recordSuccessfulAttempt(key: string): void {
 }
 
 // Real Identity Validation
-function validateRealIdentity(lastName: string, firstName: string, email: string, phone: string) {
+function validateRealIdentity(
+  lastName: string,
+  firstName: string,
+  email: string,
+  phone: string,
+  options?: { allowEmptyPhone?: boolean }
+) {
   const dummyStrings = ['test', 'fake', 'admin', 'user', 'demo', 'aaa', 'bbb', 'ccc', 'abc', 'xyz', 'client', 'investisseur'];
   const cleanLast = (lastName || '').trim();
   const cleanFirst = (firstName || '').trim();
-  const cleanEmail = (email || '').trim().toLowerCase();
-  const phoneDigits = (phone || '').replace(/\D/g, '');
+  const rawPhone = (phone || '').trim();
+  const phoneDigits = rawPhone.replace(/\D/g, '');
 
   if (
     cleanLast.length < 2 ||
@@ -988,6 +994,9 @@ function validateRealIdentity(lastName: string, firstName: string, email: string
   const emailCheck = validateStrictEmail(email);
   if (!emailCheck.isValid) {
     return { valid: false, error: emailCheck.error || 'Adresse e-mail invalide ou de test.' };
+  }
+  if (options?.allowEmptyPhone && !rawPhone) {
+    return { valid: true };
   }
   if (phoneDigits.length < 8 || phoneDigits.length > 15) {
     return { valid: false, error: 'Numéro de téléphone incomplet (au moins 8 chiffres requis).' };
@@ -1200,6 +1209,7 @@ export interface AdminConfig {
   formationsVideoUrl?: string;
   isMaintenanceMode?: boolean;
   isInvestorChatOpen?: boolean;
+  isInvestmentsOpen?: boolean;
   boutiques?: Array<Record<string, unknown>>;
   masterPasswordHash: string;
   masterPasswordHint: string;
@@ -1304,6 +1314,7 @@ const DEFAULT_CONFIG: AdminConfig = {
   formationsVideoUrl: '/assets/videos/electromen-hero.mp4',
   isMaintenanceMode: false,
   isInvestorChatOpen: true,
+  isInvestmentsOpen: true,
   masterPasswordHash: '',
   masterPasswordHint: '',
   admins: [],
@@ -1805,6 +1816,15 @@ function investorConflictMessage(error: unknown): string | null {
 }
 
 app.post('/api/investor/register', otpRegisterRateLimiter, async (req: Request, res: Response) => {
+  const config = await loadConfig();
+  if (config.isInvestmentsOpen === false) {
+    return res.status(403).json({
+      success: false,
+      investmentsClosed: true,
+      error: 'Les investissements sont actuellement fermés par l’administrateur.'
+    });
+  }
+
   if (await hasAnyActiveSession(req)) {
     return res.status(403).json({
       success: false,
@@ -1818,24 +1838,25 @@ app.post('/api/investor/register', otpRegisterRateLimiter, async (req: Request, 
     typeof lastName !== 'string' ||
     typeof firstName !== 'string' ||
     typeof email !== 'string' ||
-    typeof phone !== 'string' ||
+    (phone !== undefined && typeof phone !== 'string') ||
     typeof password !== 'string'
   ) {
     return res.status(400).json({ success: false, error: 'Veuillez renseigner tous les champs obligatoires.' });
   }
   if (termsAccepted !== true) {
-    return res.status(400).json({ success: false, error: 'Vous devez accepter les Conditions Générales et la Charte des Investisseurs.' });
+    return res.status(400).json({ success: false, error: 'Vous devez accepter les Conditions Générales d’utilisation et la Politique de confidentialité.' });
   }
 
-  const identityCheck = validateRealIdentity(lastName, firstName, email, phone);
+  const rawPhone = typeof phone === 'string' ? phone.trim() : '';
+  const identityCheck = validateRealIdentity(lastName, firstName, email, rawPhone, { allowEmptyPhone: true });
   if (!identityCheck.valid) {
     return res.status(400).json({ success: false, error: identityCheck.error });
   }
   const cleanEmail = validateEmailInput(email);
-  const cleanPhone = validatePhoneInput(phone);
+  const cleanPhone = rawPhone ? validatePhoneInput(rawPhone) : '';
   const cleanLastName = sanitizePlainText(lastName, { minLength: 2, maxLength: 60, required: true });
   const cleanFirstName = sanitizePlainText(firstName, { minLength: 2, maxLength: 60, required: true });
-  if (!cleanEmail || !cleanPhone || !cleanLastName || !cleanFirstName) {
+  if (!cleanEmail || cleanPhone === null || !cleanLastName || !cleanFirstName) {
     return res.status(400).json({ success: false, error: 'Les informations saisies sont invalides.' });
   }
 
@@ -1900,7 +1921,7 @@ app.post('/api/investor/register', otpRegisterRateLimiter, async (req: Request, 
         to: cleanEmail,
         recipientName: cleanFirstName,
         accountKind: 'investor',
-        phone: cleanPhone,
+        ...(cleanPhone ? { phone: cleanPhone } : {}),
         statusLabel: 'En attente d’approbation administrative'
       })
     );
@@ -3117,6 +3138,15 @@ app.post('/api/investor/subscribe-shares', sensitiveActionRateLimiter, asyncRout
       });
     }
 
+    const config = await loadConfig();
+    if (config.isInvestmentsOpen === false) {
+      return res.status(403).json({
+        success: false,
+        investmentsClosed: true,
+        error: 'Les investissements sont actuellement fermés par l’administrateur.'
+      });
+    }
+
     const operations = await readJson<InvestmentOperation[]>(OPERATIONS_FILE, []);
     const operation = operations.find((op) => op.id === cleanOperationId);
 
@@ -3823,6 +3853,7 @@ app.get('/api/catalog-bootstrap', publicCatalogRateLimiter, asyncRoute(async (re
       formationsVideoUrl: config.formationsVideoUrl || '/assets/videos/electromen-hero.mp4',
       isMaintenanceMode: Boolean(config.isMaintenanceMode),
       isInvestorChatOpen: config.isInvestorChatOpen !== false,
+      isInvestmentsOpen: config.isInvestmentsOpen !== false,
       ...(Array.isArray(config.boutiques) ? { boutiques: config.boutiques } : {}),
       hasMasterPassword: Boolean(security?.masterPasswordHash || hasEnvMaster),
       hasPrincipalAdmin,
@@ -5232,7 +5263,9 @@ app.patch('/api/admin/investors/:id', asyncRoute(async (req: Request, res: Respo
   ) {
     return res.status(400).json({ success: false, error: 'Les champs d’identité doivent être des textes valides.' });
   }
-  const identityCheck = validateRealIdentity(nextLastName, nextFirstName, nextEmail, nextPhone);
+  const identityCheck = validateRealIdentity(nextLastName, nextFirstName, nextEmail, nextPhone, {
+    allowEmptyPhone: body.phone === undefined && !investor.phone
+  });
   if (!identityCheck.valid) return res.status(400).json({ success: false, error: identityCheck.error });
   if (body.statusReason !== undefined && (typeof body.statusReason !== 'string' || body.statusReason.length > 500)) {
     return res.status(400).json({ success: false, error: 'Le motif du statut doit être un texte de 500 caractères maximum.' });
@@ -6392,6 +6425,7 @@ app.get('/api/admin/config', publicCatalogRateLimiter, asyncRoute(async (req: Re
     formationsVideoUrl: config.formationsVideoUrl || '/assets/videos/electromen-hero.mp4',
     isMaintenanceMode: Boolean(config.isMaintenanceMode),
     isInvestorChatOpen: config.isInvestorChatOpen !== false,
+    isInvestmentsOpen: config.isInvestmentsOpen !== false,
     ...(Array.isArray(config.boutiques) ? { boutiques: config.boutiques } : {}),
     hasMasterPassword: Boolean(security?.masterPasswordHash || hasEnvMaster),
     hasPrincipalAdmin,
@@ -7298,6 +7332,23 @@ app.patch('/api/admin/messages/status', asyncRoute(async (req: Request, res: Res
   );
   broadcastDataChanged('messages');
   return res.json({ success: true, isInvestorChatOpen });
+}));
+
+app.patch('/api/admin/investments/status', asyncRoute(async (req: Request, res: Response) => {
+  const admin = await requireAdminPermission(req, res, 'manage_operations');
+  if (!admin) return;
+  const isInvestmentsOpen = Boolean(req.body?.isInvestmentsOpen);
+  const config = await loadConfig();
+  config.isInvestmentsOpen = isInvestmentsOpen;
+  await saveConfig(config);
+  await addServerAuditLog(
+    admin.name,
+    'toggle_investments_status',
+    `Section investissements ${isInvestmentsOpen ? 'ouverte' : 'fermée'}`,
+    'system'
+  );
+  broadcastDataChanged('config');
+  return res.json({ success: true, isInvestmentsOpen });
 }));
 
 app.delete('/api/admin/messages/:id', asyncRoute(async (req: Request, res: Response) => {

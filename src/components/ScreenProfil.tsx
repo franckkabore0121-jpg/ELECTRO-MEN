@@ -16,7 +16,8 @@ interface ScreenProfilProps {
   onOpenCertificate?: () => void;
   onOpenPdf?: () => void;
   onOpenVideo?: () => void;
-  onGoTab: (tab: 'composants' | 'solutions' | 'bourse' | 'profil') => void;
+  onGoTab: (tab: 'accueil' | 'composants' | 'solutions' | 'bourse' | 'profil') => void;
+  investmentsOpen?: boolean;
   onOpenCreateAccount?: () => void;
   onLogout?: () => void;
 }
@@ -31,6 +32,7 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
   profitDistributions = [],
   onOpenWallet,
   onGoTab,
+  investmentsOpen = true,
   onOpenCreateAccount,
   onLogout
 }) => {
@@ -155,7 +157,7 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
         if (onLogout) {
           onLogout();
         } else {
-          onGoTab('bourse');
+          onGoTab(investmentsOpen ? 'bourse' : 'accueil');
         }
       } catch {
         alert('La déconnexion n’a pas pu être confirmée. Veuillez réessayer.');
@@ -223,14 +225,16 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
               <span>Créer mon Compte Client Vérifié</span>
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => onGoTab('bourse')}
-            className="w-full sm:w-auto px-6 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs uppercase tracking-wider cursor-pointer flex items-center justify-center gap-2"
-          >
-            <span className="material-symbols-outlined text-sm">trending_up</span>
-            <span>Espace Investissements</span>
-          </button>
+          {investmentsOpen && (
+            <button
+              type="button"
+              onClick={() => onGoTab('bourse')}
+              className="w-full sm:w-auto px-6 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs uppercase tracking-wider cursor-pointer flex items-center justify-center gap-2"
+            >
+              <span className="material-symbols-outlined text-sm">trending_up</span>
+              <span>Espace Investissements</span>
+            </button>
+          )}
         </div>
       </div>
     );
@@ -324,12 +328,14 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
                 <span className="material-symbols-outlined text-amber-600 text-[20px]">account_balance_wallet</span>
                 <span>Mon Portefeuille &amp; Trésorerie</span>
               </h3>
-              <span
-                className="text-[12px] text-cyan-700 font-bold hover:underline cursor-pointer"
-                onClick={() => onGoTab('bourse')}
-              >
-                + Souscrire des parts
-              </span>
+              {investmentsOpen && (
+                <span
+                  className="text-[12px] text-amber-800 font-bold hover:underline cursor-pointer"
+                  onClick={() => onGoTab('bourse')}
+                >
+                  + Souscrire des parts
+                </span>
+              )}
             </div>
 
             {/* Solde Cash Personnel */}

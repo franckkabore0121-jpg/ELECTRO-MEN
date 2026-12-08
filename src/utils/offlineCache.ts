@@ -30,6 +30,7 @@ export interface OfflineAppConfigSnapshot {
   formationsVideoUrl?: string;
   isMaintenanceMode?: boolean;
   isInvestorChatOpen?: boolean;
+  isInvestmentsOpen?: boolean;
 }
 
 const rawMemoryCache = new Map<string, { raw: string; parsed: unknown }>();

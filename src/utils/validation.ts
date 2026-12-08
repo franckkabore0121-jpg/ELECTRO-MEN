@@ -537,7 +537,8 @@ export function validatePersonData(data: {
   firstName?: string;
   fullName?: string;
   email: string;
-  phone: string;
+  phone?: string;
+  allowEmptyPhone?: boolean;
 }): ValidationResult {
   const dummyStrings = [
     'test', 'fake', 'admin', 'user', 'demo', 'aaa', 'bbb', 'ccc', 'abc',
@@ -601,7 +602,12 @@ export function validatePersonData(data: {
   }
 
   // 3. Validate Phone Number (minimum 8 digits, no repetitive dummy strings)
-  const phoneDigits = (data.phone || '').replace(/[^0-9]/g, '');
+  const rawPhone = (data.phone || '').trim();
+  if (data.allowEmptyPhone && !rawPhone) {
+    return { isValid: true };
+  }
+
+  const phoneDigits = rawPhone.replace(/[^0-9]/g, '');
   const dummyPhones = [
     '00000000', '11111111', '22222222', '33333333', '44444444',
     '55555555', '66666666', '77777777', '88888888', '99999999',

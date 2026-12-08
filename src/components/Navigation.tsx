@@ -14,11 +14,18 @@ export type TabType =
 
 interface NavigationProps {
   currentTab: TabType;
+  isAuthenticated?: boolean;
+  investmentsOpen?: boolean;
   onChangeTab: (tab: TabType) => void;
 }
 
-export const Navigation: React.FC<NavigationProps> = ({ currentTab, onChangeTab }) => {
-  // Mobile dock matching the clean white navigation: Accueil, Boutiques, Académie, Investissements
+export const Navigation: React.FC<NavigationProps> = ({
+  currentTab,
+  isAuthenticated = false,
+  investmentsOpen = true,
+  onChangeTab
+}) => {
+  // Mobile dock matching the clean white navigation: Accueil, Boutiques, Académie, Investissements/Profil
   const tabs = [
     {
       id: 'accueil' as TabType,
@@ -35,11 +42,23 @@ export const Navigation: React.FC<NavigationProps> = ({ currentTab, onChangeTab 
       label: 'Académie',
       icon: 'school'
     },
-    {
-      id: 'bourse' as TabType,
-      label: 'Investissements',
-      icon: 'trending_up'
-    }
+    ...(isAuthenticated
+      ? [
+          {
+            id: 'profil' as TabType,
+            label: 'Profil',
+            icon: 'person'
+          }
+        ]
+      : investmentsOpen
+      ? [
+          {
+            id: 'bourse' as TabType,
+            label: 'Investissements',
+            icon: 'trending_up'
+          }
+        ]
+      : [])
   ];
 
   return (
@@ -47,6 +66,7 @@ export const Navigation: React.FC<NavigationProps> = ({ currentTab, onChangeTab 
       {tabs.map((tab) => {
         const isActive =
           currentTab === tab.id ||
+          (tab.id === 'profil' && currentTab === 'bourse') ||
           (tab.id === 'boutiques' && (currentTab === 'boutiques' || currentTab.startsWith('boutique')));
         return (
           <button

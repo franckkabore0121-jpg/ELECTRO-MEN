@@ -8,6 +8,8 @@ interface HeaderProps {
   emailsCount?: number;
   notificationsCount?: number;
   isAdminMode?: boolean;
+  isAuthenticated?: boolean;
+  investmentsOpen?: boolean;
   onOpenCart: () => void;
   onOpenSearch: () => void;
   onOpenEmails?: () => void;
@@ -24,6 +26,8 @@ export const Header: React.FC<HeaderProps> = ({
   currentTab = 'accueil',
   cartCount,
   isAdminMode = false,
+  isAuthenticated = false,
+  investmentsOpen = true,
   onOpenCart,
   onOpenSearch,
   onGoTab,
@@ -60,7 +64,11 @@ export const Header: React.FC<HeaderProps> = ({
     { id: 'accueil', label: currentLang === 'FR' ? 'Accueil' : 'Home' },
     { id: 'boutiques', label: currentLang === 'FR' ? 'Boutiques' : 'Shops' },
     { id: 'solutions', label: currentLang === 'FR' ? 'Académie' : 'Academy' },
-    { id: 'bourse', label: currentLang === 'FR' ? 'Investissements' : 'Investments' }
+    ...(isAuthenticated
+      ? [{ id: 'profil', label: currentLang === 'FR' ? 'Profil' : 'Profile' }]
+      : investmentsOpen
+      ? [{ id: 'bourse', label: currentLang === 'FR' ? 'Investissements' : 'Investments' }]
+      : [])
   ];
 
   const handleNavClick = (tabId: string) => {
@@ -129,6 +137,7 @@ export const Header: React.FC<HeaderProps> = ({
             {navLinks.map((link) => {
               const isActive =
                 currentTab === link.id ||
+                (link.id === 'profil' && currentTab === 'bourse') ||
                 (link.id === 'boutiques' && (currentTab === 'boutiques' || currentTab.startsWith('boutique')));
               return (
                 <button
@@ -360,6 +369,7 @@ export const Header: React.FC<HeaderProps> = ({
                   onClick={() => handleNavClick(link.id)}
                   className={`p-3 rounded-xl text-left flex items-center gap-2 ${
                     currentTab === link.id ||
+                    (link.id === 'profil' && currentTab === 'bourse') ||
                     (link.id === 'boutiques' && (currentTab === 'boutiques' || currentTab.startsWith('boutique')))
                       ? 'bg-amber-50 text-[#b48c1e] font-bold border border-amber-200'
                       : 'text-slate-700 hover:bg-slate-50 border border-slate-100'
