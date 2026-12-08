@@ -155,6 +155,10 @@ export default function App() {
     return 'accueil';
   });
   const [currentAdminRole, setCurrentAdminRole] = useState<AdminRole | null>(null);
+  const [bourseSectionTrigger, setBourseSectionTrigger] = useState<{
+    section: 'operations' | 'dashboard' | 'activities' | 'messages';
+    nonce: number;
+  } | undefined>(undefined);
   const currentAdminRoleRef = useRef<AdminRole | null>(null);
   currentAdminRoleRef.current = currentAdminRole;
   const [currentAdminName, setCurrentAdminName] = useState<string>('');
@@ -3960,6 +3964,7 @@ export default function App() {
           <ScreenBourseIR
             currentProfile={currentProfile}
             isAdminAuthenticated={Boolean(currentAdminRole)}
+            initialSectionRequest={bourseSectionTrigger}
             onInvestorSessionChange={setCurrentProfile}
             onOpenPdfContract={handleOpenPdfContract}
             onGoTab={(tab) => setCurrentTab(tab)}
@@ -4021,6 +4026,10 @@ export default function App() {
               onOpenVideo={() => setIsVideoOpen(true)}
               onGoTab={(tab) => setCurrentTab(tab)}
               investmentsOpen={areInvestmentsAvailable}
+              onStartInvesting={() => {
+                setBourseSectionTrigger({ section: 'operations', nonce: Date.now() });
+                setCurrentTab('bourse');
+              }}
               onOpenCreateAccount={!isSessionAuthenticated ? () => setIsCreateAccountOpen(true) : undefined}
               onLogout={() => {
                 setCurrentProfile(null);

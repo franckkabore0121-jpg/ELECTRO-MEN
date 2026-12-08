@@ -956,10 +956,24 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [newProjSharePrice, setNewProjSharePrice] = useState<number>(0);
   const [newProjAvailableShares, setNewProjAvailableShares] = useState<number>(0);
   const [newProjStatus, setNewProjStatus] = useState<'Ouvert' | 'Brouillon'>('Ouvert');
-  const [newProjConditions, setNewProjConditions] = useState('Prix unitaire et nombre de parts définis spécifiquement pour cette opération.');
+  const [newProjConditions, setNewProjConditions] = useState('Conditions définies spécifiquement pour cette opération.');
   const [newProjOfferTitle, setNewProjOfferTitle] = useState('Parts Ordinaires Standard');
   const [newProjOfferDesc, setNewProjOfferDesc] = useState('Souscription ouverte avec attribution directe de parts certifiées.');
-  const [editingOperation, setEditingOperation] = useState<{ id: string; sharePrice: string; availableShares: string } | null>(null);
+  const [newProjClauseText, setNewProjClauseText] = useState('');
+  const [newProjClausePdfUrl, setNewProjClausePdfUrl] = useState('');
+  const [newProjClausePdfName, setNewProjClausePdfName] = useState('');
+  const [newProjClauseUploading, setNewProjClauseUploading] = useState(false);
+  const [newProjClauseError, setNewProjClauseError] = useState<string | null>(null);
+  const [editingOperation, setEditingOperation] = useState<{
+    id: string;
+    sharePrice: string;
+    availableShares: string;
+    contractClauseText: string;
+    contractClausePdfUrl: string;
+    contractClausePdfName: string;
+    uploadingPdf?: boolean;
+    error?: string | null;
+  } | null>(null);
   const [investorProvisioningMode, setInvestorProvisioningMode] = useState<'existing' | 'new'>('existing');
   const [newInvestor, setNewInvestor] = useState({
     email: '',
@@ -1043,8 +1057,43 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     return `Elm!${Math.floor(1000 + Math.random() * 9000)}aB`;
   };
 
+  const uploadClausePdfFile = async (file: File): Promise<{ url: string; name: string }> => {
+    const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+    if (!isPdf) {
+      throw new Error('Veuillez sélectionner uniquement un document au format PDF (.pdf).');
+    }
+    const maxPdfBytes = 12 * 1024 * 1024;
+    if (file.size <= 0 || file.size > maxPdfBytes) {
+      throw new Error('Le fichier PDF de la clause doit faire au maximum 12 Mo.');
+    }
+    const fileBase64 = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result !== 'string') {
+          reject(new Error('Impossible de lire le fichier PDF sélectionné.'));
+          return;
+        }
+        resolve(reader.result);
+      };
+      reader.onerror = () => reject(new Error('Lecture du fichier PDF impossible.'));
+      reader.readAsDataURL(file);
+    });
+    const res = await fetch('/api/upload', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fileBase64, mimeType: 'application/pdf' })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success || typeof data.url !== 'string') {
+      throw new Error(data.error || 'Échec du téléversement du PDF de la clause.');
+    }
+    return { url: data.url, name: file.name };
+  };
+
   const handleCreateAndPublishOperation = (e: React.FormEvent) => {
     e.preventDefault();
+    setNewProjClauseError(null);
     if (!hasPerm('manage_operations')) {
       alert('Action restreinte : Vous ne disposez pas du droit de gestion des opérations.');
       return;
@@ -1061,10 +1110,19 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       alert('Veuillez définir un nombre de parts disponibles supérieur à zéro.');
       return;
     }
+    const trimmedClauseText = newProjClauseText.trim();
+    const trimmedClausePdfUrl = newProjClausePdfUrl.trim();
+    if (!trimmedClauseText && !trimmedClausePdfUrl) {
+      setNewProjClauseError(
+        "La clause du contrat d'investissement est obligatoire (saisissez le texte intégral de la clause et/ou importez le PDF officiel)."
+      );
+      return;
+    }
 
     const opId = `op-${Date.now()}`;
     const isPub = newProjStatus === 'Ouvert';
     const price = Number(newProjSharePrice);
+    const clauseUpdatedAt = new Date().toISOString();
 
     const defaultOffer: InvestmentOffer = {
       id: `off-${Date.now()}-std`,
@@ -1081,7 +1139,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       isPublished: isPub,
       minShares: 1,
       maxShares: newProjAvailableShares,
-      status: isPub ? 'Ouverte' : 'Brouillon'
+      status: isPub ? 'Ouverte' : 'Brouillon',
+      ...(trimmedClauseText ? { contractClauseText: trimmedClauseText } : {}),
+      ...(trimmedClausePdfUrl ? { contractClausePdfUrl: trimmedClausePdfUrl } : {}),
+      ...(newProjClausePdfName.trim() ? { contractClausePdfName: newProjClausePdfName.trim() } : {})
     };
 
     const newProject: InvestmentProject = {
@@ -1094,6 +1155,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       description: newProjObjective.trim() || `Opération de financement pour ${newProjTitle.trim()}`,
       objective: newProjObjective.trim() || `Financement participatif d'équipements et stocks industriels pour ${newProjTitle.trim()}`,
       conditions: newProjConditions.trim(),
+      contractClauseText: trimmedClauseText,
+      ...(trimmedClausePdfUrl ? { contractClausePdfUrl: trimmedClausePdfUrl } : {}),
+      ...(newProjClausePdfName.trim() ? { contractClausePdfName: newProjClausePdfName.trim() } : {}),
+      contractClauseUpdatedAt: clauseUpdatedAt,
       targetAmount: Number(newProjTarget) || 10000000,
       collectedAmount: 0,
       percent: 0,
@@ -1134,9 +1199,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     setNewProjYield('15% à 18%');
     setNewProjSharePrice(0);
     setNewProjAvailableShares(0);
-    setNewProjConditions('Prix unitaire et nombre de parts définis spécifiquement pour cette opération.');
+    setNewProjConditions('Conditions définies spécifiquement pour cette opération.');
     setNewProjOfferTitle('Parts Ordinaires Standard');
     setNewProjOfferDesc('Souscription ouverte avec attribution directe de parts certifiées.');
+    setNewProjClauseText('');
+    setNewProjClausePdfUrl('');
+    setNewProjClausePdfName('');
+    setNewProjClauseError(null);
     setNewProjStatus('Ouvert');
     setIsAddProjectOpen(false);
   };
@@ -6854,11 +6923,98 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 </div>
               </div>
 
+              {/* Clause du contrat d'investissement (Obligatoire) */}
+              <div className="p-3.5 bg-white rounded-xl border-2 border-amber-300 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-[11px] font-bold text-amber-950 uppercase flex items-center gap-1.5">
+                    <span className="material-symbols-outlined text-sm text-amber-700">gavel</span>
+                    <span>Clause du contrat d&apos;investissement *</span>
+                  </label>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-900">
+                    Obligatoire avant publication
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-600 leading-relaxed">
+                  Rédigez ci-dessous l&apos;intégralité de la clause contractuelle à lire et accepter par chaque investisseur, et/ou importez un document PDF officiel de la clause.
+                </p>
+                <textarea
+                  rows={5}
+                  value={newProjClauseText}
+                  onChange={(e) => {
+                    setNewProjClauseText(e.target.value);
+                    if (newProjClauseError) setNewProjClauseError(null);
+                  }}
+                  placeholder="Ex : Article 1 - Objet du financement... Article 2 - Modalités de répartition des bénéfices... Article 3 - Engagements et durée..."
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 text-xs text-slate-900 outline-none focus:bg-white focus:border-amber-500"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="px-3 py-1.5 rounded-lg border border-amber-400 bg-amber-50 hover:bg-amber-100 text-amber-950 text-[11px] font-bold cursor-pointer inline-flex items-center gap-1.5">
+                      <span className="material-symbols-outlined text-sm">upload_file</span>
+                      <span>
+                        {newProjClauseUploading
+                          ? 'Téléversement PDF...'
+                          : newProjClausePdfUrl
+                            ? 'Remplacer le PDF de la clause'
+                            : 'Importer un document PDF'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="application/pdf,.pdf"
+                        disabled={newProjClauseUploading}
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (!file) return;
+                          setNewProjClauseError(null);
+                          setNewProjClauseUploading(true);
+                          try {
+                            const uploaded = await uploadClausePdfFile(file);
+                            setNewProjClausePdfUrl(uploaded.url);
+                            setNewProjClausePdfName(uploaded.name);
+                          } catch (err) {
+                            setNewProjClauseError(err instanceof Error ? err.message : 'Échec de l’import PDF.');
+                          } finally {
+                            setNewProjClauseUploading(false);
+                          }
+                        }}
+                        className="hidden"
+                      />
+                    </label>
+                    {newProjClausePdfUrl && (
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
+                        <span className="material-symbols-outlined text-xs">picture_as_pdf</span>
+                        <span className="max-w-[200px] truncate">{newProjClausePdfName || 'clause-contrat.pdf'}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNewProjClausePdfUrl('');
+                            setNewProjClausePdfName('');
+                          }}
+                          className="text-red-600 hover:text-red-800 font-bold ml-1 cursor-pointer"
+                          title="Retirer le PDF"
+                        >
+                          ×
+                        </button>
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-[10px] text-slate-500">
+                    Un PDF téléchargeable sera automatiquement disponible côté investisseur.
+                  </span>
+                </div>
+                {newProjClauseError && (
+                  <p role="alert" className="text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                    {newProjClauseError}
+                  </p>
+                )}
+              </div>
+
               {/* Paramètres de l'Offre de Parts Associée */}
               <div className="p-3 bg-white rounded-xl border border-amber-200 space-y-2">
                 <span className="text-[11px] font-bold text-amber-900 uppercase flex items-center gap-1.5">
                   <span className="material-symbols-outlined text-sm text-amber-600">tune</span>
-                  <span>Prix et quota de parts de l'opération</span>
+                  <span>Tarification et quota de parts</span>
                 </span>
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                   <div>
@@ -7042,6 +7198,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                           <span>Parts restantes :</span>
                           <strong>{Math.max(0, (proj.availableShares || 0) - (proj.subscribedShares || 0)).toLocaleString('fr-FR')}</strong>
                         </div>
+                        <div className="flex items-center justify-between pt-1 text-[10px]">
+                          <span className="text-slate-600">Clause contrat :</span>
+                          {proj.contractClauseText?.trim() || proj.contractClausePdfUrl?.trim() ? (
+                            <span className="font-bold text-emerald-700">✓ Clause définie</span>
+                          ) : (
+                            <span className="font-bold text-red-700">⚠ Clause manquante</span>
+                          )}
+                        </div>
                       </div>
                     </div>
 
@@ -7049,54 +7213,152 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       <div className="pt-2 border-t border-slate-200 space-y-1.5">
                         {editingOperation?.id === proj.id ? (
                           <form
-                            className="grid grid-cols-2 gap-2"
+                            className="space-y-2"
                             onSubmit={(event) => {
                               event.preventDefault();
                               const price = Number(editingOperation.sharePrice);
                               const availableShares = Number(editingOperation.availableShares);
                               if (!Number.isSafeInteger(price) || price < 1 || !Number.isSafeInteger(availableShares) || availableShares < 1) {
-                                alert('Le prix et le nombre de parts doivent être des entiers positifs.');
+                                setEditingOperation({
+                                  ...editingOperation,
+                                  error: 'Le prix et le nombre de parts doivent être des entiers positifs.'
+                                });
+                                return;
+                              }
+                              const clauseText = editingOperation.contractClauseText.trim();
+                              const clausePdfUrl = editingOperation.contractClausePdfUrl.trim();
+                              if (!clauseText && !clausePdfUrl) {
+                                setEditingOperation({
+                                  ...editingOperation,
+                                  error: "La clause du contrat d'investissement (texte ou PDF) est obligatoire."
+                                });
                                 return;
                               }
                               onUpdateProject({
                                 ...proj,
                                 sharePrice: price,
                                 availableShares,
-                                offers: proj.offers?.map((offer) => ({ ...offer, sharePrice: price }))
+                                contractClauseText: clauseText,
+                                contractClausePdfUrl: clausePdfUrl,
+                                contractClausePdfName: editingOperation.contractClausePdfName.trim(),
+                                contractClauseUpdatedAt: new Date().toISOString(),
+                                offers: proj.offers?.map((offer) => ({
+                                  ...offer,
+                                  sharePrice: price,
+                                  contractClauseText: clauseText,
+                                  contractClausePdfUrl: clausePdfUrl,
+                                  contractClausePdfName: editingOperation.contractClausePdfName.trim()
+                                }))
                               });
                               setEditingOperation(null);
                             }}
                           >
-                            <label className="text-[10px] font-bold text-slate-600">
-                              Prix unitaire (FCFA)
-                              <input
-                                type="number"
-                                min="1"
-                                step="1"
-                                required
-                                value={editingOperation.sharePrice}
-                                onChange={(event) => setEditingOperation({ ...editingOperation, sharePrice: event.target.value })}
-                                className="mt-1 w-full rounded border border-slate-300 p-1.5 text-xs"
+                            <div className="grid grid-cols-2 gap-2">
+                              <label className="text-[10px] font-bold text-slate-600">
+                                Prix unitaire (FCFA)
+                                <input
+                                  type="number"
+                                  min="1"
+                                  step="1"
+                                  required
+                                  value={editingOperation.sharePrice}
+                                  onChange={(event) => setEditingOperation({ ...editingOperation, sharePrice: event.target.value, error: null })}
+                                  className="mt-1 w-full rounded border border-slate-300 p-1.5 text-xs bg-white"
+                                />
+                              </label>
+                              <label className="text-[10px] font-bold text-slate-600">
+                                Parts totales
+                                <input
+                                  type="number"
+                                  min="1"
+                                  step="1"
+                                  required
+                                  value={editingOperation.availableShares}
+                                  onChange={(event) => setEditingOperation({ ...editingOperation, availableShares: event.target.value, error: null })}
+                                  className="mt-1 w-full rounded border border-slate-300 p-1.5 text-xs bg-white"
+                                />
+                              </label>
+                            </div>
+                            <label className="text-[10px] font-bold text-slate-600 block">
+                              Clause du contrat d&apos;investissement *
+                              <textarea
+                                rows={3}
+                                value={editingOperation.contractClauseText}
+                                onChange={(event) => setEditingOperation({ ...editingOperation, contractClauseText: event.target.value, error: null })}
+                                placeholder="Texte intégral de la clause d'investissement..."
+                                className="mt-1 w-full rounded border border-slate-300 p-1.5 text-xs bg-white font-normal"
                               />
                             </label>
-                            <label className="text-[10px] font-bold text-slate-600">
-                              Parts totales
-                              <input
-                                type="number"
-                                min="1"
-                                step="1"
-                                required
-                                value={editingOperation.availableShares}
-                                onChange={(event) => setEditingOperation({ ...editingOperation, availableShares: event.target.value })}
-                                className="mt-1 w-full rounded border border-slate-300 p-1.5 text-xs"
-                              />
-                            </label>
-                            <button type="submit" className="rounded-lg bg-emerald-600 px-2 py-1.5 text-[10px] font-bold text-white">
-                              Enregistrer
-                            </button>
-                            <button type="button" onClick={() => setEditingOperation(null)} className="rounded-lg border border-slate-300 px-2 py-1.5 text-[10px] font-bold text-slate-700">
-                              Annuler
-                            </button>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <label className="px-2 py-1 rounded border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 text-[10px] font-bold cursor-pointer inline-flex items-center gap-1">
+                                <span className="material-symbols-outlined text-xs">upload_file</span>
+                                <span>{editingOperation.uploadingPdf ? 'Import...' : editingOperation.contractClausePdfUrl ? 'Remplacer PDF' : 'Joindre PDF'}</span>
+                                <input
+                                  type="file"
+                                  accept="application/pdf,.pdf"
+                                  disabled={editingOperation.uploadingPdf}
+                                  onChange={async (e) => {
+                                    const file = e.target.files?.[0];
+                                    e.target.value = '';
+                                    if (!file) return;
+                                    setEditingOperation((prev) => (prev ? { ...prev, uploadingPdf: true, error: null } : prev));
+                                    try {
+                                      const uploaded = await uploadClausePdfFile(file);
+                                      setEditingOperation((prev) =>
+                                        prev
+                                          ? {
+                                              ...prev,
+                                              uploadingPdf: false,
+                                              contractClausePdfUrl: uploaded.url,
+                                              contractClausePdfName: uploaded.name
+                                            }
+                                          : prev
+                                      );
+                                    } catch (err) {
+                                      setEditingOperation((prev) =>
+                                        prev
+                                          ? {
+                                              ...prev,
+                                              uploadingPdf: false,
+                                              error: err instanceof Error ? err.message : 'Échec du téléversement PDF.'
+                                            }
+                                          : prev
+                                      );
+                                    }
+                                  }}
+                                  className="hidden"
+                                />
+                              </label>
+                              {editingOperation.contractClausePdfUrl && (
+                                <span className="inline-flex items-center gap-1 text-[10px] text-emerald-800 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                                  <span className="max-w-[120px] truncate">{editingOperation.contractClausePdfName || 'clause.pdf'}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setEditingOperation((prev) =>
+                                        prev ? { ...prev, contractClausePdfUrl: '', contractClausePdfName: '' } : prev
+                                      )
+                                    }
+                                    className="text-red-600 font-bold cursor-pointer"
+                                  >
+                                    ×
+                                  </button>
+                                </span>
+                              )}
+                            </div>
+                            {editingOperation.error && (
+                              <p role="alert" className="text-[10px] font-semibold text-red-700">
+                                {editingOperation.error}
+                              </p>
+                            )}
+                            <div className="grid grid-cols-2 gap-2">
+                              <button type="submit" disabled={editingOperation.uploadingPdf} className="rounded-lg bg-emerald-600 px-2 py-1.5 text-[10px] font-bold text-white cursor-pointer disabled:opacity-50">
+                                Enregistrer
+                              </button>
+                              <button type="button" onClick={() => setEditingOperation(null)} className="rounded-lg border border-slate-300 px-2 py-1.5 text-[10px] font-bold text-slate-700 cursor-pointer">
+                                Annuler
+                              </button>
+                            </div>
                           </form>
                         ) : (
                           <button
@@ -7104,11 +7366,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             onClick={() => setEditingOperation({
                               id: proj.id,
                               sharePrice: String(proj.sharePrice || proj.offers?.[0]?.sharePrice || ''),
-                              availableShares: String(proj.availableShares || '')
+                              availableShares: String(proj.availableShares || ''),
+                              contractClauseText: proj.contractClauseText || '',
+                              contractClausePdfUrl: proj.contractClausePdfUrl || '',
+                              contractClausePdfName: proj.contractClausePdfName || '',
+                              error: null
                             })}
-                            className="w-full rounded-lg border border-amber-300 bg-amber-50 px-2 py-1.5 text-[10px] font-bold text-amber-900 hover:bg-amber-100"
+                            className="w-full rounded-lg border border-amber-300 bg-amber-50 px-2 py-1.5 text-[10px] font-bold text-amber-900 hover:bg-amber-100 cursor-pointer"
                           >
-                            Modifier prix et quota
+                            Modifier offre &amp; clause
                           </button>
                         )}
                         <span className="text-[10px] font-bold text-slate-600 block">Changer l'état de l'offre :</span>
@@ -7118,6 +7384,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                               key={st}
                               type="button"
                               onClick={() => {
+                                if (st === 'Ouvert' && !proj.contractClauseText?.trim() && !proj.contractClausePdfUrl?.trim()) {
+                                  alert("Impossible d'ouvrir cette opération aux investisseurs sans clause du contrat d'investissement (texte ou PDF). Cliquez sur « Modifier offre & clause » pour l'ajouter.");
+                                  return;
+                                }
                                 if (st === 'Fermé') {
                                   if (!confirm(`Confirmez-vous la fermeture définitive de l'offre "${proj.title}" ?\nAucune nouvelle souscription ne sera acceptée.`)) {
                                     return;

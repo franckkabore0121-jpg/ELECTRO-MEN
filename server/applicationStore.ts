@@ -6,6 +6,7 @@ import { getDatabasePool, isMemoryStoreActive } from './investorStore.ts';
 type CollectionKey =
   | 'operations'
   | 'subscriptions'
+  | 'clause-acceptances'
   | 'activities'
   | 'documents'
   | 'courses'
@@ -24,6 +25,7 @@ export type ApplicationDataKey = CollectionKey | 'admin-config' | 'groups';
 const collections: Record<CollectionKey, { table: string; filename: string }> = {
   operations: { table: 'app_operations', filename: 'operations.json' },
   subscriptions: { table: 'app_subscriptions', filename: 'subscriptions.json' },
+  'clause-acceptances': { table: 'app_clause_acceptances', filename: 'clause-acceptances.json' },
   activities: { table: 'app_activities', filename: 'activities.json' },
   documents: { table: 'app_documents', filename: 'documents.json' },
   courses: { table: 'app_courses', filename: 'courses.json' },

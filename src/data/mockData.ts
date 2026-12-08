@@ -182,6 +182,10 @@ export interface InvestmentOffer {
   minShares?: number;
   maxShares?: number;
   status?: string;
+  contractClauseText?: string;
+  contractClausePdfUrl?: string;
+  contractClausePdfName?: string;
+  contractClauseUpdatedAt?: string;
 }
 
 export interface InvestmentProject {
@@ -215,7 +219,22 @@ export interface InvestmentProject {
   openDate?: string;
   closeDate?: string;
   boutiqueWhatsApp?: string;
+  contractClauseText?: string;
+  contractClausePdfUrl?: string;
+  contractClausePdfName?: string;
+  contractClauseUpdatedAt?: string;
   offers?: InvestmentOffer[];
+}
+
+export interface InvestorClauseAcceptance {
+  id: string;
+  investorId: string;
+  investorEmail: string;
+  operationId: string;
+  offerId?: string;
+  clauseDigest: string;
+  acceptedAt: string;
+  clauseTitle?: string;
 }
 
 export interface InvestorActivity {

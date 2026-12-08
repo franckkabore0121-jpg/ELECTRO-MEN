@@ -2,15 +2,24 @@ import React, { useState, useEffect } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  Download,
+  FileText,
   Info,
   KeyRound,
+  Lock,
   LogIn,
   MailCheck,
   Send,
   ShieldCheck,
   UserPlus
 } from 'lucide-react';
-import { InvestmentProject, InvestorProfile, InvestorActivity, InvestorDocument } from '../data/mockData.ts';
+import {
+  InvestmentProject,
+  InvestorProfile,
+  InvestorActivity,
+  InvestorDocument,
+  InvestorClauseAcceptance
+} from '../data/mockData.ts';
 import {
   INVESTOR_PASSWORD_ERROR,
   sanitizeSafeNavigationUrl,
@@ -18,6 +27,7 @@ import {
   validateStrictEmail,
   validateStrongPassword
 } from '../utils/validation.ts';
+import { downloadClausePdf } from '../utils/clausePdf.ts';
 import { InvestorPasswordInput } from './InvestorPasswordInput.tsx';
 import { CustomOrderModal } from './CustomOrderModal.tsx';
 
@@ -116,6 +126,10 @@ interface ScreenBourseIRProps {
   projects?: InvestmentProject[];
   activities?: InvestorActivity[];
   documents?: InvestorDocument[];
+  initialSectionRequest?: {
+    section: 'operations' | 'dashboard' | 'activities' | 'messages';
+    nonce: number;
+  };
 }
 
 const investorFailedLoginByEmailCache = new Map<string, number>();
@@ -136,13 +150,22 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
   isMessagingOpen = true,
   projects = [],
   activities = [],
-  documents = []
+  documents = [],
+  initialSectionRequest
 }) => {
   const [isPdfRulesModalOpen, setIsPdfRulesModalOpen] = useState(false);
   const [showAccountModal, setShowAccountModal] = useState(false);
 
   // Active view among the 4 structured buttons
-  const [activeSection, setActiveSection] = useState<'operations' | 'dashboard' | 'activities' | 'messages'>('operations');
+  const [activeSection, setActiveSection] = useState<'operations' | 'dashboard' | 'activities' | 'messages'>(
+    initialSectionRequest?.section || 'operations'
+  );
+
+  useEffect(() => {
+    if (initialSectionRequest?.section) {
+      setActiveSection(initialSectionRequest.section);
+    }
+  }, [initialSectionRequest?.nonce]);
 
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [authLoading, setAuthLoading] = useState(true);
@@ -193,6 +216,13 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
   const [subscriptionHistory, setSubscriptionHistory] = useState<InvestorSubscriptionHistory[]>([]);
   const [subscriptionHistoryLoading, setSubscriptionHistoryLoading] = useState(false);
   const [subscriptionHistoryError, setSubscriptionHistoryError] = useState<string | null>(null);
+  const [clauseAcceptances, setClauseAcceptances] = useState<InvestorClauseAcceptance[]>([]);
+  const [clauseModalTarget, setClauseModalTarget] = useState<{ opId: string; offerId?: string } | null>(null);
+  const [clauseCheckboxChecked, setClauseCheckboxChecked] = useState(false);
+  const [clauseSubmitting, setClauseSubmitting] = useState(false);
+  const [clauseError, setClauseError] = useState<string | null>(null);
+  const [clauseDownloadedNotice, setClauseDownloadedNotice] = useState(false);
+  const [unlockedOperationId, setUnlockedOperationId] = useState<string | null>(null);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
@@ -270,6 +300,9 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
       setSubscriptionHistory([]);
       setSubscriptionHistoryError(null);
       setSubscriptionHistoryLoading(false);
+      setClauseAcceptances([]);
+      setUnlockedOperationId(null);
+      setClauseModalTarget(null);
       return;
     }
 
@@ -295,6 +328,16 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
       .finally(() => {
         if (isActive) setSubscriptionHistoryLoading(false);
       });
+
+    fetch('/api/investor/clause-acceptances', { credentials: 'same-origin' })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const data = await response.json() as { success?: boolean; acceptances?: InvestorClauseAcceptance[] };
+        if (isActive && data.success && Array.isArray(data.acceptances)) {
+          setClauseAcceptances(data.acceptances);
+        }
+      })
+      .catch(() => {});
 
     return () => {
       isActive = false;
@@ -792,6 +835,9 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
       if (!res.ok) throw new Error('logout failed');
       setIsLoggedIn(false);
       setActiveInvestor(null);
+      setClauseAcceptances([]);
+      setClauseModalTarget(null);
+      setUnlockedOperationId(null);
       setAuthMode('login');
       setLoginEmail('');
       setLoginPassword('');
@@ -802,7 +848,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
     }
   };
 
-  // Handle funding subscription (requiert compte approuvé & sélection opération + offre)
+  // Handle funding subscription (requiert compte approuvé, clause validée & sélection opération + offre)
   const handleParticipate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submittingSub) return;
@@ -817,6 +863,11 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
     const currentOpId = selectedOperationId || operationsList[0]?.id;
     if (!currentOpId) {
       alert("Veuillez sélectionner l'opération ou l'offre de financement souhaitée.");
+      return;
+    }
+    const currentAcceptance = selectedOp ? getAcceptanceForOperation(selectedOp) : undefined;
+    if (!currentAcceptance || unlockedOperationId !== currentOpId) {
+      openClauseStep(currentOpId, selectedOffer?.id || selectedOfferId);
       return;
     }
     if (!selectedSharePrice || selectedShares > remainingShares) {
@@ -853,9 +904,15 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
       const result = await response.json() as {
         success?: boolean;
         error?: string;
+        clauseRequired?: boolean;
         subscription?: InvestorSubscriptionHistory;
       };
       if (!response.ok || !result.success) {
+        if (response.status === 403 && result.clauseRequired) {
+          setUnlockedOperationId(null);
+          openClauseStep(currentOpId, selectedOffer?.id || selectedOfferId);
+          return;
+        }
         alert(result.error || 'La souscription a échoué. Veuillez réessayer.');
         return;
       }
@@ -948,7 +1005,12 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
         offerStatus: p.offerStatus || (p.status === 'completed' ? 'Fermé' : 'Ouvert'),
         sector: (p.sector || (p.category.toLowerCase().includes('électrotechnique') ? 'Électrotechnique' : p.category.toLowerCase().includes('informatique') ? 'Informatique' : 'Électronique')) as BoutiqueSector,
         objective: p.objective || p.description,
-        conditions: p.conditions || 'Le prix unitaire et le quota de parts sont définis pour chaque opération.',
+        conditions: p.conditions || 'Conditions officielles définies pour chaque opération.',
+        contractClauseText: p.contractClauseText || p.offers?.[0]?.contractClauseText || '',
+        contractClausePdfUrl: p.contractClausePdfUrl || p.offers?.[0]?.contractClausePdfUrl || '',
+        contractClausePdfName: p.contractClausePdfName || p.offers?.[0]?.contractClausePdfName || '',
+        contractClauseUpdatedAt: p.contractClauseUpdatedAt,
+        clauseDigest: p.clauseDigest,
         sharePrice: p.sharePrice ?? p.offers?.[0]?.sharePrice ?? 0,
         availableShares: p.availableShares ?? 0,
         subscribedShares: p.subscribedShares ?? 0,
@@ -960,7 +1022,10 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
             sharePrice: p.sharePrice ?? 0,
             minShares: 1,
             maxShares: 1000,
-            status: 'Ouverte' as const
+            status: 'Ouverte' as const,
+            contractClauseText: p.contractClauseText || '',
+            contractClausePdfUrl: p.contractClausePdfUrl || '',
+            contractClausePdfName: p.contractClausePdfName || ''
           }
         ]
       }));
@@ -995,6 +1060,78 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
   const selectedSharePrice = Number(selectedOp?.sharePrice ?? selectedOffer?.sharePrice ?? 0);
   const remainingShares = Math.max(0, (selectedOp?.availableShares || 0) - (selectedOp?.subscribedShares || 0));
   const hasOpenOffers = operationsList.some((o) => o.offerStatus === 'Ouvert');
+
+  const getAcceptanceForOperation = (op?: (typeof operationsList)[number] | null): InvestorClauseAcceptance | undefined => {
+    if (!op) return undefined;
+    return clauseAcceptances.find(
+      (entry) =>
+        entry.operationId === op.id &&
+        (!op.clauseDigest || entry.clauseDigest === op.clauseDigest)
+    );
+  };
+
+  const openClauseStep = (opId: string, offerId?: string) => {
+    const targetOp = operationsList.find((o) => o.id === opId);
+    setSelectedOperationId(opId);
+    if (offerId) {
+      setSelectedOfferId(offerId);
+    } else if (targetOp?.offers && targetOp.offers.length > 0) {
+      setSelectedOfferId(targetOp.offers[0].id);
+    }
+    setClauseCheckboxChecked(false);
+    setClauseError(null);
+    setClauseDownloadedNotice(false);
+    setClauseModalTarget({ opId, offerId: offerId || targetOp?.offers?.[0]?.id });
+  };
+
+  const handleAcceptClauseAndContinue = async () => {
+    if (!clauseModalTarget) return;
+    if (!clauseCheckboxChecked) {
+      setClauseError("Vous devez cocher la case d'acceptation avant de continuer.");
+      return;
+    }
+    setClauseSubmitting(true);
+    setClauseError(null);
+    try {
+      const res = await fetch('/api/investor/clause-acceptances', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          operationId: clauseModalTarget.opId,
+          offerId: clauseModalTarget.offerId,
+          accepted: true
+        })
+      });
+      const data = await res.json().catch(() => ({})) as {
+        success?: boolean;
+        error?: string;
+        acceptance?: InvestorClauseAcceptance;
+      };
+      if (!res.ok || !data.success || !data.acceptance) {
+        setClauseError(data.error || "Impossible d'enregistrer votre acceptation pour le moment.");
+        return;
+      }
+      const saved = data.acceptance;
+      setClauseAcceptances((prev) => [
+        saved,
+        ...prev.filter((item) => !(item.operationId === saved.operationId && item.clauseDigest === saved.clauseDigest))
+      ]);
+      const targetOpId = clauseModalTarget.opId;
+      setClauseModalTarget(null);
+      setUnlockedOperationId(targetOpId);
+      setTimeout(() => {
+        const target = document.getElementById('investment-action-section');
+        if (target) {
+          target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      }, 60);
+    } catch {
+      setClauseError("Erreur réseau lors de l'enregistrement de votre acceptation. Veuillez réessayer.");
+    } finally {
+      setClauseSubmitting(false);
+    }
+  };
 
   const dashboardStats = React.useMemo(() => {
     const totalInvested = Number(activeInvestor?.totalInvested || 0);
@@ -1052,6 +1189,11 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
       realizedYieldPct
     };
   }, [activeInvestor, projects]);
+
+  const hasActiveInvestment =
+    dashboardStats.totalInvested > 0 ||
+    dashboardStats.sharesCount > 0 ||
+    subscriptionHistory.some((sub) => sub.status === 'paid_and_issued');
 
   return (
     <div
@@ -1761,7 +1903,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
               <span className="font-syne text-xs uppercase tracking-wide">
                 Messagerie Investisseurs
               </span>
-              <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-cyan-600 animate-ping"></span>
+              <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-amber-600 animate-ping"></span>
             </button>
           </div>
 
@@ -1849,14 +1991,22 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                     {filteredOperationsList.map((op) => {
                       const isSelected = selectedOperationId === op.id || (!selectedOperationId && op.id === filteredOperationsList[0]?.id);
                       const isOpClosed = op.offerStatus === 'Fermé';
+                      const opRemaining = Math.max(0, (op.availableShares || 0) - (op.subscribedShares || 0));
+                      const opCanOpenInvest = activeInvestor?.status === 'approuve' && !isOpClosed && op.offerStatus !== 'Suspendu' && opRemaining > 0;
+                      const opAcceptance = getAcceptanceForOperation(op);
                       return (
                         <button
                           key={op.id}
                           type="button"
                           onClick={() => {
                             setSelectedOperationId(op.id);
-                            if (op.offers && op.offers.length > 0) {
-                              setSelectedOfferId(op.offers[0].id);
+                            const defaultOfferId = op.offers?.[0]?.id;
+                            if (defaultOfferId) {
+                              setSelectedOfferId(defaultOfferId);
+                            }
+                            if (opCanOpenInvest && (!opAcceptance || unlockedOperationId !== op.id)) {
+                              openClauseStep(op.id, defaultOfferId);
+                              return;
                             }
                             setTimeout(() => {
                               const target = document.getElementById('investment-action-section');
@@ -1889,9 +2039,9 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                             {op.title}
                           </h3>
                           <div className="text-[11px] font-extrabold text-emerald-700 flex justify-between items-center pt-1 border-t border-slate-100">
-                            <span>{(op.sharePrice || 0).toLocaleString('fr-FR')} FCFA / part • {Math.max(0, (op.availableShares || 0) - (op.subscribedShares || 0))} restante(s)</span>
-                            {activeInvestor?.status === 'approuve' && !isOpClosed && (op.availableShares || 0) > (op.subscribedShares || 0) ? (
-                              <span className="px-2 py-0.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 font-black text-[10px] flex items-center gap-1 shadow-2xs">
+                            <span>{(op.sharePrice || 0).toLocaleString('fr-FR')} FCFA / part • {opRemaining} restante(s)</span>
+                            {opCanOpenInvest ? (
+                              <span className="px-2.5 py-1 rounded-lg bg-[#b8860b] text-white font-bold text-[10px] flex items-center gap-1 shadow-2xs">
                                 Investir <span className="material-symbols-outlined text-[12px]">arrow_forward</span>
                               </span>
                             ) : (
@@ -1914,6 +2064,11 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                 const isOpSuspended = selectedOp.offerStatus === 'Suspendu';
                 const canInvest = (selectedOp.offerStatus === 'Ouvert' || !selectedOp.offerStatus) &&
                   selectedSharePrice > 0 && remainingShares > 0;
+                const opAcceptance = getAcceptanceForOperation(selectedOp);
+                const hasDefinedClause = Boolean(
+                  selectedOp.contractClauseText?.trim() || selectedOp.contractClausePdfUrl?.trim()
+                );
+                const isClauseStepUnlocked = Boolean(opAcceptance) && unlockedOperationId === selectedOp.id;
 
                 return (
                   <div id="investment-action-section" className="p-5 rounded-2xl bg-white border-2 border-amber-400 shadow-md space-y-4 animate-fadeIn">
@@ -1964,7 +2119,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                           {selectedOp.status || 'Cycle de vente en cours'}
                         </p>
                         <span className="text-[11px] text-slate-500 block mt-1">
-                          {selectedOp.conditions || 'Le prix unitaire et le quota de parts sont définis pour cette opération.'}
+                          {selectedOp.conditions || 'Conditions officielles définies pour cette opération.'}
                         </span>
                       </div>
                     </div>
@@ -1985,7 +2140,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                       <div>
                         <span className="text-[10px] uppercase font-bold text-slate-500 block">Ligne Directe du Secteur</span>
                         <div className="text-xs font-bold text-slate-900">
-                          {sectorContact.name} : <span className="font-mono text-cyan-800">{sectorContact.display}</span>
+                          {sectorContact.name} : <span className="font-mono text-amber-800">{sectorContact.display}</span>
                         </div>
                       </div>
                       <a
@@ -2031,8 +2186,106 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                               <span>L'achat de parts est temporairement verrouillé jusqu'à validation officielle par l'administration.</span>
                             </div>
                           </div>
+                        ) : !hasDefinedClause ? (
+                          <div className="p-4 rounded-2xl bg-amber-50 border-2 border-amber-300 text-amber-950 space-y-2">
+                            <div className="flex items-center gap-2 font-bold text-xs">
+                              <Lock className="w-4 h-4 text-amber-700" />
+                              <span>Souscription momentanément bloquée</span>
+                            </div>
+                            <p className="text-xs text-amber-900">
+                              La clause du contrat d&apos;investissement n&apos;a pas encore été publiée par l&apos;administrateur pour cette opération.
+                            </p>
+                          </div>
+                        ) : !isClauseStepUnlocked ? (
+                          <div className="p-5 rounded-2xl bg-amber-50/70 border-2 border-amber-300 space-y-3.5">
+                            <div className="flex items-start gap-3">
+                              <div className="w-10 h-10 rounded-xl bg-amber-100 border border-amber-300 flex items-center justify-center text-[#b8860b] shrink-0">
+                                <FileText className="w-5 h-5" />
+                              </div>
+                              <div className="space-y-1">
+                                <h4 className="font-syne text-sm font-extrabold text-slate-900">
+                                  Lecture obligatoire de la Clause de l&apos;investissement
+                                </h4>
+                                <p className="text-xs text-slate-700 leading-relaxed">
+                                  Avant de choisir votre nombre de parts ou de procéder au paiement, vous devez lire intégralement, télécharger si souhaité et accepter les termes de la clause du contrat d&apos;investissement.
+                                </p>
+                                {opAcceptance && (
+                                  <p className="text-[11px] font-semibold text-emerald-700">
+                                    ✓ Acceptation précédente enregistrée le {new Date(opAcceptance.acceptedAt).toLocaleString('fr-FR')}.
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                              <button
+                                type="button"
+                                onClick={() => openClauseStep(selectedOp.id, selectedOffer?.id || selectedOfferId)}
+                                className="px-5 py-2.5 rounded-xl bg-[#b8860b] hover:bg-[#996515] text-white font-bold text-xs uppercase tracking-wider flex items-center gap-2 shadow-sm cursor-pointer transition-colors active:scale-98"
+                              >
+                                <span>Investir</span>
+                                <span className="material-symbols-outlined text-base">arrow_forward</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  downloadClausePdf({
+                                    operationTitle: selectedOp.title,
+                                    offerTitle: selectedOffer?.title,
+                                    category: selectedOp.category,
+                                    sharePrice: selectedSharePrice,
+                                    clauseText: selectedOp.contractClauseText,
+                                    clausePdfUrl: selectedOp.contractClausePdfUrl,
+                                    clausePdfName: selectedOp.contractClausePdfName,
+                                    investorName: activeInvestor?.name
+                                  })
+                                }
+                                className="px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 border border-amber-300 text-amber-950 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <Download className="w-4 h-4 text-[#b8860b]" />
+                                <span>Télécharger la clause</span>
+                              </button>
+                            </div>
+                          </div>
                         ) : (
-                          <form onSubmit={handleParticipate} className="space-y-4 pt-1 border-t border-slate-100">
+                          <form onSubmit={handleParticipate} className="space-y-4 pt-2 border-t border-slate-100">
+                            {opAcceptance && (
+                              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                                <span className="font-semibold text-emerald-900 flex items-center gap-1.5">
+                                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                                  <span>
+                                    Clause de l&apos;investissement acceptée le {new Date(opAcceptance.acceptedAt).toLocaleString('fr-FR')}
+                                  </span>
+                                </span>
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => openClauseStep(selectedOp.id, selectedOffer?.id || selectedOfferId)}
+                                    className="text-[11px] font-bold text-amber-900 hover:underline cursor-pointer"
+                                  >
+                                    Relire la clause
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      downloadClausePdf({
+                                        operationTitle: selectedOp.title,
+                                        offerTitle: selectedOffer?.title,
+                                        category: selectedOp.category,
+                                        sharePrice: selectedSharePrice,
+                                        clauseText: selectedOp.contractClauseText,
+                                        clausePdfUrl: selectedOp.contractClausePdfUrl,
+                                        clausePdfName: selectedOp.contractClausePdfName,
+                                        investorName: activeInvestor?.name
+                                      })
+                                    }
+                                    className="text-[11px] font-bold text-emerald-800 hover:underline cursor-pointer"
+                                  >
+                                    Télécharger PDF
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+
                             {/* Étape 1 : Choix de l'Offre au sein de l'Opération */}
                             {currentOffers.length > 0 && (
                               <div className="space-y-2">
@@ -2160,7 +2413,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                               <button
                                 type="submit"
                                 disabled={submittingSub || !canInvest || selectedShares > remainingShares}
-                                className="flex-1 py-3 px-4 rounded-xl btn-gold-prestige font-bold text-xs flex items-center justify-center gap-2 shadow-sm cursor-pointer active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed"
+                                className="flex-1 py-3 px-4 rounded-xl bg-[#b8860b] hover:bg-[#996515] text-white font-bold text-xs flex items-center justify-center gap-2 shadow-sm cursor-pointer active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed"
                               >
                                 <span className="material-symbols-outlined text-base">how_to_reg</span>
                                 <span>{submittingSub ? 'En attente...' : 'Investir / Soumettre la Demande'}</span>
@@ -2177,7 +2430,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                                 })}
                                 className="py-3 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
                               >
-                                <span className="material-symbols-outlined text-base text-cyan-700">description</span>
+                                <span className="material-symbols-outlined text-base text-amber-700">description</span>
                                 <span>Contrat</span>
                               </button>
                             </div>
@@ -2212,114 +2465,144 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                   Portefeuille Personnel Sécurisé
                 </span>
                 <h2 className="font-syne text-xl font-black text-slate-900">
-                  Tableau de Bord Financier de l'Investisseur
+                  Tableau de Bord de l&apos;Investisseur
                 </h2>
                 <p className="text-xs text-slate-600">
-                  Visualisez en temps réel la somme que vous avez investie ainsi que vos bénéfices et dividendes.
+                  {hasActiveInvestment
+                    ? 'Visualisez en temps réel la somme que vous avez investie ainsi que vos bénéfices et dividendes.'
+                    : 'Effectuez un premier investissement pour débloquer vos indicateurs financiers, votre solde et vos rendements.'}
                 </p>
               </div>
 
-              {/* Cartes Clés du Tableau de bord (Données réelles issues de la base PostgreSQL) */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                {/* SOMME INVESTIE */}
-                <div className="p-4 rounded-2xl bg-white border-2 border-amber-400 shadow-sm space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] text-slate-500 uppercase font-bold tracking-wider">
-                      Montant Réel Investi
-                    </span>
-                    <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-800 flex items-center justify-center">
-                      <span className="material-symbols-outlined text-lg">account_balance</span>
-                    </div>
+              {!hasActiveInvestment ? (
+                <div className="p-6 sm:p-8 rounded-2xl bg-white border-2 border-amber-300 shadow-sm text-center space-y-4">
+                  <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-50 border border-amber-300 flex items-center justify-center text-[#b8860b]">
+                    <Lock className="w-7 h-7" />
                   </div>
-                  <div className="font-syne text-2xl font-black text-slate-900">
-                    {dashboardStats.totalInvested.toLocaleString('fr-FR')} <span className="text-sm font-normal text-slate-500">FCFA</span>
-                  </div>
-                  <div className="text-[11px] text-amber-800 font-bold">
-                    {dashboardStats.sharesCount} part{dashboardStats.sharesCount > 1 ? 's' : ''} détenue{dashboardStats.sharesCount > 1 ? 's' : ''}
-                    {dashboardStats.globalOwnershipPct !== null
-                      ? ` · ${dashboardStats.globalOwnershipPct.toFixed(2)}% du capital ouvert`
-                      : ''}
-                  </div>
-                </div>
-
-                {/* BÉNÉFICES / DIVIDENDES PERÇUS */}
-                <div className="p-4 rounded-2xl bg-white border-2 border-emerald-400 shadow-sm space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] text-slate-500 uppercase font-bold tracking-wider">
-                      Bénéfices &amp; Dividendes
-                    </span>
-                    <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-800 flex items-center justify-center">
-                      <span className="material-symbols-outlined text-lg">trending_up</span>
-                    </div>
-                  </div>
-                  <div className="font-syne text-2xl font-black text-emerald-700">
-                    +{dashboardStats.dividendsEarned.toLocaleString('fr-FR')} <span className="text-sm font-normal text-slate-500">FCFA</span>
-                  </div>
-                  <div className="text-[11px] text-emerald-800 font-bold">
-                    {dashboardStats.realizedYieldPct !== null
-                      ? `+${dashboardStats.realizedYieldPct.toFixed(1)}% perçu sur capital investi`
-                      : 'Dividendes réels enregistrés en base'}
-                  </div>
-                </div>
-
-                {/* VALEUR TOTALE DU PORTEFEUILLE */}
-                <div className="p-4 rounded-2xl bg-white border-2 border-cyan-400 shadow-sm space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] text-slate-500 uppercase font-bold tracking-wider">
-                      Valorisation Totale
-                    </span>
-                    <div className="w-8 h-8 rounded-lg bg-cyan-100 text-cyan-800 flex items-center justify-center">
-                      <span className="material-symbols-outlined text-lg">savings</span>
-                    </div>
-                  </div>
-                  <div className="font-syne text-2xl font-black text-cyan-800">
-                    {(dashboardStats.totalInvested + dashboardStats.dividendsEarned).toLocaleString('fr-FR')} <span className="text-sm font-normal text-slate-500">FCFA</span>
-                  </div>
-                  <div className="text-[11px] text-cyan-800 font-bold">
-                    {dashboardStats.globalOwnershipPct !== null
-                      ? `Part projet réelle : ${dashboardStats.globalOwnershipPct.toFixed(2)}%`
-                      : 'Capital & bénéfices cumulés'}
-                  </div>
-                </div>
-              </div>
-
-              {/* Détail des parts détenues par Boutique et par Opération */}
-              {dashboardStats.enrichedAllocations.length > 0 && (
-                <div className="p-4 rounded-2xl bg-white border border-amber-300 shadow-xs space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h3 className="font-syne text-sm font-bold text-slate-900 flex items-center gap-1.5">
-                      <span className="material-symbols-outlined text-amber-600 text-lg">pie_chart</span>
-                      <span>Répartition réelle de mes parts par Boutique &amp; Opération</span>
+                  <div className="space-y-1.5 max-w-lg mx-auto">
+                    <h3 className="font-syne text-lg font-extrabold text-slate-900">
+                      Informations financières masquées
                     </h3>
-                    <span className="text-[11px] font-bold text-amber-900 bg-amber-100 px-2 py-0.5 rounded">
-                      {dashboardStats.enrichedAllocations.length} ligne(s)
-                    </span>
+                    <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                      Aucun investissement actif ou validé n&apos;est encore enregistré sur votre compte. Vous devez d&apos;abord effectuer un premier investissement pour débloquer l&apos;accès au solde, aux rendements et aux détails de votre tableau de bord financier.
+                    </p>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                    {dashboardStats.enrichedAllocations.map((alloc) => (
-                      <div
-                        key={alloc.id}
-                        className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3"
-                      >
-                        <div>
-                          <span className="inline-block px-2 py-0.5 rounded bg-cyan-100 text-cyan-900 text-[10px] font-bold mb-1">
-                            {alloc.sector}
-                          </span>
-                          <p className="font-bold text-slate-900 leading-snug">{alloc.operationTitle}</p>
-                        </div>
-                        <div className="text-right shrink-0">
-                          <div className="font-syne font-extrabold text-amber-800">
-                            {alloc.shares} part{alloc.shares > 1 ? 's' : ''}
-                            {alloc.sharePct !== null ? ` (${alloc.sharePct.toFixed(1)}%)` : ''}
-                          </div>
-                          <div className="text-[11px] font-mono text-slate-600">
-                            {(alloc.amount || 0).toLocaleString('fr-FR')} FCFA
-                          </div>
+                  <div className="pt-1 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={() => setActiveSection('operations')}
+                      className="px-6 py-3 rounded-xl bg-[#b8860b] hover:bg-[#996515] text-white font-bold text-xs uppercase tracking-wider shadow-sm cursor-pointer inline-flex items-center gap-2 transition-colors active:scale-98"
+                    >
+                      <span className="material-symbols-outlined text-base">trending_up</span>
+                      <span>Investir</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {/* Cartes Clés du Tableau de bord (Données réelles issues de la base PostgreSQL) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                    {/* SOMME INVESTIE */}
+                    <div className="p-4 rounded-2xl bg-white border-2 border-amber-400 shadow-sm space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] text-slate-500 uppercase font-bold tracking-wider">
+                          Montant Réel Investi
+                        </span>
+                        <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-800 flex items-center justify-center">
+                          <span className="material-symbols-outlined text-lg">account_balance</span>
                         </div>
                       </div>
-                    ))}
+                      <div className="font-syne text-2xl font-black text-slate-900">
+                        {dashboardStats.totalInvested.toLocaleString('fr-FR')} <span className="text-sm font-normal text-slate-500">FCFA</span>
+                      </div>
+                      <div className="text-[11px] text-amber-800 font-bold">
+                        {dashboardStats.sharesCount} part{dashboardStats.sharesCount > 1 ? 's' : ''} détenue{dashboardStats.sharesCount > 1 ? 's' : ''}
+                        {dashboardStats.globalOwnershipPct !== null
+                          ? ` · ${dashboardStats.globalOwnershipPct.toFixed(2)}% du capital ouvert`
+                          : ''}
+                      </div>
+                    </div>
+
+                    {/* BÉNÉFICES / DIVIDENDES PERÇUS */}
+                    <div className="p-4 rounded-2xl bg-white border-2 border-emerald-400 shadow-sm space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] text-slate-500 uppercase font-bold tracking-wider">
+                          Bénéfices &amp; Dividendes
+                        </span>
+                        <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-800 flex items-center justify-center">
+                          <span className="material-symbols-outlined text-lg">trending_up</span>
+                        </div>
+                      </div>
+                      <div className="font-syne text-2xl font-black text-emerald-700">
+                        +{dashboardStats.dividendsEarned.toLocaleString('fr-FR')} <span className="text-sm font-normal text-slate-500">FCFA</span>
+                      </div>
+                      <div className="text-[11px] text-emerald-800 font-bold">
+                        {dashboardStats.realizedYieldPct !== null
+                          ? `+${dashboardStats.realizedYieldPct.toFixed(1)}% perçu sur capital investi`
+                          : 'Dividendes réels enregistrés en base'}
+                      </div>
+                    </div>
+
+                    {/* VALEUR TOTALE DU PORTEFEUILLE */}
+                    <div className="p-4 rounded-2xl bg-white border-2 border-amber-300 shadow-sm space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] text-slate-500 uppercase font-bold tracking-wider">
+                          Valorisation Totale
+                        </span>
+                        <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-800 flex items-center justify-center">
+                          <span className="material-symbols-outlined text-lg">savings</span>
+                        </div>
+                      </div>
+                      <div className="font-syne text-2xl font-black text-amber-900">
+                        {(dashboardStats.totalInvested + dashboardStats.dividendsEarned).toLocaleString('fr-FR')} <span className="text-sm font-normal text-slate-500">FCFA</span>
+                      </div>
+                      <div className="text-[11px] text-amber-800 font-bold">
+                        {dashboardStats.globalOwnershipPct !== null
+                          ? `Part projet réelle : ${dashboardStats.globalOwnershipPct.toFixed(2)}%`
+                          : 'Capital & bénéfices cumulés'}
+                      </div>
+                    </div>
                   </div>
-                </div>
+
+                  {/* Détail des parts détenues par Boutique et par Opération */}
+                  {dashboardStats.enrichedAllocations.length > 0 && (
+                    <div className="p-4 rounded-2xl bg-white border border-amber-300 shadow-xs space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h3 className="font-syne text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                          <span className="material-symbols-outlined text-amber-600 text-lg">pie_chart</span>
+                          <span>Répartition réelle de mes parts par Boutique &amp; Opération</span>
+                        </h3>
+                        <span className="text-[11px] font-bold text-amber-900 bg-amber-100 px-2 py-0.5 rounded">
+                          {dashboardStats.enrichedAllocations.length} ligne(s)
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                        {dashboardStats.enrichedAllocations.map((alloc) => (
+                          <div
+                            key={alloc.id}
+                            className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3"
+                          >
+                            <div>
+                              <span className="inline-block px-2 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold mb-1">
+                                {alloc.sector}
+                              </span>
+                              <p className="font-bold text-slate-900 leading-snug">{alloc.operationTitle}</p>
+                            </div>
+                            <div className="text-right shrink-0">
+                              <div className="font-syne font-extrabold text-amber-800">
+                                {alloc.shares} part{alloc.shares > 1 ? 's' : ''}
+                                {alloc.sharePct !== null ? ` (${alloc.sharePct.toFixed(1)}%)` : ''}
+                              </div>
+                              <div className="text-[11px] font-mono text-slate-600">
+                                {(alloc.amount || 0).toLocaleString('fr-FR')} FCFA
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </>
               )}
 
               {/* Fiche d'identité Investisseur & Mot de passe attribué */}
@@ -2355,43 +2638,45 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                   </div>
                 </div>
 
-                <div className="pt-2 flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onOpenWallet('depot')}
-                    className="py-2 px-3.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-extrabold text-xs flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95"
-                  >
-                    <span className="material-symbols-outlined text-sm">add_circle</span>
-                    <span>Déposer de l'argent</span>
-                  </button>
+                {hasActiveInvestment && (
+                  <div className="pt-2 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onOpenWallet('depot')}
+                      className="py-2 px-3.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-extrabold text-xs flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95"
+                    >
+                      <span className="material-symbols-outlined text-sm">add_circle</span>
+                      <span>Déposer de l'argent</span>
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={() => onOpenWallet('retrait')}
-                    className="py-2 px-3.5 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white font-extrabold text-xs flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95"
-                  >
-                    <span className="material-symbols-outlined text-sm">payments</span>
-                    <span>Retirer de l'argent</span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenWallet('retrait')}
+                      className="py-2 px-3.5 rounded-xl bg-[#b8860b] hover:bg-[#996515] text-white font-extrabold text-xs flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95"
+                    >
+                      <span className="material-symbols-outlined text-sm">payments</span>
+                      <span>Retirer de l'argent</span>
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={() => onOpenWallet('history')}
-                    className="py-2 px-3 rounded-xl bg-slate-900 text-white hover:bg-slate-800 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <span className="material-symbols-outlined text-sm text-amber-400">account_balance_wallet</span>
-                    <span>Mon Portefeuille Cash</span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenWallet('history')}
+                      className="py-2 px-3 rounded-xl bg-slate-900 text-white hover:bg-slate-800 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-sm text-amber-400">account_balance_wallet</span>
+                      <span>Mon Portefeuille Cash</span>
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={onOpenEmailInbox}
-                    className="py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <span className="material-symbols-outlined text-sm text-cyan-700">mail</span>
-                    <span>Boîte de Réception des Mots de Passe</span>
-                  </button>
-                </div>
+                    <button
+                      type="button"
+                      onClick={onOpenEmailInbox}
+                      className="py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-sm text-amber-700">mail</span>
+                      <span>Boîte de Réception des Mots de Passe</span>
+                    </button>
+                  </div>
+                )}
               </div>
 
               <form onSubmit={handleChangePassword} className="p-4 rounded-2xl bg-white border border-slate-200 space-y-3">
@@ -2436,55 +2721,57 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                 </button>
               </form>
 
-              <section className="p-4 rounded-2xl bg-white border border-slate-200 space-y-3">
-                <div className="flex items-center justify-between gap-3">
-                  <h3 className="font-syne text-sm font-bold text-slate-900">Historique de mes souscriptions</h3>
-                  <span className="text-[10px] text-slate-500">{subscriptionHistory.length} opération(s)</span>
-                </div>
-                {subscriptionHistoryLoading ? (
-                  <p className="text-xs text-slate-500">Chargement de votre historique…</p>
-                ) : subscriptionHistoryError ? (
-                  <p role="alert" className="text-xs font-semibold text-red-700">{subscriptionHistoryError}</p>
-                ) : subscriptionHistory.length === 0 ? (
-                  <p className="text-xs text-slate-500">Aucune souscription enregistrée pour ce compte.</p>
-                ) : (
-                  <ul className="divide-y divide-slate-100">
-                    {subscriptionHistory.map((subscription) => (
-                      <li key={subscription.id} className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 py-3 first:pt-0 last:pb-0">
-                        <div>
-                          <p className="text-xs font-bold text-slate-800">
-                            {subscription.operationTitle || subscription.offerTitle || 'Souscription de parts'}
-                          </p>
-                          <p className="text-[10px] text-slate-500">
-                            {subscription.requestedAt} • {subscription.shares} part(s) • Prix unitaire : {(subscription.sharePrice || 0).toLocaleString('fr-FR')} FCFA
-                          </p>
-                          {(subscription.approvedAt || subscription.paidAt || subscription.paymentMethod) && (
-                            <p className="text-[10px] text-slate-500">
-                              {subscription.approvedAt ? `Validée : ${subscription.approvedAt} ` : ''}
-                              {subscription.paidAt ? `Payée : ${subscription.paidAt} ` : ''}
-                              {subscription.paymentMethod ? `• ${subscription.paymentMethod}` : ''}
+              {hasActiveInvestment && (
+                <section className="p-4 rounded-2xl bg-white border border-slate-200 space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <h3 className="font-syne text-sm font-bold text-slate-900">Historique de mes souscriptions</h3>
+                    <span className="text-[10px] text-slate-500">{subscriptionHistory.length} opération(s)</span>
+                  </div>
+                  {subscriptionHistoryLoading ? (
+                    <p className="text-xs text-slate-500">Chargement de votre historique…</p>
+                  ) : subscriptionHistoryError ? (
+                    <p role="alert" className="text-xs font-semibold text-red-700">{subscriptionHistoryError}</p>
+                  ) : subscriptionHistory.length === 0 ? (
+                    <p className="text-xs text-slate-500">Aucune souscription enregistrée pour ce compte.</p>
+                  ) : (
+                    <ul className="divide-y divide-slate-100">
+                      {subscriptionHistory.map((subscription) => (
+                        <li key={subscription.id} className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 py-3 first:pt-0 last:pb-0">
+                          <div>
+                            <p className="text-xs font-bold text-slate-800">
+                              {subscription.operationTitle || subscription.offerTitle || 'Souscription de parts'}
                             </p>
-                          )}
-                        </div>
-                        <div className="sm:text-right">
-                          <p className="text-xs font-bold text-slate-900">
-                            {(subscription.totalAmount || 0).toLocaleString('fr-FR')} FCFA
-                          </p>
-                          <p className="text-[10px] text-cyan-800">
-                            {subscription.status === 'paid_and_issued'
-                              ? 'Parts attribuées'
-                              : subscription.status === 'approved_pending_payment'
-                                ? 'En attente de paiement'
-                                : subscription.status === 'rejected'
-                                  ? 'Refusée'
-                                  : 'En attente de validation'}
-                          </p>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
+                            <p className="text-[10px] text-slate-500">
+                              {subscription.requestedAt} • {subscription.shares} part(s) • Prix unitaire : {(subscription.sharePrice || 0).toLocaleString('fr-FR')} FCFA
+                            </p>
+                            {(subscription.approvedAt || subscription.paidAt || subscription.paymentMethod) && (
+                              <p className="text-[10px] text-slate-500">
+                                {subscription.approvedAt ? `Validée : ${subscription.approvedAt} ` : ''}
+                                {subscription.paidAt ? `Payée : ${subscription.paidAt} ` : ''}
+                                {subscription.paymentMethod ? `• ${subscription.paymentMethod}` : ''}
+                              </p>
+                            )}
+                          </div>
+                          <div className="sm:text-right">
+                            <p className="text-xs font-bold text-slate-900">
+                              {(subscription.totalAmount || 0).toLocaleString('fr-FR')} FCFA
+                            </p>
+                            <p className="text-[10px] text-amber-800 font-semibold">
+                              {subscription.status === 'paid_and_issued'
+                                ? 'Parts attribuées'
+                                : subscription.status === 'approved_pending_payment'
+                                  ? 'En attente de paiement'
+                                  : subscription.status === 'rejected'
+                                    ? 'Refusée'
+                                    : 'En attente de validation'}
+                            </p>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+              )}
             </div>
           )}
 
@@ -2912,14 +3199,23 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                   <span className="text-slate-500">Email :</span>
                   <span className="text-slate-800">{activeInvestor.email}</span>
                 </div>
-                <div className="flex justify-between items-center py-1.5 border-b border-slate-100">
-                  <span className="text-slate-500">Parts Détenues :</span>
-                  <span className="font-bold text-emerald-700">{activeInvestor.sharesCount} part(s)</span>
-                </div>
-                <div className="flex justify-between items-center py-1.5">
-                  <span className="text-slate-500">Total Investi Validé :</span>
-                  <span className="font-extrabold text-slate-900">{activeInvestor.totalInvested.toLocaleString('fr-FR')} FCFA</span>
-                </div>
+                {hasActiveInvestment ? (
+                  <>
+                    <div className="flex justify-between items-center py-1.5 border-b border-slate-100">
+                      <span className="text-slate-500">Parts Détenues :</span>
+                      <span className="font-bold text-emerald-700">{activeInvestor.sharesCount} part(s)</span>
+                    </div>
+                    <div className="flex justify-between items-center py-1.5">
+                      <span className="text-slate-500">Total Investi Validé :</span>
+                      <span className="font-extrabold text-slate-900">{activeInvestor.totalInvested.toLocaleString('fr-FR')} FCFA</span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex justify-between items-center py-1.5 text-amber-800">
+                    <span>Statut financier :</span>
+                    <span className="font-semibold">Investissement requis pour débloquer</span>
+                  </div>
+                )}
               </div>
 
               <div className="pt-2 flex gap-2">
@@ -3023,6 +3319,177 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
           </div>
         </div>
       )}
+      {clauseModalTarget && (() => {
+        const modalOp = operationsList.find((o) => o.id === clauseModalTarget.opId);
+        if (!modalOp) return null;
+        const modalOffer = modalOp.offers?.find((off) => off.id === clauseModalTarget.offerId) || modalOp.offers?.[0];
+        const modalAcceptance = getAcceptanceForOperation(modalOp);
+        const modalClauseText = modalOffer?.contractClauseText?.trim() || modalOp.contractClauseText?.trim() || '';
+        const modalClausePdfUrl = modalOffer?.contractClausePdfUrl?.trim() || modalOp.contractClausePdfUrl?.trim() || '';
+        const modalClausePdfName = modalOffer?.contractClausePdfName?.trim() || modalOp.contractClausePdfName?.trim() || '';
+
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+            onClick={() => !clauseSubmitting && setClauseModalTarget(null)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="investor-clause-modal-title"
+              className="w-full max-w-2xl bg-white rounded-2xl border-2 border-amber-400 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-5 py-4 border-b border-amber-200 bg-amber-50/70 flex items-start justify-between gap-3">
+                <div className="space-y-0.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-amber-900 block">
+                    Engagement Contractuel Obligatoire
+                  </span>
+                  <h3 id="investor-clause-modal-title" className="font-syne text-base sm:text-lg font-extrabold text-slate-900">
+                    Clause de l&apos;investissement
+                  </h3>
+                  <p className="text-xs text-slate-600 font-medium">
+                    Opération : <strong className="text-slate-900">{modalOp.title}</strong>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={clauseSubmitting}
+                  onClick={() => setClauseModalTarget(null)}
+                  aria-label="Fermer"
+                  className="w-8 h-8 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-amber-100 flex items-center justify-center cursor-pointer disabled:opacity-40"
+                >
+                  <span className="material-symbols-outlined text-lg">close</span>
+                </button>
+              </div>
+
+              <div className="p-5 overflow-y-auto space-y-4">
+                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5">
+                    <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                      <FileText className="w-4 h-4 text-[#b8860b]" />
+                      <span>Texte intégral de la clause</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        downloadClausePdf({
+                          operationTitle: modalOp.title,
+                          offerTitle: modalOffer?.title,
+                          category: modalOp.category,
+                          sharePrice: Number(modalOp.sharePrice ?? modalOffer?.sharePrice ?? 0),
+                          clauseText: modalClauseText,
+                          clausePdfUrl: modalClausePdfUrl,
+                          clausePdfName: modalClausePdfName,
+                          investorName: activeInvestor?.name
+                        });
+                        setClauseDownloadedNotice(true);
+                      }}
+                      className="px-3.5 py-1.5 rounded-lg border border-amber-400 bg-white hover:bg-amber-50 text-amber-950 font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                    >
+                      <Download className="w-3.5 h-3.5 text-[#b8860b]" />
+                      <span>Télécharger la clause</span>
+                    </button>
+                  </div>
+
+                  {clauseDownloadedNotice && (
+                    <p role="status" className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-1.5">
+                      ✓ Document de la clause téléchargé avec succès.
+                    </p>
+                  )}
+
+                  {modalClauseText ? (
+                    <div className="max-h-60 overflow-y-auto pr-1 text-xs sm:text-[13px] text-slate-800 leading-relaxed whitespace-pre-line font-normal">
+                      {modalClauseText}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-slate-700 leading-relaxed">
+                      Les termes détaillés de cette clause d&apos;investissement sont disponibles dans le document PDF officiel joint ci-dessous. Cliquez sur « Télécharger la clause » pour le consulter avant validation.
+                    </p>
+                  )}
+
+                  {modalClausePdfUrl && (
+                    <div className="pt-2 border-t border-slate-200 flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-semibold text-slate-700 flex items-center gap-1.5 truncate">
+                        <span className="material-symbols-outlined text-sm text-amber-700">picture_as_pdf</span>
+                        <span className="truncate">{modalClausePdfName || 'Clause_Investissement_Officielle.pdf'}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          downloadClausePdf({
+                            operationTitle: modalOp.title,
+                            offerTitle: modalOffer?.title,
+                            category: modalOp.category,
+                            sharePrice: Number(modalOp.sharePrice ?? modalOffer?.sharePrice ?? 0),
+                            clauseText: modalClauseText,
+                            clausePdfUrl: modalClausePdfUrl,
+                            clausePdfName: modalClausePdfName,
+                            investorName: activeInvestor?.name
+                          })
+                        }
+                        className="font-bold text-[#b8860b] hover:underline shrink-0 cursor-pointer"
+                      >
+                        Ouvrir le PDF
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {modalAcceptance && (
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-900 font-semibold flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>
+                      Vous avez déjà validé cette version de la clause le {new Date(modalAcceptance.acceptedAt).toLocaleString('fr-FR')}.
+                    </span>
+                  </div>
+                )}
+
+                <label className="flex items-start gap-2.5 p-3.5 rounded-xl bg-amber-50/70 border border-amber-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={clauseCheckboxChecked}
+                    onChange={(e) => {
+                      setClauseCheckboxChecked(e.target.checked);
+                      if (clauseError) setClauseError(null);
+                    }}
+                    className="mt-0.5 w-4 h-4 accent-[#b8860b] rounded cursor-pointer shrink-0"
+                  />
+                  <span className="text-xs font-semibold text-slate-900 leading-snug">
+                    J&apos;ai lu et j&apos;accepte les termes de la clause d&apos;investissement
+                  </span>
+                </label>
+
+                {clauseError && (
+                  <p role="alert" className="text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                    {clauseError}
+                  </p>
+                )}
+              </div>
+
+              <div className="px-5 py-4 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  disabled={clauseSubmitting}
+                  onClick={() => setClauseModalTarget(null)}
+                  className="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="button"
+                  disabled={!clauseCheckboxChecked || clauseSubmitting}
+                  onClick={handleAcceptClauseAndContinue}
+                  className="px-5 py-2.5 rounded-xl bg-[#b8860b] hover:bg-[#996515] text-white text-xs font-bold flex items-center gap-2 shadow-sm cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+                >
+                  <span>{clauseSubmitting ? 'Validation...' : 'Accepter et continuer'}</span>
+                  <span className="material-symbols-outlined text-sm">arrow_forward</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

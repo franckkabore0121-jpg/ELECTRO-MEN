@@ -19,6 +19,7 @@ interface ScreenProfilProps {
   onGoTab: (tab: 'accueil' | 'composants' | 'solutions' | 'bourse' | 'profil') => void;
   investmentsOpen?: boolean;
   onOpenCreateAccount?: () => void;
+  onStartInvesting?: () => void;
   onLogout?: () => void;
 }
 
@@ -34,6 +35,7 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
   onGoTab,
   investmentsOpen = true,
   onOpenCreateAccount,
+  onStartInvesting,
   onLogout
 }) => {
   // Navigation inside profile: 'overview' or 'settings'
@@ -169,6 +171,11 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
     typeof totalInvested === 'number' && Number.isFinite(totalInvested)
       ? totalInvested
       : shareAllocations.reduce((sum, item) => sum + Number(item.amount || 0), 0);
+
+  const hasActiveInvestment =
+    effectiveInvested > 0 ||
+    Number(wallet.sharesCount || 0) > 0 ||
+    shareAllocations.some((alloc) => Number(alloc.shares || 0) > 0 || Number(alloc.amount || 0) > 0);
 
   const realOwnershipPct = (() => {
     let allocatedTotalPool = 0;
@@ -321,171 +328,211 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
           ========================================================================= */}
       {activeTab === 'overview' && (
         <div className="space-y-5 animate-fadeIn">
-          {/* SYNTHÈSE PATRIMONIALE PERSONNELLE & PORTEFEUILLE CASH */}
-          <section className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="font-syne text-[17px] text-slate-900 font-bold flex items-center gap-2">
-                <span className="material-symbols-outlined text-amber-600 text-[20px]">account_balance_wallet</span>
-                <span>Mon Portefeuille &amp; Trésorerie</span>
-              </h3>
-              {investmentsOpen && (
-                <span
-                  className="text-[12px] text-amber-800 font-bold hover:underline cursor-pointer"
-                  onClick={() => onGoTab('bourse')}
-                >
-                  + Souscrire des parts
-                </span>
-              )}
-            </div>
-
-            {/* Solde Cash Personnel */}
-            <div className="p-5 rounded-2xl bg-white border-2 border-amber-300 shadow-[0_4px_24px_-4px_rgba(212,175,55,0.18)] space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] text-slate-500 uppercase font-bold tracking-wider flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                  Solde Personnel Disponible
-                </span>
-                <span className="text-[10px] text-cyan-700 font-bold bg-cyan-50 px-2.5 py-0.5 rounded-full border border-cyan-200">
-                  Retirable 24/7
-                </span>
+          {!hasActiveInvestment ? (
+            <section className="p-6 sm:p-8 rounded-2xl bg-white border-2 border-amber-300 shadow-sm text-center space-y-4">
+              <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-50 border border-amber-300 flex items-center justify-center text-[#b8860b]">
+                <span className="material-symbols-outlined text-3xl">lock</span>
               </div>
-
-              <div className="flex items-baseline justify-between">
-                <div className="font-syne text-[28px] sm:text-[34px] text-amber-700 font-extrabold tracking-tight">
-                  {wallet.balance.toLocaleString('fr-FR')} <span className="text-[16px] text-slate-600 font-bold">FCFA</span>
-                </div>
+              <div className="space-y-1.5 max-w-lg mx-auto">
+                <h3 className="font-syne text-lg font-extrabold text-slate-900">
+                  Informations financières masquées
+                </h3>
+                <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                  Vous n&apos;avez pas encore effectué d&apos;investissement actif sur votre compte. Vous devez d&apos;abord effectuer un premier investissement pour débloquer l&apos;accès au solde, aux rendements et aux détails financiers de votre compte.
+                </p>
               </div>
-
-              {/* Action Buttons: Dépôt & Retrait */}
-              <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => onOpenWallet && onOpenWallet('depot')}
-                  className="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-sm active:scale-98"
-                >
-                  <span className="material-symbols-outlined text-base">add_circle</span>
-                  <span>Déposer de l'argent</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => onOpenWallet && onOpenWallet('retrait')}
-                  className="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer active:scale-98"
-                >
-                  <span className="material-symbols-outlined text-base text-amber-600">arrow_circle_down</span>
-                  <span>Retirer de l'argent</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Détails réels du Capital, Parts & Dividendes de CET investisseur */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-sm space-y-1">
-                <span className="text-[10px] text-slate-500 uppercase font-bold block">Montant Réel Investi</span>
-                <div className="font-syne text-[18px] text-slate-900 font-extrabold">
-                  {effectiveInvested.toLocaleString('fr-FR')} <span className="text-[11px] text-slate-600 font-bold">FCFA</span>
-                </div>
-                <span className="text-[11px] text-amber-700 font-medium block">
-                  Enregistré et synchronisé en base
-                </span>
-              </div>
-
-              <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-sm space-y-1">
-                <span className="text-[10px] text-slate-500 uppercase font-bold block">Parts &amp; Part Projet</span>
-                <div className="font-syne text-[18px] text-slate-900 font-extrabold">
-                  {wallet.sharesCount.toLocaleString('fr-FR')} <span className="text-[12px] font-bold text-slate-500">part{wallet.sharesCount > 1 ? 's' : ''}</span>
-                </div>
-                <span className="text-[11px] text-cyan-700 font-semibold block">
-                  {realOwnershipPct !== null
-                    ? `Part réelle : ${realOwnershipPct.toFixed(2)}% du projet`
-                    : `${shareAllocations.length} allocation(s) active(s)`}
-                </span>
-              </div>
-
-              <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-sm space-y-1">
-                <span className="text-[10px] text-slate-500 uppercase font-bold block">Mes Dividendes Cumulés</span>
-                <div className="font-syne text-[18px] text-cyan-700 font-extrabold">
-                  {wallet.dividendsEarned.toLocaleString('fr-FR')} <span className="text-[11px] text-slate-600 font-bold">FCFA</span>
-                </div>
-                <span className="text-[11px] text-slate-500 block">
-                  {effectiveInvested > 0 && wallet.dividendsEarned > 0
-                    ? `+${((wallet.dividendsEarned / effectiveInvested) * 100).toFixed(1)}% perçu sur capital`
-                    : 'Versements réels validés'}
-                </span>
-              </div>
-            </div>
-
-            {/* Bouton Historique de Dépôts et Retraits */}
-            <div className="p-3.5 rounded-xl bg-white border border-slate-200 shadow-sm flex items-center justify-between">
-              <button
-                type="button"
-                onClick={() => onOpenWallet && onOpenWallet('history')}
-                className="text-[12px] text-slate-700 hover:text-cyan-700 flex items-center gap-1.5 cursor-pointer font-bold"
-              >
-                <span className="material-symbols-outlined text-sm text-cyan-600">receipt_long</span>
-                <span>Consulter Mon Historique de Dépôts &amp; Retraits</span>
-              </button>
-              <span className="text-[11px] text-slate-500 font-mono">Compte : {currentProfile.id}</span>
-            </div>
-          </section>
-
-          {/* HISTORIQUE PERSONNEL DES PARTAGES DE BÉNÉFICES */}
-          <section className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="font-syne text-[17px] text-slate-900 font-bold flex items-center gap-2">
-                <span className="material-symbols-outlined text-emerald-600 text-[20px]">payments</span>
-                <span>Mes Bénéfices &amp; Dividendes Validés</span>
-              </h3>
-              <span className="text-[11px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                Versements Directs
-              </span>
-            </div>
-
-            <div className="space-y-2.5">
-              {profitDistributions.length === 0 ? (
-                <div className="p-6 text-center text-slate-400 bg-white rounded-2xl border border-dashed border-slate-200 space-y-1">
-                  <span className="material-symbols-outlined text-2xl text-slate-300">account_balance</span>
-                  <p className="text-xs">Aucun partage de bénéfice publié pour le moment.</p>
-                  <p className="text-[10px] text-slate-400">
-                    Les distributions officielles validées par la direction apparaîtront ici avec votre montant individuel.
-                  </p>
+              {investmentsOpen ? (
+                <div className="pt-1 flex justify-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onStartInvesting) {
+                        onStartInvesting();
+                      } else {
+                        onGoTab('bourse');
+                      }
+                    }}
+                    className="px-6 py-3 rounded-xl bg-[#b8860b] hover:bg-[#996515] text-white font-bold text-xs uppercase tracking-wider shadow-sm cursor-pointer inline-flex items-center gap-2 transition-colors active:scale-98"
+                  >
+                    <span className="material-symbols-outlined text-base">trending_up</span>
+                    <span>Investir</span>
+                  </button>
                 </div>
               ) : (
-                profitDistributions.map((dist) => (
-                  <div
-                    key={dist.id}
-                    className="p-4 rounded-xl bg-white border border-slate-200 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3"
-                  >
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 uppercase">
-                          Secteur {dist.sector}
-                        </span>
-                        <span className="text-xs font-bold text-slate-900">{dist.period}</span>
-                        <span className="text-[10px] text-slate-400 font-mono">({dist.reference})</span>
-                      </div>
-                      <p className="text-xs text-slate-600 leading-relaxed">{dist.notes}</p>
-                      <div className="text-[11px] text-slate-400">
-                        Date de publication : {dist.publishedAt} • Validé par : {dist.validatedBy}
-                      </div>
-                    </div>
+                <p className="text-xs font-semibold text-amber-800">
+                  Les souscriptions sont momentanément fermées par l&apos;administration.
+                </p>
+              )}
+            </section>
+          ) : (
+            <>
+              {/* SYNTHÈSE PATRIMONIALE PERSONNELLE & PORTEFEUILLE CASH */}
+              <section className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-syne text-[17px] text-slate-900 font-bold flex items-center gap-2">
+                    <span className="material-symbols-outlined text-amber-600 text-[20px]">account_balance_wallet</span>
+                    <span>Mon Portefeuille &amp; Trésorerie</span>
+                  </h3>
+                  {investmentsOpen && (
+                    <span
+                      className="text-[12px] text-amber-800 font-bold hover:underline cursor-pointer"
+                      onClick={() => (onStartInvesting ? onStartInvesting() : onGoTab('bourse'))}
+                    >
+                      + Investir dans une opération
+                    </span>
+                  )}
+                </div>
 
-                    <div className="text-left sm:text-right shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100 w-full sm:w-auto">
-                      <span className="text-[10px] text-slate-500 uppercase font-bold block">
-                        Votre Part Individuelle
-                      </span>
-                      <div className="font-syne text-lg font-black text-emerald-700">
-                        +{dist.individualAmount.toLocaleString('fr-FR')} FCFA
-                      </div>
-                      <span className="text-[10px] text-emerald-600 font-bold block">
-                        ✓ Versé au solde
-                      </span>
+                {/* Solde Cash Personnel */}
+                <div className="p-5 rounded-2xl bg-white border-2 border-amber-300 shadow-[0_4px_24px_-4px_rgba(212,175,55,0.18)] space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] text-slate-500 uppercase font-bold tracking-wider flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                      Solde Personnel Disponible
+                    </span>
+                    <span className="text-[10px] text-amber-800 font-bold bg-amber-50 px-2.5 py-0.5 rounded-full border border-amber-200">
+                      Retirable 24/7
+                    </span>
+                  </div>
+
+                  <div className="flex items-baseline justify-between">
+                    <div className="font-syne text-[28px] sm:text-[34px] text-amber-700 font-extrabold tracking-tight">
+                      {wallet.balance.toLocaleString('fr-FR')} <span className="text-[16px] text-slate-600 font-bold">FCFA</span>
                     </div>
                   </div>
-                ))
-              )}
-            </div>
-          </section>
+
+                  {/* Action Buttons: Dépôt & Retrait */}
+                  <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => onOpenWallet && onOpenWallet('depot')}
+                      className="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-sm active:scale-98"
+                    >
+                      <span className="material-symbols-outlined text-base">add_circle</span>
+                      <span>Déposer de l'argent</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onOpenWallet && onOpenWallet('retrait')}
+                      className="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer active:scale-98"
+                    >
+                      <span className="material-symbols-outlined text-base text-amber-600">arrow_circle_down</span>
+                      <span>Retirer de l'argent</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Détails réels du Capital, Parts & Dividendes de CET investisseur */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-sm space-y-1">
+                    <span className="text-[10px] text-slate-500 uppercase font-bold block">Montant Réel Investi</span>
+                    <div className="font-syne text-[18px] text-slate-900 font-extrabold">
+                      {effectiveInvested.toLocaleString('fr-FR')} <span className="text-[11px] text-slate-600 font-bold">FCFA</span>
+                    </div>
+                    <span className="text-[11px] text-amber-700 font-medium block">
+                      Enregistré et synchronisé en base
+                    </span>
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-sm space-y-1">
+                    <span className="text-[10px] text-slate-500 uppercase font-bold block">Parts &amp; Part Projet</span>
+                    <div className="font-syne text-[18px] text-slate-900 font-extrabold">
+                      {wallet.sharesCount.toLocaleString('fr-FR')} <span className="text-[12px] font-bold text-slate-500">part{wallet.sharesCount > 1 ? 's' : ''}</span>
+                    </div>
+                    <span className="text-[11px] text-amber-800 font-semibold block">
+                      {realOwnershipPct !== null
+                        ? `Part réelle : ${realOwnershipPct.toFixed(2)}% du projet`
+                        : `${shareAllocations.length} allocation(s) active(s)`}
+                    </span>
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-sm space-y-1">
+                    <span className="text-[10px] text-slate-500 uppercase font-bold block">Mes Dividendes Cumulés</span>
+                    <div className="font-syne text-[18px] text-emerald-700 font-extrabold">
+                      {wallet.dividendsEarned.toLocaleString('fr-FR')} <span className="text-[11px] text-slate-600 font-bold">FCFA</span>
+                    </div>
+                    <span className="text-[11px] text-slate-500 block">
+                      {effectiveInvested > 0 && wallet.dividendsEarned > 0
+                        ? `+${((wallet.dividendsEarned / effectiveInvested) * 100).toFixed(1)}% perçu sur capital`
+                        : 'Versements réels validés'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Bouton Historique de Dépôts et Retraits */}
+                <div className="p-3.5 rounded-xl bg-white border border-slate-200 shadow-sm flex items-center justify-between">
+                  <button
+                    type="button"
+                    onClick={() => onOpenWallet && onOpenWallet('history')}
+                    className="text-[12px] text-slate-700 hover:text-amber-800 flex items-center gap-1.5 cursor-pointer font-bold"
+                  >
+                    <span className="material-symbols-outlined text-sm text-amber-700">receipt_long</span>
+                    <span>Consulter Mon Historique de Dépôts &amp; Retraits</span>
+                  </button>
+                  <span className="text-[11px] text-slate-500 font-mono">Compte : {currentProfile.id}</span>
+                </div>
+              </section>
+
+              {/* HISTORIQUE PERSONNEL DES PARTAGES DE BÉNÉFICES */}
+              <section className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-syne text-[17px] text-slate-900 font-bold flex items-center gap-2">
+                    <span className="material-symbols-outlined text-emerald-600 text-[20px]">payments</span>
+                    <span>Mes Bénéfices &amp; Dividendes Validés</span>
+                  </h3>
+                  <span className="text-[11px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                    Versements Directs
+                  </span>
+                </div>
+
+                <div className="space-y-2.5">
+                  {profitDistributions.length === 0 ? (
+                    <div className="p-6 text-center text-slate-400 bg-white rounded-2xl border border-dashed border-slate-200 space-y-1">
+                      <span className="material-symbols-outlined text-2xl text-slate-300">account_balance</span>
+                      <p className="text-xs">Aucun partage de bénéfice publié pour le moment.</p>
+                      <p className="text-[10px] text-slate-400">
+                        Les distributions officielles validées par la direction apparaîtront ici avec votre montant individuel.
+                      </p>
+                    </div>
+                  ) : (
+                    profitDistributions.map((dist) => (
+                      <div
+                        key={dist.id}
+                        className="p-4 rounded-xl bg-white border border-slate-200 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3"
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 uppercase">
+                              Secteur {dist.sector}
+                            </span>
+                            <span className="text-xs font-bold text-slate-900">{dist.period}</span>
+                            <span className="text-[10px] text-slate-400 font-mono">({dist.reference})</span>
+                          </div>
+                          <p className="text-xs text-slate-600 leading-relaxed">{dist.notes}</p>
+                          <div className="text-[11px] text-slate-400">
+                            Date de publication : {dist.publishedAt} • Validé par : {dist.validatedBy}
+                          </div>
+                        </div>
+
+                        <div className="text-left sm:text-right shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100 w-full sm:w-auto">
+                          <span className="text-[10px] text-slate-500 uppercase font-bold block">
+                            Votre Part Individuelle
+                          </span>
+                          <div className="font-syne text-lg font-black text-emerald-700">
+                            +{dist.individualAmount.toLocaleString('fr-FR')} FCFA
+                          </div>
+                          <span className="text-[10px] text-emerald-600 font-bold block">
+                            ✓ Versé au solde
+                          </span>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </section>
+            </>
+          )}
 
           {/* BANDEAU CONFIDENTIALITÉ DES DONNÉES */}
           <section className="p-4 rounded-xl bg-amber-50/70 border border-amber-200 space-y-1.5 text-xs text-slate-700">

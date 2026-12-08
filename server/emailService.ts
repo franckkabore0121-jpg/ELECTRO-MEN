@@ -98,29 +98,69 @@ function looksLikeEmailAddress(value: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(extracted);
 }
 
+function isRelayLoginAddress(value: string): boolean {
+  const extracted = value.includes('<') && value.includes('>')
+    ? value.slice(value.indexOf('<') + 1, value.indexOf('>')).trim()
+    : value.trim();
+  return extracted.toLowerCase().endsWith('@smtp-brevo.com');
+}
+
 export function getEmailConfigurationStatus(env: NodeJS.ProcessEnv = process.env): EmailConfigurationStatus {
   const brevoKey = cleanEnvValue(env.BREVO_API_KEY);
   const emailFrom = cleanEnvValue(env.EMAIL_FROM);
   const smtpUser = cleanEnvValue(env.SMTP_USER);
+  const smtpHost = cleanEnvValue(env.SMTP_HOST);
+  const smtpPass = cleanEnvValue(env.SMTP_PASS);
 
   if (brevoKey && !isPlaceholderValue(brevoKey)) {
-    const senderCandidate = emailFrom || (looksLikeEmailAddress(smtpUser) ? smtpUser : '');
-    if (!senderCandidate || !looksLikeEmailAddress(senderCandidate)) {
+    const hasCompleteSmtpFallback = Boolean(
+      smtpHost &&
+      !isPlaceholderValue(smtpHost) &&
+      smtpUser &&
+      !isPlaceholderValue(smtpUser) &&
+      smtpPass &&
+      !isPlaceholderValue(smtpPass) &&
+      (emailFrom || looksLikeEmailAddress(smtpUser))
+    );
+
+    if (brevoKey.startsWith('xsmtpsib-') && !hasCompleteSmtpFallback) {
       return {
         configured: false,
         incomplete: true,
         provider: null,
-        missingFields: ['EMAIL_FROM'],
-        errorMessage: 'La configuration d’envoi d’e-mails (Brevo) est incomplète (EMAIL_FROM). Contactez l’administrateur.'
+        missingFields: ['BREVO_API_KEY'],
+        errorMessage:
+          'BREVO_API_KEY contient une clé SMTP (xsmtpsib-...) au lieu d’une clé API REST v3 (xkeysib-...). Générez une clé API v3 dans Brevo.'
       };
     }
-    return {
-      configured: true,
-      incomplete: false,
-      provider: 'brevo',
-      missingFields: [],
-      errorMessage: ''
-    };
+
+    if (!brevoKey.startsWith('xsmtpsib-')) {
+      const senderCandidate =
+        emailFrom ||
+        (looksLikeEmailAddress(smtpUser) && !isRelayLoginAddress(smtpUser) ? smtpUser : '');
+      if (
+        !senderCandidate ||
+        isPlaceholderValue(senderCandidate) ||
+        !looksLikeEmailAddress(senderCandidate) ||
+        isRelayLoginAddress(senderCandidate)
+      ) {
+        return {
+          configured: false,
+          incomplete: true,
+          provider: null,
+          missingFields: ['EMAIL_FROM'],
+          errorMessage:
+            'La configuration d’envoi d’e-mails (Brevo) est incomplète ou invalide (EMAIL_FROM doit être une adresse expéditrice vérifiée sur Brevo).'
+        };
+      }
+      return {
+        configured: true,
+        incomplete: false,
+        provider: 'brevo',
+        missingFields: [],
+        errorMessage: ''
+      };
+    }
   }
 
   const resendKey = cleanEnvValue(env.RESEND_API_KEY);
@@ -376,11 +416,11 @@ function mapSmtpDeliveryError(error: unknown): EmailDeliveryError {
   return new EmailDeliveryError('L’envoi de l’e-mail a échoué momentanément. Veuillez réessayer.');
 }
 
-const BREVO_API_TIMEOUT_MS = 5000;
-const RESEND_REQUEST_TIMEOUT_MS = 6000;
-const SMTP_CONNECTION_TIMEOUT_MS = 4000;
-const SMTP_GREETING_TIMEOUT_MS = 4000;
-const SMTP_SOCKET_TIMEOUT_MS = 6000;
+const BREVO_API_TIMEOUT_MS = 4500;
+const RESEND_REQUEST_TIMEOUT_MS = 5000;
+const SMTP_CONNECTION_TIMEOUT_MS = 3000;
+const SMTP_GREETING_TIMEOUT_MS = 3000;
+const SMTP_SOCKET_TIMEOUT_MS = 4000;
 
 interface CachedSmtpTransporter {
   configKey: string;
@@ -468,7 +508,11 @@ async function sendEmailMessage(params: {
 
   if (status.provider === 'brevo') {
     const brevoApiKey = cleanEnvValue(process.env.BREVO_API_KEY);
-    const rawSender = parseSenderIdentity(configuredFrom, cleanEnvValue(process.env.SMTP_USER));
+    const rawSmtpUser = cleanEnvValue(process.env.SMTP_USER);
+    const rawSender = parseSenderIdentity(
+      configuredFrom,
+      isRelayLoginAddress(rawSmtpUser) ? '' : rawSmtpUser
+    );
     const sender = {
       name: sanitizeSingleLineEmailText(rawSender.name, 'ELECTRO-MEN'),
       email: sanitizeSingleLineEmailText(rawSender.email)
@@ -510,13 +554,28 @@ async function sendEmailMessage(params: {
     if (!response.ok) {
       const durationMs = Date.now() - startedAt;
       const details = await response.text().catch(() => '');
+      let parsedCode = '';
+      let parsedMessage = '';
+      try {
+        const parsed = JSON.parse(details) as { code?: unknown; message?: unknown };
+        parsedCode = typeof parsed.code === 'string' ? parsed.code : '';
+        parsedMessage = typeof parsed.message === 'string' ? parsed.message : '';
+      } catch {
+        // Raw text logging fallback below
+      }
       console.error(
         `[ELECTRO-MEN Email] Échec API Brevo (${durationMs}ms):`,
         response.status,
-        details.slice(0, 200)
+        parsedCode || '',
+        (parsedMessage || details).slice(0, 200)
       );
       if (response.status === 401 || response.status === 403) {
-        throw new EmailDeliveryError('L’authentification à l’API d’e-mails Brevo a échoué.');
+        throw new EmailDeliveryError('L’authentification à l’API d’e-mails Brevo a échoué (vérifiez BREVO_API_KEY ou les IP autorisées).');
+      }
+      if (/sender|valid|verified/i.test(`${parsedCode} ${parsedMessage} ${details}`)) {
+        throw new EmailDeliveryError(
+          'L’adresse expéditrice EMAIL_FROM n’est pas encore validée dans Brevo (Senders & IP).'
+        );
       }
       throw new EmailDeliveryError('L’envoi de l’e-mail via Brevo a échoué momentanément.');
     }
@@ -654,7 +713,7 @@ export function dispatchTransactionalEmailInBackground(
   if (!isEmailDeliveryConfigured()) {
     return false;
   }
-  const backgroundPromise = Promise.resolve().then(() => trySendTransactionalEmail(context, sendFn));
+  const backgroundPromise = trySendTransactionalEmail(context, sendFn);
   registerBackgroundWork(backgroundPromise);
   return true;
 }
