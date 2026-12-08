@@ -720,7 +720,8 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
                   )}
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         </section>
       )}
