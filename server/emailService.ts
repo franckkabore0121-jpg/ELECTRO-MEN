@@ -174,8 +174,6 @@ export function getEmailConfigurationStatus(env: NodeJS.ProcessEnv = process.env
     };
   }
 
-  const smtpHost = cleanEnvValue(env.SMTP_HOST);
-  const smtpPass = cleanEnvValue(env.SMTP_PASS);
   const smtpPort = cleanEnvValue(env.SMTP_PORT);
 
   const hasAnySmtp = Boolean(

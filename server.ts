@@ -196,7 +196,8 @@ type LiveResource =
   | 'admins'
   | 'messages'
   | 'profits'
-  | 'custom-orders';
+  | 'custom-orders'
+  | 'clause-acceptances';
 
 const dataEventClients = new Set<Response>();
 let dataRevision = 0;
@@ -516,6 +517,7 @@ const CLIENTS_FILE = path.join(DATA_DIR, 'clients.json');
 const INVESTORS_FILE = path.join(DATA_DIR, 'investors.json');
 const OPERATIONS_FILE = path.join(DATA_DIR, 'operations.json');
 const SUBSCRIPTIONS_FILE = path.join(DATA_DIR, 'subscriptions.json');
+const CLAUSE_ACCEPTANCES_FILE = path.join(DATA_DIR, 'clause-acceptances.json');
 const ACTIVITIES_FILE = path.join(DATA_DIR, 'activities.json');
 const DOCUMENTS_FILE = path.join(DATA_DIR, 'documents.json');
 const GROUPS_FILE = path.join(DATA_DIR, 'groups.json');
@@ -532,6 +534,7 @@ const dataKeyByFile = new Map<string, ApplicationDataKey>([
   [CONFIG_FILE, 'admin-config'],
   [OPERATIONS_FILE, 'operations'],
   [SUBSCRIPTIONS_FILE, 'subscriptions'],
+  [CLAUSE_ACCEPTANCES_FILE, 'clause-acceptances'],
   [ACTIVITIES_FILE, 'activities'],
   [DOCUMENTS_FILE, 'documents'],
   [GROUPS_FILE, 'groups'],
@@ -554,6 +557,7 @@ const liveResourceByFile = new Map<string, LiveResource>([
   [ACTIVITIES_FILE, 'activities'],
   [DOCUMENTS_FILE, 'documents'],
   [SUBSCRIPTIONS_FILE, 'subscriptions'],
+  [CLAUSE_ACCEPTANCES_FILE, 'clause-acceptances'],
   [GROUPS_FILE, 'groups'],
   [MESSAGES_FILE, 'messages'],
   [PROFIT_DISTRIBUTIONS_FILE, 'profits'],
@@ -1135,6 +1139,10 @@ export interface InvestmentOffer {
   isPublished: boolean;
   minShares?: number;
   maxShares?: number;
+  contractClauseText?: string;
+  contractClausePdfUrl?: string;
+  contractClausePdfName?: string;
+  contractClauseUpdatedAt?: string;
 }
 
 export interface InvestmentOperation {
@@ -1144,6 +1152,7 @@ export interface InvestmentOperation {
   category: string;
   sector?: 'Électronique' | 'Électrotechnique' | 'Informatique';
   objective?: string;
+  conditions?: string;
   yield: string;
   yieldType: string;
   description: string;
@@ -1165,6 +1174,71 @@ export interface InvestmentOperation {
   sharePrice?: number;
   availableShares?: number;
   subscribedShares?: number;
+  contractClauseText?: string;
+  contractClausePdfUrl?: string;
+  contractClausePdfName?: string;
+  contractClauseUpdatedAt?: string;
+  clauseDigest?: string;
+}
+
+export interface InvestorClauseAcceptance {
+  id: string;
+  investorId: string;
+  investorEmail: string;
+  operationId: string;
+  offerId?: string;
+  clauseDigest: string;
+  acceptedAt: string;
+  clauseTitle?: string;
+}
+
+export function hasValidOperationClause(
+  op?: Pick<InvestmentOperation, 'contractClauseText' | 'contractClausePdfUrl'> | null,
+  offer?: Pick<InvestmentOffer, 'contractClauseText' | 'contractClausePdfUrl'> | null
+): boolean {
+  const text = (offer?.contractClauseText ?? op?.contractClauseText ?? '').trim();
+  const pdfUrl = (offer?.contractClausePdfUrl ?? op?.contractClausePdfUrl ?? '').trim();
+  return text.length > 0 || pdfUrl.length > 0;
+}
+
+export function computeOperationClauseDigest(
+  op?: Pick<InvestmentOperation, 'id' | 'contractClauseText' | 'contractClausePdfUrl'> | null,
+  offer?: Pick<InvestmentOffer, 'contractClauseText' | 'contractClausePdfUrl'> | null
+): string {
+  const normalizedText = (offer?.contractClauseText ?? op?.contractClauseText ?? '')
+    .replace(/\r\n/g, '\n')
+    .trim();
+  const normalizedPdf = (offer?.contractClausePdfUrl ?? op?.contractClausePdfUrl ?? '').trim();
+  return crypto
+    .createHash('sha256')
+    .update(`${op?.id ?? ''}\n::TEXT::\n${normalizedText}\n::PDF::\n${normalizedPdf}`)
+    .digest('hex');
+}
+
+function getInvestorClauseMatchSet(investor: ServerInvestorUser) {
+  const legacy = investor as ServerInvestorUser & {
+    investorId?: unknown;
+    investor_id?: unknown;
+    userId?: unknown;
+    user_id?: unknown;
+  };
+  const ids = new Set<string>(
+    [investor.id, legacy.investorId, legacy.investor_id, legacy.userId, legacy.user_id]
+      .filter((val): val is string => typeof val === 'string' && val.trim().length > 0)
+      .map((val) => val.trim())
+  );
+  const normalizedEmail = (investor.email || '').trim().toLowerCase();
+  return { ids, normalizedEmail };
+}
+
+function matchesInvestorClauseAcceptance(
+  investor: ServerInvestorUser,
+  entry: InvestorClauseAcceptance
+): boolean {
+  const { ids, normalizedEmail } = getInvestorClauseMatchSet(investor);
+  const entryId = typeof entry.investorId === 'string' ? entry.investorId.trim() : '';
+  const entryEmail = typeof entry.investorEmail === 'string' ? entry.investorEmail.trim().toLowerCase() : '';
+  return (entryId !== '' && ids.has(entryId)) || (entryEmail !== '' && entryEmail === normalizedEmail);
 }
 
 export interface ShareSubscription {
@@ -1715,7 +1789,7 @@ app.post('/api/auth/register-client', otpRegisterRateLimiter, asyncRoute(async (
   registerBackgroundWork(
     addServerAuditLog(fullName, 'register_client', `Création du compte client ${fullName} (${cleanEmail})`, 'client', newClient.id)
   );
-  const emailDispatched = dispatchTransactionalEmailInBackground('client-register-otp', () =>
+  const emailOutcome = await trySendTransactionalEmail('client-register-otp', () =>
     sendClientVerificationOtpEmail({
       to: cleanEmail,
       recipientName: cleanFirstName,
@@ -1727,10 +1801,11 @@ app.post('/api/auth/register-client', otpRegisterRateLimiter, asyncRoute(async (
 
   return res.status(201).json({
     success: true,
-    emailSent: emailDispatched,
-    message: emailDispatched
+    emailSent: emailOutcome.sent,
+    ...(emailOutcome.sent ? {} : { emailWarning: emailOutcome.warning }),
+    message: emailOutcome.sent
       ? 'Compte client créé avec succès. Veuillez saisir le code OTP envoyé par e-mail pour vérifier votre adresse.'
-      : 'Compte client créé avec succès. Veuillez saisir le code OTP pour vérifier votre adresse e-mail.',
+      : `Compte créé, mais l’envoi de l’e-mail de vérification a échoué : ${emailOutcome.warning || 'veuillez réessayer le renvoi du code OTP.'}`,
     ...(allowPreviewOtp ? { devOtp: otpCode } : {}),
     client: {
       id: newClient.id,
@@ -3096,6 +3171,124 @@ app.delete('/api/admin/profit-distributions/:id', asyncRoute(async (req: Request
 // 4. STRICT SERVER-SIDE SHARE PURCHASE VALIDATION
 // =========================================================================
 
+app.get('/api/investor/clause-acceptances', asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
+  const sessionInvestor = await getAuthenticatedInvestor(req);
+  if (!sessionInvestor) {
+    return res.status(401).json({ success: false, error: 'Authentification investisseur requise.' });
+  }
+  const investor = await findInvestorByIdentifier<ServerInvestorUser>(sessionInvestor.id);
+  if (!investor) {
+    return res.status(404).json({ success: false, error: 'Compte investisseur introuvable.' });
+  }
+  const acceptances = await readJson<InvestorClauseAcceptance[]>(CLAUSE_ACCEPTANCES_FILE, []);
+  return res.json({
+    success: true,
+    acceptances: acceptances.filter((entry) => matchesInvestorClauseAcceptance(investor, entry))
+  });
+}));
+
+app.post('/api/investor/clause-acceptances', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
+  const { operationId, offerId, accepted } = req.body || {};
+  const sessionInvestor = await getAuthenticatedInvestor(req);
+  if (!sessionInvestor) {
+    return res.status(401).json({ success: false, error: 'Vous devez vous connecter pour valider la clause.' });
+  }
+  const investor = await findInvestorByIdentifier<ServerInvestorUser>(sessionInvestor.id);
+  if (!investor) {
+    return res.status(404).json({ success: false, error: 'Compte investisseur introuvable.' });
+  }
+  if (investor.status !== 'approuve') {
+    return res.status(403).json({
+      success: false,
+      error: 'Seuls les comptes investisseurs approuvés peuvent accepter la clause et souscrire des parts.'
+    });
+  }
+  if (accepted !== true) {
+    return res.status(400).json({
+      success: false,
+      error: 'Vous devez cocher la case d’acceptation de la clause d’investissement.'
+    });
+  }
+  const cleanOperationId = validateSafeId(operationId);
+  if (!cleanOperationId) {
+    return res.status(400).json({ success: false, error: 'Identifiant d’opération invalide.' });
+  }
+
+  const config = await loadConfig();
+  if (config.isInvestmentsOpen === false) {
+    return res.status(403).json({
+      success: false,
+      investmentsClosed: true,
+      error: 'Les investissements sont actuellement fermés par l’administrateur.'
+    });
+  }
+
+  const operations = await readJson<InvestmentOperation[]>(OPERATIONS_FILE, []);
+  const operation = operations.find((op) => op.id === cleanOperationId);
+  if (!operation || operation.isPublished === false) {
+    return res.status(404).json({
+      success: false,
+      error: 'Opération introuvable ou non publiée.'
+    });
+  }
+  if (operation.offerStatus === 'Fermé' || operation.offerStatus === 'Suspendu') {
+    return res.status(400).json({
+      success: false,
+      error: 'Cette opération de financement est clôturée ou suspendue.'
+    });
+  }
+
+  const cleanOfferId = offerId ? validateSafeId(offerId) : undefined;
+  const offer = cleanOfferId
+    ? (operation.offers || []).find((o) => o.id === cleanOfferId)
+    : (operation.offers || [])[0];
+
+  if (!hasValidOperationClause(operation, offer)) {
+    return res.status(400).json({
+      success: false,
+      error: 'Aucune clause contractuelle valide n’est définie pour cette opération.'
+    });
+  }
+
+  const clauseDigest = computeOperationClauseDigest(operation, offer);
+  const acceptances = await readJson<InvestorClauseAcceptance[]>(CLAUSE_ACCEPTANCES_FILE, []);
+  const existing = acceptances.find(
+    (entry) =>
+      entry.operationId === operation.id &&
+      entry.clauseDigest === clauseDigest &&
+      matchesInvestorClauseAcceptance(investor, entry)
+  );
+  if (existing) {
+    return res.json({ success: true, acceptance: existing });
+  }
+
+  const acceptance: InvestorClauseAcceptance = {
+    id: `clause-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
+    investorId: investor.id,
+    investorEmail: investor.email,
+    operationId: operation.id,
+    ...(offer?.id ? { offerId: offer.id } : {}),
+    clauseDigest,
+    acceptedAt: new Date().toISOString(),
+    clauseTitle: operation.title
+  };
+
+  acceptances.unshift(acceptance);
+  await writeJson(CLAUSE_ACCEPTANCES_FILE, acceptances);
+  broadcastDataChanged('clause-acceptances');
+
+  await addServerAuditLog(
+    investor.name,
+    'accept_investment_clause',
+    `Acceptation horodatée de la clause d'investissement pour "${operation.title}"`,
+    'operation',
+    operation.id
+  );
+
+  return res.status(201).json({ success: true, acceptance });
+}));
+
 app.post('/api/investor/subscribe-shares', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
   const { operationId, offerId, sharesCount, useWalletBalance } = req.body || {};
   const sessionInvestor = await getAuthenticatedInvestor(req);
@@ -3183,6 +3376,29 @@ app.post('/api/investor/subscribe-shares', sensitiveActionRateLimiter, asyncRout
         isOpen: true,
         isPublished: true
       };
+    }
+
+    if (!hasValidOperationClause(operation, offer)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Cette opération ne dispose pas encore d’une clause d’investissement validée par l’administration.'
+      });
+    }
+
+    const requiredDigest = computeOperationClauseDigest(operation, offer);
+    const clauseAcceptances = await readJson<InvestorClauseAcceptance[]>(CLAUSE_ACCEPTANCES_FILE, []);
+    const hasAcceptedClause = clauseAcceptances.some(
+      (entry) =>
+        entry.operationId === operation.id &&
+        entry.clauseDigest === requiredDigest &&
+        matchesInvestorClauseAcceptance(investor, entry)
+    );
+    if (!hasAcceptedClause) {
+      return res.status(403).json({
+        success: false,
+        clauseRequired: true,
+        error: 'Vous devez lire et accepter les termes de la clause d’investissement avant de souscrire des parts.'
+      });
     }
 
     const count = validateSafePositiveInt(sharesCount, { min: 1, max: 100_000 });
@@ -3368,6 +3584,7 @@ app.get('/api/operations', publicCatalogRateLimiter, asyncRoute(async (_req: Req
       ...op,
       availableShares: inventories.get(op.id)?.totalShares ?? op.availableShares,
       subscribedShares: inventories.get(op.id)?.committedShares ?? op.subscribedShares ?? 0,
+      clauseDigest: computeOperationClauseDigest(op),
       offers: (op.offers || []).filter((o) => o.isPublished)
     }));
   res.json({ operations: publishedOps });
@@ -3402,7 +3619,8 @@ app.get('/api/admin/operations', asyncRoute(async (req: Request, res: Response) 
     operations: operations.map((operation) => ({
       ...operation,
       availableShares: inventories.get(operation.id)?.totalShares ?? operation.availableShares,
-      subscribedShares: inventories.get(operation.id)?.committedShares ?? operation.subscribedShares ?? 0
+      subscribedShares: inventories.get(operation.id)?.committedShares ?? operation.subscribedShares ?? 0,
+      clauseDigest: computeOperationClauseDigest(operation)
     }))
   });
 }));
@@ -3422,8 +3640,51 @@ app.post('/api/admin/operations', asyncRoute(async (req: Request, res: Response)
   const cleanYieldStr = body.yieldStr !== undefined ? sanitizePlainText(body.yieldStr, { maxLength: 80 }) : undefined;
   const cleanDuration = body.duration !== undefined ? sanitizePlainText(body.duration, { maxLength: 60 }) : undefined;
   const cleanDistribution = body.distribution !== undefined ? sanitizePlainText(body.distribution, { maxLength: 60 }) : undefined;
-  if (cleanSector === null || cleanCategory === null || cleanObjective === null || cleanDescription === null || cleanYieldStr === null || cleanDuration === null || cleanDistribution === null) {
+  const cleanConditions = body.conditions !== undefined ? sanitizePlainText(body.conditions, { maxLength: 500, allowNewlines: true }) : undefined;
+  const rawClauseText = typeof body.contractClauseText === 'string'
+    ? body.contractClauseText
+    : Array.isArray(body.offers) && typeof body.offers[0]?.contractClauseText === 'string'
+      ? body.offers[0].contractClauseText
+      : '';
+  const rawClausePdfUrl = typeof body.contractClausePdfUrl === 'string'
+    ? body.contractClausePdfUrl
+    : Array.isArray(body.offers) && typeof body.offers[0]?.contractClausePdfUrl === 'string'
+      ? body.offers[0].contractClausePdfUrl
+      : '';
+  const rawClausePdfName = typeof body.contractClausePdfName === 'string'
+    ? body.contractClausePdfName
+    : Array.isArray(body.offers) && typeof body.offers[0]?.contractClausePdfName === 'string'
+      ? body.offers[0].contractClausePdfName
+      : '';
+  const cleanClauseText = rawClauseText
+    ? sanitizePlainText(rawClauseText, { maxLength: 15000, allowNewlines: true })
+    : '';
+  const cleanClausePdfUrl = rawClausePdfUrl.trim() ? validateSafeUrlOrPath(rawClausePdfUrl) : '';
+  const cleanClausePdfName = rawClausePdfName
+    ? sanitizePlainText(rawClausePdfName, { maxLength: 200 })
+    : '';
+
+  if (
+    cleanSector === null ||
+    cleanCategory === null ||
+    cleanObjective === null ||
+    cleanDescription === null ||
+    cleanYieldStr === null ||
+    cleanDuration === null ||
+    cleanDistribution === null ||
+    cleanConditions === null ||
+    cleanClauseText === null ||
+    cleanClausePdfUrl === null ||
+    cleanClausePdfName === null
+  ) {
     return res.status(400).json({ success: false, error: 'Un ou plusieurs champs texte contiennent des caractères non autorisés.' });
+  }
+
+  if (!hasValidOperationClause({ contractClauseText: cleanClauseText, contractClausePdfUrl: cleanClausePdfUrl })) {
+    return res.status(400).json({
+      success: false,
+      error: 'La clause du contrat d’investissement (texte complet et/ou PDF officiel) est obligatoire avant toute création ou publication.'
+    });
   }
 
   const firstOfferPrice = Array.isArray(body.offers) ? Number(body.offers[0]?.sharePrice) : 0;
@@ -3449,6 +3710,7 @@ app.post('/api/admin/operations', asyncRoute(async (req: Request, res: Response)
   const statusStr = (typeof body.offerStatus === 'string' && allowedStatuses.has(body.offerStatus)
     ? body.offerStatus
     : published ? 'Ouvert' : 'Brouillon') as InvestmentOperation['offerStatus'];
+  const clauseUpdatedAt = new Date().toISOString();
 
   const defaultOffer: InvestmentOffer = {
     id: `off-${Date.now()}-std`,
@@ -3462,7 +3724,11 @@ app.post('/api/admin/operations', asyncRoute(async (req: Request, res: Response)
     risk: 'Faible (Garanti par stock actif)',
     description: `Acquisition de parts dans l'opération ${cleanTitle}`,
     isOpen: statusStr === 'Ouvert',
-    isPublished: published
+    isPublished: published,
+    ...(cleanClauseText ? { contractClauseText: cleanClauseText } : {}),
+    ...(cleanClausePdfUrl ? { contractClausePdfUrl: cleanClausePdfUrl } : {}),
+    ...(cleanClausePdfName ? { contractClausePdfName: cleanClausePdfName } : {}),
+    contractClauseUpdatedAt: clauseUpdatedAt
   };
 
   const opSector = cleanSector === 'Électronique' || cleanSector === 'Électrotechnique' || cleanSector === 'Informatique'
@@ -3477,6 +3743,7 @@ app.post('/api/admin/operations', asyncRoute(async (req: Request, res: Response)
     category: cleanCategory || opSector,
     sector: opSector,
     objective: cleanObjective || cleanDescription || '',
+    ...(cleanConditions ? { conditions: cleanConditions } : {}),
     yield: cleanYieldStr || '15% à 18%',
     yieldType: 'Dividendes directs annuels',
     description: cleanDescription || cleanObjective || `Opération de financement pour ${cleanTitle}`,
@@ -3495,20 +3762,30 @@ app.post('/api/admin/operations', asyncRoute(async (req: Request, res: Response)
     sharePrice: price,
     availableShares: shareLimit,
     openDate: new Date().toLocaleDateString('fr-FR'),
+    contractClauseText: cleanClauseText,
+    ...(cleanClausePdfUrl ? { contractClausePdfUrl: cleanClausePdfUrl } : {}),
+    ...(cleanClausePdfName ? { contractClausePdfName: cleanClausePdfName } : {}),
+    contractClauseUpdatedAt: clauseUpdatedAt,
     offers: Array.isArray(body.offers) && body.offers.length > 0
       ? body.offers.map((offer: InvestmentOffer, idx: number) => ({
           ...offer,
           id: (typeof offer.id === 'string' && validateSafeId(offer.id)) || `off-${Date.now()}-${idx}`,
           title: sanitizePlainText(offer.title, { maxLength: 160 }) || defaultOffer.title,
           description: sanitizePlainText(offer.description, { maxLength: 1000 }) || defaultOffer.description,
-          sharePrice: price
+          sharePrice: price,
+          contractClauseText: cleanClauseText || undefined,
+          contractClausePdfUrl: cleanClausePdfUrl || undefined,
+          contractClausePdfName: cleanClausePdfName || undefined,
+          contractClauseUpdatedAt: clauseUpdatedAt
         }))
       : [defaultOffer]
   };
+  newOp.clauseDigest = computeOperationClauseDigest(newOp);
 
   operations.unshift(newOp);
   await initializeOperationInventory([{ operationId: opId, totalShares: shareLimit, committedShares: 0 }]);
   await writeJson(OPERATIONS_FILE, operations);
+  broadcastDataChanged('operations');
 
   await addServerAuditLog(admin.name, 'create_operation', `Création et publication de l'opération "${newOp.title}" (${statusStr})`, 'operation', opId);
   res.status(201).json({ success: true, operation: newOp });
@@ -3531,9 +3808,20 @@ app.patch('/api/admin/operations/:id/status', asyncRoute(async (req: Request, re
     return res.status(404).json({ success: false, error: 'Opération introuvable.' });
   }
 
-  if (offerStatus) operations[idx].offerStatus = offerStatus as InvestmentOperation['offerStatus'];
-  if (isPublished !== undefined) operations[idx].isPublished = Boolean(isPublished);
+  const nextStatus = offerStatus ? (offerStatus as InvestmentOperation['offerStatus']) : operations[idx].offerStatus;
+  const nextPublished = isPublished !== undefined ? Boolean(isPublished) : operations[idx].isPublished;
+  if ((nextStatus === 'Ouvert' || nextPublished) && !hasValidOperationClause(operations[idx])) {
+    return res.status(400).json({
+      success: false,
+      error: 'Impossible d’ouvrir ou de publier une opération sans clause du contrat d’investissement.'
+    });
+  }
+
+  if (offerStatus) operations[idx].offerStatus = nextStatus;
+  if (isPublished !== undefined) operations[idx].isPublished = nextPublished;
+  operations[idx].clauseDigest = computeOperationClauseDigest(operations[idx]);
   await writeJson(OPERATIONS_FILE, operations);
+  broadcastDataChanged('operations');
 
   await addServerAuditLog(admin.name, 'update_operation_status', `Statut de l'opération "${operations[idx].title}" -> ${offerStatus || operations[idx].offerStatus}`, 'operation', id);
   res.json({ success: true, operation: operations[idx] });
@@ -3574,13 +3862,56 @@ app.put('/api/admin/operations/:id', asyncRoute(async (req: Request, res: Respon
   const cleanYield = updates.yield !== undefined ? sanitizePlainText(updates.yield, { maxLength: 80 }) : current.yield;
   const cleanDuration = updates.duration !== undefined ? sanitizePlainText(updates.duration, { maxLength: 60 }) : current.duration;
   const cleanDistribution = updates.distribution !== undefined ? sanitizePlainText(updates.distribution, { maxLength: 60 }) : current.distribution;
-  if (!cleanTitle || cleanDescription === null || cleanObjective === null || cleanYield === null || cleanDuration === null || cleanDistribution === null) {
+  const hasClauseUpdate =
+    updates.contractClauseText !== undefined ||
+    updates.contractClausePdfUrl !== undefined ||
+    updates.contractClausePdfName !== undefined;
+  const cleanClauseText = updates.contractClauseText !== undefined
+    ? (typeof updates.contractClauseText === 'string'
+      ? sanitizePlainText(updates.contractClauseText, { maxLength: 15000, allowNewlines: true })
+      : null)
+    : (current.contractClauseText || '');
+  const cleanClausePdfUrl = updates.contractClausePdfUrl !== undefined
+    ? (typeof updates.contractClausePdfUrl === 'string' && updates.contractClausePdfUrl.trim()
+      ? validateSafeUrlOrPath(updates.contractClausePdfUrl)
+      : '')
+    : (current.contractClausePdfUrl || '');
+  const cleanClausePdfName = updates.contractClausePdfName !== undefined
+    ? (typeof updates.contractClausePdfName === 'string'
+      ? sanitizePlainText(updates.contractClausePdfName, { maxLength: 200 })
+      : '')
+    : (current.contractClausePdfName || '');
+
+  if (
+    !cleanTitle ||
+    cleanDescription === null ||
+    cleanObjective === null ||
+    cleanYield === null ||
+    cleanDuration === null ||
+    cleanDistribution === null ||
+    cleanClauseText === null ||
+    cleanClausePdfUrl === null ||
+    cleanClausePdfName === null
+  ) {
     return res.status(400).json({ success: false, error: 'Champs de mise à jour invalides.' });
   }
   const allowedStatuses = new Set(['Brouillon', 'Ouvert', 'Suspendu', 'Fermé']);
   const nextOfferStatus = typeof updates.offerStatus === 'string' && allowedStatuses.has(updates.offerStatus)
     ? (updates.offerStatus as InvestmentOperation['offerStatus'])
     : current.offerStatus;
+  const nextPublished = updates.isPublished !== undefined ? Boolean(updates.isPublished) : current.isPublished;
+
+  if (
+    (hasClauseUpdate || nextOfferStatus === 'Ouvert' || nextPublished) &&
+    !hasValidOperationClause({ contractClauseText: cleanClauseText, contractClausePdfUrl: cleanClausePdfUrl })
+  ) {
+    return res.status(400).json({
+      success: false,
+      error: 'La clause du contrat d’investissement (texte complet et/ou PDF officiel) est obligatoire.'
+    });
+  }
+
+  const clauseUpdatedAt = hasClauseUpdate ? new Date().toISOString() : current.contractClauseUpdatedAt;
 
   operations[idx] = {
     ...current,
@@ -3591,12 +3922,25 @@ app.put('/api/admin/operations/:id', asyncRoute(async (req: Request, res: Respon
     duration: cleanDuration,
     distribution: cleanDistribution,
     offerStatus: nextOfferStatus,
-    isPublished: updates.isPublished !== undefined ? Boolean(updates.isPublished) : current.isPublished,
+    isPublished: nextPublished,
     sharePrice: requestedPrice,
     availableShares: requestedLimit,
-    offers: current.offers?.map((offer) => ({ ...offer, sharePrice: requestedPrice ?? offer.sharePrice }))
+    contractClauseText: cleanClauseText,
+    contractClausePdfUrl: cleanClausePdfUrl,
+    contractClausePdfName: cleanClausePdfName,
+    contractClauseUpdatedAt: clauseUpdatedAt,
+    offers: current.offers?.map((offer) => ({
+      ...offer,
+      sharePrice: requestedPrice ?? offer.sharePrice,
+      contractClauseText: cleanClauseText || undefined,
+      contractClausePdfUrl: cleanClausePdfUrl || undefined,
+      contractClausePdfName: cleanClausePdfName || undefined,
+      contractClauseUpdatedAt: clauseUpdatedAt
+    }))
   };
+  operations[idx].clauseDigest = computeOperationClauseDigest(operations[idx]);
   await writeJson(OPERATIONS_FILE, operations);
+  broadcastDataChanged('operations');
 
   await addServerAuditLog(admin.name, 'update_operation', `Mise à jour de l'opération "${operations[idx].title}"`, 'operation', id);
   res.json({ success: true, operation: operations[idx] });
@@ -7028,7 +7372,7 @@ app.post('/api/admin/maintenance', asyncRoute(async (req: Request, res: Response
 }));
 
 app.post('/api/upload', uploadAndImportRateLimiter, asyncRoute(async (req: Request, res: Response) => {
-  const admin = await requireAdminAnyPermission(req, res, ['manage_products', 'manage_courses', 'manage_content']);
+  const admin = await requireAdminAnyPermission(req, res, ['manage_products', 'manage_courses', 'manage_content', 'manage_operations']);
   if (!admin) return;
 
   const { fileBase64, mimeType } = req.body || {};
@@ -7103,7 +7447,7 @@ app.post('/api/upload', uploadAndImportRateLimiter, asyncRoute(async (req: Reque
 }));
 
 app.post('/api/upload/signed-url', uploadAndImportRateLimiter, asyncRoute(async (req: Request, res: Response) => {
-  const admin = await requireAdminAnyPermission(req, res, ['manage_products', 'manage_courses', 'manage_content']);
+  const admin = await requireAdminAnyPermission(req, res, ['manage_products', 'manage_courses', 'manage_content', 'manage_operations']);
   if (!admin) return;
 
   const { mimeType, filename: rawFilename, fileSize, mediaKind } = req.body || {};

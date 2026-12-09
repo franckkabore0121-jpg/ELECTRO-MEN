@@ -2851,7 +2851,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
               <div className="space-y-3 pt-2">
                 <div className="flex items-center justify-between">
                   <h3 className="font-syne text-sm font-bold text-slate-900 flex items-center gap-1.5">
-                    <span className="material-symbols-outlined text-cyan-700">description</span>
+                    <span className="material-symbols-outlined text-amber-700">description</span>
                     <span>Documents Juridiques &amp; Règlement Officiel</span>
                   </h3>
                   <span className="text-[11px] font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-300">
@@ -2939,14 +2939,14 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                             alert(`Document "${doc.title}" disponible auprès de la Direction.`);
                           }
                         }}
-                        className="p-3.5 rounded-xl bg-white border border-slate-200 hover:border-cyan-400 hover:shadow-sm transition-all flex items-center justify-between cursor-pointer group"
+                        className="p-3.5 rounded-xl bg-white border border-slate-200 hover:border-amber-400 hover:shadow-sm transition-all flex items-center justify-between cursor-pointer group"
                       >
                         <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded-xl bg-cyan-50 border border-cyan-200 text-cyan-700 flex items-center justify-center shrink-0">
+                          <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0">
                             <span className="material-symbols-outlined text-xl">picture_as_pdf</span>
                           </div>
                           <div>
-                            <h5 className="font-syne text-xs font-bold text-slate-900 group-hover:text-cyan-700 transition-colors">
+                            <h5 className="font-syne text-xs font-bold text-slate-900 group-hover:text-amber-700 transition-colors">
                               {doc.title}
                             </h5>
                             <span className="text-[10px] text-slate-500">
@@ -2954,7 +2954,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                             </span>
                           </div>
                         </div>
-                        <span className="material-symbols-outlined text-slate-400 group-hover:text-cyan-700 text-lg">
+                        <span className="material-symbols-outlined text-slate-400 group-hover:text-amber-700 text-lg">
                           download
                         </span>
                       </div>
@@ -2972,7 +2972,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
             <div className="space-y-4 animate-fadeIn">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-1">
-                  <span className="text-[11px] font-bold text-cyan-800 uppercase tracking-wider block">
+                  <span className="text-[11px] font-bold text-amber-800 uppercase tracking-wider block">
                     Espace d'Échange Exclusif
                   </span>
                   <h2 className="font-syne text-xl font-black text-slate-900">

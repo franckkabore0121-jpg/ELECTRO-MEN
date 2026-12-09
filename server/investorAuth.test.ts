@@ -111,6 +111,8 @@ import {
   sendPasswordChangedNotificationEmail,
   trySendTransactionalEmail
 } from './emailService.ts';
+import { computeOperationClauseDigest, hasValidOperationClause } from '../server.ts';
+import { generateClausePdfBlob } from '../src/utils/clausePdf.ts';
 
 type TestInvestorUser = StoredUser &
   InvestorPasswordRecord & {
@@ -533,9 +535,9 @@ describe('investor 3-step OTP password reset flow', () => {
         port: 587,
         secure: false,
         requireTLS: true,
-        connectionTimeout: 4000,
-        greetingTimeout: 4000,
-        socketTimeout: 6000
+        connectionTimeout: 3000,
+        greetingTimeout: 3000,
+        socketTimeout: 4000
       });
 
       for (const mail of sentMailCalls) {
@@ -663,6 +665,96 @@ describe('investor 3-step OTP password reset flow', () => {
         else delete process.env[k];
       }
     }
+  });
+
+  it('rejects @smtp-brevo.com relay logins as EMAIL_FROM and detects xsmtpsib SMTP keys vs REST xkeysib keys', () => {
+    const relayAsSender = getEmailConfigurationStatus({
+      BREVO_API_KEY: 'xkeysib-valid-api-key',
+      SMTP_USER: 'a1b2c3001@smtp-brevo.com'
+    } as unknown as NodeJS.ProcessEnv);
+    expect(relayAsSender.configured).toBe(false);
+    expect(relayAsSender.incomplete).toBe(true);
+    expect(relayAsSender.missingFields).toContain('EMAIL_FROM');
+
+    const smtpKeyInApiSlot = getEmailConfigurationStatus({
+      BREVO_API_KEY: 'xsmtpsib-wrong-key-type',
+      EMAIL_FROM: 'ELECTRO-MEN <noreply@electromen.bf>'
+    } as unknown as NodeJS.ProcessEnv);
+    expect(smtpKeyInApiSlot.configured).toBe(false);
+    expect(smtpKeyInApiSlot.incomplete).toBe(true);
+    expect(smtpKeyInApiSlot.missingFields).toContain('BREVO_API_KEY');
+    expect(smtpKeyInApiSlot.errorMessage).toContain('xkeysib-');
+
+    const smtpFallbackWhenSmtpKeyProvided = getEmailConfigurationStatus({
+      BREVO_API_KEY: 'xsmtpsib-smtp-secret',
+      EMAIL_FROM: 'noreply@electromen.bf',
+      SMTP_HOST: 'smtp-relay.brevo.com',
+      SMTP_USER: 'a1b2c3001@smtp-brevo.com',
+      SMTP_PASS: 'xsmtpsib-smtp-secret'
+    } as unknown as NodeJS.ProcessEnv);
+    expect(smtpFallbackWhenSmtpKeyProvided).toMatchObject({
+      configured: true,
+      incomplete: false,
+      provider: 'smtp',
+      missingFields: []
+    });
+  });
+});
+
+describe('investment contract clauses and PDF export', () => {
+  it('validates mandatory clauses and computes normalized SHA-256 digests', () => {
+    expect(hasValidOperationClause(null, null)).toBe(false);
+    expect(hasValidOperationClause({ contractClauseText: '   ', contractClausePdfUrl: '' })).toBe(false);
+    expect(
+      hasValidOperationClause({
+        contractClauseText: 'Article 1 - Objet du financement participatif.',
+        contractClausePdfUrl: ''
+      })
+    ).toBe(true);
+    expect(
+      hasValidOperationClause({
+        contractClauseText: '',
+        contractClausePdfUrl: '/uploads/clause-officielle.pdf'
+      })
+    ).toBe(true);
+
+    const digestA = computeOperationClauseDigest({
+      id: 'op-42',
+      contractClauseText: 'Article 1\r\nEngagement investisseur.',
+      contractClausePdfUrl: ''
+    });
+    const digestB = computeOperationClauseDigest({
+      id: 'op-42',
+      contractClauseText: '  Article 1\nEngagement investisseur.  ',
+      contractClausePdfUrl: ''
+    });
+    const digestChanged = computeOperationClauseDigest({
+      id: 'op-42',
+      contractClauseText: 'Article 1\nEngagement modifié.',
+      contractClausePdfUrl: ''
+    });
+
+    expect(digestA).toMatch(/^[a-f0-9]{64}$/);
+    expect(digestA).toBe(digestB);
+    expect(digestChanged).not.toBe(digestA);
+  });
+
+  it('generates a readable A4 PDF blob containing the clause text', async () => {
+    const blob = generateClausePdfBlob({
+      operationTitle: 'Extension Unité Solaire',
+      offerTitle: 'Parts Ordinaires',
+      category: 'Électrotechnique',
+      sharePrice: 50000,
+      investorName: 'Aminata Ouédraogo',
+      clauseText: 'Article 1 : Les fonds sont affectés au développement des kits solaires.\nArticle 2 : Répartition semestrielle.'
+    });
+
+    expect(blob.type).toBe('application/pdf');
+    expect(blob.size).toBeGreaterThan(400);
+    const content = await blob.text();
+    expect(content.startsWith('%PDF-1.4')).toBe(true);
+    expect(content).toContain('%%EOF');
+    expect(content).toContain('Extension Unit');
   });
 });
 

@@ -186,6 +186,7 @@ export interface InvestmentOffer {
   contractClausePdfUrl?: string;
   contractClausePdfName?: string;
   contractClauseUpdatedAt?: string;
+  clauseDigest?: string;
 }
 
 export interface InvestmentProject {
@@ -223,6 +224,7 @@ export interface InvestmentProject {
   contractClausePdfUrl?: string;
   contractClausePdfName?: string;
   contractClauseUpdatedAt?: string;
+  clauseDigest?: string;
   offers?: InvestmentOffer[];
 }
 

@@ -269,7 +269,7 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
                 <h2 className="font-syne text-[18px] font-bold text-slate-900 truncate">
                   {currentProfile.name}
                 </h2>
-                <span className="px-2 py-0.5 rounded-full bg-cyan-50 border border-cyan-300 text-cyan-800 text-[10px] font-bold shrink-0">
+                <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-300 text-amber-800 text-[10px] font-bold shrink-0">
                   {currentProfile.isVerified ? 'VÉRIFIÉ' : 'ACTIF'}
                 </span>
               </div>
@@ -279,7 +279,7 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
               </p>
 
               <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-600">
-                <span className="flex items-center gap-1 text-cyan-700 font-medium">
+                <span className="flex items-center gap-1 text-amber-700 font-medium">
                   <span className="material-symbols-outlined text-[14px]">mail</span>
                   <span className="truncate max-w-[170px] sm:max-w-xs">{currentProfile.email}</span>
                 </span>
@@ -601,11 +601,11 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
           </div>
 
           {/* Notice de Sécurité & Restrictions */}
-          <div className="p-3.5 rounded-xl bg-cyan-50 border border-cyan-200 text-xs text-cyan-950 flex items-start gap-2.5">
-            <span className="material-symbols-outlined text-cyan-700 text-lg shrink-0 mt-0.5">shield</span>
+          <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 flex items-start gap-2.5">
+            <span className="material-symbols-outlined text-amber-700 text-lg shrink-0 mt-0.5">shield</span>
             <div className="space-y-0.5">
               <span className="font-bold block">Protection des Accès &amp; Données Sensibles</span>
-              <p className="text-[11px] text-cyan-900 leading-relaxed">
+              <p className="text-[11px] text-amber-900 leading-relaxed">
                 Vous pouvez modifier librement vos coordonnées de contact et vos préférences de sécurité. Votre solde de trésorerie, vos parts acquises et vos dividendes validés sont sécurisés et ne peuvent être altérés que par les transactions officielles vérifiées par l'administrateur.
               </p>
             </div>
@@ -807,7 +807,7 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
           {settingsSection === 'notifications' && (
             <div className="p-5 bg-white rounded-2xl border border-slate-200 shadow-xs space-y-4">
               <h4 className="font-syne text-sm font-bold text-slate-900 flex items-center gap-1.5">
-                <span className="material-symbols-outlined text-cyan-600 text-base">notifications</span>
+                <span className="material-symbols-outlined text-amber-600 text-base">notifications</span>
                 <span>Préférences de Notifications</span>
               </h4>
 
