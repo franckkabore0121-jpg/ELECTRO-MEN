@@ -288,6 +288,12 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
   }, [hasExistingSession, authMode]);
 
   useEffect(() => {
+    if (!authLoading && (!isLoggedIn || !activeInvestor) && hasExistingSession) {
+      onGoTab(currentProfile ? 'profil' : isAdminAuthenticated ? 'admin' : 'profil');
+    }
+  }, [authLoading, isLoggedIn, activeInvestor, hasExistingSession, currentProfile, isAdminAuthenticated, onGoTab]);
+
+  useEffect(() => {
     if (forgotResendCooldown <= 0) return;
     const timer = window.setInterval(() => {
       setForgotResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
@@ -469,7 +475,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
       if (!res.ok || !data.success) {
         if (res.status === 403 && data.alreadyAuthenticated) {
           setAuthMode('login');
-          onGoTab(isAdminAuthenticated ? 'admin' : currentProfile ? 'profil' : 'accueil');
+          onGoTab(currentProfile ? 'profil' : isAdminAuthenticated ? 'admin' : 'profil');
           return;
         }
         if (res.status === 409 || data.duplicateEmail) {
@@ -1208,13 +1214,20 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
           UNE SEULE CARTE BLANCHE ÉPURÉE SANS EN-TÊTE NI DOUBLE BORDURE
           ========================================================================= */}
       {!isLoggedIn || !activeInvestor ? (
+        authLoading ? (
+          <div className="pt-3 sm:pt-6 pb-6 px-2 sm:px-4">
+            <div className="max-w-[440px] mx-auto bg-white rounded-2xl border-2 border-amber-400/80 shadow-[0_8px_28px_rgba(15,23,42,0.07)] p-8 text-center text-sm text-slate-500">
+              Vérification de votre session...
+            </div>
+          </div>
+        ) : hasExistingSession ? null : (
         <div className="pt-3 sm:pt-6 pb-6 px-2 sm:px-4">
           <section className="max-w-[440px] mx-auto bg-white rounded-2xl border-2 border-amber-400/80 shadow-[0_8px_28px_rgba(15,23,42,0.07)] overflow-hidden">
             {/* Barre d'onglets en haut de la carte */}
             <div
               role="tablist"
               aria-label="Authentification investisseur"
-              className={`grid ${hasExistingSession ? 'grid-cols-1' : 'grid-cols-2'} border-b border-slate-200 bg-white`}
+              className="grid grid-cols-2 border-b border-slate-200 bg-white"
             >
               <button
                 type="button"
@@ -1242,56 +1255,37 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                 )}
               </button>
 
-              {!hasExistingSession && (
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={authMode === 'register'}
-                  onClick={() => {
-                    cancelPendingForgotRequest();
-                    setAuthMode('register');
-                    setLoginError(null);
-                    setLoginSuccessBanner(null);
-                    setRegError(null);
-                    setRegDuplicateEmail(false);
-                    setForgotError(null);
-                  }}
-                  className={`relative h-[52px] px-4 text-[14px] whitespace-nowrap transition-colors cursor-pointer active:scale-100 focus-visible:outline-[#b8860b] ${
-                    authMode === 'register'
-                      ? 'text-[#9a720e] font-bold'
-                      : 'text-slate-600 hover:text-slate-900 font-medium'
-                  }`}
-                >
-                  <span>Créer un compte</span>
-                  {authMode === 'register' && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute bottom-0 inset-x-0 h-[3px] bg-[#d4af37]"
-                    />
-                  )}
-                </button>
-              )}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={authMode === 'register'}
+                onClick={() => {
+                  cancelPendingForgotRequest();
+                  setAuthMode('register');
+                  setLoginError(null);
+                  setLoginSuccessBanner(null);
+                  setRegError(null);
+                  setRegDuplicateEmail(false);
+                  setForgotError(null);
+                }}
+                className={`relative h-[52px] px-4 text-[14px] whitespace-nowrap transition-colors cursor-pointer active:scale-100 focus-visible:outline-[#b8860b] ${
+                  authMode === 'register'
+                    ? 'text-[#9a720e] font-bold'
+                    : 'text-slate-600 hover:text-slate-900 font-medium'
+                }`}
+              >
+                <span>Créer un compte</span>
+                {authMode === 'register' && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute bottom-0 inset-x-0 h-[3px] bg-[#d4af37]"
+                  />
+                )}
+              </button>
             </div>
 
             <div className="p-6 sm:p-8 space-y-5">
-              {hasExistingSession && (
-                <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-slate-800 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                  <span className="font-medium leading-relaxed">
-                    Vous avez déjà une session active{currentProfile?.name ? ` (${currentProfile.name})` : ''}.
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => onGoTab(isAdminAuthenticated ? 'admin' : currentProfile ? 'profil' : 'accueil')}
-                    className="px-3.5 py-2 rounded-lg bg-[#b8860b] hover:bg-[#996515] text-white font-semibold text-xs shrink-0 cursor-pointer transition-colors focus-visible:outline-[#b8860b]"
-                  >
-                    Accéder à mon espace
-                  </button>
-                </div>
-              )}
-
-              {authLoading ? (
-                <div className="py-8 text-center text-sm text-slate-500">Vérification de votre session...</div>
-              ) : authMode === 'register' && !hasExistingSession ? (
+              {authMode === 'register' ? (
                 <form onSubmit={handleRegister} className="space-y-4">
                   <div>
                     <h2 className="text-[24px] sm:text-[26px] font-bold tracking-tight text-slate-900 leading-tight">
@@ -1784,29 +1778,28 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                     <span>{loginLoading ? 'Connexion...' : 'Se connecter'}</span>
                   </button>
 
-                  {!hasExistingSession && (
-                    <p className="text-center text-[13px] text-slate-600 pt-1">
-                      Pas encore de compte ?{' '}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAuthMode('register');
-                          setLoginError(null);
-                          setLoginSuccessBanner(null);
-                          setRegError(null);
-                          setRegDuplicateEmail(false);
-                        }}
-                        className="text-[#9a720e] hover:text-[#785706] font-semibold hover:underline cursor-pointer active:scale-100 focus-visible:outline-[#b8860b]"
-                      >
-                        Créer un compte
-                      </button>
-                    </p>
-                  )}
+                  <p className="text-center text-[13px] text-slate-600 pt-1">
+                    Pas encore de compte ?{' '}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthMode('register');
+                        setLoginError(null);
+                        setLoginSuccessBanner(null);
+                        setRegError(null);
+                        setRegDuplicateEmail(false);
+                      }}
+                      className="text-[#9a720e] hover:text-[#785706] font-semibold hover:underline cursor-pointer active:scale-100 focus-visible:outline-[#b8860b]"
+                    >
+                      Créer un compte
+                    </button>
+                  </p>
                 </form>
               )}
             </div>
           </section>
         </div>
+        )
       ) : (
         /* =========================================================================
             SI CONNECTÉ : EN-TÊTE + INTERFACE STRUCTURÉE AVEC LES 4 BOUTONS
