@@ -182,4 +182,25 @@ describe('offlineCache', () => {
     expect(loadOfflineBoutiques()).toEqual([]);
     expect(loadCartItems()).toEqual([]);
   });
+
+  it('preserves explicit empty projects and empty domain groups across page reloads', async () => {
+    const {
+      loadOfflineProjects,
+      saveOfflineProjects
+    } = await import('./offlineCache.ts');
+
+    saveOfflineProjects([]);
+    expect(loadOfflineProjects()).toEqual([]);
+
+    saveOfflineGroups({
+      electronique: [],
+      electrotechnique: [{ id: 'relais', label: 'Relais' }],
+      informatique: []
+    });
+    const groups = loadOfflineGroups();
+    expect(groups?.electronique).toEqual([]);
+    expect(groups?.electrotechnique).toHaveLength(1);
+    expect(groups?.informatique).toEqual([]);
+  });
 });
+

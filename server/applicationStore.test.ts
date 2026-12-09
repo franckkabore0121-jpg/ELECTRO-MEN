@@ -150,5 +150,32 @@ describe('course accessUrl protection & atomic enrollment', () => {
       spy.mockRestore();
     }
   });
+
+  it('persists record deletions and preserves explicit empty arrays without falling back to defaults', async () => {
+    const spy = vi.spyOn(investorStore, 'isMemoryStoreActive').mockReturnValue(true);
+    try {
+      const { deleteApplicationRecord, initializeApplicationStore, readApplicationData, writeApplicationData } =
+        await import('./applicationStore.ts');
+
+      await initializeApplicationStore('__nonexistent_test_data__', {});
+      await writeApplicationData('products', [
+        { id: 'prod-a', name: 'Multimètre A' },
+        { id: 'prod-b', name: 'Oscilloscope B' }
+      ]);
+
+      expect(await deleteApplicationRecord('products', 'prod-a')).toBe(true);
+      expect(await deleteApplicationRecord('products', 'prod-missing')).toBe(false);
+
+      const afterDelete = await readApplicationData<Array<{ id: string; name?: string }>>('products', [{ id: 'fallback' }]);
+      expect(afterDelete).toEqual([{ id: 'prod-b', name: 'Oscilloscope B' }]);
+
+      expect(await deleteApplicationRecord('products', 'prod-b')).toBe(true);
+      const afterEmpty = await readApplicationData<Array<{ id: string }>>('products', [{ id: 'fallback' }]);
+      expect(afterEmpty).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
+
 

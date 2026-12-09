@@ -523,6 +523,225 @@ describe('server security helpers', () => {
       if (prevDbUrl !== undefined) process.env.DATABASE_URL = prevDbUrl;
     }
   });
+
+  it('returns accurate boolean on deleteUser, purges sessions on investor/client replacement, and resets committed shares and wallets', async () => {
+    const prevDbUrl = process.env.DATABASE_URL;
+    delete process.env.DATABASE_URL;
+    try {
+      const {
+        createUser,
+        createUserSession,
+        deleteUser,
+        findInvestorByIdentifier,
+        findUserById,
+        findUserBySession,
+        initializeOperationInventory,
+        listOperationInventories,
+        replaceInvestors,
+        reserveOperationShares,
+        resetAllCommittedOperationShares,
+        resetAllInvestorWallets,
+        resetAllOperationInventories
+      } = await import('./investorStore.ts');
+
+      await initializeUserStore({
+        legacyInvestorFile: 'data/__nonexistent_investors__.json',
+        legacyClientFile: 'data/__nonexistent_clients__.json',
+        legacyAdmins: () => []
+      });
+
+      await createUser({
+        id: 'sec-admin-del-1',
+        email: 'sec-del@electromen.test',
+        phone: '+22670001122',
+        role: 'admin_secondaire',
+        name: 'Sec Delete'
+      });
+      expect(await deleteUser('sec-admin-del-1')).toBe(true);
+      expect(await deleteUser('sec-admin-del-1')).toBe(false);
+      expect(await findUserById('sec-admin-del-1')).toBeUndefined();
+
+      await createInvestor({
+        id: 'inv-purge-1',
+        email: 'inv-purge@electromen.test',
+        phone: '+22670003344',
+        walletBalance: 75000
+      });
+      await createUserSession('hash-inv-sess-1', 'inv-purge-1', new Date(Date.now() + 60_000));
+      expect(await findUserBySession('hash-inv-sess-1')).toBeDefined();
+
+      await initializeOperationInventory([
+        { operationId: 'op-purge-1', totalShares: 100, committedShares: 0 }
+      ]);
+      await reserveOperationShares('op-purge-1', 15);
+      await resetAllCommittedOperationShares();
+      expect((await listOperationInventories()).find((i) => i.operationId === 'op-purge-1')?.committedShares).toBe(0);
+
+      await resetAllInvestorWallets();
+      const wipedWalletInv = await findInvestorByIdentifier<{ id: string; email: string; phone: string; walletBalance?: number }>('inv-purge-1');
+      expect(wipedWalletInv?.walletBalance).toBe(0);
+
+      await replaceInvestors([]);
+      expect(await findUserBySession('hash-inv-sess-1')).toBeUndefined();
+      expect(await findInvestorByIdentifier('inv-purge-1')).toBeUndefined();
+
+      await resetAllOperationInventories();
+      expect(await listOperationInventories()).toEqual([]);
+    } finally {
+      if (prevDbUrl !== undefined) process.env.DATABASE_URL = prevDbUrl;
+    }
+  });
+
+  it('enforces principal RBAC and persists admin deletes and purges across HTTP endpoints', async () => {
+    const prevDbUrl = process.env.DATABASE_URL;
+    const prevVercel = process.env.VERCEL;
+    delete process.env.DATABASE_URL;
+    delete process.env.VERCEL;
+
+    const http = await import('node:http');
+    const crypto = await import('node:crypto');
+    const serverModule = await import('../server.ts');
+    const app = serverModule.default;
+    const {
+      createUser,
+      createUserSession,
+      findAdminByRole,
+      initializeOperationInventory
+    } = await import('./investorStore.ts');
+    const { readApplicationData, writeApplicationData } = await import('./applicationStore.ts');
+
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const address = server.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      await serverModule.ensureServerInitialized();
+      let principal = await findAdminByRole('admin_principal');
+      if (!principal) {
+        await createUser({
+          id: 'adm-principal-http-test',
+          email: 'principal-http@electromen.test',
+          phone: '+22656283526',
+          role: 'admin_principal',
+          name: 'Principal HTTP Test'
+        });
+        principal = await findAdminByRole('admin_principal');
+      }
+
+      await createUser({
+        id: 'adm-secondary-http-test',
+        email: 'secondary-http@electromen.test',
+        phone: '+22670998877',
+        role: 'admin_secondaire',
+        name: 'Secondary HTTP Test',
+        permissions: ['delete_products']
+      });
+
+      const principalToken = 'tok-principal-http-test';
+      const secondaryToken = 'tok-secondary-http-test';
+      const principalHash = crypto.createHash('sha256').update(principalToken).digest('hex');
+      const secondaryHash = crypto.createHash('sha256').update(secondaryToken).digest('hex');
+      await createUserSession(principalHash, principal!.id, new Date(Date.now() + 60_000));
+      await createUserSession(secondaryHash, 'adm-secondary-http-test', new Date(Date.now() + 60_000));
+
+      const principalCookie = `electromen_admin_session=${principalToken}`;
+      const secondaryCookie = `electromen_admin_session=${secondaryToken}`;
+
+      // 1. Seed a product and fund-request, verify delete persists across subsequent reads
+      await writeApplicationData('products', [
+        { id: 'prod-http-1', ref: 'REF-1', name: 'Relais Industriel', category: 'relais', categoryLabel: 'Relais', domain: 'electrotechnique', price: 12000, stock: 5, description: 'Test' }
+      ]);
+      await writeApplicationData('fund-requests', [
+        { id: 'req-http-1', reference: 'DEP-100', type: 'depot', amount: 50000, investorId: 'inv-1', investorName: 'Test', investorEmail: 't@e.bf', investorPhone: '+22670000000', adminWhatsApp: '+22665484738', status: 'En attente', requestedAt: '09/12/2026' }
+      ]);
+      await writeApplicationData('operations', [
+        { id: 'op-http-1', title: 'Opération Solaire', sharePrice: 50000, availableShares: 20, subscribedShares: 4, isOpen: true }
+      ]);
+      await initializeOperationInventory([{ operationId: 'op-http-1', totalShares: 20, committedShares: 4 }]);
+
+      // Unauthenticated DELETE -> 401
+      const unauthRes = await fetch(`${baseUrl}/api/admin/products/prod-http-1`, { method: 'DELETE' });
+      expect(unauthRes.status).toBe(401);
+
+      // Secondary admin cannot call principal-only /api/admin/purge -> 403
+      const secPurgeRes = await fetch(`${baseUrl}/api/admin/purge`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: secondaryCookie,
+          Origin: baseUrl,
+          'X-Forwarded-For': '198.51.100.10'
+        },
+        body: JSON.stringify({ target: 'requests' })
+      });
+      expect(secPurgeRes.status).toBe(403);
+
+      // Delete product with authorized admin session -> stays deleted in bootstrap
+      const delProdRes = await fetch(`${baseUrl}/api/admin/products/prod-http-1`, {
+        method: 'DELETE',
+        headers: {
+          Cookie: secondaryCookie,
+          Origin: baseUrl,
+          'X-Forwarded-For': '198.51.100.11'
+        }
+      });
+      expect(delProdRes.status).toBe(200);
+      expect(await readApplicationData<unknown[]>('products', [])).toEqual([]);
+
+      const bootstrapRes = await fetch(`${baseUrl}/api/catalog-bootstrap`);
+      const bootstrapJson = (await bootstrapRes.json()) as { products: unknown[] };
+      expect(bootstrapJson.products).toEqual([]);
+
+      // Delete fund request with principal session -> stays deleted
+      const delFundRes = await fetch(`${baseUrl}/api/admin/fund-requests/req-http-1`, {
+        method: 'DELETE',
+        headers: {
+          Cookie: principalCookie,
+          Origin: baseUrl,
+          'X-Forwarded-For': '198.51.100.12'
+        }
+      });
+      expect(delFundRes.status).toBe(200);
+      expect(await readApplicationData<unknown[]>('fund-requests', [])).toEqual([]);
+
+      // Purge requests as principal -> resets subscribedShares & stays cleared
+      const purgeRes = await fetch(`${baseUrl}/api/admin/purge`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: principalCookie,
+          Origin: baseUrl,
+          'X-Forwarded-For': '198.51.100.13'
+        },
+        body: JSON.stringify({ target: 'requests' })
+      });
+      expect(purgeRes.status).toBe(200);
+      const opsAfterPurge = await readApplicationData<Array<{ subscribedShares: number }>>('operations', []);
+      expect(opsAfterPurge[0]?.subscribedShares).toBe(0);
+
+      // Total reset clears remaining collections
+      const resetRes = await fetch(`${baseUrl}/api/admin/total-reset`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: principalCookie,
+          Origin: baseUrl,
+          'X-Forwarded-For': '198.51.100.14'
+        },
+        body: JSON.stringify({})
+      });
+      expect(resetRes.status).toBe(200);
+      expect(await readApplicationData<unknown[]>('operations', [])).toEqual([]);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      if (prevDbUrl !== undefined) process.env.DATABASE_URL = prevDbUrl;
+      if (prevVercel !== undefined) process.env.VERCEL = prevVercel;
+      else delete process.env.VERCEL;
+    }
+  });
 });
+
 
 

@@ -54,7 +54,7 @@ const memSourcePresent = new Set<ApplicationDataKey>();
 const memExplicitlyWritten = new Set<ApplicationDataKey>();
 const memBackups = new Map<string, unknown>();
 
-const READ_CACHE_TTL_MS = 10 * 60 * 1000;
+const READ_CACHE_TTL_MS = process.env.VERCEL ? 0 : 10 * 60 * 1000;
 const CACHEABLE_READ_KEYS = new Set<ApplicationDataKey>([
   'products',
   'groups',
@@ -85,7 +85,7 @@ export function invalidateApplicationDataCache(key?: ApplicationDataKey): void {
 function setCachedSnapshot<T>(key: ApplicationDataKey, value: T): void {
   const cloned = cloneData(value);
   lastGoodSnapshots.set(key, cloned);
-  if (CACHEABLE_READ_KEYS.has(key)) {
+  if (CACHEABLE_READ_KEYS.has(key) && READ_CACHE_TTL_MS > 0) {
     readCache.set(key, {
       value: cloned,
       expiresAt: Date.now() + READ_CACHE_TTL_MS
@@ -377,9 +377,11 @@ export async function readApplicationData<T>(key: ApplicationDataKey, defaultVal
   }
 
   if (CACHEABLE_READ_KEYS.has(key)) {
-    const cached = readCache.get(key);
-    if (cached && cached.expiresAt > Date.now()) {
-      return cloneData(cached.value) as T;
+    if (READ_CACHE_TTL_MS > 0) {
+      const cached = readCache.get(key);
+      if (cached && cached.expiresAt > Date.now()) {
+        return cloneData(cached.value) as T;
+      }
     }
     const activeInflight = inflightReads.get(key);
     if (activeInflight) {
@@ -1102,7 +1104,7 @@ export async function createCourseEnrollmentAtomic<T extends AtomicCourseEnrollm
       const nextBal = realBal - params.amount;
       const nextInvestor = { ...currentPayload, walletBalance: nextBal };
       await client.query(
-        `UPDATE app_users SET payload = $2::jsonb, updated_at = NOW() WHERE id = $1`,
+        `UPDATE app_users SET payload = $2::jsonb WHERE id = $1`,
         [params.investorId, JSON.stringify(nextInvestor)]
       );
       walletBalance = nextBal;

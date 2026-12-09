@@ -127,7 +127,7 @@ export interface AdminPageProps {
   onRefreshProducts?: () => void;
   onUpdateProduct: (p: Product) => void | Promise<void>;
   onAddProduct: (p: Product) => void | Promise<void>;
-  onDeleteProduct: (id: string) => void;
+  onDeleteProduct: (id: string) => void | Promise<boolean | void>;
   onImportProducts?: (
     items: Product[],
     options: { upsertByRef: boolean; filename: string; importMode?: 'csv' | 'single' | 'batch' }
@@ -140,11 +140,11 @@ export interface AdminPageProps {
   courses: Course[];
   onUpdateCourse: (c: Course) => void | Promise<void>;
   onAddCourse: (c: Course) => void | Promise<void>;
-  onDeleteCourse: (id: string) => void;
+  onDeleteCourse: (id: string) => void | Promise<boolean | void>;
   courseEnrollments?: CourseEnrollment[];
   onConfirmCourseEnrollment?: (id: string) => Promise<void> | void;
   onRejectCourseEnrollment?: (id: string, reason: string) => Promise<void> | void;
-  onDeleteCourseEnrollment?: (id: string) => Promise<void> | void;
+  onDeleteCourseEnrollment?: (id: string) => Promise<boolean | void> | void;
 
   subscriptions: ShareSubscription[];
   onApproveSubscription: (id: string, code?: string) => void | Promise<void>;
@@ -167,7 +167,7 @@ export interface AdminPageProps {
     status: CustomOrderRecord['status'],
     adminNote?: string
   ) => Promise<void> | void;
-  onDeleteCustomOrder?: (id: string) => Promise<void> | void;
+  onDeleteCustomOrder?: (id: string) => Promise<boolean | void> | void;
 
   appNotifications?: AppNotification[];
   onAddNotification?: (notif: Omit<AppNotification, 'id' | 'timestamp'>) => void;
@@ -205,7 +205,7 @@ export interface AdminPageProps {
   onSetFundRequestProcessing?: (reqId: string) => void | Promise<void>;
 
   profitDistributions?: ProfitDistribution[];
-  onDeleteInvestor?: (investorId: string) => void;
+  onDeleteInvestor?: (investorId: string) => void | Promise<boolean | void>;
   onCreateInvestor?: (data: {
     email: string;
     password: string;
@@ -224,29 +224,29 @@ export interface AdminPageProps {
     subscriptionId: string,
     data: Partial<ShareSubscription>
   ) => Promise<void>;
-  onDeleteSubscription?: (subId: string) => void;
-  onDeleteFundRequest?: (reqId: string) => void;
-  onDeleteProject?: (projectId: string) => void;
-  onDeleteProfitDistribution?: (distId: string) => void;
-  onDeleteInvestorMessage?: (msgId: string) => void;
-  onClearInvestorMessages?: () => void;
-  onPurgeTestData?: (target: 'all' | 'requests' | 'investors' | 'wallets') => void;
+  onDeleteSubscription?: (subId: string) => void | Promise<boolean | void>;
+  onDeleteFundRequest?: (reqId: string) => void | Promise<boolean | void>;
+  onDeleteProject?: (projectId: string) => void | Promise<boolean | void>;
+  onDeleteProfitDistribution?: (distId: string) => void | Promise<boolean | void>;
+  onDeleteInvestorMessage?: (msgId: string) => void | Promise<boolean | void>;
+  onClearInvestorMessages?: () => void | Promise<boolean | void>;
+  onPurgeTestData?: (target: 'all' | 'requests' | 'investors' | 'wallets') => void | Promise<boolean | void>;
 
   domainGroups?: Record<'electronique' | 'electrotechnique' | 'informatique', CategoryGroup[]>;
-  onAddGroup?: (domain: 'electronique' | 'electrotechnique' | 'informatique', group: CategoryGroup) => void;
-  onDeleteGroup?: (domain: 'electronique' | 'electrotechnique' | 'informatique', groupId: string) => void;
+  onAddGroup?: (domain: 'electronique' | 'electrotechnique' | 'informatique', group: CategoryGroup) => void | Promise<boolean | void>;
+  onDeleteGroup?: (domain: 'electronique' | 'electrotechnique' | 'informatique', groupId: string) => void | Promise<boolean | void>;
 
-  onDeleteAuditLog?: (logId: string) => void;
-  onClearAuditLogs?: () => void;
-  onTotalReset?: () => void;
+  onDeleteAuditLog?: (logId: string) => void | Promise<boolean | void>;
+  onClearAuditLogs?: () => void | Promise<boolean | void>;
+  onTotalReset?: () => void | Promise<void>;
 
   investorActivities?: InvestorActivity[];
   onAddInvestorActivity?: (act: InvestorActivity) => void;
-  onDeleteInvestorActivity?: (actId: string) => void;
+  onDeleteInvestorActivity?: (actId: string) => void | Promise<boolean | void>;
 
   investorDocuments?: InvestorDocument[];
   onAddInvestorDocument?: (doc: InvestorDocument) => void;
-  onDeleteInvestorDocument?: (docId: string) => void;
+  onDeleteInvestorDocument?: (docId: string) => void | Promise<boolean | void>;
 
   marketplaceBoutiques?: MarketplaceBoutique[];
   onUpdateBoutiqueFlag?: (boutiqueId: string, newFlag: string, countryName?: string) => void;
@@ -726,13 +726,16 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     isOpen: boolean;
     title: string;
     message: string;
-    onConfirm: () => void;
+    onConfirm: () => void | Promise<void>;
   }>({
     isOpen: false,
     title: '',
     message: '',
     onConfirm: () => {}
   });
+  const [confirmModalBusy, setConfirmModalBusy] = useState(false);
+  const [adminPurgeFeedback, setAdminPurgeFeedback] = useState<string | null>(null);
+  const [groupModalFeedback, setGroupModalFeedback] = useState<string | null>(null);
 
   // Profit Distribution Modal State
   const [isDistributeModalOpen, setIsDistributeModalOpen] = useState(false);
@@ -2495,17 +2498,19 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       isOpen: true,
       title: 'Supprimer ce produit ?',
       message: `Voulez-vous supprimer définitivement "${prod.name}" (${prod.ref}) ?`,
-      onConfirm: () => {
-        onDeleteProduct(prod.id);
-        onAddAuditLog({
-          author: currentAdminName,
-          date: new Date().toLocaleString('fr-FR'),
-          actionType: 'delete_product',
-          description: `Suppression du produit "${prod.name}" (${prod.ref})`,
-          entityType: 'product',
-          previousState: prod,
-          targetId: prod.id
-        });
+      onConfirm: async () => {
+        const deleted = await Promise.resolve(onDeleteProduct(prod.id));
+        if (deleted !== false) {
+          onAddAuditLog({
+            author: currentAdminName,
+            date: new Date().toLocaleString('fr-FR'),
+            actionType: 'delete_product',
+            description: `Suppression du produit "${prod.name}" (${prod.ref})`,
+            entityType: 'product',
+            previousState: prod,
+            targetId: prod.id
+          });
+        }
         setConfirmModal((prev) => ({ ...prev, isOpen: false }));
       }
     });
@@ -2705,38 +2710,43 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       title: 'Révoquer cet administrateur secondaire ?',
       message: `Supprimer définitivement le compte "${userName}" (${userEmail}) ? Il perdra immédiatement tout accès à l'administration.`,
       onConfirm: async () => {
-        setConfirmModal((prev) => ({ ...prev, isOpen: false }));
         try {
           const response = await fetch(`/api/admin/users/${encodeURIComponent(userId)}`, {
             method: 'DELETE',
-            credentials: 'same-origin'
+            credentials: 'same-origin',
+            cache: 'no-store'
           });
-          const result = await response.json();
+          const result = await response.json().catch(() => ({}));
           if (!response.ok || !result.success) {
-            alert(result.error || 'La suppression du compte administrateur a échoué.');
+            setSecondaryAdminFeedback({
+              message: result.error || 'La suppression du compte administrateur a échoué.'
+            });
             return;
           }
+
+          setAdminUsers((prev) => prev.filter((u) => u.id !== userId));
+          if (expandedPermAdminId === userId) {
+            setExpandedPermAdminId(null);
+          }
+
+          onAddAuditLog({
+            author: currentAdminName,
+            date: new Date().toLocaleString('fr-FR'),
+            actionType: 'delete_secondary_admin',
+            description: `Révocation et suppression définitive du compte administrateur secondaire : ${userName} (${userEmail})`,
+            entityType: 'role'
+          });
+
+          setSecondaryAdminFeedback({
+            message: `Le compte administrateur secondaire « ${userName} » (${userEmail}) a été révoqué et supprimé.`
+          });
         } catch {
-          alert('Le serveur est momentanément indisponible. Le compte administrateur n’a pas été supprimé.');
-          return;
+          setSecondaryAdminFeedback({
+            message: 'Le serveur est momentanément indisponible. Le compte administrateur n’a pas été supprimé.'
+          });
+        } finally {
+          setConfirmModal((prev) => ({ ...prev, isOpen: false }));
         }
-
-        setAdminUsers((prev) => prev.filter((u) => u.id !== userId));
-        if (expandedPermAdminId === userId) {
-          setExpandedPermAdminId(null);
-        }
-
-        onAddAuditLog({
-          author: currentAdminName,
-          date: new Date().toLocaleString('fr-FR'),
-          actionType: 'delete_secondary_admin',
-          description: `Révocation et suppression définitive du compte administrateur secondaire : ${userName} (${userEmail})`,
-          entityType: 'role'
-        });
-
-        setSecondaryAdminFeedback({
-          message: `Le compte administrateur secondaire « ${userName} » (${userEmail}) a été révoqué et supprimé.`
-        });
       }
     });
   };
@@ -3185,22 +3195,44 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 Utilisez ces commandes pour supprimer les données saisies par vous-même ou par les utilisateurs lors des tests (souscriptions, dépôts/retraits, comptes investisseurs fictifs, transactions). Les catalogues produits, cours et formations sont quant à eux préservés.
               </p>
 
+              {adminPurgeFeedback && (
+                <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-center justify-between gap-2">
+                  <span>{adminPurgeFeedback}</span>
+                  <button
+                    type="button"
+                    onClick={() => setAdminPurgeFeedback(null)}
+                    className="text-emerald-700 hover:text-emerald-950 font-bold cursor-pointer"
+                  >
+                    ✕
+                  </button>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-1 text-xs">
                 {/* 1. Purger demandes */}
                 <button
                   type="button"
                   onClick={() => {
-                    if (confirm("Purger TOUTES les demandes de souscription et les demandes de dépôt/retrait enregistrées lors des tests ?\n\nCette action remettra les compteurs de demandes à zéro.")) {
-                      onPurgeTestData?.('requests');
-                      onAddAuditLog({
-                        author: currentAdminName,
-                        date: new Date().toLocaleString('fr-FR'),
-                        actionType: 'purge_requests',
-                        description: 'Purge complète des demandes utilisateurs (Souscriptions, Dépôts, Retraits)',
-                        entityType: 'wallet'
-                      });
-                      alert('Toutes les demandes de souscription et de trésorerie ont été purgées avec succès !');
-                    }
+                    setConfirmModal({
+                      isOpen: true,
+                      title: 'Purger toutes les demandes ?',
+                      message:
+                        'Purger TOUTES les demandes de souscription et les demandes de dépôt/retrait enregistrées en base de données ? Cette action remettra les compteurs de demandes à zéro.',
+                      onConfirm: async () => {
+                        const ok = await Promise.resolve(onPurgeTestData?.('requests'));
+                        if (ok !== false) {
+                          onAddAuditLog({
+                            author: currentAdminName,
+                            date: new Date().toLocaleString('fr-FR'),
+                            actionType: 'purge_requests',
+                            description: 'Purge complète des demandes utilisateurs (Souscriptions, Dépôts, Retraits)',
+                            entityType: 'wallet'
+                          });
+                          setAdminPurgeFeedback('Toutes les demandes de souscription et de trésorerie ont été purgées en base de données.');
+                        }
+                        setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+                      }
+                    });
                   }}
                   className="p-3.5 rounded-xl bg-white hover:bg-red-50/80 border border-slate-200 hover:border-red-300 text-slate-800 flex flex-col justify-between gap-2 shadow-2xs transition-all cursor-pointer text-left active:scale-95"
                 >
@@ -3217,17 +3249,26 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    if (confirm("Purger TOUS les comptes investisseurs créés lors des tests ?\n\nSeuls les futurs comptes créés officiellement par les utilisateurs apparaîtront.")) {
-                      onPurgeTestData?.('investors');
-                      onAddAuditLog({
-                        author: currentAdminName,
-                        date: new Date().toLocaleString('fr-FR'),
-                        actionType: 'purge_investors',
-                        description: 'Purge complète des comptes investisseurs de test',
-                        entityType: 'investor'
-                      });
-                      alert('Tous les comptes investisseurs de test ont été purgés !');
-                    }
+                    setConfirmModal({
+                      isOpen: true,
+                      title: 'Purger tous les comptes investisseurs ?',
+                      message:
+                        'Purger TOUS les comptes investisseurs enregistrés en base de données ? Seuls les futurs comptes créés officiellement par les utilisateurs apparaîtront.',
+                      onConfirm: async () => {
+                        const ok = await Promise.resolve(onPurgeTestData?.('investors'));
+                        if (ok !== false) {
+                          onAddAuditLog({
+                            author: currentAdminName,
+                            date: new Date().toLocaleString('fr-FR'),
+                            actionType: 'purge_investors',
+                            description: 'Purge complète des comptes investisseurs de test',
+                            entityType: 'investor'
+                          });
+                          setAdminPurgeFeedback('Tous les comptes investisseurs ont été purgés en base de données.');
+                        }
+                        setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+                      }
+                    });
                   }}
                   className="p-3.5 rounded-xl bg-white hover:bg-amber-50/80 border border-slate-200 hover:border-amber-300 text-slate-800 flex flex-col justify-between gap-2 shadow-2xs transition-all cursor-pointer text-left active:scale-95"
                 >
@@ -3244,17 +3285,26 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    if (confirm("Purger l’historique des transactions financières et réinitialiser les soldes des portefeuilles à zéro ?")) {
-                      onPurgeTestData?.('wallets');
-                      onAddAuditLog({
-                        author: currentAdminName,
-                        date: new Date().toLocaleString('fr-FR'),
-                        actionType: 'purge_wallets',
-                        description: 'Purge des transactions et réinitialisation des portefeuilles financiers',
-                        entityType: 'wallet'
-                      });
-                      alert('Historique des transactions et soldes des portefeuilles remis à zéro !');
-                    }
+                    setConfirmModal({
+                      isOpen: true,
+                      title: 'Purger les portefeuilles et transactions ?',
+                      message:
+                        'Purger l’historique des transactions financières, les distributions de bénéfices et réinitialiser les soldes des portefeuilles à zéro en base de données ?',
+                      onConfirm: async () => {
+                        const ok = await Promise.resolve(onPurgeTestData?.('wallets'));
+                        if (ok !== false) {
+                          onAddAuditLog({
+                            author: currentAdminName,
+                            date: new Date().toLocaleString('fr-FR'),
+                            actionType: 'purge_wallets',
+                            description: 'Purge des transactions et réinitialisation des portefeuilles financiers',
+                            entityType: 'wallet'
+                          });
+                          setAdminPurgeFeedback('Historique des transactions et soldes des portefeuilles remis à zéro en base de données.');
+                        }
+                        setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+                      }
+                    });
                   }}
                   className="p-3.5 rounded-xl bg-white hover:bg-cyan-50/80 border border-slate-200 hover:border-cyan-300 text-slate-800 flex flex-col justify-between gap-2 shadow-2xs transition-all cursor-pointer text-left active:scale-95"
                 >
@@ -4977,14 +5027,24 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    onDeleteCourse(c.id);
-                                    onAddAuditLog({
-                                      author: currentAdminName,
-                                      date: new Date().toLocaleString('fr-FR'),
-                                      actionType: 'delete_course',
-                                      description: `Suppression du cours "${c.title}"`,
-                                      entityType: 'course',
-                                      previousState: c
+                                    setConfirmModal({
+                                      isOpen: true,
+                                      title: 'Supprimer cette formation ?',
+                                      message: `Voulez-vous supprimer définitivement la formation "${c.title}" ?`,
+                                      onConfirm: async () => {
+                                        const ok = await Promise.resolve(onDeleteCourse(c.id));
+                                        if (ok !== false) {
+                                          onAddAuditLog({
+                                            author: currentAdminName,
+                                            date: new Date().toLocaleString('fr-FR'),
+                                            actionType: 'delete_course',
+                                            description: `Suppression du cours "${c.title}"`,
+                                            entityType: 'course',
+                                            previousState: c
+                                          });
+                                        }
+                                        setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+                                      }
                                     });
                                   }}
                                   className="px-2.5 py-1 rounded bg-red-50 text-red-600 font-bold text-[11px] hover:bg-red-100 cursor-pointer"
@@ -5154,8 +5214,24 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                           {onDeleteCourseEnrollment && (
                             <button
                               type="button"
-                              onClick={() => onDeleteCourseEnrollment(enr.id)}
-                              className="px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 font-bold cursor-pointer"
+                              disabled={isBusy}
+                              onClick={() => {
+                                setConfirmModal({
+                                  isOpen: true,
+                                  title: 'Supprimer cette inscription ?',
+                                  message: `Supprimer définitivement l’inscription ${enr.reference} de ${enr.studentName} ?`,
+                                  onConfirm: async () => {
+                                    setProcessingCourseEnrollIds((prev) => ({ ...prev, [enr.id]: true }));
+                                    try {
+                                      await Promise.resolve(onDeleteCourseEnrollment(enr.id));
+                                    } finally {
+                                      setProcessingCourseEnrollIds((prev) => ({ ...prev, [enr.id]: false }));
+                                      setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+                                    }
+                                  }
+                                });
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 font-bold text-[11px] cursor-pointer disabled:opacity-60"
                             >
                               Supprimer
                             </button>
@@ -5584,9 +5660,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      if (confirm("Vider tous les messages de la messagerie investisseurs ?")) {
-                        onClearInvestorMessages();
-                      }
+                      setConfirmModal({
+                        isOpen: true,
+                        title: 'Vider la messagerie investisseurs ?',
+                        message: 'Supprimer définitivement tous les messages de la messagerie investisseurs en base de données ?',
+                        onConfirm: async () => {
+                          await Promise.resolve(onClearInvestorMessages());
+                          setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+                        }
+                      });
                     }}
                     className="text-[10px] text-red-600 hover:underline font-bold cursor-pointer"
                   >
@@ -5625,7 +5707,17 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         {hasPerm('manage_content') && onDeleteInvestorMessage && (
                           <button
                             type="button"
-                            onClick={() => onDeleteInvestorMessage(msg.id)}
+                            onClick={() => {
+                              setConfirmModal({
+                                isOpen: true,
+                                title: 'Supprimer ce message ?',
+                                message: `Supprimer définitivement le message de ${msg.senderName} ?`,
+                                onConfirm: async () => {
+                                  await Promise.resolve(onDeleteInvestorMessage(msg.id));
+                                  setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+                                }
+                              });
+                            }}
                             className="text-red-500 hover:text-red-700 p-0.5 rounded cursor-pointer"
                             title="Supprimer ce message"
                           >
@@ -5785,9 +5877,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                               <button
                                 type="button"
                                 onClick={() => {
-                                  if (confirm(`Supprimer la commande écrite ${order.reference} ?`)) {
-                                    void onDeleteCustomOrder(order.id);
-                                  }
+                                  setConfirmModal({
+                                    isOpen: true,
+                                    title: 'Supprimer cette commande écrite ?',
+                                    message: `Supprimer définitivement la commande personnalisée ${order.reference} ?`,
+                                    onConfirm: async () => {
+                                      await Promise.resolve(onDeleteCustomOrder(order.id));
+                                      setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+                                    }
+                                  });
                                 }}
                                 className="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 font-bold text-[11px] cursor-pointer"
                               >
@@ -6114,9 +6212,24 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    if (confirm("Purger tous les comptes investisseurs enregistrés ?")) {
-                      onPurgeTestData('investors');
-                    }
+                    setConfirmModal({
+                      isOpen: true,
+                      title: 'Purger tous les comptes investisseurs ?',
+                      message: 'Supprimer définitivement tous les comptes investisseurs enregistrés en base de données ?',
+                      onConfirm: async () => {
+                        const ok = await Promise.resolve(onPurgeTestData('investors'));
+                        if (ok !== false) {
+                          onAddAuditLog({
+                            author: currentAdminName,
+                            date: new Date().toLocaleString('fr-FR'),
+                            actionType: 'purge_investors',
+                            description: 'Purge complète des comptes investisseurs enregistrés',
+                            entityType: 'investor'
+                          });
+                        }
+                        setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+                      }
+                    });
                   }}
                   className="text-[10px] text-red-600 hover:underline font-bold cursor-pointer"
                 >
@@ -6280,16 +6393,24 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                           <button
                             type="button"
                             onClick={() => {
-                              if (confirm(`Placer le compte de ${inv.name} (${inv.id}) dans la corbeille ?`)) {
-                                onDeleteInvestor(inv.id);
-                                onAddAuditLog({
-                                  author: currentAdminName,
-                                  date: new Date().toLocaleString('fr-FR'),
-                                  actionType: 'delete_investor',
-                                  description: `Suppression du compte investisseur "${inv.name}" (${inv.id})`,
-                                  entityType: 'investor'
-                                });
-                              }
+                              setConfirmModal({
+                                isOpen: true,
+                                title: 'Placer cet investisseur dans la corbeille ?',
+                                message: `Placer le compte de ${inv.name} (${inv.id}) dans la corbeille et le supprimer de la liste active ?`,
+                                onConfirm: async () => {
+                                  const ok = await Promise.resolve(onDeleteInvestor(inv.id));
+                                  if (ok !== false) {
+                                    onAddAuditLog({
+                                      author: currentAdminName,
+                                      date: new Date().toLocaleString('fr-FR'),
+                                      actionType: 'delete_investor',
+                                      description: `Suppression du compte investisseur "${inv.name}" (${inv.id})`,
+                                      entityType: 'investor'
+                                    });
+                                  }
+                                  setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+                                }
+                              });
                             }}
                             className="px-2 py-1 rounded bg-red-50 hover:bg-red-100 text-red-700 font-bold text-[10px] cursor-pointer flex items-center gap-0.5"
                             title="Placer ce compte dans la corbeille"
@@ -7421,16 +7542,24 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                           <button
                             type="button"
                             onClick={() => {
-                              if (confirm(`Confirmez-vous la suppression définitive du projet d'investissement "${proj.title}" ?`)) {
-                                onDeleteProject(proj.id);
-                                onAddAuditLog({
-                                  author: currentAdminName,
-                                  date: new Date().toLocaleString('fr-FR'),
-                                  actionType: 'delete_project',
-                                  description: `Suppression du projet d'investissement "${proj.title}" (${proj.id})`,
-                                  entityType: 'subscription'
-                                });
-                              }
+                              setConfirmModal({
+                                isOpen: true,
+                                title: 'Supprimer cette opération d’investissement ?',
+                                message: `Confirmez-vous la suppression définitive du projet d'investissement "${proj.title}" ?`,
+                                onConfirm: async () => {
+                                  const ok = await Promise.resolve(onDeleteProject(proj.id));
+                                  if (ok !== false) {
+                                    onAddAuditLog({
+                                      author: currentAdminName,
+                                      date: new Date().toLocaleString('fr-FR'),
+                                      actionType: 'delete_project',
+                                      description: `Suppression du projet d'investissement "${proj.title}" (${proj.id})`,
+                                      entityType: 'subscription'
+                                    });
+                                  }
+                                  setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+                                }
+                              });
                             }}
                             className="w-full mt-2 py-1 rounded bg-red-50 hover:bg-red-100 text-red-600 font-bold text-[10px] cursor-pointer flex items-center justify-center gap-1 transition-colors"
                             title="Supprimer ce projet"
@@ -7460,9 +7589,24 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      if (confirm("Purger toutes les demandes de souscription ?")) {
-                        onPurgeTestData('requests');
-                      }
+                      setConfirmModal({
+                        isOpen: true,
+                        title: 'Purger toutes les souscriptions ?',
+                        message: 'Purger toutes les demandes de souscription et de trésorerie enregistrées en base de données ?',
+                        onConfirm: async () => {
+                          const ok = await Promise.resolve(onPurgeTestData('requests'));
+                          if (ok !== false) {
+                            onAddAuditLog({
+                              author: currentAdminName,
+                              date: new Date().toLocaleString('fr-FR'),
+                              actionType: 'purge_requests',
+                              description: 'Purge complète des demandes de souscription',
+                              entityType: 'subscription'
+                            });
+                          }
+                          setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+                        }
+                      });
                     }}
                     className="text-[10px] text-red-600 hover:underline font-bold cursor-pointer"
                   >
@@ -7568,23 +7712,31 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                           <button
                             type="button"
                             disabled={Boolean(processingSubIds[sub.id])}
-                            onClick={async () => {
+                            onClick={() => {
                               if (processingSubIds[sub.id]) return;
-                              if (confirm(`Confirmez-vous la suppression de la souscription ${sub.id} pour ${sub.investorName} ?`)) {
-                                setProcessingSubIds((prev) => ({ ...prev, [sub.id]: true }));
-                                try {
-                                  await Promise.resolve(onDeleteSubscription(sub.id));
-                                  onAddAuditLog({
-                                    author: currentAdminName,
-                                    date: new Date().toLocaleString('fr-FR'),
-                                    actionType: 'delete_subscription',
-                                    description: `Suppression de la souscription ${sub.id} pour ${sub.investorName}`,
-                                    entityType: 'subscription'
-                                  });
-                                } finally {
-                                  setProcessingSubIds((prev) => ({ ...prev, [sub.id]: false }));
+                              setConfirmModal({
+                                isOpen: true,
+                                title: 'Supprimer cette souscription ?',
+                                message: `Confirmez-vous la suppression de la souscription ${sub.id} pour ${sub.investorName} ?`,
+                                onConfirm: async () => {
+                                  setProcessingSubIds((prev) => ({ ...prev, [sub.id]: true }));
+                                  try {
+                                    const ok = await Promise.resolve(onDeleteSubscription(sub.id));
+                                    if (ok !== false) {
+                                      onAddAuditLog({
+                                        author: currentAdminName,
+                                        date: new Date().toLocaleString('fr-FR'),
+                                        actionType: 'delete_subscription',
+                                        description: `Suppression de la souscription ${sub.id} pour ${sub.investorName}`,
+                                        entityType: 'subscription'
+                                      });
+                                    }
+                                  } finally {
+                                    setProcessingSubIds((prev) => ({ ...prev, [sub.id]: false }));
+                                    setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+                                  }
                                 }
-                              }
+                              });
                             }}
                             className="px-2 py-1 rounded bg-red-50 hover:bg-red-100 text-red-700 font-bold text-[11px] cursor-pointer flex items-center gap-0.5 disabled:opacity-50"
                             title="Supprimer définitivement cette demande"
@@ -7664,20 +7816,24 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          if (
-                            confirm(
-                              `Confirmez-vous la suppression du partage de dividende ${dist.reference} (${dist.period}) ?`
-                            )
-                          ) {
-                            onDeleteProfitDistribution(dist.id);
-                            onAddAuditLog({
-                              author: currentAdminName,
-                              date: new Date().toLocaleString('fr-FR'),
-                              actionType: 'delete_profit_distribution',
-                              description: `Suppression de la distribution de dividende ${dist.reference} (${dist.period})`,
-                              entityType: 'wallet'
-                            });
-                          }
+                          setConfirmModal({
+                            isOpen: true,
+                            title: 'Supprimer ce partage de dividende ?',
+                            message: `Confirmez-vous la suppression du partage de dividende ${dist.reference} (${dist.period}) ?`,
+                            onConfirm: async () => {
+                              const ok = await Promise.resolve(onDeleteProfitDistribution(dist.id));
+                              if (ok !== false) {
+                                onAddAuditLog({
+                                  author: currentAdminName,
+                                  date: new Date().toLocaleString('fr-FR'),
+                                  actionType: 'delete_profit_distribution',
+                                  description: `Suppression de la distribution de dividende ${dist.reference} (${dist.period})`,
+                                  entityType: 'wallet'
+                                });
+                              }
+                              setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+                            }
+                          });
                         }}
                         className="px-2.5 py-1 rounded bg-red-50 hover:bg-red-100 text-red-600 font-bold text-[11px] cursor-pointer flex items-center gap-1 shrink-0"
                         title="Supprimer cette opération de dividende"
@@ -7864,16 +8020,24 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          if (confirm(`Supprimer définitivement l'activité "${act.title}" ?`)) {
-                            onDeleteInvestorActivity(act.id);
-                            onAddAuditLog({
-                              author: currentAdminName,
-                              date: new Date().toLocaleString('fr-FR'),
-                              actionType: 'delete_course',
-                              description: `Suppression de l'activité investisseur "${act.title}"`,
-                              entityType: 'subscription'
-                            });
-                          }
+                          setConfirmModal({
+                            isOpen: true,
+                            title: 'Supprimer cette activité ?',
+                            message: `Supprimer définitivement l'activité "${act.title}" ?`,
+                            onConfirm: async () => {
+                              const ok = await Promise.resolve(onDeleteInvestorActivity(act.id));
+                              if (ok !== false) {
+                                onAddAuditLog({
+                                  author: currentAdminName,
+                                  date: new Date().toLocaleString('fr-FR'),
+                                  actionType: 'delete_course',
+                                  description: `Suppression de l'activité investisseur "${act.title}"`,
+                                  entityType: 'subscription'
+                                });
+                              }
+                              setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+                            }
+                          });
                         }}
                         className="px-2.5 py-1 rounded bg-red-50 hover:bg-red-100 text-red-600 font-bold text-[11px] cursor-pointer flex items-center gap-1 shrink-0"
                       >
@@ -8031,16 +8195,24 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          if (confirm(`Supprimer définitivement le document "${doc.title}" ?`)) {
-                            onDeleteInvestorDocument(doc.id);
-                            onAddAuditLog({
-                              author: currentAdminName,
-                              date: new Date().toLocaleString('fr-FR'),
-                              actionType: 'delete_course',
-                              description: `Suppression du document investisseur "${doc.title}"`,
-                              entityType: 'subscription'
-                            });
-                          }
+                          setConfirmModal({
+                            isOpen: true,
+                            title: 'Supprimer ce document ?',
+                            message: `Supprimer définitivement le document "${doc.title}" ?`,
+                            onConfirm: async () => {
+                              const ok = await Promise.resolve(onDeleteInvestorDocument(doc.id));
+                              if (ok !== false) {
+                                onAddAuditLog({
+                                  author: currentAdminName,
+                                  date: new Date().toLocaleString('fr-FR'),
+                                  actionType: 'delete_course',
+                                  description: `Suppression du document investisseur "${doc.title}"`,
+                                  entityType: 'subscription'
+                                });
+                              }
+                              setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+                            }
+                          });
                         }}
                         className="px-2.5 py-1 rounded bg-red-50 hover:bg-red-100 text-red-600 font-bold text-[11px] cursor-pointer flex items-center gap-1 shrink-0"
                       >
@@ -8833,16 +9005,24 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                               <button
                                 type="button"
                                 onClick={() => {
-                                  if (confirm(`Confirmez-vous la suppression définitive de la demande ${req.reference} (${req.type}) pour ${req.investorName} ?`)) {
-                                    onDeleteFundRequest(req.id);
-                                    onAddAuditLog({
-                                      author: currentAdminName,
-                                      date: new Date().toLocaleString('fr-FR'),
-                                      actionType: 'delete_fund_request',
-                                      description: `Suppression de la demande de trésorerie ${req.reference} (${req.type}) pour ${req.investorName}`,
-                                      entityType: 'wallet'
-                                    });
-                                  }
+                                  setConfirmModal({
+                                    isOpen: true,
+                                    title: 'Supprimer cette demande de fonds ?',
+                                    message: `Confirmez-vous la suppression définitive de la demande ${req.reference} (${req.type}) pour ${req.investorName} ?`,
+                                    onConfirm: async () => {
+                                      const ok = await Promise.resolve(onDeleteFundRequest(req.id));
+                                      if (ok !== false) {
+                                        onAddAuditLog({
+                                          author: currentAdminName,
+                                          date: new Date().toLocaleString('fr-FR'),
+                                          actionType: 'delete_fund_request',
+                                          description: `Suppression de la demande de trésorerie ${req.reference} (${req.type}) pour ${req.investorName}`,
+                                          entityType: 'wallet'
+                                        });
+                                      }
+                                      setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+                                    }
+                                  });
                                 }}
                                 className="px-2.5 py-1.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors"
                                 title="Supprimer définitivement cette demande"
@@ -9900,9 +10080,16 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    if (confirm("Confirmez-vous la suppression intégrale de tout le journal d'audit ?\n\nToutes les traces d'actions seront définitivement effacées.")) {
-                      onClearAuditLogs();
-                    }
+                    setConfirmModal({
+                      isOpen: true,
+                      title: 'Vider le journal d’audit ?',
+                      message:
+                        "Confirmez-vous la suppression intégrale de tout le journal d'audit ? Toutes les traces d'actions seront définitivement effacées.",
+                      onConfirm: async () => {
+                        await Promise.resolve(onClearAuditLogs());
+                        setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+                      }
+                    });
                   }}
                   className="py-1.5 px-3 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 font-bold text-xs flex items-center gap-1 cursor-pointer transition-colors"
                 >
@@ -9984,9 +10171,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            if (confirm(`Supprimer cette entrée du journal d'audit ?\n\n"${log.description}"`)) {
-                              onDeleteAuditLog(log.id);
-                            }
+                            setConfirmModal({
+                              isOpen: true,
+                              title: 'Supprimer cette entrée d’audit ?',
+                              message: `Supprimer définitivement cette entrée du journal d'audit : "${log.description}" ?`,
+                              onConfirm: async () => {
+                                await Promise.resolve(onDeleteAuditLog(log.id));
+                                setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+                              }
+                            });
                           }}
                           className="p-1 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer transition-colors"
                           title="Supprimer cette ligne d'audit"
@@ -10098,24 +10291,34 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           MODAL: CONFIRMATION GÉNÉRIQUE
           ========================================================================= */}
       {confirmModal.isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fadeIn">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fadeIn">
           <div className="w-full max-w-sm bg-white rounded-2xl shadow-2xl p-4 space-y-3 border border-slate-200">
             <h3 className="font-syne text-sm font-bold text-slate-900">{confirmModal.title}</h3>
             <p className="text-xs text-slate-600">{confirmModal.message}</p>
             <div className="flex gap-2 pt-2">
               <button
                 type="button"
+                disabled={confirmModalBusy}
                 onClick={() => setConfirmModal((prev) => ({ ...prev, isOpen: false }))}
-                className="flex-1 py-1.5 rounded-lg bg-slate-100 text-slate-700 font-bold text-xs cursor-pointer"
+                className="flex-1 py-1.5 rounded-lg bg-slate-100 text-slate-700 font-bold text-xs cursor-pointer disabled:opacity-50"
               >
                 Annuler
               </button>
               <button
                 type="button"
-                onClick={confirmModal.onConfirm}
-                className="flex-1 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold text-xs cursor-pointer shadow-sm"
+                disabled={confirmModalBusy}
+                onClick={async () => {
+                  if (confirmModalBusy) return;
+                  setConfirmModalBusy(true);
+                  try {
+                    await Promise.resolve(confirmModal.onConfirm());
+                  } finally {
+                    setConfirmModalBusy(false);
+                  }
+                }}
+                className="flex-1 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold text-xs cursor-pointer shadow-sm disabled:opacity-60"
               >
-                Confirmer
+                {confirmModalBusy ? 'Traitement...' : 'Confirmer'}
               </button>
             </div>
           </div>
@@ -10189,18 +10392,28 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            if (confirm(`Confirmez-vous la suppression du groupe "${grp.label}" ?\n\nCe groupe ne sera plus proposé dans les filtres de la boutique.`)) {
-                              if (onDeleteGroup) {
-                                onDeleteGroup(newGroupDomain, grp.id);
+                            setConfirmModal({
+                              isOpen: true,
+                              title: 'Supprimer ce groupe ?',
+                              message: `Confirmez-vous la suppression du groupe "${grp.label}" ? Ce groupe ne sera plus proposé dans les filtres de la boutique.`,
+                              onConfirm: async () => {
+                                let ok: boolean | void = true;
+                                if (onDeleteGroup) {
+                                  ok = await Promise.resolve(onDeleteGroup(newGroupDomain, grp.id));
+                                }
+                                if (ok !== false) {
+                                  onAddAuditLog({
+                                    author: currentAdminName,
+                                    date: new Date().toLocaleString('fr-FR'),
+                                    actionType: 'delete_custom_group',
+                                    description: `Suppression du groupe "${grp.label}" au rayon ${newGroupDomain}`,
+                                    entityType: 'product'
+                                  });
+                                  setGroupModalFeedback(`Groupe "${grp.label}" supprimé définitivement.`);
+                                }
+                                setConfirmModal((prev) => ({ ...prev, isOpen: false }));
                               }
-                              onAddAuditLog({
-                                author: currentAdminName,
-                                date: new Date().toLocaleString('fr-FR'),
-                                actionType: 'delete_custom_group',
-                                description: `Suppression du groupe "${grp.label}" au rayon ${newGroupDomain}`,
-                                entityType: 'product'
-                              });
-                            }
+                            });
                           }}
                           className="px-2 py-1 rounded bg-red-50 hover:bg-red-100 text-red-600 font-bold text-[10px] cursor-pointer flex items-center gap-1 transition-colors"
                           title="Supprimer ce groupe"
@@ -10215,27 +10428,45 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               </div>
             </div>
 
+            {groupModalFeedback && (
+              <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-center justify-between gap-2">
+                <span>{groupModalFeedback}</span>
+                <button
+                  type="button"
+                  onClick={() => setGroupModalFeedback(null)}
+                  className="text-emerald-700 font-bold cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+
             {/* Formulaire d'ajout de nouveau groupe */}
             <form
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
                 if (!newGroupLabel.trim()) return;
                 const cleanLabel = newGroupLabel.trim();
                 const cleanId = cleanLabel.toLowerCase().replace(/[^a-z0-9]/g, '_');
+                let ok: boolean | void = true;
                 if (onAddGroup) {
-                  onAddGroup(newGroupDomain, { id: cleanId, label: cleanLabel, domain: newGroupDomain });
+                  ok = await Promise.resolve(
+                    onAddGroup(newGroupDomain, { id: cleanId, label: cleanLabel, domain: newGroupDomain })
+                  );
                 } else if (onAddCustomGroup) {
                   onAddCustomGroup(newGroupDomain, { id: cleanId, label: cleanLabel });
                 }
-                onAddAuditLog({
-                  author: currentAdminName,
-                  date: new Date().toLocaleString('fr-FR'),
-                  actionType: 'create_custom_group',
-                  description: `Création du groupe "${cleanLabel}" au rayon ${newGroupDomain}`,
-                  entityType: 'product'
-                });
-                alert(`Groupe / Famille "${cleanLabel}" créé avec succès pour le rayon ${newGroupDomain} !`);
-                setNewGroupLabel('');
+                if (ok !== false) {
+                  onAddAuditLog({
+                    author: currentAdminName,
+                    date: new Date().toLocaleString('fr-FR'),
+                    actionType: 'create_custom_group',
+                    description: `Création du groupe "${cleanLabel}" au rayon ${newGroupDomain}`,
+                    entityType: 'product'
+                  });
+                  setGroupModalFeedback(`Groupe / Famille "${cleanLabel}" créé avec succès pour le rayon ${newGroupDomain}.`);
+                  setNewGroupLabel('');
+                }
               }}
               className="space-y-3 text-xs pt-2 border-t border-slate-100"
             >

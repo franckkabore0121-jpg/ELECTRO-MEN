@@ -1142,6 +1142,24 @@ export async function releaseOperationShares(operationId: string, count: number)
   );
 }
 
+export async function resetAllCommittedOperationShares(): Promise<void> {
+  if (useMemoryStore) {
+    for (const inv of memOperationInventories.values()) {
+      inv.committedShares = 0;
+    }
+    return;
+  }
+  await getPool().query(`UPDATE app_operation_inventory SET committed_shares = 0`);
+}
+
+export async function resetAllOperationInventories(): Promise<void> {
+  if (useMemoryStore) {
+    memOperationInventories.clear();
+    return;
+  }
+  await getPool().query(`DELETE FROM app_operation_inventory`);
+}
+
 export async function listInvestors<T extends InvestorIdentity>(): Promise<T[]> {
   if (useMemoryStore) {
     return Array.from(memUsers.values())
@@ -1378,10 +1396,54 @@ export async function deleteInvestor(id: string): Promise<boolean> {
   return result.rowCount === 1;
 }
 
+export async function resetAllInvestorWallets(): Promise<number> {
+  if (useMemoryStore) {
+    let count = 0;
+    for (const [id, user] of memUsers.entries()) {
+      if (user.role === 'investor') {
+        const updated = {
+          ...cloneUser(user),
+          walletBalance: 0,
+          dividendsEarned: 0
+        } as StoredUser;
+        memUsers.set(id, updated);
+        count += 1;
+      }
+    }
+    return count;
+  }
+  const client = await getPool().connect();
+  try {
+    await client.query('BEGIN');
+    const result = await client.query(
+      `UPDATE app_users
+       SET payload = jsonb_set(
+         jsonb_set(payload, '{walletBalance}', '0'::jsonb, true),
+         '{dividendsEarned}', '0'::jsonb, true
+       )
+       WHERE role = 'investor'`
+    );
+    await client.query('COMMIT');
+    return result.rowCount ?? 0;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 export async function replaceInvestors<T extends InvestorIdentity>(investors: T[]): Promise<void> {
   if (useMemoryStore) {
+    const removedIds = new Set<string>();
     for (const [id, user] of memUsers.entries()) {
-      if (user.role === 'investor') memUsers.delete(id);
+      if (user.role === 'investor') {
+        memUsers.delete(id);
+        removedIds.add(id);
+      }
+    }
+    for (const [token, session] of memSessions.entries()) {
+      if (removedIds.has(session.userId)) memSessions.delete(token);
     }
     for (const investor of investors) {
       const stored = { ...investor, role: 'investor' } as StoredUser;
@@ -1407,8 +1469,15 @@ export async function replaceInvestors<T extends InvestorIdentity>(investors: T[
 
 export async function replaceUsersByRole<T extends StoredUser>(role: UserRole, users: T[]): Promise<void> {
   if (useMemoryStore) {
+    const removedIds = new Set<string>();
     for (const [id, user] of memUsers.entries()) {
-      if (user.role === role) memUsers.delete(id);
+      if (user.role === role) {
+        memUsers.delete(id);
+        removedIds.add(id);
+      }
+    }
+    for (const [token, session] of memSessions.entries()) {
+      if (removedIds.has(session.userId)) memSessions.delete(token);
     }
     for (const user of users) {
       memUsers.set(user.id, cloneUser(user));
@@ -1608,15 +1677,17 @@ export async function updateUser<T extends StoredUser>(id: string, user: T): Pro
   );
 }
 
-export async function deleteUser(id: string): Promise<void> {
+export async function deleteUser(id: string): Promise<boolean> {
   if (useMemoryStore) {
+    if (!memUsers.has(id)) return false;
     memUsers.delete(id);
     for (const [token, session] of memSessions.entries()) {
       if (session.userId === id) memSessions.delete(token);
     }
-    return;
+    return true;
   }
-  await getPool().query('DELETE FROM app_users WHERE id = $1', [id]);
+  const result = await getPool().query('DELETE FROM app_users WHERE id = $1', [id]);
+  return (result.rowCount ?? 0) === 1;
 }
 
 export async function createUserSession(tokenHash: string, userId: string, expiresAt: Date): Promise<void> {

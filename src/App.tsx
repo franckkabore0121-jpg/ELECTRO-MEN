@@ -211,13 +211,13 @@ export default function App() {
     ) => {
       if (!rawGroups || typeof rawGroups !== 'object' || Array.isArray(rawGroups)) return;
       const nextGroups = {
-        electronique: Array.isArray(rawGroups.electronique) && rawGroups.electronique.length > 0
+        electronique: Array.isArray(rawGroups.electronique)
           ? rawGroups.electronique
           : ELECTRONIQUE_GROUPS,
-        electrotechnique: Array.isArray(rawGroups.electrotechnique) && rawGroups.electrotechnique.length > 0
+        electrotechnique: Array.isArray(rawGroups.electrotechnique)
           ? rawGroups.electrotechnique
           : ELECTROTECHNIQUE_GROUPS,
-        informatique: Array.isArray(rawGroups.informatique) && rawGroups.informatique.length > 0
+        informatique: Array.isArray(rawGroups.informatique)
           ? rawGroups.informatique
           : INFORMATIQUE_GROUPS
       };
@@ -239,13 +239,13 @@ export default function App() {
       setMarketplaceBoutiques(cachedBoutiques);
     }
     const cachedCourses = loadOfflineCourses();
-    if (cachedCourses) setCourses(cachedCourses);
+    if (cachedCourses !== null) setCourses(cachedCourses);
     const cachedProjects = loadOfflineProjects();
-    if (cachedProjects && cachedProjects.length > 0) setProjects(cachedProjects);
+    if (cachedProjects !== null) setProjects(cachedProjects);
     const cachedActivities = loadOfflineActivities();
-    if (cachedActivities) setInvestorActivities(cachedActivities);
+    if (cachedActivities !== null) setInvestorActivities(cachedActivities);
     const cachedDocuments = loadOfflineDocuments();
-    if (cachedDocuments) setInvestorDocuments(cachedDocuments);
+    if (cachedDocuments !== null) setInvestorDocuments(cachedDocuments);
     const cachedConfig = loadOfflineConfig();
     if (cachedConfig) {
       if (cachedConfig.heroVideoUrl) setHeroVideoUrl(cachedConfig.heroVideoUrl);
@@ -463,13 +463,14 @@ export default function App() {
       setIsLoadingProducts(false);
       return;
     }
-    void fetchProductsNow(!isCatalogCacheFresh(), false);
+    // Always reconcile with live database on page load/F5 while keeping cached UI immediate
+    void fetchProductsNow(!isCatalogCacheFresh(), true);
   }, [fetchProductsNow, hydrateFromOfflineCache]);
 
   // Courses state with Admin mutability + offline snapshot persistence
   const [courses, setCourses] = useState<Course[]>(() => {
     const cached = loadOfflineCourses();
-    if (cached) return cached;
+    if (cached !== null) return cached;
     try {
       const saved = localStorage.getItem('electromen_courses');
       if (saved !== null) {
@@ -494,10 +495,13 @@ export default function App() {
   // Investment Projects state with Admin mutability
   const [projects, setProjects] = useState<InvestmentProject[]>(() => {
     const cached = loadOfflineProjects();
-    if (cached && cached.length > 0) return cached;
+    if (cached !== null) return cached;
     try {
       const saved = localStorage.getItem('electromen_projects');
-      if (saved) return JSON.parse(saved);
+      if (saved !== null) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
     } catch {
       // fallback
     }
@@ -936,17 +940,23 @@ export default function App() {
     setCustomOrders((prev) => prev.map((item) => (item.id === id ? data.order : item)));
   };
 
-  const handleDeleteCustomOrder = async (id: string) => {
-    const response = await fetch(`/api/admin/custom-orders/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-      credentials: 'same-origin'
-    });
-    const data = await response.json();
-    if (!response.ok || !data.success) {
-      alert(data.error || 'Suppression impossible.');
-      return;
+  const handleDeleteCustomOrder = async (id: string): Promise<boolean> => {
+    try {
+      const response = await fetch(withNoCacheParam(`/api/admin/custom-orders/${encodeURIComponent(id)}`), {
+        method: 'DELETE',
+        ...NO_CACHE_FETCH_INIT
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.success) {
+        alert(data.error || 'Suppression impossible.');
+        return false;
+      }
+      setCustomOrders((prev) => prev.filter((item) => item.id !== id));
+      return true;
+    } catch {
+      alert('Erreur réseau lors de la suppression de la commande.');
+      return false;
     }
-    setCustomOrders((prev) => prev.filter((item) => item.id !== id));
   };
 
   const handleToggleInvestorChat = async () => {
@@ -1322,7 +1332,9 @@ export default function App() {
     let isMounted = true;
     const fetchServerInvestors = async () => {
       try {
-        const res = await fetch('/api/admin/investors', { credentials: 'same-origin' });
+        const res = await fetch(withNoCacheParam('/api/admin/investors'), {
+          ...NO_CACHE_FETCH_INIT
+        });
         if (res.ok) {
           const data = await res.json();
           if (data && Array.isArray(data.investors) && isMounted) {
@@ -1691,9 +1703,9 @@ export default function App() {
     const cached = loadOfflineGroups();
     if (cached) {
       return {
-        electronique: Array.isArray(cached.electronique) && cached.electronique.length > 0 ? cached.electronique : ELECTRONIQUE_GROUPS,
-        electrotechnique: Array.isArray(cached.electrotechnique) && cached.electrotechnique.length > 0 ? cached.electrotechnique : ELECTROTECHNIQUE_GROUPS,
-        informatique: Array.isArray(cached.informatique) && cached.informatique.length > 0 ? cached.informatique : INFORMATIQUE_GROUPS
+        electronique: Array.isArray(cached.electronique) ? cached.electronique : ELECTRONIQUE_GROUPS,
+        electrotechnique: Array.isArray(cached.electrotechnique) ? cached.electrotechnique : ELECTROTECHNIQUE_GROUPS,
+        informatique: Array.isArray(cached.informatique) ? cached.informatique : INFORMATIQUE_GROUPS
       };
     }
     return {
@@ -1867,7 +1879,7 @@ export default function App() {
         adminCourseEnrollmentsData
       ] = await Promise.all([
         shouldFetchPublic
-          ? fetchProductsNow(false, forcePublicRefresh)
+          ? fetchProductsNow(false, forcePublicRefresh || Boolean(currentAdminRole))
           : Promise.resolve(),
         canReadAdminOperations
           ? fetchSnapshot<{ operations: InvestmentProject[] }>('/api/admin/operations', controller.signal)
@@ -2309,30 +2321,32 @@ export default function App() {
     }
   };
 
-  const handleAdminDeleteProduct = async (id: string) => {
+  const handleAdminDeleteProduct = async (id: string): Promise<boolean> => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       alert('Connexion Internet requise : impossible de supprimer un produit en mode hors ligne.');
-      return;
+      return false;
     }
-    const previous = products;
-    const optimisticNext = products.filter((p) => p.id !== id);
-    setProducts(optimisticNext);
     try {
       const res = await fetch(withNoCacheParam(`/api/admin/products/${encodeURIComponent(id)}`), {
         method: 'DELETE',
         ...NO_CACHE_FETCH_INIT
       });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setProducts(previous);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
         alert(data.error || 'Suppression du produit refusée par le serveur.');
-      } else {
-        saveOfflineProducts(optimisticNext);
-        markCatalogCacheUpdated();
+        return false;
       }
+      setProducts((prev) => {
+        const next = prev.filter((p) => p.id !== id);
+        saveOfflineProducts(next);
+        return next;
+      });
+      setSelectedProduct((prev) => (prev?.id === id ? null : prev));
+      invalidateCatalogCache();
+      return true;
     } catch {
-      setProducts(previous);
       alert('Erreur réseau lors de la suppression du produit.');
+      return false;
     }
   };
 
@@ -2482,28 +2496,28 @@ export default function App() {
     }
   };
 
-  const handleAdminDeleteCourse = async (id: string) => {
-    const previous = courses;
-    const previousAdmin = adminCoursesList;
-    setCourses((prev) => prev.filter((c) => c.id !== id));
-    setAdminCoursesList((prev) => (prev ? prev.filter((c) => c.id !== id) : prev));
+  const handleAdminDeleteCourse = async (id: string): Promise<boolean> => {
     try {
-      const res = await fetch(`/api/admin/courses/${encodeURIComponent(id)}`, {
+      const res = await fetch(withNoCacheParam(`/api/admin/courses/${encodeURIComponent(id)}`), {
         method: 'DELETE',
-        credentials: 'same-origin'
+        ...NO_CACHE_FETCH_INIT
       });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setCourses(previous);
-        setAdminCoursesList(previousAdmin);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
         alert(data.error || 'Suppression de la formation refusée par le serveur.');
-        return;
+        return false;
       }
+      setCourses((prev) => {
+        const next = prev.filter((c) => c.id !== id);
+        saveOfflineCourses(next);
+        return next;
+      });
+      setAdminCoursesList((prev) => (prev ? prev.filter((c) => c.id !== id) : prev));
       invalidateCatalogCache();
+      return true;
     } catch {
-      setCourses(previous);
-      setAdminCoursesList(previousAdmin);
       alert('Erreur réseau lors de la suppression de la formation.');
+      return false;
     }
   };
 
@@ -2573,18 +2587,24 @@ export default function App() {
     void refreshUserCourseEnrollments();
   };
 
-  const handleAdminDeleteCourseEnrollment = async (id: string) => {
-    const res = await fetch(`/api/admin/course-enrollments/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-      credentials: 'same-origin'
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.success) {
-      alert(data.error || 'Suppression impossible.');
-      return;
+  const handleAdminDeleteCourseEnrollment = async (id: string): Promise<boolean> => {
+    try {
+      const res = await fetch(withNoCacheParam(`/api/admin/course-enrollments/${encodeURIComponent(id)}`), {
+        method: 'DELETE',
+        ...NO_CACHE_FETCH_INIT
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        alert(data.error || 'Suppression impossible.');
+        return false;
+      }
+      setAdminCourseEnrollments((prev) => prev.filter((e) => e.id !== id));
+      setUserCourseEnrollments((prev) => prev.filter((e) => e.id !== id));
+      return true;
+    } catch {
+      alert('Erreur réseau lors de la suppression de l’inscription.');
+      return false;
     }
-    setAdminCourseEnrollments((prev) => prev.filter((e) => e.id !== id));
-    setUserCourseEnrollments((prev) => prev.filter((e) => e.id !== id));
   };
 
   const handleAdminUpdateProject = async (updated: InvestmentProject) => {
@@ -2924,22 +2944,22 @@ export default function App() {
     }
   };
 
-  const handleAdminDeleteInvestor = async (investorId: string) => {
-    const previous = registeredInvestors;
-    setRegisteredInvestors((prev) => prev.filter((inv) => inv.id !== investorId));
+  const handleAdminDeleteInvestor = async (investorId: string): Promise<boolean> => {
     try {
-      const res = await fetch(`/api/admin/investors/${encodeURIComponent(investorId)}`, {
+      const res = await fetch(withNoCacheParam(`/api/admin/investors/${encodeURIComponent(investorId)}`), {
         method: 'DELETE',
-        credentials: 'same-origin'
+        ...NO_CACHE_FETCH_INIT
       });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setRegisteredInvestors(previous);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
         alert(data.error || 'Suppression de l’investisseur refusée par le serveur.');
+        return false;
       }
+      setRegisteredInvestors((prev) => prev.filter((inv) => inv.id !== investorId));
+      return true;
     } catch {
-      setRegisteredInvestors(previous);
       alert('Erreur réseau lors de la suppression de l’investisseur.');
+      return false;
     }
   };
 
@@ -3080,130 +3100,158 @@ export default function App() {
     }
   };
 
-  const handleAdminDeleteSubscription = async (subId: string) => {
-    const previous = subscriptions;
-    setSubscriptions((prev) => prev.filter((s) => s.id !== subId));
+  const handleAdminDeleteSubscription = async (subId: string): Promise<boolean> => {
     try {
-      const res = await fetch(`/api/admin/subscriptions/${encodeURIComponent(subId)}`, {
+      const res = await fetch(withNoCacheParam(`/api/admin/subscriptions/${encodeURIComponent(subId)}`), {
         method: 'DELETE',
-        credentials: 'same-origin'
+        ...NO_CACHE_FETCH_INIT
       });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setSubscriptions(previous);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
         alert(data.error || 'Suppression de la souscription refusée.');
+        return false;
       }
+      setSubscriptions((prev) => prev.filter((s) => s.id !== subId));
+      return true;
     } catch {
-      setSubscriptions(previous);
       alert('Erreur réseau lors de la suppression de la souscription.');
+      return false;
     }
   };
 
-  const handleAdminDeleteFundRequest = async (reqId: string) => {
-    const previous = fundRequests;
-    setFundRequests((prev) => prev.filter((r) => r.id !== reqId));
+  const handleAdminDeleteFundRequest = async (reqId: string): Promise<boolean> => {
     try {
-      const res = await fetch(`/api/admin/fund-requests/${encodeURIComponent(reqId)}`, {
+      const res = await fetch(withNoCacheParam(`/api/admin/fund-requests/${encodeURIComponent(reqId)}`), {
         method: 'DELETE',
-        credentials: 'same-origin'
+        ...NO_CACHE_FETCH_INIT
       });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setFundRequests(previous);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
         alert(data.error || 'Suppression de la demande refusée.');
+        return false;
       }
+      setFundRequests((prev) => prev.filter((r) => r.id !== reqId));
+      return true;
     } catch {
-      setFundRequests(previous);
       alert('Erreur réseau lors de la suppression de la demande.');
+      return false;
     }
   };
 
-  const handleAdminDeleteProject = async (projectId: string) => {
-    const previous = projects;
-    setProjects((prev) => prev.filter((p) => p.id !== projectId));
+  const handleAdminDeleteProject = async (projectId: string): Promise<boolean> => {
     try {
-      const res = await fetch(`/api/admin/operations/${encodeURIComponent(projectId)}`, {
+      const res = await fetch(withNoCacheParam(`/api/admin/operations/${encodeURIComponent(projectId)}`), {
         method: 'DELETE',
-        credentials: 'same-origin'
+        ...NO_CACHE_FETCH_INIT
       });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setProjects(previous);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
         alert(data.error || 'Suppression de l’opération refusée.');
+        return false;
       }
+      setProjects((prev) => {
+        const next = prev.filter((p) => p.id !== projectId);
+        saveOfflineProjects(next);
+        return next;
+      });
+      invalidateCatalogCache();
+      return true;
     } catch {
-      setProjects(previous);
       alert('Erreur réseau lors de la suppression de l’opération.');
+      return false;
     }
   };
 
-  const handleAdminDeleteProfitDistribution = async (distId: string) => {
-    const previous = profitDistributions;
-    setProfitDistributions((prev) => prev.filter((d) => d.id !== distId));
+  const handleAdminDeleteProfitDistribution = async (distId: string): Promise<boolean> => {
     try {
-      const res = await fetch(`/api/admin/profit-distributions/${encodeURIComponent(distId)}`, {
+      const res = await fetch(withNoCacheParam(`/api/admin/profit-distributions/${encodeURIComponent(distId)}`), {
         method: 'DELETE',
-        credentials: 'same-origin'
+        ...NO_CACHE_FETCH_INIT
       });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setProfitDistributions(previous);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
         alert(data.error || 'Suppression de la distribution refusée.');
+        return false;
       }
+      setProfitDistributions((prev) => prev.filter((d) => d.id !== distId));
+      return true;
     } catch {
-      setProfitDistributions(previous);
       alert('Erreur réseau lors de la suppression de la distribution.');
+      return false;
     }
   };
 
-  const handleAdminDeleteInvestorMessage = async (msgId: string) => {
-    const previous = investorMessages;
-    setInvestorMessages((prev) => prev.filter((m) => m.id !== msgId));
+  const handleAdminDeleteInvestorMessage = async (msgId: string): Promise<boolean> => {
     try {
-      const res = await fetch(`/api/admin/messages/${encodeURIComponent(msgId)}`, {
+      const res = await fetch(withNoCacheParam(`/api/admin/messages/${encodeURIComponent(msgId)}`), {
         method: 'DELETE',
-        credentials: 'same-origin'
+        ...NO_CACHE_FETCH_INIT
       });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setInvestorMessages(previous);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
         alert(data.error || 'Suppression du message refusée.');
+        return false;
       }
+      setInvestorMessages((prev) => prev.filter((m) => m.id !== msgId));
+      return true;
     } catch {
-      setInvestorMessages(previous);
       alert('Erreur réseau lors de la suppression du message.');
+      return false;
     }
   };
 
-  const handleAdminClearInvestorMessages = async () => {
-    const previous = investorMessages;
-    setInvestorMessages([]);
+  const handleAdminClearInvestorMessages = async (): Promise<boolean> => {
     try {
-      const res = await fetch('/api/admin/messages', {
+      const res = await fetch(withNoCacheParam('/api/admin/messages'), {
         method: 'DELETE',
-        credentials: 'same-origin'
+        ...NO_CACHE_FETCH_INIT
       });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setInvestorMessages(previous);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
         alert(data.error || 'Suppression du fil de discussion refusée.');
+        return false;
+      }
+      setInvestorMessages([]);
+      return true;
+    } catch {
+      alert('Erreur réseau lors de la suppression des messages.');
+      return false;
+    }
+  };
+
+  const handleAdminPurgeTestData = async (
+    target: 'all' | 'requests' | 'investors' | 'wallets'
+  ): Promise<boolean> => {
+    try {
+      const res = await fetch(withNoCacheParam('/api/admin/purge'), {
+        method: 'POST',
+        ...NO_CACHE_FETCH_INIT,
+        headers: {
+          ...NO_CACHE_FETCH_INIT.headers,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ target })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        alert(data.error || 'La purge en base de données a été refusée par le serveur.');
+        return false;
       }
     } catch {
-      setInvestorMessages(previous);
-      alert('Erreur réseau lors de la suppression des messages.');
+      alert('Erreur réseau lors de la purge en base de données.');
+      return false;
     }
-  };
 
-  const handleAdminPurgeTestData = (target: 'all' | 'requests' | 'investors' | 'wallets') => {
     if (target === 'requests' || target === 'all') {
       setSubscriptions([]);
       setFundRequests([]);
       setEmails([]);
       setCartItems([]);
+      setProjects((prev) => prev.map((p) => ({ ...p, subscribedShares: 0 })));
       try {
-        localStorage.removeItem('electromen_subscriptions');
-        localStorage.removeItem('electromen_fund_requests');
-        localStorage.removeItem('electromen_emails');
+        localStorage.setItem('electromen_subscriptions', '[]');
+        localStorage.setItem('electromen_fund_requests', '[]');
+        localStorage.setItem('electromen_emails', '[]');
       } catch {}
     }
     if (target === 'investors' || target === 'all') {
@@ -3215,51 +3263,68 @@ export default function App() {
     if (target === 'wallets' || target === 'all') {
       setWalletsByEmail({});
       setTransactions([]);
+      setProfitDistributions([]);
       try {
-        localStorage.removeItem('electromen_wallets_by_email');
-        localStorage.removeItem('electromen_transactions');
+        localStorage.setItem('electromen_wallets_by_email', '{}');
+        localStorage.setItem('electromen_transactions', '[]');
+        localStorage.setItem('electromen_profit_distributions', '[]');
       } catch {}
     }
     if (target === 'all') {
-      setProfitDistributions([]);
       setInvestorMessages([]);
       setInvestorActivities([]);
       setInvestorDocuments([]);
+      setCustomOrders([]);
+      setAdminCourseEnrollments([]);
+      saveOfflineActivities([]);
+      saveOfflineDocuments([]);
       try {
-        localStorage.removeItem('electromen_profit_distributions');
-        localStorage.removeItem('electromen_investor_messages');
-        localStorage.removeItem('electromen_investor_activities');
-        localStorage.removeItem('electromen_investor_documents');
+        localStorage.setItem('electromen_investor_messages', '[]');
+        localStorage.setItem('electromen_investor_activities', '[]');
+        localStorage.setItem('electromen_investor_documents', '[]');
       } catch {}
     }
+    invalidateCatalogCache();
+    return true;
   };
 
   // Group Management Handlers (Admin can add & delete any group including defaults)
-  const persistDomainGroups = (nextGroups: typeof domainGroups) => {
-    saveOfflineGroups(nextGroups);
-    markCatalogCacheUpdated();
-    void fetch(withNoCacheParam('/api/admin/groups'), {
-      ...NO_CACHE_FETCH_INIT,
-      method: 'PUT',
-      headers: {
-        ...NO_CACHE_FETCH_INIT.headers,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({ groups: nextGroups })
-    }).catch((err) => {
-      console.error('Unable to persist groups to PostgreSQL:', err);
-    });
+  const persistDomainGroups = async (nextGroups: typeof domainGroups): Promise<boolean> => {
+    try {
+      const res = await fetch(withNoCacheParam('/api/admin/groups'), {
+        ...NO_CACHE_FETCH_INIT,
+        method: 'PUT',
+        headers: {
+          ...NO_CACHE_FETCH_INIT.headers,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ groups: nextGroups })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        alert(data.error || 'Enregistrement des groupes refusé par le serveur.');
+        return false;
+      }
+      saveOfflineGroups(nextGroups);
+      invalidateCatalogCache();
+      return true;
+    } catch {
+      alert('Erreur réseau lors de la mise à jour des groupes.');
+      return false;
+    }
   };
 
-  const handleAdminAddGroup = (domain: 'electronique' | 'electrotechnique' | 'informatique', group: CategoryGroup) => {
-    setDomainGroups((prev) => {
-      const next = {
-        ...prev,
-        [domain]: [...prev[domain], group]
-      };
-      persistDomainGroups(next);
-      return next;
-    });
+  const handleAdminAddGroup = async (
+    domain: 'electronique' | 'electrotechnique' | 'informatique',
+    group: CategoryGroup
+  ): Promise<boolean> => {
+    const next = {
+      ...domainGroups,
+      [domain]: [...domainGroups[domain], group]
+    };
+    const saved = await persistDomainGroups(next);
+    if (!saved) return false;
+    setDomainGroups(next);
     handleAddAuditLog({
       author: currentAdminName,
       date: new Date().toLocaleString('fr-FR'),
@@ -3267,66 +3332,62 @@ export default function App() {
       description: `Ajout du groupe "${group.label}" (ID: ${group.id}) dans le domaine ${domain}`,
       entityType: 'system'
     });
+    return true;
   };
 
-  const handleAdminDeleteGroup = (domain: 'electronique' | 'electrotechnique' | 'informatique', groupId: string) => {
-    setDomainGroups((prev) => {
-      const next = {
-        ...prev,
-        [domain]: prev[domain].filter((g) => g.id !== groupId)
-      };
-      persistDomainGroups(next);
-      return next;
-    });
-    handleAddAuditLog({
-      author: currentAdminName,
-      date: new Date().toLocaleString('fr-FR'),
-      actionType: 'delete_group',
-      description: `Suppression du groupe ID "${groupId}" dans le domaine ${domain}`,
-      entityType: 'system'
-    });
+  const handleAdminDeleteGroup = async (
+    domain: 'electronique' | 'electrotechnique' | 'informatique',
+    groupId: string
+  ): Promise<boolean> => {
+    const next = {
+      ...domainGroups,
+      [domain]: domainGroups[domain].filter((g) => g.id !== groupId)
+    };
+    const saved = await persistDomainGroups(next);
+    if (!saved) return false;
+    setDomainGroups(next);
+    return true;
   };
 
   // Audit Logs Deletion Handlers
-  const handleAdminDeleteAuditLog = async (logId: string) => {
-    const previous = auditLogs;
-    setAuditLogs((prev) => prev.filter((l) => l.id !== logId));
+  const handleAdminDeleteAuditLog = async (logId: string): Promise<boolean> => {
     try {
-      const res = await fetch(`/api/admin/audit-logs/${encodeURIComponent(logId)}`, {
+      const res = await fetch(withNoCacheParam(`/api/admin/audit-logs/${encodeURIComponent(logId)}`), {
         method: 'DELETE',
-        credentials: 'same-origin'
+        ...NO_CACHE_FETCH_INIT
       });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setAuditLogs(previous);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
         alert(data.error || 'Suppression de la ligne d’audit refusée.');
+        return false;
       }
+      setAuditLogs((prev) => prev.filter((l) => l.id !== logId));
+      return true;
     } catch {
-      setAuditLogs(previous);
       alert('Erreur réseau lors de la suppression de l’audit.');
+      return false;
     }
   };
 
-  const handleAdminClearAuditLogs = async () => {
-    const previous = auditLogs;
-    setAuditLogs([]);
+  const handleAdminClearAuditLogs = async (): Promise<boolean> => {
     try {
-      const res = await fetch('/api/admin/audit-logs', {
+      const res = await fetch(withNoCacheParam('/api/admin/audit-logs'), {
         method: 'DELETE',
-        credentials: 'same-origin'
+        ...NO_CACHE_FETCH_INIT
       });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setAuditLogs(previous);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
         alert(data.error || 'Suppression du journal d’audit refusée.');
-        return;
+        return false;
       }
+      setAuditLogs([]);
       try {
         localStorage.removeItem('electromen_audit_logs');
       } catch {}
+      return true;
     } catch {
-      setAuditLogs(previous);
       alert('Erreur réseau lors de la purge de l’audit.');
+      return false;
     }
   };
 
@@ -3335,10 +3396,13 @@ export default function App() {
     const previous = investorActivities;
     setInvestorActivities((prev) => [act, ...prev]);
     try {
-      const res = await fetch('/api/admin/activities', {
+      const res = await fetch(withNoCacheParam('/api/admin/activities'), {
         method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
+        ...NO_CACHE_FETCH_INIT,
+        headers: {
+          ...NO_CACHE_FETCH_INIT.headers,
+          'Content-Type': 'application/json'
+        },
         body: JSON.stringify(act)
       });
       const data = await res.json().catch(() => ({}));
@@ -3348,30 +3412,40 @@ export default function App() {
         return;
       }
       if (data.activity) {
-        setInvestorActivities((prev) => [data.activity, ...prev.filter((a) => a.id !== act.id && a.id !== data.activity.id)]);
+        setInvestorActivities((prev) => {
+          const next = [data.activity, ...prev.filter((a) => a.id !== act.id && a.id !== data.activity.id)];
+          saveOfflineActivities(next);
+          return next;
+        });
       }
+      invalidateCatalogCache();
     } catch {
       setInvestorActivities(previous);
       alert('Erreur réseau lors de la publication de l’activité.');
     }
   };
 
-  const handleAdminDeleteActivity = async (actId: string) => {
-    const previous = investorActivities;
-    setInvestorActivities((prev) => prev.filter((a) => a.id !== actId));
+  const handleAdminDeleteActivity = async (actId: string): Promise<boolean> => {
     try {
-      const res = await fetch(`/api/admin/activities/${encodeURIComponent(actId)}`, {
+      const res = await fetch(withNoCacheParam(`/api/admin/activities/${encodeURIComponent(actId)}`), {
         method: 'DELETE',
-        credentials: 'same-origin'
+        ...NO_CACHE_FETCH_INIT
       });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setInvestorActivities(previous);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
         alert(data.error || 'Suppression de l’activité refusée.');
+        return false;
       }
+      setInvestorActivities((prev) => {
+        const next = prev.filter((a) => a.id !== actId);
+        saveOfflineActivities(next);
+        return next;
+      });
+      invalidateCatalogCache();
+      return true;
     } catch {
-      setInvestorActivities(previous);
       alert('Erreur réseau lors de la suppression de l’activité.');
+      return false;
     }
   };
 
@@ -3379,10 +3453,13 @@ export default function App() {
     const previous = investorDocuments;
     setInvestorDocuments((prev) => [doc, ...prev]);
     try {
-      const res = await fetch('/api/admin/documents', {
+      const res = await fetch(withNoCacheParam('/api/admin/documents'), {
         method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
+        ...NO_CACHE_FETCH_INIT,
+        headers: {
+          ...NO_CACHE_FETCH_INIT.headers,
+          'Content-Type': 'application/json'
+        },
         body: JSON.stringify(doc)
       });
       const data = await res.json().catch(() => ({}));
@@ -3392,30 +3469,40 @@ export default function App() {
         return;
       }
       if (data.document) {
-        setInvestorDocuments((prev) => [data.document, ...prev.filter((d) => d.id !== doc.id && d.id !== data.document.id)]);
+        setInvestorDocuments((prev) => {
+          const next = [data.document, ...prev.filter((d) => d.id !== doc.id && d.id !== data.document.id)];
+          saveOfflineDocuments(next);
+          return next;
+        });
       }
+      invalidateCatalogCache();
     } catch {
       setInvestorDocuments(previous);
       alert('Erreur réseau lors de l’ajout du document.');
     }
   };
 
-  const handleAdminDeleteDocument = async (docId: string) => {
-    const previous = investorDocuments;
-    setInvestorDocuments((prev) => prev.filter((d) => d.id !== docId));
+  const handleAdminDeleteDocument = async (docId: string): Promise<boolean> => {
     try {
-      const res = await fetch(`/api/admin/documents/${encodeURIComponent(docId)}`, {
+      const res = await fetch(withNoCacheParam(`/api/admin/documents/${encodeURIComponent(docId)}`), {
         method: 'DELETE',
-        credentials: 'same-origin'
+        ...NO_CACHE_FETCH_INIT
       });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setInvestorDocuments(previous);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
         alert(data.error || 'Suppression du document refusée.');
+        return false;
       }
+      setInvestorDocuments((prev) => {
+        const next = prev.filter((d) => d.id !== docId);
+        saveOfflineDocuments(next);
+        return next;
+      });
+      invalidateCatalogCache();
+      return true;
     } catch {
-      setInvestorDocuments(previous);
       alert('Erreur réseau lors de la suppression du document.');
+      return false;
     }
   };
 
@@ -3429,12 +3516,25 @@ export default function App() {
       });
     } catch {}
 
+    invalidateCatalogCache();
+    saveOfflineProducts([]);
+    saveOfflineProjects([]);
+    saveOfflineCourses([]);
+    saveOfflineActivities([]);
+    saveOfflineDocuments([]);
+    saveOfflineGroups({});
+
     setCurrentProfile(null);
+    setInvestorPortfolio(null);
     setSubscriptions([]);
     setFundRequests([]);
     setRegisteredInvestors([]);
     setProjects([]);
     setCourses([]);
+    setAdminCoursesList([]);
+    setAdminCourseEnrollments([]);
+    setUserCourseEnrollments([]);
+    setCustomOrders([]);
     setProducts([]);
     setProfitDistributions([]);
     setWalletsByEmail({});

@@ -56,6 +56,9 @@ import {
   replaceUsersByRole,
   reserveOperationShares,
   releaseOperationShares,
+  resetAllCommittedOperationShares,
+  resetAllInvestorWallets,
+  resetAllOperationInventories,
   saveInvestorPasswordResetOtp,
   saveUserOtp,
   updateUser,
@@ -92,6 +95,7 @@ import {
   deleteApplicationRecord,
   FundRequestRuleError,
   initializeApplicationStore,
+  invalidateApplicationDataCache,
   isApplicationStoreDegraded,
   readApplicationData,
   readInvestorSubscriptions,
@@ -232,7 +236,13 @@ function applyNoCacheHeaders(res: Response): void {
 }
 
 app.use('/api', (req: Request, res: Response, next: NextFunction) => {
-  if (req.method === 'GET' || req.method === 'HEAD' || req.path.startsWith('/products') || req.path.startsWith('/admin/products')) {
+  if (
+    req.method === 'GET' ||
+    req.method === 'HEAD' ||
+    req.method === 'DELETE' ||
+    req.path.startsWith('/products') ||
+    req.path.startsWith('/admin')
+  ) {
     applyNoCacheHeaders(res);
   }
   next();
@@ -2874,6 +2884,7 @@ app.delete('/api/admin/fund-requests/:id', asyncRoute(async (req: Request, res: 
   if (!await hasPrincipalAdminSession(req)) {
     return res.status(403).json({ success: false, error: 'Seul l’administrateur principal peut supprimer une demande de fonds.' });
   }
+  const admin = await getAuthenticatedAdmin(req);
   const id = validateSafeId(req.params.id);
   if (!id) return res.status(400).json({ success: false, error: 'Identifiant invalide.' });
 
@@ -2881,8 +2892,18 @@ app.delete('/api/admin/fund-requests/:id', asyncRoute(async (req: Request, res: 
   const target = all.find((r) => r.id === id);
   if (!target) return res.status(404).json({ success: false, error: 'Demande introuvable.' });
 
-  await archiveItem('fund-request', target.id, `${target.reference} (${target.investorName})`, target);
-  await deleteApplicationRecord('fund-requests', id);
+  const archiveId = await archiveItem('fund-request', target.id, `${target.reference} (${target.investorName})`, target);
+  try {
+    const deleted = await deleteApplicationRecord('fund-requests', id);
+    if (!deleted) {
+      await deleteArchiveRecord(archiveId);
+      return res.status(404).json({ success: false, error: 'Demande introuvable.' });
+    }
+  } catch (error) {
+    await deleteArchiveRecord(archiveId);
+    throw error;
+  }
+  await addServerAuditLog(admin?.name || 'Admin Principal', 'delete_fund_request', `Archivage demande de fonds ${target.reference}`, 'wallet', id);
   broadcastDataChanged('fund-requests');
   return res.json({ success: true, message: 'Demande de fonds archivée.' });
 }));
@@ -3160,8 +3181,17 @@ app.delete('/api/admin/profit-distributions/:id', asyncRoute(async (req: Request
   const existing = await readApplicationData<ServerProfitDistribution[]>('profit-distributions', []);
   const target = existing.find((item) => item.id === id);
   if (!target) return res.status(404).json({ success: false, error: 'Distribution introuvable.' });
-  await archiveItem('profit-distribution', target.id, `${target.sector} — ${target.operationTitle}`, target);
-  await deleteApplicationRecord('profit-distributions', id);
+  const archiveId = await archiveItem('profit-distribution', target.id, `${target.sector} — ${target.operationTitle}`, target);
+  try {
+    const deleted = await deleteApplicationRecord('profit-distributions', id);
+    if (!deleted) {
+      await deleteArchiveRecord(archiveId);
+      return res.status(404).json({ success: false, error: 'Distribution introuvable.' });
+    }
+  } catch (error) {
+    await deleteArchiveRecord(archiveId);
+    throw error;
+  }
   await addServerAuditLog(admin.name, 'delete_profit_distribution', `Archivage distribution "${target.projectName}"`, 'wallet', id);
   broadcastDataChanged('profits');
   return res.json({ success: true, message: 'Distribution archivée.' });
@@ -6382,6 +6412,73 @@ app.get('/api/admin/backup', sensitiveActionRateLimiter, asyncRoute(async (req: 
   res.json(backup);
 }));
 
+app.post('/api/admin/purge', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
+  if (!await hasPrincipalAdminSession(req)) {
+    return res.status(403).json({
+      success: false,
+      error: 'Une session de l’administrateur principal est requise pour purger les données.'
+    });
+  }
+  const admin = await getAuthenticatedAdmin(req);
+  const rawTarget = req.body?.target;
+  const allowedTargets = new Set(['requests', 'investors', 'wallets', 'all']);
+  if (typeof rawTarget !== 'string' || !allowedTargets.has(rawTarget)) {
+    return res.status(400).json({ success: false, error: 'Cible de purge invalide.' });
+  }
+  const target = rawTarget as 'requests' | 'investors' | 'wallets' | 'all';
+
+  if (target === 'requests' || target === 'all') {
+    await writeJson(SUBSCRIPTIONS_FILE, []);
+    await writeApplicationData('fund-requests', []);
+    await writeJson(CLAUSE_ACCEPTANCES_FILE, []);
+    await resetAllCommittedOperationShares();
+    const existingOps = await readJson<InvestmentOperation[]>(OPERATIONS_FILE, []);
+    if (existingOps.length > 0) {
+      await writeJson(
+        OPERATIONS_FILE,
+        existingOps.map((op) => ({ ...op, subscribedShares: 0 }))
+      );
+    }
+    broadcastDataChanged('fund-requests');
+    broadcastDataChanged('operations');
+  }
+  if (target === 'investors' || target === 'all') {
+    await replaceInvestors<ServerInvestorUser>([]);
+    await writeJson(CLAUSE_ACCEPTANCES_FILE, []);
+    broadcastDataChanged('investors');
+  }
+  if (target === 'wallets' || target === 'all') {
+    await resetAllInvestorWallets();
+    await writeApplicationData('wallet-transactions', []);
+    await writeJson(PROFIT_DISTRIBUTIONS_FILE, []);
+    broadcastDataChanged('investors');
+    broadcastDataChanged('profits');
+    broadcastDataChanged('fund-requests');
+  }
+  if (target === 'all') {
+    await writeJson(MESSAGES_FILE, []);
+    await writeJson(ACTIVITIES_FILE, []);
+    await writeJson(DOCUMENTS_FILE, []);
+    await writeJson(CUSTOM_ORDERS_FILE, []);
+    await writeJson(COURSE_ENROLLMENTS_FILE, []);
+  }
+
+  invalidateApplicationDataCache();
+  await addServerAuditLog(
+    admin?.name || 'Admin Principal',
+    'purge_test_data',
+    `Purge persistante en base de données (cible : ${target})`,
+    'system'
+  );
+  broadcastDataChanged('audit-logs');
+
+  return res.json({
+    success: true,
+    target,
+    message: `Purge « ${target} » enregistrée définitivement en base de données.`
+  });
+}));
+
 app.post('/api/admin/total-reset', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
   if (!await hasPrincipalAdminSession(req)) {
     return res.status(403).json({
@@ -6395,11 +6492,13 @@ app.post('/api/admin/total-reset', sensitiveActionRateLimiter, asyncRoute(async 
   const backupName = `backup-pre-reset-${Date.now()}.json`;
   await saveApplicationBackup(backupName, backup);
 
-  // 2. Wipe all business data
+  // 2. Wipe all business data & operation inventories
   await replaceUsersByRole('client', []);
   await replaceInvestors<ServerInvestorUser>([]);
+  await resetAllOperationInventories();
   await writeJson(OPERATIONS_FILE, []);
   await writeJson(SUBSCRIPTIONS_FILE, []);
+  await writeJson(CLAUSE_ACCEPTANCES_FILE, []);
   await writeJson(ACTIVITIES_FILE, []);
   await writeJson(DOCUMENTS_FILE, []);
   await writeJson(GROUPS_FILE, {});
@@ -6408,6 +6507,10 @@ app.post('/api/admin/total-reset', sensitiveActionRateLimiter, asyncRoute(async 
   await writeJson(COURSE_ENROLLMENTS_FILE, []);
   await writeJson(PRODUCTS_FILE, []);
   await writeJson(CUSTOM_ORDERS_FILE, []);
+  await writeApplicationData('fund-requests', []);
+  await writeApplicationData('wallet-transactions', []);
+  await writeJson(PROFIT_DISTRIBUTIONS_FILE, []);
+  await writeJson(MESSAGES_FILE, []);
   await clearUserOtps();
   await writeJson(AUDIT_LOGS_FILE, [
     {
@@ -6419,6 +6522,10 @@ app.post('/api/admin/total-reset', sensitiveActionRateLimiter, asyncRoute(async 
       entityType: 'system'
     }
   ]);
+  invalidateApplicationDataCache();
+  broadcastDataChanged('investors');
+  broadcastDataChanged('fund-requests');
+  broadcastDataChanged('audit-logs');
 
   console.log(`[ELECTRO-MEN SECURITY] REMISE À ZÉRO TOTALE EFFECTUÉE. Sauvegarde enregistrée : ${backupName}`);
 
@@ -6629,6 +6736,28 @@ app.post('/api/admin/archives/:id/restore', sensitiveActionRateLimiter, asyncRou
         restored = true;
       }
       break;
+    case 'fund-request': {
+      if (!isRecordWithId(payload)) break;
+      const existing = await readApplicationData<ServerFundOperationRequest[]>('fund-requests', []);
+      if (existing.some((item) => item.id === payload.id)) {
+        return res.status(409).json({ success: false, error: 'Une demande portant déjà cet identifiant existe.' });
+      }
+      await appendApplicationRecord('fund-requests', payload as ServerFundOperationRequest);
+      broadcastDataChanged('fund-requests');
+      restored = true;
+      break;
+    }
+    case 'profit-distribution': {
+      if (!isRecordWithId(payload)) break;
+      const existing = await readApplicationData<ServerProfitDistribution[]>('profit-distributions', []);
+      if (existing.some((item) => item.id === payload.id)) {
+        return res.status(409).json({ success: false, error: 'Une distribution portant déjà cet identifiant existe.' });
+      }
+      await appendApplicationRecord('profit-distributions', payload as ServerProfitDistribution);
+      broadcastDataChanged('profits');
+      restored = true;
+      break;
+    }
     default:
       return res.status(400).json({ success: false, error: 'Ce type d’élément ne peut pas être restauré.' });
   }
@@ -7258,6 +7387,7 @@ app.delete('/api/admin/users/:id', asyncRoute(async (req: Request, res: Response
   if (!await hasPrincipalAdminSession(req)) {
     return res.status(403).json({ success: false, error: 'Seul l’administrateur principal peut supprimer un compte administrateur.' });
   }
+  const actor = await getAuthenticatedAdmin(req);
   const id = validateSafeId(req.params.id);
   if (!id) return res.status(400).json({ success: false, error: 'Identifiant invalide.' });
   const target = await findUserById<ServerAdminUser>(id);
@@ -7265,7 +7395,17 @@ app.delete('/api/admin/users/:id', asyncRoute(async (req: Request, res: Response
   if (target.isProtected) return res.status(403).json({ success: false, error: 'Impossible de supprimer le compte propriétaire protégé.' });
 
   const archiveId = await archiveItem('admin-user', target.id, target.name, target);
-  await deleteUser(id);
+  try {
+    const deleted = await deleteUser(id);
+    if (!deleted) {
+      await deleteArchiveRecord(archiveId);
+      return res.status(404).json({ success: false, error: 'Administrateur introuvable.' });
+    }
+  } catch (error) {
+    await deleteArchiveRecord(archiveId);
+    throw error;
+  }
+  await addServerAuditLog(actor?.name || 'Admin Principal', 'delete_secondary_admin', `Suppression du compte administrateur "${target.name}"`, 'role', id);
   broadcastDataChanged('admins');
   res.json({ success: true, message: `Administrateur ${target.name} déplacé dans la corbeille.`, archiveId });
 }));
