@@ -1,5 +1,11 @@
 import React, { useState } from 'react';
-import { InvestorWallet, InvestorProfile, ProfitDistribution, InvestmentProject } from '../data/mockData.ts';
+import {
+  InvestorWallet,
+  InvestorProfile,
+  ProfitDistribution,
+  InvestmentProject,
+  hasActiveAvailableInvestmentOffer
+} from '../data/mockData.ts';
 import type { ShareAllocation } from './ScreenBourseIR.tsx';
 import { INVESTOR_PASSWORD_ERROR, validateStrongPassword } from '../utils/validation.ts';
 import { InvestorPasswordInput } from './InvestorPasswordInput.tsx';
@@ -176,6 +182,7 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
     effectiveInvested > 0 ||
     Number(wallet.sharesCount || 0) > 0 ||
     shareAllocations.some((alloc) => Number(alloc.shares || 0) > 0 || Number(alloc.amount || 0) > 0);
+  const hasAvailableOffer = Boolean(investmentsOpen) && hasActiveAvailableInvestmentOffer(projects);
 
   const realOwnershipPct = (() => {
     let allocatedTotalPool = 0;
@@ -341,7 +348,7 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
                   Vous n&apos;avez pas encore effectué d&apos;investissement actif sur votre compte. Vous devez d&apos;abord effectuer un premier investissement pour débloquer l&apos;accès au solde, aux rendements et aux détails financiers de votre compte.
                 </p>
               </div>
-              {investmentsOpen ? (
+              {hasAvailableOffer ? (
                 <div className="pt-1 flex justify-center">
                   <button
                     type="button"
@@ -359,8 +366,8 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
                   </button>
                 </div>
               ) : (
-                <p className="text-xs font-semibold text-amber-800">
-                  Les souscriptions sont momentanément fermées par l&apos;administration.
+                <p className="text-xs sm:text-sm font-semibold text-amber-800 pt-1">
+                  Aucune offre d&apos;investissement n&apos;est disponible pour le moment.
                 </p>
               )}
             </section>
@@ -373,7 +380,7 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
                     <span className="material-symbols-outlined text-amber-600 text-[20px]">account_balance_wallet</span>
                     <span>Mon Portefeuille &amp; Trésorerie</span>
                   </h3>
-                  {investmentsOpen && (
+                  {hasAvailableOffer && (
                     <span
                       className="text-[12px] text-amber-800 font-bold hover:underline cursor-pointer"
                       onClick={() => (onStartInvesting ? onStartInvesting() : onGoTab('bourse'))}

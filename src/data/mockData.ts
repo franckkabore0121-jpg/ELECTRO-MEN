@@ -239,6 +239,30 @@ export interface InvestorClauseAcceptance {
   clauseTitle?: string;
 }
 
+export const isInvestmentOfferAvailable = (project?: InvestmentProject | null): boolean => {
+  if (!project || project.isPublished === false) return false;
+  if (
+    project.offerStatus === 'Brouillon' ||
+    project.offerStatus === 'Suspendu' ||
+    project.offerStatus === 'Fermé'
+  ) {
+    return false;
+  }
+  const isStatusOpen =
+    project.offerStatus === 'Ouvert' || (!project.offerStatus && project.status !== 'completed');
+  if (!isStatusOpen) return false;
+  const remainingShares = Math.max(
+    0,
+    Number(project.availableShares || 0) - Number(project.subscribedShares || 0)
+  );
+  if (remainingShares <= 0) return false;
+  const sharePrice = Number(project.sharePrice ?? project.offers?.[0]?.sharePrice ?? 0);
+  return Number.isFinite(sharePrice) && sharePrice > 0;
+};
+
+export const hasActiveAvailableInvestmentOffer = (projects: InvestmentProject[] = []): boolean =>
+  Array.isArray(projects) && projects.some(isInvestmentOfferAvailable);
+
 export interface InvestorActivity {
   id: string;
   title: string;

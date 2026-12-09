@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  hasActiveAvailableInvestmentOffer,
+  isInvestmentOfferAvailable,
+  type InvestmentProject
+} from '../data/mockData.ts';
+import {
   evaluatePasswordStrength,
   validatePersonData,
   validateStrictEmail,
@@ -85,5 +90,54 @@ describe('validatePersonData', () => {
         phone: '70123456'
       }).isValid
     ).toBe(true);
+  });
+});
+
+const buildSampleOffer = (overrides: Partial<InvestmentProject> = {}): InvestmentProject => ({
+  id: 'op-1',
+  ref: 'OP-1',
+  title: 'Extension Atelier Ouaga',
+  category: 'Électronique',
+  categoryStyle: 'gold',
+  yield: '12%',
+  yieldType: 'Annuel',
+  description: 'Extension technique',
+  duration: '12 mois',
+  risk: 'Modéré',
+  riskColor: 'amber',
+  targetAmount: 1000000,
+  collectedAmount: 0,
+  percent: 0,
+  distribution: 'Trimestrielle',
+  investorsCount: 0,
+  isPublished: true,
+  offerStatus: 'Ouvert',
+  sharePrice: 10000,
+  availableShares: 100,
+  subscribedShares: 20,
+  ...overrides
+});
+
+describe('hasActiveAvailableInvestmentOffer', () => {
+  it('returns false when no offers exist or when offers are closed, suspended, draft, unpriced, or sold out', () => {
+    expect(hasActiveAvailableInvestmentOffer([])).toBe(false);
+    expect(hasActiveAvailableInvestmentOffer([buildSampleOffer({ isPublished: false })])).toBe(false);
+    expect(hasActiveAvailableInvestmentOffer([buildSampleOffer({ offerStatus: 'Brouillon' })])).toBe(false);
+    expect(hasActiveAvailableInvestmentOffer([buildSampleOffer({ offerStatus: 'Suspendu' })])).toBe(false);
+    expect(hasActiveAvailableInvestmentOffer([buildSampleOffer({ offerStatus: 'Fermé' })])).toBe(false);
+    expect(
+      hasActiveAvailableInvestmentOffer([
+        buildSampleOffer({ availableShares: 50, subscribedShares: 50 })
+      ])
+    ).toBe(false);
+    expect(hasActiveAvailableInvestmentOffer([buildSampleOffer({ sharePrice: 0 })])).toBe(false);
+  });
+
+  it('returns true as soon as at least one published open offer has remaining shares and positive price', () => {
+    const closed = buildSampleOffer({ id: 'op-closed', offerStatus: 'Fermé' });
+    const open = buildSampleOffer({ id: 'op-open', offerStatus: 'Ouvert', availableShares: 10, subscribedShares: 4 });
+    expect(isInvestmentOfferAvailable(closed)).toBe(false);
+    expect(isInvestmentOfferAvailable(open)).toBe(true);
+    expect(hasActiveAvailableInvestmentOffer([closed, open])).toBe(true);
   });
 });

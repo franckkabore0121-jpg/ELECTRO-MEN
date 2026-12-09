@@ -18,7 +18,8 @@ import {
   InvestorProfile,
   InvestorActivity,
   InvestorDocument,
-  InvestorClauseAcceptance
+  InvestorClauseAcceptance,
+  hasActiveAvailableInvestmentOffer
 } from '../data/mockData.ts';
 import {
   INVESTOR_PASSWORD_ERROR,
@@ -123,6 +124,7 @@ interface ScreenBourseIRProps {
     isOfficial?: boolean
   ) => void | Promise<void>;
   isMessagingOpen?: boolean;
+  investmentsOpen?: boolean;
   projects?: InvestmentProject[];
   activities?: InvestorActivity[];
   documents?: InvestorDocument[];
@@ -148,6 +150,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
   messages: externalMessages,
   onSendMessage: externalOnSendMessage,
   isMessagingOpen = true,
+  investmentsOpen = true,
   projects = [],
   activities = [],
   documents = [],
@@ -1065,7 +1068,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
   const selectedOffer = currentOffers.find((off) => off.id === selectedOfferId) || currentOffers[0] || null;
   const selectedSharePrice = Number(selectedOp?.sharePrice ?? selectedOffer?.sharePrice ?? 0);
   const remainingShares = Math.max(0, (selectedOp?.availableShares || 0) - (selectedOp?.subscribedShares || 0));
-  const hasOpenOffers = operationsList.some((o) => o.offerStatus === 'Ouvert');
+  const hasOpenOffers = Boolean(investmentsOpen) && hasActiveAvailableInvestmentOffer(projects);
 
   const getAcceptanceForOperation = (op?: (typeof operationsList)[number] | null): InvestorClauseAcceptance | undefined => {
     if (!op) return undefined;
@@ -1917,15 +1920,15 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                 </p>
               </div>
 
-              {/* BANDEAU SI AUCUNE OFFRE N'EST OUVERTE */}
-              {!hasOpenOffers && (
+              {/* BANDEAU SI DES OPÉRATIONS EXISTENT MAIS AUCUNE OFFRE N'EST OUVERTE */}
+              {operationsList.length > 0 && !hasOpenOffers && (
                 <div className="p-4 rounded-2xl bg-amber-50 border-2 border-amber-300 text-amber-950 space-y-2">
                   <div className="flex items-center gap-2">
                     <span className="material-symbols-outlined text-amber-700 text-xl">info</span>
-                    <h3 className="font-syne text-sm font-bold">Aucun investissement en cours</h3>
+                    <h3 className="font-syne text-sm font-bold">Aucune offre d&apos;investissement disponible</h3>
                   </div>
                   <p className="text-xs text-amber-900 leading-relaxed">
-                    Aucune offre d'investissement n'est actuellement ouverte. Vous pouvez consulter les projets clôturés et contacter les boutiques concernées pour obtenir davantage d'informations.
+                    Aucune offre d&apos;investissement n&apos;est disponible pour le moment. Vous pouvez consulter les projets clôturés et contacter les boutiques concernées pour obtenir davantage d&apos;informations.
                   </p>
                 </div>
               )}
@@ -1937,10 +1940,10 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                     <span className="material-symbols-outlined text-3xl">campaign</span>
                   </div>
                   <h3 className="font-syne text-base font-bold text-slate-800">
-                    Aucune opération ou offre de financement en cours
+                    Aucune offre d&apos;investissement n&apos;est disponible pour le moment.
                   </h3>
                   <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
-                    L'espace investissement sera automatiquement accessible dès que l'administrateur aura publié une nouvelle opération de financement participatif avec ses conditions officielles.
+                    Le bouton et les souscriptions seront automatiquement accessibles dès que l&apos;administrateur aura publié une nouvelle opération de financement participatif ouverte avec ses conditions officielles.
                   </p>
                 </div>
               ) : (
@@ -1985,7 +1988,16 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                       const isSelected = selectedOperationId === op.id || (!selectedOperationId && op.id === filteredOperationsList[0]?.id);
                       const isOpClosed = op.offerStatus === 'Fermé';
                       const opRemaining = Math.max(0, (op.availableShares || 0) - (op.subscribedShares || 0));
-                      const opCanOpenInvest = activeInvestor?.status === 'approuve' && !isOpClosed && op.offerStatus !== 'Suspendu' && opRemaining > 0;
+                      const opSharePrice = Number(op.sharePrice ?? op.offers?.[0]?.sharePrice ?? 0);
+                      const opHasDefinedClause = Boolean(op.contractClauseText?.trim() || op.contractClausePdfUrl?.trim());
+                      const opCanOpenInvest =
+                        Boolean(investmentsOpen) &&
+                        activeInvestor?.status === 'approuve' &&
+                        !isOpClosed &&
+                        op.offerStatus !== 'Suspendu' &&
+                        opRemaining > 0 &&
+                        opSharePrice > 0 &&
+                        opHasDefinedClause;
                       const opAcceptance = getAcceptanceForOperation(op);
                       return (
                         <button
@@ -2055,8 +2067,11 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                 const sectorContact = getSectorContact(selectedOp.category, selectedOp.sector);
                 const isOpClosed = selectedOp.offerStatus === 'Fermé';
                 const isOpSuspended = selectedOp.offerStatus === 'Suspendu';
-                const canInvest = (selectedOp.offerStatus === 'Ouvert' || !selectedOp.offerStatus) &&
-                  selectedSharePrice > 0 && remainingShares > 0;
+                const canInvest =
+                  Boolean(investmentsOpen) &&
+                  (selectedOp.offerStatus === 'Ouvert' || !selectedOp.offerStatus) &&
+                  selectedSharePrice > 0 &&
+                  remainingShares > 0;
                 const opAcceptance = getAcceptanceForOperation(selectedOp);
                 const hasDefinedClause = Boolean(
                   selectedOp.contractClauseText?.trim() || selectedOp.contractClausePdfUrl?.trim()
@@ -2480,16 +2495,22 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                       Aucun investissement actif ou validé n&apos;est encore enregistré sur votre compte. Vous devez d&apos;abord effectuer un premier investissement pour débloquer l&apos;accès au solde, aux rendements et aux détails de votre tableau de bord financier.
                     </p>
                   </div>
-                  <div className="pt-1 flex justify-center">
-                    <button
-                      type="button"
-                      onClick={() => setActiveSection('operations')}
-                      className="px-6 py-3 rounded-xl bg-[#b8860b] hover:bg-[#996515] text-white font-bold text-xs uppercase tracking-wider shadow-sm cursor-pointer inline-flex items-center gap-2 transition-colors active:scale-98"
-                    >
-                      <span className="material-symbols-outlined text-base">trending_up</span>
-                      <span>Investir</span>
-                    </button>
-                  </div>
+                  {hasOpenOffers ? (
+                    <div className="pt-1 flex justify-center">
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection('operations')}
+                        className="px-6 py-3 rounded-xl bg-[#b8860b] hover:bg-[#996515] text-white font-bold text-xs uppercase tracking-wider shadow-sm cursor-pointer inline-flex items-center gap-2 transition-colors active:scale-98"
+                      >
+                        <span className="material-symbols-outlined text-base">trending_up</span>
+                        <span>Investir</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="text-xs sm:text-sm font-semibold text-amber-800 pt-1">
+                      Aucune offre d&apos;investissement n&apos;est disponible pour le moment.
+                    </p>
+                  )}
                 </div>
               ) : (
                 <>

@@ -3978,6 +3978,7 @@ export default function App() {
             messages={investorMessages}
             onSendMessage={handleSendInvestorMessage}
             isMessagingOpen={isInvestorChatOpen}
+            investmentsOpen={areInvestmentsAvailable}
             projects={projects}
             activities={investorActivities}
             documents={investorDocuments}
