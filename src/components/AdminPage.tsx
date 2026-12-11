@@ -33,9 +33,9 @@ import {
 import { ExportProductsModal } from './ExportProductsModal.tsx';
 import { ImportProductsCsvModal } from './ImportProductsCsvModal.tsx';
 import { CustomOrderRecord } from './CustomOrderModal.tsx';
-import { exportProductsToXlsx } from '../utils/xlsxExport.ts';
+import { exportProductCatalogPdf, triggerPdfDownload } from '../utils/brandPdf.ts';
 import { exportProductsToCsv } from '../utils/csvProducts.ts';
-import { formatProductTitle } from '../utils/productFormat.ts';
+import { formatProductTitle, NO_CACHE_FETCH_INIT, withNoCacheParam } from '../utils/productFormat.ts';
 import { ProductImage } from './ProductImage.tsx';
 import { useOnlineStatus } from '../utils/pwa.ts';
 import {
@@ -374,6 +374,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   >('dashboard');
   const isOnline = useOnlineStatus();
   const [archivesLoading, setArchivesLoading] = useState(false);
+  const [isExportingCatalogPdf, setIsExportingCatalogPdf] = useState(false);
+  const [isExportingAuditPdf, setIsExportingAuditPdf] = useState(false);
+  const [auditExportError, setAuditExportError] = useState<string | null>(null);
+  const [auditStatusFilter, setAuditStatusFilter] = useState<'all' | 'active' | 'reverted'>('all');
+  const [auditSearchQuery, setAuditSearchQuery] = useState('');
 
   const refreshArchives = async () => {
     setArchivesLoading(true);
@@ -4295,24 +4300,30 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   )}
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={async () => {
                       const today = new Date().toISOString().slice(0, 10);
                       const isFiltered = productStockFilter !== 'all';
                       const target = isFiltered ? filteredCatalogProducts : products;
-                      if (target.length === 0) return;
-                      exportProductsToXlsx(target, {
-                        sheetName: isFiltered ? 'Catalogue Filtré' : 'Catalogue Produits',
-                        title: 'Catalogue Produits - ELECTRO-MEN',
-                        subtitle: isFiltered ? 'Sélection filtrée' : 'Catalogue complet',
-                        filename: `catalogue-produits-electromen-${isFiltered ? 'filtre-' : ''}${today}.xlsx`
-                      });
+                      if (target.length === 0 || isExportingCatalogPdf) return;
+                      setIsExportingCatalogPdf(true);
+                      try {
+                        await exportProductCatalogPdf(target, {
+                          title: 'Catalogue Produits ELECTRO-MEN',
+                          scopeLabel: isFiltered ? 'Sélection filtrée (Admin)' : 'Catalogue complet (Admin)',
+                          filename: `catalogue-produits-electromen-${isFiltered ? 'filtre-' : ''}${today}.pdf`
+                        });
+                      } finally {
+                        setIsExportingCatalogPdf(false);
+                      }
                     }}
-                    disabled={(productStockFilter === 'all' ? products.length : filteredCatalogProducts.length) === 0}
-                    className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer transition-all shadow-2xs active:scale-95 whitespace-nowrap shrink-0"
-                    title="Télécharger directement un fichier tableau Excel (.xlsx) prêt à envoyer à un client"
+                    disabled={isExportingCatalogPdf || (productStockFilter === 'all' ? products.length : filteredCatalogProducts.length) === 0}
+                    className="px-3 py-1 rounded-lg bg-gradient-to-r from-[#d4af37] to-[#b48c1e] hover:from-[#c49d27] hover:to-[#9f7a17] disabled:opacity-50 text-slate-950 font-extrabold text-[11px] flex items-center gap-1 cursor-pointer transition-all shadow-2xs active:scale-95 whitespace-nowrap shrink-0"
+                    title="Télécharger le catalogue produits actif en document PDF officiel ELECTRO-MEN"
                   >
-                    <span className="material-symbols-outlined text-sm font-bold">table_view</span>
-                    <span>Excel (.xlsx)</span>
+                    <span className={`material-symbols-outlined text-sm font-bold ${isExportingCatalogPdf ? 'animate-spin' : ''}`}>
+                      {isExportingCatalogPdf ? 'sync' : 'picture_as_pdf'}
+                    </span>
+                    <span>{isExportingCatalogPdf ? 'Génération PDF...' : 'Exporter le catalogue en PDF'}</span>
                   </button>
                   <button
                     type="button"
@@ -4327,10 +4338,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       );
                     }}
                     disabled={(productStockFilter === 'all' ? products.length : filteredCatalogProducts.length) === 0}
-                    className="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer transition-all shadow-2xs active:scale-95 whitespace-nowrap shrink-0"
+                    className="px-2.5 py-1 rounded-lg bg-slate-700 hover:bg-slate-800 disabled:opacity-50 text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer transition-all shadow-2xs active:scale-95 whitespace-nowrap shrink-0"
                     title="Exporter les produits en fichier CSV UTF-8 avec BOM (séparateur ;)"
                   >
-                    <span className="material-symbols-outlined text-sm font-bold">csv</span>
+                    <span className="material-symbols-outlined text-sm font-bold text-amber-300">csv</span>
                     <span>Exporter CSV</span>
                   </button>
                   {hasPerm('manage_products') && (
@@ -4338,7 +4349,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       type="button"
                       disabled={isOptimizingImages || products.length === 0}
                       onClick={() => void handleOptimizeExistingImages()}
-                      className="px-2.5 py-1 rounded-lg bg-cyan-700 hover:bg-cyan-800 disabled:opacity-50 text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer transition-all shadow-2xs active:scale-95 whitespace-nowrap shrink-0"
+                      className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-[#d4af37]/40 disabled:opacity-50 text-[#d4af37] font-bold text-[11px] flex items-center gap-1 cursor-pointer transition-all shadow-2xs active:scale-95 whitespace-nowrap shrink-0"
                       title="Compresser toutes les images Base64 existantes en WebP léger (< 75 Ko) pour réduire le poids PostgreSQL"
                     >
                       <span className={`material-symbols-outlined text-sm font-bold ${isOptimizingImages ? 'animate-spin' : ''}`}>
@@ -4364,7 +4375,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     type="button"
                     onClick={() => setIsExportProductsOpen(true)}
                     className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-bold text-[11px] flex items-center gap-1 cursor-pointer transition-all shadow-2xs border border-amber-400 active:scale-95 whitespace-nowrap shrink-0"
-                    title="Exporter les produits du catalogue pour envoyer à un client (PDF, Devis, WhatsApp, Excel .xlsx, CSV)"
+                    title="Exporter les produits du catalogue pour envoyer à un client (PDF, Fiche Technique, WhatsApp, CSV)"
                   >
                     <span className="material-symbols-outlined text-sm font-bold">ios_share</span>
                     <span>Exporter pour un Client</span>
@@ -10248,7 +10259,50 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       {/* =========================================================================
           TAB: JOURNAL D'AUDIT & RELANCE PUBLIQUE
           ========================================================================= */}
-      {activeTab === 'audit' && (
+      {activeTab === 'audit' && hasPerm('view_audit') && (() => {
+        const cleanSearch = auditSearchQuery.trim().toLowerCase();
+        const filteredAuditLogs = auditLogs
+          .slice()
+          .reverse()
+          .filter((log) => {
+            if (auditStatusFilter === 'active' && log.isReverted) return false;
+            if (auditStatusFilter === 'reverted' && !log.isReverted) return false;
+            if (!cleanSearch) return true;
+            const hay = `${log.date} ${log.author} ${log.actionType} ${log.entityType} ${log.targetId || ''} ${log.description}`.toLowerCase();
+            return hay.includes(cleanSearch);
+          });
+
+        const handleExportAuditPdf = async () => {
+          if (isExportingAuditPdf) return;
+          setIsExportingAuditPdf(true);
+          setAuditExportError(null);
+          try {
+            const params = new URLSearchParams();
+            if (auditStatusFilter !== 'all') params.set('status', auditStatusFilter);
+            if (auditSearchQuery.trim()) params.set('search', auditSearchQuery.trim());
+            const query = params.toString();
+            const url = withNoCacheParam(`/api/admin/audit-logs/export-pdf${query ? `?${query}` : ''}`);
+            const response = await fetch(url, {
+              method: 'GET',
+              ...NO_CACHE_FETCH_INIT
+            });
+            if (!response.ok) {
+              const errData = await response.json().catch(() => ({}));
+              throw new Error(errData.error || 'Accès refusé ou erreur lors de la génération du PDF d’audit.');
+            }
+            const buf = await response.arrayBuffer();
+            const today = new Date().toISOString().slice(0, 10);
+            triggerPdfDownload(new Uint8Array(buf), `journal-audit-electromen-${today}.pdf`);
+          } catch (error) {
+            setAuditExportError(
+              error instanceof Error ? error.message : 'Erreur réseau lors de l’exportation PDF du journal d’audit.'
+            );
+          } finally {
+            setIsExportingAuditPdf(false);
+          }
+        };
+
+        return (
         <div className="space-y-4 animate-fadeIn">
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
             <div>
@@ -10256,10 +10310,23 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 Journal d'Audit &amp; Traçabilité
               </h2>
               <p className="text-xs text-slate-500">
-                Historique des modifications. Possibilité d'annuler ou de relancer pour publication immédiate.
+                Historique sécurisé des modifications. Export PDF strictement réservé aux administrateurs habilités.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={isExportingAuditPdf || filteredAuditLogs.length === 0}
+                onClick={() => void handleExportAuditPdf()}
+                className="py-1.5 px-3.5 rounded-xl bg-slate-950 hover:bg-slate-900 border border-[#d4af37]/60 disabled:opacity-50 text-[#d4af37] font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-all shadow-2xs"
+                title="Générer et télécharger le journal d'audit officiel au format PDF"
+              >
+                <span className={`material-symbols-outlined text-sm ${isExportingAuditPdf ? 'animate-spin' : ''}`}>
+                  {isExportingAuditPdf ? 'sync' : 'picture_as_pdf'}
+                </span>
+                <span>{isExportingAuditPdf ? 'Export en cours...' : "Exporter le journal d'audit en PDF"}</span>
+              </button>
+
               {isPrincipal && onClearAuditLogs && auditLogs.length > 0 && (
                 <button
                   type="button"
@@ -10310,16 +10377,61 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             </div>
           </div>
 
+          {auditExportError && (
+            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs font-semibold flex items-center gap-2">
+              <span className="material-symbols-outlined text-base">error</span>
+              <span>{auditExportError}</span>
+            </div>
+          )}
+
+          {/* Filtres rapides du journal d'audit */}
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 bg-white p-2.5 rounded-2xl border border-slate-200">
+            <div className="relative flex-1">
+              <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-base">
+                search
+              </span>
+              <input
+                type="search"
+                value={auditSearchQuery}
+                onChange={(e) => setAuditSearchQuery(e.target.value)}
+                placeholder="Filtrer par auteur, type d'action, élément ou détail..."
+                className="w-full bg-slate-50 border border-slate-200 focus:border-[#d4af37] rounded-xl py-1.5 pl-9 pr-3 text-xs text-slate-900 outline-none"
+              />
+            </div>
+            <div className="flex items-center gap-1.5">
+              {(['all', 'active', 'reverted'] as const).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setAuditStatusFilter(st)}
+                  className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer transition-colors ${
+                    auditStatusFilter === st
+                      ? 'bg-slate-950 text-[#d4af37]'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  {st === 'all' ? 'Toutes' : st === 'active' ? 'Actives' : 'Annulées'}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-            {auditLogs.length === 0 ? (
+            {filteredAuditLogs.length === 0 ? (
               <div className="p-8 text-center text-slate-400 bg-white space-y-1">
                 <span className="material-symbols-outlined text-3xl text-slate-300">history</span>
-                <p className="text-xs font-bold text-slate-600">Le journal d'audit est actuellement vide.</p>
-                <span className="text-[11px] text-slate-400">Aucune action n'est enregistrée.</span>
+                <p className="text-xs font-bold text-slate-600">
+                  {auditLogs.length === 0
+                    ? "Le journal d'audit est actuellement vide."
+                    : 'Aucune entrée ne correspond aux filtres sélectionnés.'}
+                </p>
+                <span className="text-[11px] text-slate-400">
+                  {auditLogs.length === 0 ? "Aucune action n'est enregistrée." : 'Modifiez vos critères de recherche.'}
+                </span>
               </div>
             ) : (
               <div className="divide-y divide-slate-100">
-                {auditLogs.slice().reverse().map((log) => (
+                {filteredAuditLogs.map((log) => (
                   <div key={log.id} className="p-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 hover:bg-slate-50 transition-colors">
                     <div className="flex-1">
                       <div className="flex items-center gap-2 flex-wrap">
@@ -10335,7 +10447,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         )}
                       </div>
                       <div className="text-[11px] text-slate-500 mt-0.5">
-                        Auteur : <span className="font-semibold text-slate-700">{log.author}</span> • Date : {log.date}
+                        Auteur : <span className="font-semibold text-slate-700">{log.author}</span> • Type : {log.actionType} • Date : {log.date}
                       </div>
                     </div>
 
@@ -10344,7 +10456,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         <button
                           type="button"
                           onClick={() => onRelaunchAuditAction(log.id)}
-                          className="px-2.5 py-1 rounded bg-cyan-700 hover:bg-cyan-800 text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer"
+                          className="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-[#d4af37]/40 text-[#d4af37] font-bold text-[11px] flex items-center gap-1 cursor-pointer"
                         >
                           <span className="material-symbols-outlined text-xs">publish</span>
                           <span>Relancer pour le Public</span>
@@ -10378,7 +10490,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             )}
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* =========================================================================
           MODAL: PRÉVISUALISATION DU PRODUIT

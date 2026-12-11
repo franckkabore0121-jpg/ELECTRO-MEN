@@ -1,6 +1,10 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { Product } from '../data/mockData.ts';
-import { exportProductsToXlsx } from '../utils/xlsxExport.ts';
+import {
+  BRAND_LOGO_PUBLIC_PATH,
+  exportProductCatalogPdf,
+  filterActiveCatalogProducts
+} from '../utils/brandPdf.ts';
 import { exportProductsToCsv } from '../utils/csvProducts.ts';
 
 export interface ExportProductsModalProps {
@@ -34,16 +38,20 @@ export const ExportProductsModal: React.FC<ExportProductsModalProps> = ({
   // Client WhatsApp number (optional, for direct click to WhatsApp)
   const [clientPhone, setClientPhone] = useState<string>('');
   const [copiedToast, setCopiedToast] = useState<string | null>(null);
+  const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
   const lastExportAtRef = useRef<number>(0);
+
+  // Only active published products (exclude archived/drafts)
+  const activeProducts = useMemo(() => filterActiveCatalogProducts(products), [products]);
 
   // Products filtered by selected boutique
   const boutiqueProducts = useMemo(() => {
-    if (selectedBoutique === 'all') return products;
-    return products.filter((p) => p.domain === selectedBoutique);
-  }, [products, selectedBoutique]);
+    if (selectedBoutique === 'all') return activeProducts;
+    return activeProducts.filter((p) => p.domain === selectedBoutique);
+  }, [activeProducts, selectedBoutique]);
 
   // Selected product IDs for custom export
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set(products.map((p) => p.id)));
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set(activeProducts.map((p) => p.id)));
 
   useEffect(() => {
     if (!isOpen) return;
@@ -58,7 +66,7 @@ export const ExportProductsModal: React.FC<ExportProductsModalProps> = ({
   // If boutique changes, ensure we select the items in that boutique
   const handleBoutiqueChange = (b: 'all' | 'electronique' | 'electrotechnique' | 'informatique') => {
     setSelectedBoutique(b);
-    const inBoutique = b === 'all' ? products : products.filter((p) => p.domain === b);
+    const inBoutique = b === 'all' ? activeProducts : activeProducts.filter((p) => p.domain === b);
     setSelectedIds(new Set(inBoutique.map((p) => p.id)));
   };
 
@@ -192,49 +200,52 @@ export const ExportProductsModal: React.FC<ExportProductsModalProps> = ({
     window.open(url, '_blank', 'noopener,noreferrer');
   };
 
-  // EXPORT REAL EXCEL (.xlsx) WORKBOOK (SELECTION, FILTERED OR FULL CATALOG)
-  const handleExportXlsx = (scope: 'selected' | 'filtered' | 'all' = 'selected') => {
+  // EXPORT OFFICIAL BRANDED PDF CATALOG (SELECTION, FILTERED OR FULL CATALOG)
+  const handleExportPdf = async (scope: 'selected' | 'filtered' | 'all' = 'selected') => {
     const now = Date.now();
-    if (now - lastExportAtRef.current < 1500) {
-      showToast('Export en cours, veuillez patienter un instant...');
+    if (isExportingPdf || now - lastExportAtRef.current < 1500) {
+      showToast('Export PDF en cours, veuillez patienter un instant...');
       return;
     }
 
     const itemsToExport =
       scope === 'all'
-        ? products
+        ? activeProducts
         : scope === 'filtered' && Array.isArray(currentFilteredProducts)
-        ? currentFilteredProducts
+        ? filterActiveCatalogProducts(currentFilteredProducts)
         : targetExportProducts;
 
     if (itemsToExport.length === 0) {
-      alert('Veuillez sélectionner au moins un produit à exporter.');
+      alert('Veuillez sélectionner au moins un produit actif à exporter.');
       return;
     }
 
     lastExportAtRef.current = now;
+    setIsExportingPdf(true);
 
-    const cleanDate = new Date().toISOString().slice(0, 10);
-    const scopeSuffix =
-      scope === 'all'
-        ? 'complet'
-        : scope === 'filtered'
-        ? 'selection-filtree'
-        : selectedBoutique;
-    const scopeLabel =
-      scope === 'all'
-        ? 'Catalogue complet ELECTRO-MEN'
-        : scope === 'filtered'
-        ? 'Sélection filtrée'
-        : getBoutiqueLabel(selectedBoutique);
-    exportProductsToXlsx(itemsToExport, {
-      sheetName: scope === 'all' ? 'Catalogue ELECTRO-MEN' : getBoutiqueLabel(selectedBoutique),
-      title: 'Catalogue Produits - ELECTRO-MEN',
-      subtitle: scopeLabel,
-      filename: `catalogue-produits-electromen-${scopeSuffix}-${cleanDate}.xlsx`
-    });
-
-    showToast(`Fichier Excel (.xlsx) généré (${itemsToExport.length} produit(s)) !`);
+    try {
+      const cleanDate = new Date().toISOString().slice(0, 10);
+      const scopeSuffix =
+        scope === 'all'
+          ? 'complet'
+          : scope === 'filtered'
+          ? 'selection-filtree'
+          : selectedBoutique;
+      const scopeLabel =
+        scope === 'all'
+          ? 'Catalogue complet ELECTRO-MEN'
+          : scope === 'filtered'
+          ? 'Sélection filtrée'
+          : getBoutiqueLabel(selectedBoutique);
+      const count = await exportProductCatalogPdf(itemsToExport, {
+        title: 'Catalogue Produits ELECTRO-MEN',
+        scopeLabel,
+        filename: `catalogue-produits-electromen-${scopeSuffix}-${cleanDate}.pdf`
+      });
+      showToast(`Catalogue PDF généré (${count} produit(s)) !`);
+    } finally {
+      setIsExportingPdf(false);
+    }
   };
 
   const handleExportCsv = (scope: 'selected' | 'all' | 'filtered') => {
@@ -246,9 +257,9 @@ export const ExportProductsModal: React.FC<ExportProductsModalProps> = ({
 
     const itemsToExport =
       scope === 'all'
-        ? products
+        ? activeProducts
         : scope === 'filtered' && currentFilteredProducts && currentFilteredProducts.length > 0
-        ? currentFilteredProducts
+        ? filterActiveCatalogProducts(currentFilteredProducts)
         : targetExportProducts;
 
     if (itemsToExport.length === 0) {
@@ -379,7 +390,7 @@ export const ExportProductsModal: React.FC<ExportProductsModalProps> = ({
               }`}
             >
               <span className="material-symbols-outlined text-xs">all_inclusive</span>
-              <span>Toutes ({products.length})</span>
+              <span>Toutes ({activeProducts.length})</span>
             </button>
           </div>
         </div>
@@ -422,8 +433,8 @@ export const ExportProductsModal: React.FC<ExportProductsModalProps> = ({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <span className="material-symbols-outlined text-base text-cyan-600">picture_as_pdf</span>
-              <span>Fiche Technique Imprimable (PDF)</span>
+              <span className="material-symbols-outlined text-base text-[#b48c1e]">picture_as_pdf</span>
+              <span>Fiche Technique &amp; Catalogue (PDF)</span>
             </button>
           </div>
 
@@ -604,18 +615,29 @@ export const ExportProductsModal: React.FC<ExportProductsModalProps> = ({
           {/* ONGLET 3 : FICHE TECHNIQUE IMPRIMABLE (PDF) */}
           {activeTab === 'preview_pdf' && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between pb-2 border-b border-slate-200">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200">
                 <span className="text-xs font-bold text-slate-700 uppercase">
-                  Fiche Technique &amp; Descriptif des Produits :
+                  Fiche Technique &amp; Catalogue PDF :
                 </span>
-                <button
-                  type="button"
-                  onClick={handlePrint}
-                  className="px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-xs"
-                >
-                  <span className="material-symbols-outlined text-sm">print</span>
-                  <span>Imprimer / Sauvegarder en PDF</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isExportingPdf}
+                    onClick={() => void handleExportPdf('selected')}
+                    className="px-3.5 py-1.5 rounded-xl bg-[#d4af37] hover:bg-[#c29b27] text-slate-950 font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-xs disabled:opacity-60"
+                  >
+                    <span className="material-symbols-outlined text-sm">picture_as_pdf</span>
+                    <span>Télécharger le PDF</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handlePrint}
+                    className="px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-xs"
+                  >
+                    <span className="material-symbols-outlined text-sm">print</span>
+                    <span>Imprimer</span>
+                  </button>
+                </div>
               </div>
 
               {/* DOCUMENT IMPRIMABLE STYLISÉ (UNIQUEMENT NOMS ET CARACTÉRISTIQUES) */}
@@ -623,29 +645,36 @@ export const ExportProductsModal: React.FC<ExportProductsModalProps> = ({
                 id="printable-technical-sheet"
                 className="p-6 sm:p-8 bg-white border border-slate-300 rounded-2xl shadow-xs space-y-6 text-slate-900 font-sans print:border-none print:shadow-none print:p-0"
               >
-                {/* EN-TÊTE ÉPURÉ */}
-                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b-2 border-amber-500 pb-4">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <span className="text-2xl font-black font-syne text-slate-950 uppercase tracking-wider">
-                        ELECTRO-MEN
-                      </span>
-                      <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-bold text-[10px] uppercase">
-                        Burkina Faso
-                      </span>
+                {/* EN-TÊTE OFFICIEL AVEC LOGO RÉEL ELECTRO-MEN */}
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b-2 border-[#d4af37] pb-4">
+                  <div className="flex items-start gap-3">
+                    <img
+                      src={BRAND_LOGO_PUBLIC_PATH}
+                      alt="Logo officiel ELECTRO-MEN"
+                      className="w-12 h-12 rounded-xl object-contain border border-[#d4af37]/50 bg-white shrink-0"
+                    />
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-2xl font-black font-syne text-slate-950 uppercase tracking-wider">
+                          ELECTRO-MEN
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-bold text-[10px] uppercase">
+                          Burkina Faso
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-700 font-medium">
+                        Catalogue Produits &amp; Descriptif Technique Matériel
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        Ouagadougou, Burkina Faso • Tél : +226 65 48 47 38 / +226 07 31 57 34
+                      </p>
                     </div>
-                    <p className="text-xs text-slate-600 font-medium">
-                      Fiche Technique &amp; Descriptif Matériel
-                    </p>
-                    <p className="text-[11px] text-slate-500">
-                      Ouagadougou, Burkina Faso • Tél : +226 65 48 47 38 / +226 07 31 57 34
-                    </p>
                   </div>
 
                   <div className="text-right sm:border-l sm:border-slate-200 sm:pl-5 space-y-1 text-xs">
-                    <div className="font-bold text-amber-700 uppercase">Rayon :</div>
+                    <div className="font-bold text-[#b48c1e] uppercase">Rayon :</div>
                     <div className="font-semibold text-slate-900">{getBoutiqueLabel(selectedBoutique)}</div>
-                    <div className="text-slate-400 text-[11px]">Date : {todayStr}</div>
+                    <div className="text-slate-500 text-[11px]">Date : {todayStr}</div>
                   </div>
                 </div>
 
@@ -704,26 +733,30 @@ export const ExportProductsModal: React.FC<ExportProductsModalProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-            {/* Bouton Exporter Sélection en Excel (.xlsx) */}
+            {/* Bouton principal : Exporter le catalogue en PDF (Sélection) */}
             <button
               type="button"
-              onClick={() => handleExportXlsx('selected')}
-              className="flex-1 sm:flex-none px-3.5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
-              title="Télécharger un fichier Excel (.xlsx) structuré avec la sélection actuelle"
+              disabled={isExportingPdf}
+              onClick={() => void handleExportPdf('selected')}
+              className="flex-1 sm:flex-none px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#d4af37] to-[#b48c1e] hover:from-[#c49d27] hover:to-[#9f7a17] text-slate-950 font-extrabold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-xs disabled:opacity-60"
+              title="Télécharger un catalogue PDF officiel avec la sélection actuelle"
             >
-              <span className="material-symbols-outlined text-base">table_view</span>
-              <span>Excel (.xlsx) · Sélection ({targetExportProducts.length})</span>
+              <span className={`material-symbols-outlined text-base ${isExportingPdf ? 'animate-spin' : ''}`}>
+                {isExportingPdf ? 'sync' : 'picture_as_pdf'}
+              </span>
+              <span>Exporter le catalogue en PDF ({targetExportProducts.length})</span>
             </button>
 
-            {targetExportProducts.length !== products.length && (
+            {targetExportProducts.length !== activeProducts.length && (
               <button
                 type="button"
-                onClick={() => handleExportXlsx('all')}
-                className="flex-1 sm:flex-none px-3 py-2.5 rounded-xl bg-emerald-50 border border-emerald-300 hover:bg-emerald-100 text-emerald-900 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs"
-                title="Télécharger tout le catalogue au format Excel (.xlsx)"
+                disabled={isExportingPdf}
+                onClick={() => void handleExportPdf('all')}
+                className="flex-1 sm:flex-none px-3.5 py-2.5 rounded-xl bg-slate-950 hover:bg-slate-900 border border-[#d4af37]/50 text-[#d4af37] font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs disabled:opacity-60"
+                title="Télécharger tout le catalogue actif au format PDF"
               >
                 <span className="material-symbols-outlined text-base">download</span>
-                <span>Tout le catalogue (.xlsx)</span>
+                <span>Tout le catalogue (PDF)</span>
               </button>
             )}
 
@@ -731,10 +764,10 @@ export const ExportProductsModal: React.FC<ExportProductsModalProps> = ({
             <button
               type="button"
               onClick={() => handleExportCsv('selected')}
-              className="flex-1 sm:flex-none px-3.5 py-2.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
-              title="Télécharger un fichier CSV UTF-8 avec BOM (séparateur ;) compatible Microsoft Excel"
+              className="flex-1 sm:flex-none px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
+              title="Télécharger un fichier CSV UTF-8 avec BOM (séparateur ;)"
             >
-              <span className="material-symbols-outlined text-base">csv</span>
+              <span className="material-symbols-outlined text-base text-amber-400">csv</span>
               <span>CSV (.csv) · Sélection ({targetExportProducts.length})</span>
             </button>
 
@@ -760,7 +793,7 @@ export const ExportProductsModal: React.FC<ExportProductsModalProps> = ({
               <span>Envoyer sur WhatsApp</span>
             </button>
 
-            {/* Bouton Imprimer / PDF */}
+            {/* Bouton Aperçu Imprimable */}
             <button
               type="button"
               onClick={() => {
@@ -768,10 +801,10 @@ export const ExportProductsModal: React.FC<ExportProductsModalProps> = ({
                 setTimeout(() => handlePrint(), 200);
               }}
               className="flex-1 sm:flex-none px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
-              title="Imprimer ou enregistrer en PDF la fiche technique"
+              title="Imprimer la fiche technique"
             >
               <span className="material-symbols-outlined text-base text-amber-400">print</span>
-              <span>Fiche Technique (PDF)</span>
+              <span>Imprimer</span>
             </button>
           </div>
         </div>

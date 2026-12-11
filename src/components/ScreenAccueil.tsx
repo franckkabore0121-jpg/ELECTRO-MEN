@@ -10,6 +10,7 @@ import {
 import { buildBoutiqueWhatsAppUrl } from '../utils/whatsapp.ts';
 import { formatProductTitle } from '../utils/productFormat.ts';
 import { useDebouncedValue } from '../utils/requestGuard.ts';
+import { exportProductCatalogPdf } from '../utils/brandPdf.ts';
 import { ProductImage } from './ProductImage.tsx';
 
 interface ScreenAccueilProps {
@@ -107,6 +108,7 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
 
   // Modal de gestion Vente Flash pour l'administrateur
   const [isFlashManagerOpen, setIsFlashManagerOpen] = useState(false);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
 
   const debouncedSearchQuery = useDebouncedValue(searchQuery, 180);
 
@@ -298,7 +300,7 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
           {selectedCategory !== 'all' && (
             <button
               type="button"
@@ -306,6 +308,38 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
               className="text-[11px] text-[#b48c1e] hover:underline font-bold cursor-pointer whitespace-nowrap"
             >
               Toutes les catégories
+            </button>
+          )}
+          {publishedProducts.length > 0 && (
+            <button
+              type="button"
+              disabled={isExportingPdf}
+              onClick={async () => {
+                const itemsToExport = displayedProducts.length > 0 ? displayedProducts : publishedProducts;
+                if (itemsToExport.length === 0 || isExportingPdf) return;
+                setIsExportingPdf(true);
+                try {
+                  const scopeLabel =
+                    selectedCategory === 'all' && quickFilter === 'all' && !debouncedSearchQuery.trim()
+                      ? 'Catalogue complet ELECTRO-MEN'
+                      : currentCategoryOption.label;
+                  const today = new Date().toISOString().slice(0, 10);
+                  await exportProductCatalogPdf(itemsToExport, {
+                    scopeLabel,
+                    filename: `catalogue-produits-electromen-${today}.pdf`
+                  });
+                } finally {
+                  setIsExportingPdf(false);
+                }
+              }}
+              title="Télécharger le catalogue produits actif en document PDF officiel ELECTRO-MEN"
+              aria-label="Exporter le catalogue en PDF"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-950 hover:bg-slate-900 border border-[#d4af37]/60 text-[#d4af37] text-[11px] font-bold cursor-pointer transition-all shadow-2xs active:scale-95 disabled:opacity-60 whitespace-nowrap shrink-0"
+            >
+              <span className={`material-symbols-outlined text-sm ${isExportingPdf ? 'animate-spin' : ''}`}>
+                {isExportingPdf ? 'sync' : 'picture_as_pdf'}
+              </span>
+              <span>{isExportingPdf ? 'Génération PDF...' : 'Exporter le catalogue en PDF'}</span>
             </button>
           )}
           {onRetryLoadProducts && (

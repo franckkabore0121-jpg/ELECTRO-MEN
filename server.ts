@@ -168,6 +168,11 @@ import {
   validateStrictEmail,
   validateStrongPassword
 } from './src/utils/validation.ts';
+import {
+  generateAuditLogPdfBytes,
+  parseJpegMetadata,
+  type PdfAuditEntry
+} from './src/utils/brandPdf.ts';
 
 const app = express();
 app.disable('x-powered-by');
@@ -1357,11 +1362,31 @@ export interface ServerProfitDistribution {
 export interface AuditAction {
   id: string;
   author: string;
+  authorRole?: string;
   date: string;
   actionType: string;
   description: string;
   entityType: string;
   targetId?: string;
+  ipAddress?: string;
+  isReverted?: boolean;
+}
+
+let cachedServerBrandLogoBytes: Uint8Array | null | undefined;
+function loadServerBrandLogoBytes(): Uint8Array | null {
+  if (cachedServerBrandLogoBytes !== undefined) return cachedServerBrandLogoBytes;
+  try {
+    const logoPath = path.resolve(process.cwd(), 'public', 'assets', 'aistudio', 'Image_1_397aca35.jpeg');
+    if (fs.existsSync(logoPath)) {
+      const buf = new Uint8Array(fs.readFileSync(logoPath));
+      cachedServerBrandLogoBytes = parseJpegMetadata(buf) ? buf : null;
+      return cachedServerBrandLogoBytes;
+    }
+  } catch (err) {
+    console.warn('Impossible de charger le logo officiel ELECTRO-MEN pour le PDF serveur :', err);
+  }
+  cachedServerBrandLogoBytes = null;
+  return null;
 }
 
 export interface InvestorActivity {
@@ -6317,6 +6342,69 @@ app.get('/api/admin/audit-logs', asyncRoute(async (req: Request, res: Response) 
   if (!admin) return;
   const logs = await readJson<AuditAction[]>(AUDIT_LOGS_FILE, []);
   res.json({ auditLogs: logs });
+}));
+
+app.get('/api/admin/audit-logs/export-pdf', asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
+  const admin = await requireAdminPermission(req, res, 'view_audit');
+  if (!admin) return;
+
+  const rawStatus = typeof req.query.status === 'string' ? req.query.status.trim().toLowerCase() : 'all';
+  const statusFilter: 'all' | 'active' | 'reverted' =
+    rawStatus === 'active' || rawStatus === 'reverted' ? rawStatus : 'all';
+  const searchQuery =
+    typeof req.query.search === 'string'
+      ? (sanitizePlainText(req.query.search, { maxLength: 100 }) || '').toLowerCase()
+      : '';
+
+  const allLogs = await readJson<AuditAction[]>(AUDIT_LOGS_FILE, []);
+  const orderedLogs = allLogs.slice().reverse();
+  const filteredLogs = orderedLogs.filter((entry) => {
+    if (statusFilter === 'active' && entry.isReverted) return false;
+    if (statusFilter === 'reverted' && !entry.isReverted) return false;
+    if (!searchQuery) return true;
+    const haystack = [
+      entry.date,
+      entry.author,
+      entry.authorRole,
+      entry.actionType,
+      entry.entityType,
+      entry.targetId,
+      entry.description
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+    return haystack.includes(searchQuery);
+  });
+
+  const filterParts: string[] = [];
+  if (statusFilter === 'active') filterParts.push('Statut : Actif');
+  else if (statusFilter === 'reverted') filterParts.push('Statut : Annulé');
+  else filterParts.push('Toutes les actions');
+  if (searchQuery) filterParts.push(`Recherche : "${searchQuery}"`);
+  filterParts.push(`${filteredLogs.length} entrée(s)`);
+
+  const roleLabel = admin.role === 'admin_principal' ? 'Administrateur Principal' : 'Administrateur Secondaire';
+  const pdfBytes = generateAuditLogPdfBytes(filteredLogs as PdfAuditEntry[], {
+    exportedBy: admin.name,
+    exportedByRole: roleLabel,
+    filterSummary: filterParts.join(' • '),
+    logoBytes: loadServerBrandLogoBytes()
+  });
+
+  const today = new Date().toISOString().slice(0, 10);
+  await addServerAuditLog(
+    admin.name,
+    'export_audit_pdf',
+    `Export PDF sécurisé du journal d’audit (${filteredLogs.length} entrée(s))`,
+    'system'
+  );
+
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="journal-audit-electromen-${today}.pdf"`);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.status(200).send(Buffer.from(pdfBytes));
 }));
 
 app.delete('/api/admin/audit-logs/:id', asyncRoute(async (req: Request, res: Response) => {
