@@ -2338,6 +2338,7 @@ app.post('/api/investor/password-reset/confirm', passwordResetConfirmRateLimiter
   }
 
   recordSuccessfulAttempt(`investor:${cleanEmail}`);
+  await establishInvestorSession(outcome.investor, req, res);
   registerBackgroundWork(
     addServerAuditLog(
       outcome.investor.name || cleanEmail,
@@ -2357,7 +2358,9 @@ app.post('/api/investor/password-reset/confirm', passwordResetConfirmRateLimiter
 
   return res.json({
     success: true,
-    message: 'Votre mot de passe a été réinitialisé avec succès. Vous pouvez maintenant vous connecter.'
+    authenticated: true,
+    investor: publicInvestor(outcome.investor),
+    message: 'Votre mot de passe a été réinitialisé et votre session est ouverte.'
   });
 }));
 

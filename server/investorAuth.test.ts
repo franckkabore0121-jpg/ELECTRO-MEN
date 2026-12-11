@@ -112,7 +112,7 @@ import {
   sendPasswordChangedNotificationEmail,
   trySendTransactionalEmail
 } from './emailService.ts';
-import { computeOperationClauseDigest, hasValidOperationClause } from '../server.ts';
+import app, { computeOperationClauseDigest, hasValidOperationClause } from '../server.ts';
 import { generateClausePdfBlob } from '../src/utils/clausePdf.ts';
 
 type TestInvestorUser = StoredUser &
@@ -534,4 +534,162 @@ describe('investment contract clauses and PDF export', () => {
     expect(content).toContain('Extension Unit');
   });
 });
+
+describe('HTTP password-reset OTP continuous session flow', () => {
+  it('consumes OTP once, opens an authenticated session on confirm, revokes prior sessions, and blocks OTP/token replay', async () => {
+    const prevDbUrl = process.env.DATABASE_URL;
+    const prevBrevo = process.env.BREVO_API_KEY;
+    const prevFetch = globalThis.fetch;
+    delete process.env.DATABASE_URL;
+    process.env.BREVO_API_KEY = 'xkeysib-test-token';
+
+    await initializeUserStore({
+      legacyInvestorFile: 'data/__nonexistent_investors_http_reset__.json',
+      legacyClientFile: 'data/__nonexistent_clients_http_reset__.json',
+      legacyAdmins: () => []
+    });
+    await clearUserOtps();
+
+    const email = 'continuous.reset@electromen.bf';
+    const oldPassword = 'OldContinuousPass123!';
+    const newPassword = 'NewContinuousPass456!';
+    const investor = buildTestInvestor('inv-http-reset-1', email, '+22670007788', 'approuve', oldPassword);
+    await createInvestor(investor);
+
+    const oldRawToken = 'old-raw-investor-token-for-revocation-test';
+    const oldTokenHash = crypto.createHash('sha256').update(oldRawToken).digest('hex');
+    await createInvestorSession(oldTokenHash, investor.id, new Date(Date.now() + 3600_000));
+
+    let capturedOtpCode = '';
+    const originalFetch = prevFetch;
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url) === 'https://api.brevo.com/v3/smtp/email') {
+        const body = JSON.parse(String(init?.body || '{}')) as { textContent?: string };
+        const match = body.textContent?.match(/\b(\d{6})\b/);
+        capturedOtpCode = match?.[1] || '';
+        return new Response(JSON.stringify({ messageId: '<otp-msg-1>' }), { status: 201 });
+      }
+      return originalFetch(url, init);
+    }) as typeof fetch;
+
+    const server = await new Promise<import('node:http').Server>((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    const address = server.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      const reqRes = await originalFetch(`${baseUrl}/api/investor/password-reset/request`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: baseUrl,
+          'X-Forwarded-For': '198.51.100.41'
+        },
+        body: JSON.stringify({ email })
+      });
+      expect(reqRes.status).toBe(200);
+      expect(capturedOtpCode).toMatch(/^\d{6}$/);
+
+      // Step 2: verify-otp returns single-use resetToken and consumes OTP immediately
+      const verifyRes = await originalFetch(`${baseUrl}/api/investor/password-reset/verify-otp`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: baseUrl,
+          'X-Forwarded-For': '198.51.100.41'
+        },
+        body: JSON.stringify({ email, code: capturedOtpCode })
+      });
+      expect(verifyRes.status).toBe(200);
+      const verifyData = (await verifyRes.json()) as { success: boolean; resetToken?: string };
+      expect(verifyData.success).toBe(true);
+      expect(verifyData.resetToken).toMatch(/^[a-f0-9]{64}$/);
+
+      // Replaying the same OTP fails immediately
+      const replayOtpRes = await originalFetch(`${baseUrl}/api/investor/password-reset/verify-otp`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: baseUrl,
+          'X-Forwarded-For': '198.51.100.41'
+        },
+        body: JSON.stringify({ email, code: capturedOtpCode })
+      });
+      expect(replayOtpRes.status).toBe(400);
+
+      // Step 3: confirm consumes resetToken, revokes old session, and issues a fresh session cookie
+      const confirmRes = await originalFetch(`${baseUrl}/api/investor/password-reset/confirm`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: baseUrl,
+          'X-Forwarded-For': '198.51.100.41'
+        },
+        body: JSON.stringify({
+          email,
+          resetToken: verifyData.resetToken,
+          newPassword,
+          confirmPassword: newPassword
+        })
+      });
+      expect(confirmRes.status).toBe(200);
+      const confirmData = (await confirmRes.json()) as {
+        success: boolean;
+        authenticated?: boolean;
+        investor?: { id: string; email: string };
+      };
+      expect(confirmData.success).toBe(true);
+      expect(confirmData.authenticated).toBe(true);
+      expect(confirmData.investor?.email).toBe(email);
+
+      const setCookies = typeof confirmRes.headers.getSetCookie === 'function'
+        ? confirmRes.headers.getSetCookie()
+        : [confirmRes.headers.get('set-cookie') || ''];
+      const rawSessionCookie = setCookies.find((c) => c.includes('electromen_investor_session='));
+      expect(rawSessionCookie).toBeTruthy();
+      const cookiePair = rawSessionCookie!.split(';')[0];
+
+      // New session cookie immediately authenticates /api/investor/me without logging in or re-entering OTP
+      const meRes = await originalFetch(`${baseUrl}/api/investor/me`, {
+        headers: { Cookie: cookiePair }
+      });
+      expect(meRes.status).toBe(200);
+      const meData = (await meRes.json()) as { success: boolean; investor?: { email: string } };
+      expect(meData.success).toBe(true);
+      expect(meData.investor?.email).toBe(email);
+
+      // Old session was revoked
+      const oldMeRes = await originalFetch(`${baseUrl}/api/investor/me`, {
+        headers: { Cookie: `electromen_investor_session=${oldRawToken}` }
+      });
+      expect(oldMeRes.status).toBe(401);
+
+      // Replaying resetToken fails
+      const replayConfirmRes = await originalFetch(`${baseUrl}/api/investor/password-reset/confirm`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: baseUrl,
+          'X-Forwarded-For': '198.51.100.41'
+        },
+        body: JSON.stringify({
+          email,
+          resetToken: verifyData.resetToken,
+          newPassword: 'AnotherPassword789!',
+          confirmPassword: 'AnotherPassword789!'
+        })
+      });
+      expect(replayConfirmRes.status).toBe(400);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      globalThis.fetch = prevFetch;
+      if (prevBrevo !== undefined) process.env.BREVO_API_KEY = prevBrevo;
+      else delete process.env.BREVO_API_KEY;
+      if (prevDbUrl !== undefined) process.env.DATABASE_URL = prevDbUrl;
+    }
+  });
+});
+
 

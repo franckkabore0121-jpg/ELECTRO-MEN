@@ -242,6 +242,85 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
     }
   };
 
+  const clearTemporaryResetFlowState = (options?: {
+    keepLoginEmail?: string;
+    loginBanner?: string | null;
+  }) => {
+    if (forgotRequestAbortRef.current) {
+      forgotRequestAbortRef.current.abort();
+      forgotRequestAbortRef.current = null;
+    }
+    setForgotLoading(false);
+    setForgotStep('email');
+    setForgotEmail('');
+    setForgotOtp('');
+    setForgotResetToken('');
+    setForgotNewPassword('');
+    setForgotConfirmPassword('');
+    setForgotNewPasswordError(null);
+    setForgotError(null);
+    setForgotInfo(null);
+    setForgotResendCooldown(0);
+    setLoginEmail(options?.keepLoginEmail ?? '');
+    setLoginPassword('');
+    setLoginError(null);
+    setLoginPasswordError(null);
+    setLoginSuccessBanner(options?.loginBanner ?? null);
+    setAuthMode('login');
+
+    try {
+      const tempResetKeys = [
+        'otpStep',
+        'resetEmail',
+        'resetToken',
+        'electromen_otp_step',
+        'electromen_reset_email',
+        'electromen_forgot_step'
+      ];
+      for (const key of tempResetKeys) {
+        window.sessionStorage?.removeItem(key);
+        window.localStorage?.removeItem(key);
+      }
+    } catch {
+      // Ignore storage access restrictions
+    }
+  };
+
+  const replaceHistoryCleanAfterReset = (nextTab: 'profil' | 'bourse' = 'profil') => {
+    try {
+      const url = new URL(window.location.href);
+      const resetParams = [
+        'otp',
+        'code',
+        'token',
+        'resetToken',
+        'resetEmail',
+        'otpStep',
+        'forgot',
+        'reset',
+        'mode',
+        'step'
+      ];
+      for (const param of resetParams) {
+        url.searchParams.delete(param);
+      }
+      if (url.searchParams.has('tab')) {
+        url.searchParams.set('tab', nextTab);
+      }
+      if (url.hash && /otp|reset|forgot/i.test(url.hash)) {
+        url.hash = '';
+      }
+      const cleanUrl = `${url.pathname}${url.search}${url.hash}` || '/';
+      window.history.replaceState(
+        { ...(window.history.state || {}), resetCompleted: true, tab: nextTab },
+        '',
+        cleanUrl
+      );
+    } catch {
+      // Ignore history API restrictions
+    }
+  };
+
   useEffect(() => {
     let isMounted = true;
     fetch('/api/investor/me', { credentials: 'same-origin' })
@@ -251,7 +330,8 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
         if (res.ok && data.success && data.investor) {
           setActiveInvestor(data.investor);
           setIsLoggedIn(true);
-          setAuthMode('login');
+          clearTemporaryResetFlowState();
+          replaceHistoryCleanAfterReset('profil');
           onInvestorSessionChange?.({
             id: data.investor.id,
             name: data.investor.name,
@@ -288,10 +368,23 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
       setRegError(null);
       setRegDuplicateEmail(false);
     }
-  }, [hasExistingSession, authMode]);
+    if (
+      hasExistingSession &&
+      (authMode === 'forgot_password' ||
+        forgotStep !== 'email' ||
+        forgotOtp !== '' ||
+        forgotResetToken !== '' ||
+        forgotEmail !== '')
+    ) {
+      clearTemporaryResetFlowState();
+      replaceHistoryCleanAfterReset('profil');
+    }
+  }, [hasExistingSession, authMode, forgotStep, forgotOtp, forgotResetToken, forgotEmail]);
 
   useEffect(() => {
     if (!authLoading && (!isLoggedIn || !activeInvestor) && hasExistingSession) {
+      clearTemporaryResetFlowState();
+      replaceHistoryCleanAfterReset('profil');
       onGoTab(currentProfile ? 'profil' : isAdminAuthenticated ? 'admin' : 'profil');
     }
   }, [authLoading, isLoggedIn, activeInvestor, hasExistingSession, currentProfile, isAdminAuthenticated, onGoTab]);
@@ -773,19 +866,28 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
         return;
       }
       resetLoginFailureCount(cleanEmail);
-      setForgotResetToken('');
-      setForgotNewPassword('');
-      setForgotConfirmPassword('');
-      setForgotOtp('');
-      setForgotStep('email');
-      setForgotInfo(null);
-      setLoginEmail(cleanEmail);
-      setLoginPassword('');
-      setLoginError(null);
-      setLoginSuccessBanner(
-        data.message || 'Votre mot de passe a été réinitialisé avec succès. Connectez-vous.'
-      );
-      setAuthMode('login');
+      clearTemporaryResetFlowState();
+      if (data.investor) {
+        setActiveInvestor(data.investor);
+        setIsLoggedIn(true);
+        onInvestorSessionChange?.({
+          id: data.investor.id,
+          name: data.investor.name,
+          email: data.investor.email,
+          phone: data.investor.phone,
+          isVerified: Boolean(data.investor.isVerified),
+          registeredDate: data.investor.createdAt || ''
+        });
+        rememberInvestorAccount();
+        replaceHistoryCleanAfterReset('profil');
+        onGoTab('profil');
+      } else {
+        replaceHistoryCleanAfterReset('bourse');
+        setLoginEmail(cleanEmail);
+        setLoginSuccessBanner(
+          data.message || 'Votre mot de passe a été réinitialisé avec succès.'
+        );
+      }
     } catch {
       setForgotError('Impossible d’enregistrer le nouveau mot de passe pour le moment.');
     } finally {

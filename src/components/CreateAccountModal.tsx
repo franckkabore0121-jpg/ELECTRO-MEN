@@ -199,6 +199,20 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
         })
       };
 
+      setOtpCode('');
+      setDevOtpHint(null);
+      setEmailWarning(null);
+      setOtpStatusInfo(null);
+      try {
+        const url = new URL(window.location.href);
+        for (const param of ['otp', 'code', 'otpStep', 'resetEmail', 'resetToken']) {
+          url.searchParams.delete(param);
+        }
+        window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}` || '/');
+      } catch {
+        // Ignore history restrictions
+      }
+
       setSuccessProfile(newProfile);
       setStep('success');
       onAccountCreated(newProfile);
