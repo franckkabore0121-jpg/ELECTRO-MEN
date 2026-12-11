@@ -100,6 +100,7 @@ import {
   BREVO_API_URL,
   BREVO_SENDER,
   dispatchTransactionalEmailInBackground,
+  ELECTROMEN_EMAIL_LOGO_URL,
   EmailDeliveryError,
   EmailDeliveryNotConfiguredError,
   getEmailConfigurationStatus,
@@ -351,9 +352,9 @@ describe('investor 3-step OTP password reset flow', () => {
         expiresMinutes: 10
       });
       await sendAccountWelcomeEmail({
-        to: 'client@electromen.bf',
+        to: 'investor@electromen.bf',
         recipientName: 'Aminata {{test}} <img src=x onerror=alert(1)>',
-        accountKind: 'client',
+        accountKind: 'investor',
         phone: '+226 65 48 47 38'
       });
       await sendOrderConfirmationEmail({
@@ -402,6 +403,10 @@ describe('investor 3-step OTP password reset flow', () => {
           email: 'franckkabore0121@gmail.com'
         });
         expect(payload.htmlContent).toContain('ELECTRO-MEN');
+        expect(payload.htmlContent).toContain(`src="${ELECTROMEN_EMAIL_LOGO_URL}"`);
+        expect(payload.htmlContent).toContain('#d4af37');
+        expect(payload.htmlContent).toContain('background-color:#ffffff;color:#111111');
+        expect(payload.htmlContent).not.toMatch(/#(?:1e293b|0f172a|334155|475569|64748b|cbd5e1|e2e8f0|f8fafc)/i);
         expect(payload.htmlContent).not.toContain('<script>');
         expect(payload.htmlContent).not.toContain('<img src=x');
         expect(payload.htmlContent).not.toMatch(/\{\{[^}]*\}\}/);
@@ -411,7 +416,13 @@ describe('investor 3-step OTP password reset flow', () => {
       const otpPayload = JSON.parse(calls[0].body) as { htmlContent: string; textContent: string };
       expect(otpPayload.htmlContent).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
       expect(otpPayload.htmlContent).toContain('739104');
+      expect(otpPayload.htmlContent).toContain('border:2px solid #d4af37');
       expect(otpPayload.textContent).toContain('739104');
+
+      const investorWelcomePayload = JSON.parse(calls[1].body) as { htmlContent: string; textContent: string };
+      expect(investorWelcomePayload.htmlContent).toContain('color:#000000;font-weight:700');
+      expect(investorWelcomePayload.htmlContent).toContain('color:#111111');
+      expect(investorWelcomePayload.htmlContent).toContain('&lt;img src=x onerror=alert(1)&gt;');
 
       // Exact Brevo HTTP 401 error message returned and logged without exposing API key
       loggedErrors.length = 0;
