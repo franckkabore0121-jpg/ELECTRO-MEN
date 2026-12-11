@@ -8,7 +8,6 @@ import {
 import { buildBoutiqueWhatsAppUrl, getBoutiqueContact } from '../utils/whatsapp.ts';
 import { formatProductTitle } from '../utils/productFormat.ts';
 import { useDebouncedValue } from '../utils/requestGuard.ts';
-import { exportProductCatalogPdf } from '../utils/brandPdf.ts';
 import { ProductImage } from './ProductImage.tsx';
 import { CustomOrderModal } from './CustomOrderModal.tsx';
 
@@ -83,7 +82,6 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
   const [isCustomOrderOpen, setIsCustomOrderOpen] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [logoLoadError, setLogoLoadError] = useState<boolean>(false);
-  const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const contact = useMemo(() => getBoutiqueContact(domain), [domain]);
@@ -562,35 +560,6 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
               <span className="material-symbols-outlined text-[16px]">chat</span>
               <span>WhatsApp</span>
             </a>
-
-            {publishedShopProducts.length > 0 && (
-              <button
-                type="button"
-                disabled={isExportingPdf}
-                onClick={async () => {
-                  const target = displayedProducts.length > 0 ? displayedProducts : publishedShopProducts;
-                  if (target.length === 0 || isExportingPdf) return;
-                  setIsExportingPdf(true);
-                  try {
-                    const today = new Date().toISOString().slice(0, 10);
-                    const count = await exportProductCatalogPdf(target, {
-                      scopeLabel: shopTitle,
-                      filename: `catalogue-${domain}-electromen-${today}.pdf`
-                    });
-                    showToast(`Catalogue PDF généré (${count} produit(s)) !`);
-                  } finally {
-                    setIsExportingPdf(false);
-                  }
-                }}
-                className="px-3 py-1.5 rounded-xl bg-slate-950 hover:bg-slate-900 border border-[#d4af37]/60 text-[#d4af37] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-all shadow-2xs active:scale-95 disabled:opacity-60"
-                title="Exporter le catalogue actif de cette boutique en document PDF officiel"
-              >
-                <span className={`material-symbols-outlined text-[16px] ${isExportingPdf ? 'animate-spin' : ''}`}>
-                  {isExportingPdf ? 'sync' : 'picture_as_pdf'}
-                </span>
-                <span>{isExportingPdf ? 'Génération...' : 'Exporter le catalogue en PDF'}</span>
-              </button>
-            )}
           </div>
 
           <button
