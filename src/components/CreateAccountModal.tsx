@@ -584,8 +584,9 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
               )}
 
               {emailWarning && (
-                <div className="p-2.5 bg-amber-50 border border-amber-300 rounded-xl text-[11px] text-amber-900 font-medium">
-                  L’e-mail de confirmation n’a pas pu être envoyé pour le moment ({emailWarning}).
+                <div role="alert" className="p-3 bg-red-50 border border-red-200 rounded-xl text-[11px] text-red-800 font-semibold flex items-start gap-2">
+                  <span className="material-symbols-outlined text-[16px] shrink-0 text-red-600 mt-0.5">error</span>
+                  <span className="leading-relaxed">Échec d’envoi de l’e-mail : {emailWarning}</span>
                 </div>
               )}
 

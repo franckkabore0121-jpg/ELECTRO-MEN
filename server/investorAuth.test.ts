@@ -96,15 +96,16 @@ import {
   saveInvestorPasswordResetOtp
 } from './investorStore.ts';
 import { generateSecureOtpCode, hashOtpCode, verifyOtpCodeConstantTime } from './security.ts';
-import nodemailer from 'nodemailer';
 import {
+  BREVO_API_URL,
+  BREVO_SENDER,
   dispatchTransactionalEmailInBackground,
   EmailDeliveryError,
   EmailDeliveryNotConfiguredError,
   getEmailConfigurationStatus,
   isEmailDeliveryConfigured,
-  resetSmtpTransporterCache,
   sendAccountWelcomeEmail,
+  sendClientVerificationOtpEmail,
   sendInvestorPasswordResetOtpEmail,
   sendOrderConfirmationEmail,
   sendOrderStatusUpdateEmail,
@@ -274,25 +275,32 @@ describe('investor 3-step OTP password reset flow', () => {
     }
   });
 
-  it('prioritizes Brevo HTTP API when BREVO_API_KEY is configured and detects incomplete sender configuration', async () => {
-    const envKeys = ['BREVO_API_KEY', 'RESEND_API_KEY', 'EMAIL_FROM', 'SMTP_HOST', 'SMTP_USER', 'SMTP_PASS'] as const;
+  it('uses Brevo HTTP v3 API exclusively with exact sender and propagates exact Brevo errors', async () => {
+    const envKeys = ['BREVO_API_KEY'] as const;
     const savedEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
     const prevFetch = globalThis.fetch;
+    const prevConsoleError = console.error;
+    const loggedErrors: string[] = [];
 
     try {
-      const missingSenderStatus = getEmailConfigurationStatus({
-        BREVO_API_KEY: 'xkeysib-test-token'
+      console.error = (...args: unknown[]) => {
+        loggedErrors.push(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' '));
+      };
+
+      const missingStatus = getEmailConfigurationStatus({} as NodeJS.ProcessEnv);
+      expect(missingStatus.configured).toBe(false);
+      expect(missingStatus.missingFields).toEqual(['BREVO_API_KEY']);
+      expect(missingStatus.errorMessage).toContain('BREVO_API_KEY');
+
+      const smtpKeyStatus = getEmailConfigurationStatus({
+        BREVO_API_KEY: 'xsmtpsib-wrong-key-type'
       } as unknown as NodeJS.ProcessEnv);
-      expect(missingSenderStatus.configured).toBe(false);
-      expect(missingSenderStatus.incomplete).toBe(true);
-      expect(missingSenderStatus.missingFields).toContain('EMAIL_FROM');
+      expect(smtpKeyStatus.configured).toBe(false);
+      expect(smtpKeyStatus.incomplete).toBe(true);
+      expect(smtpKeyStatus.errorMessage).toContain('xkeysib-');
 
       const validBrevoStatus = getEmailConfigurationStatus({
-        BREVO_API_KEY: 'xkeysib-test-token',
-        EMAIL_FROM: 'ELECTRO-MEN <noreply@electromen.bf>',
-        SMTP_HOST: 'smtp-relay.brevo.com',
-        SMTP_USER: 'smtp-user@brevo.com',
-        SMTP_PASS: 'smtp-pass'
+        BREVO_API_KEY: '"xkeysib-test-token"'
       } as unknown as NodeJS.ProcessEnv);
       expect(validBrevoStatus).toMatchObject({
         configured: true,
@@ -301,84 +309,7 @@ describe('investor 3-step OTP password reset flow', () => {
         missingFields: []
       });
 
-      process.env.BREVO_API_KEY = '"xkeysib-test-token"';
-      process.env.EMAIL_FROM = '"ELECTRO-MEN <noreply@electromen.bf>"';
-      process.env.SMTP_HOST = 'smtp-relay.brevo.com';
-      process.env.SMTP_USER = 'smtp-user@brevo.com';
-      process.env.SMTP_PASS = 'smtp-pass';
-
-      let capturedUrl = '';
-      let capturedHeaders: Record<string, string> = {};
-      let capturedBody = '';
-
-      globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
-        capturedUrl = String(url);
-        capturedHeaders = (init?.headers || {}) as Record<string, string>;
-        capturedBody = String(init?.body || '');
-        return new Response(JSON.stringify({ messageId: '<brevo-123@relay>' }), { status: 201 });
-      }) as typeof fetch;
-
-      await sendInvestorPasswordResetOtpEmail({
-        to: 'inv@electromen.bf',
-        recipientName: 'Aminata <script>alert(1)</script>',
-        code: '739104',
-        expiresMinutes: 10
-      });
-
-      expect(capturedUrl).toBe('https://api.brevo.com/v3/smtp/email');
-      expect(capturedHeaders['api-key']).toBe('xkeysib-test-token');
-      const payload = JSON.parse(capturedBody) as {
-        sender: { name: string; email: string };
-        to: Array<{ email: string; name?: string }>;
-        subject: string;
-        htmlContent: string;
-        textContent: string;
-      };
-      expect(payload.sender).toEqual({ name: 'ELECTRO-MEN', email: 'noreply@electromen.bf' });
-      expect(payload.to[0].email).toBe('inv@electromen.bf');
-      expect(payload.htmlContent).toContain('739104');
-      expect(payload.htmlContent).not.toContain('<script>');
-      expect(payload.htmlContent).not.toMatch(/valable\s*10\s*minutes|10\s*minutes/i);
-      expect(payload.textContent).toContain('739104');
-      expect(payload.textContent).not.toMatch(/valable\s*10\s*minutes|10\s*minutes/i);
-
-      // Maps Brevo 401 cleanly to EmailDeliveryError
-      globalThis.fetch = (async () => {
-        return new Response(JSON.stringify({ message: 'Key not found' }), { status: 401 });
-      }) as typeof fetch;
-
-      await expect(
-        sendInvestorPasswordResetOtpEmail({
-          to: 'inv@electromen.bf',
-          recipientName: 'Aminata',
-          code: '739104',
-          expiresMinutes: 10
-        })
-      ).rejects.toBeInstanceOf(EmailDeliveryError);
-    } finally {
-      globalThis.fetch = prevFetch;
-      for (const k of envKeys) {
-        if (savedEnv[k] !== undefined) process.env[k] = savedEnv[k];
-        else delete process.env[k];
-      }
-    }
-  });
-
-  it('detects missing email configuration and HTML-escapes recipient data when sending via Resend', async () => {
-    const prevBrevo = process.env.BREVO_API_KEY;
-    const prevResend = process.env.RESEND_API_KEY;
-    const prevSmtpHost = process.env.SMTP_HOST;
-    const prevSmtpUser = process.env.SMTP_USER;
-    const prevSmtpPass = process.env.SMTP_PASS;
-    const prevFetch = globalThis.fetch;
-
-    try {
       delete process.env.BREVO_API_KEY;
-      delete process.env.RESEND_API_KEY;
-      delete process.env.SMTP_HOST;
-      delete process.env.SMTP_USER;
-      delete process.env.SMTP_PASS;
-
       expect(isEmailDeliveryConfigured()).toBe(false);
       await expect(
         sendInvestorPasswordResetOtpEmail({
@@ -389,119 +320,42 @@ describe('investor 3-step OTP password reset flow', () => {
         })
       ).rejects.toBeInstanceOf(EmailDeliveryNotConfiguredError);
 
-      process.env.RESEND_API_KEY = 're_test_dummy_key';
+      const missingKeyOutcome = await trySendTransactionalEmail('test-missing-key', () =>
+        sendClientVerificationOtpEmail({
+          to: 'client@electromen.bf',
+          recipientName: 'Koffi',
+          code: '654321'
+        })
+      );
+      expect(missingKeyOutcome.sent).toBe(false);
+      expect(missingKeyOutcome.warning).toContain('BREVO_API_KEY');
+
+      process.env.BREVO_API_KEY = '"xkeysib-test-token"';
       expect(isEmailDeliveryConfigured()).toBe(true);
 
-      let sentBody = '';
-      globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
-        sentBody = String(init?.body || '');
-        return new Response(JSON.stringify({ id: 'email_123' }), { status: 200 });
+      const calls: Array<{ url: string; method?: string; headers: Record<string, string>; body: string }> = [];
+      globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+        calls.push({
+          url: String(url),
+          method: init?.method,
+          headers: (init?.headers || {}) as Record<string, string>,
+          body: String(init?.body || '')
+        });
+        return new Response(JSON.stringify({ messageId: '<brevo-123@relay>' }), { status: 201 });
       }) as typeof fetch;
 
       await sendInvestorPasswordResetOtpEmail({
         to: 'inv@electromen.bf',
-        recipientName: '<script>alert(1)</script>',
-        code: '482910',
+        recipientName: 'Aminata <script>alert(1)</script>',
+        code: '739104',
         expiresMinutes: 10
       });
-
-      const parsed = JSON.parse(sentBody) as { html: string; text: string; to: string[] };
-      expect(parsed.to).toEqual(['inv@electromen.bf']);
-      expect(parsed.html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
-      expect(parsed.html).not.toContain('<script>');
-      expect(parsed.html).toContain('482910');
-      expect(parsed.text).toContain('482910');
-    } finally {
-      globalThis.fetch = prevFetch;
-      if (prevBrevo !== undefined) process.env.BREVO_API_KEY = prevBrevo;
-      else delete process.env.BREVO_API_KEY;
-      if (prevResend !== undefined) process.env.RESEND_API_KEY = prevResend;
-      else delete process.env.RESEND_API_KEY;
-      if (prevSmtpHost !== undefined) process.env.SMTP_HOST = prevSmtpHost;
-      else delete process.env.SMTP_HOST;
-      if (prevSmtpUser !== undefined) process.env.SMTP_USER = prevSmtpUser;
-      else delete process.env.SMTP_USER;
-      if (prevSmtpPass !== undefined) process.env.SMTP_PASS = prevSmtpPass;
-      else delete process.env.SMTP_PASS;
-    }
-  });
-
-  it('detects incomplete or placeholder SMTP configurations and parses quoted env values', () => {
-    const emptyStatus = getEmailConfigurationStatus({} as NodeJS.ProcessEnv);
-    expect(emptyStatus.configured).toBe(false);
-    expect(emptyStatus.incomplete).toBe(false);
-
-    const incompleteStatus = getEmailConfigurationStatus({
-      SMTP_HOST: 'smtp-relay.brevo.com',
-      SMTP_PORT: '587',
-      SMTP_USER: 'user@smtp-brevo.com',
-      EMAIL_FROM: 'noreply@electromen.bf'
-    } as unknown as NodeJS.ProcessEnv);
-    expect(incompleteStatus.configured).toBe(false);
-    expect(incompleteStatus.incomplete).toBe(true);
-    expect(incompleteStatus.missingFields).toContain('SMTP_PASS');
-    expect(incompleteStatus.errorMessage).toContain('SMTP_PASS');
-
-    const placeholderStatus = getEmailConfigurationStatus({
-      SMTP_HOST: 'smtp.example.com',
-      SMTP_USER: 'your_user',
-      SMTP_PASS: 'your_pass'
-    } as unknown as NodeJS.ProcessEnv);
-    expect(placeholderStatus.configured).toBe(false);
-
-    const validQuotedStatus = getEmailConfigurationStatus({
-      EMAIL_FROM: '"noreply@electromen.bf"',
-      SMTP_HOST: '"smtp-relay.brevo.com"',
-      SMTP_PORT: '"587"',
-      SMTP_SECURE: '"false"',
-      SMTP_USER: '"c729cf001@smtp-brevo.com"',
-      SMTP_PASS: '"real-smtp-secret-value"'
-    } as unknown as NodeJS.ProcessEnv);
-    expect(validQuotedStatus).toMatchObject({
-      configured: true,
-      incomplete: false,
-      provider: 'smtp',
-      missingFields: []
-    });
-  });
-
-  it('sends classic, clean, placeholder-free transactional emails via SMTP and maps delivery errors cleanly', async () => {
-    const envKeys = ['BREVO_API_KEY', 'RESEND_API_KEY', 'EMAIL_FROM', 'SMTP_HOST', 'SMTP_PORT', 'SMTP_SECURE', 'SMTP_USER', 'SMTP_PASS'] as const;
-    const savedEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
-    const originalCreateTransport = nodemailer.createTransport;
-
-    const sentMailCalls: Array<Record<string, unknown>> = [];
-    const transportConfigs: Array<Record<string, unknown>> = [];
-
-    try {
-      delete process.env.BREVO_API_KEY;
-      delete process.env.RESEND_API_KEY;
-      process.env.EMAIL_FROM = '"franck@electromen.bf"';
-      process.env.SMTP_HOST = '"smtp-relay.brevo.com"';
-      process.env.SMTP_PORT = '587';
-      process.env.SMTP_SECURE = 'false';
-      process.env.SMTP_USER = 'smtp-user@brevo.com';
-      process.env.SMTP_PASS = 'super-secret-pass';
-
-      (nodemailer as unknown as { createTransport: typeof nodemailer.createTransport }).createTransport = ((
-        config: Record<string, unknown>
-      ) => {
-        transportConfigs.push(config);
-        return {
-          sendMail: async (mail: Record<string, unknown>) => {
-            sentMailCalls.push(mail);
-            return { messageId: 'msg-1' };
-          }
-        } as unknown as ReturnType<typeof nodemailer.createTransport>;
-      }) as typeof nodemailer.createTransport;
-
       await sendAccountWelcomeEmail({
         to: 'client@electromen.bf',
         recipientName: 'Aminata {{test}} <img src=x onerror=alert(1)>',
         accountKind: 'client',
         phone: '+226 65 48 47 38'
       });
-
       await sendOrderConfirmationEmail({
         to: 'client@electromen.bf',
         customerName: 'Moussa',
@@ -511,13 +365,11 @@ describe('investor 3-step OTP password reset flow', () => {
         amountFcfa: 250000,
         domainLabel: 'Boutique Électronique'
       });
-
       await sendPasswordChangedNotificationEmail({
         to: 'inv@electromen.bf',
         recipientName: 'Salif',
         methodLabel: 'Réinitialisation par code OTP'
       });
-
       await sendOrderStatusUpdateEmail({
         to: 'client@electromen.bf',
         customerName: 'Moussa',
@@ -527,125 +379,83 @@ describe('investor 3-step OTP password reset flow', () => {
         adminNote: 'Disponible en boutique'
       });
 
-      expect(sentMailCalls).toHaveLength(4);
-      expect(transportConfigs).toHaveLength(1);
-      expect(transportConfigs[0]).toMatchObject({
-        pool: true,
-        host: 'smtp-relay.brevo.com',
-        port: 587,
-        secure: false,
-        requireTLS: true,
-        connectionTimeout: 3000,
-        greetingTimeout: 3000,
-        socketTimeout: 4000
-      });
-
-      for (const mail of sentMailCalls) {
-        const html = String(mail.html || '');
-        const text = String(mail.text || '');
-        expect(html).toContain('ELECTRO-MEN');
-        expect(html).not.toMatch(/\{\{[^}]*\}\}/);
-        expect(text).not.toMatch(/\{\{[^}]*\}\}/);
-        expect(html).not.toContain('<img src=x');
+      expect(calls).toHaveLength(5);
+      for (const call of calls) {
+        expect(call.url).toBe(BREVO_API_URL);
+        expect(call.url).toBe('https://api.brevo.com/v3/smtp/email');
+        expect(call.method).toBe('POST');
+        expect(call.headers).toMatchObject({
+          'api-key': 'xkeysib-test-token',
+          'Content-Type': 'application/json',
+          Accept: 'application/json'
+        });
+        const payload = JSON.parse(call.body) as {
+          sender: { name: string; email: string };
+          to: Array<{ email: string; name?: string }>;
+          subject: string;
+          htmlContent: string;
+          textContent: string;
+        };
+        expect(payload.sender).toEqual(BREVO_SENDER);
+        expect(payload.sender).toEqual({
+          name: 'ELECTRO-MEN',
+          email: 'franckkabore0121@gmail.com'
+        });
+        expect(payload.htmlContent).toContain('ELECTRO-MEN');
+        expect(payload.htmlContent).not.toContain('<script>');
+        expect(payload.htmlContent).not.toContain('<img src=x');
+        expect(payload.htmlContent).not.toMatch(/\{\{[^}]*\}\}/);
+        expect(payload.textContent).not.toMatch(/\{\{[^}]*\}\}/);
       }
 
-      // Transient socket drop on reused transporter resets cache and retries once cleanly
-      let createCountForRetry = 0;
-      (nodemailer as unknown as { createTransport: typeof nodemailer.createTransport }).createTransport = (() => {
-        createCountForRetry += 1;
-        return {
-          sendMail: async (mail: Record<string, unknown>) => {
-            if (createCountForRetry === 1) {
-              throw Object.assign(new Error('Socket reset'), { code: 'ECONNRESET' });
-            }
-            sentMailCalls.push(mail);
-            return { messageId: 'msg-retry' };
-          }
-        } as unknown as ReturnType<typeof nodemailer.createTransport>;
-      }) as typeof nodemailer.createTransport;
+      const otpPayload = JSON.parse(calls[0].body) as { htmlContent: string; textContent: string };
+      expect(otpPayload.htmlContent).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+      expect(otpPayload.htmlContent).toContain('739104');
+      expect(otpPayload.textContent).toContain('739104');
 
-      // Seed cache with first createTransport then trigger ECONNRESET on reused socket
-      resetSmtpTransporterCache();
-      await expect(
-        sendOrderConfirmationEmail({
-          to: 'client@electromen.bf',
-          customerName: 'Initial',
-          reference: 'PAN-111111',
-          itemsSummary: 'Test',
-          quantity: 1
-        })
-      ).rejects.toBeInstanceOf(EmailDeliveryError);
-
-      // Reused transporter that drops with ECONNRESET recovers on retry
-      createCountForRetry = 0;
-      resetSmtpTransporterCache();
-      let retrySendAttempts = 0;
-      (nodemailer as unknown as { createTransport: typeof nodemailer.createTransport }).createTransport = (() => {
-        const instanceIndex = ++createCountForRetry;
-        return {
-          sendMail: async (mail: Record<string, unknown>) => {
-            retrySendAttempts += 1;
-            if (instanceIndex === 1 && retrySendAttempts === 2) {
-              throw Object.assign(new Error('Connection reset'), { code: 'ECONNRESET' });
-            }
-            sentMailCalls.push(mail);
-            return { messageId: `msg-${retrySendAttempts}` };
-          }
-        } as unknown as ReturnType<typeof nodemailer.createTransport>;
-      }) as typeof nodemailer.createTransport;
-
-      await sendAccountWelcomeEmail({
-        to: 'client@electromen.bf',
-        recipientName: 'WarmUser',
-        accountKind: 'client'
-      });
-      await sendAccountWelcomeEmail({
-        to: 'client@electromen.bf',
-        recipientName: 'ReusedRecovered',
-        accountKind: 'client'
-      });
-      expect(createCountForRetry).toBe(2);
-      expect(retrySendAttempts).toBe(3);
-
-      // Map SMTP auth errors clearly and verify trySendTransactionalEmail stays non-blocking
-      resetSmtpTransporterCache();
-      (nodemailer as unknown as { createTransport: typeof nodemailer.createTransport }).createTransport = (() => ({
-        sendMail: async () => {
-          const authErr = Object.assign(new Error('Invalid login'), { code: 'EAUTH', responseCode: 535 });
-          throw authErr;
-        }
-      })) as unknown as typeof nodemailer.createTransport;
+      // Exact Brevo HTTP 401 error message returned and logged without exposing API key
+      loggedErrors.length = 0;
+      globalThis.fetch = (async () => {
+        return new Response(JSON.stringify({ code: 'unauthorized', message: 'Key not found xkeysib-test-token' }), {
+          status: 401
+        });
+      }) as typeof fetch;
 
       await expect(
         sendInvestorPasswordResetOtpEmail({
           to: 'inv@electromen.bf',
-          recipientName: 'Salif',
-          code: '123456',
+          recipientName: 'Aminata',
+          code: '739104',
           expiresMinutes: 10
         })
-      ).rejects.toBeInstanceOf(EmailDeliveryError);
+      ).rejects.toThrow(/Erreur Brevo \(401\) : Key not found \[REDACTED\] \(unauthorized\)/);
+      expect(loggedErrors.some((entry) => entry.includes('Key not found') && !entry.includes('xkeysib-test-token'))).toBe(true);
 
-      const nonBlocking = await trySendTransactionalEmail('test-non-blocking', () =>
-        sendAccountWelcomeEmail({
+      // Exact Brevo HTTP 400 error returned via trySendTransactionalEmail warning
+      globalThis.fetch = (async () => {
+        return new Response(JSON.stringify({ code: 'invalid_parameter', message: 'sender email is invalid' }), {
+          status: 400
+        });
+      }) as typeof fetch;
+
+      const failedOutcome = await trySendTransactionalEmail('test-brevo-400', () =>
+        sendClientVerificationOtpEmail({
           to: 'client@electromen.bf',
-          recipientName: 'Salif',
-          accountKind: 'client'
+          recipientName: 'Koffi',
+          code: '123456'
         })
       );
-      expect(nonBlocking.sent).toBe(false);
-      expect(nonBlocking.warning).toContain('SMTP');
+      expect(failedOutcome.sent).toBe(false);
+      expect(failedOutcome.warning).toContain('Erreur Brevo (400) : sender email is invalid (invalid_parameter)');
 
-      // Background dispatch returns synchronously and never blocks or throws
+      // Background dispatch returns synchronously and executes Brevo call cleanly
       let delayedCompleted = false;
-      (nodemailer as unknown as { createTransport: typeof nodemailer.createTransport }).createTransport = (() => ({
-        sendMail: async () => {
-          await new Promise((resolve) => setTimeout(resolve, 35));
-          delayedCompleted = true;
-          return { messageId: 'bg-ok' };
-        }
-      })) as unknown as typeof nodemailer.createTransport;
+      globalThis.fetch = (async () => {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        delayedCompleted = true;
+        return new Response(JSON.stringify({ messageId: 'bg-ok' }), { status: 201 });
+      }) as typeof fetch;
 
-      resetSmtpTransporterCache();
       const dispatched = dispatchTransactionalEmailInBackground('test-bg', () =>
         sendAccountWelcomeEmail({
           to: 'client@electromen.bf',
@@ -658,46 +468,13 @@ describe('investor 3-step OTP password reset flow', () => {
       await new Promise((resolve) => setTimeout(resolve, 60));
       expect(delayedCompleted).toBe(true);
     } finally {
-      resetSmtpTransporterCache();
-      (nodemailer as unknown as { createTransport: typeof nodemailer.createTransport }).createTransport = originalCreateTransport;
+      console.error = prevConsoleError;
+      globalThis.fetch = prevFetch;
       for (const k of envKeys) {
         if (savedEnv[k] !== undefined) process.env[k] = savedEnv[k];
         else delete process.env[k];
       }
     }
-  });
-
-  it('rejects @smtp-brevo.com relay logins as EMAIL_FROM and detects xsmtpsib SMTP keys vs REST xkeysib keys', () => {
-    const relayAsSender = getEmailConfigurationStatus({
-      BREVO_API_KEY: 'xkeysib-valid-api-key',
-      SMTP_USER: 'a1b2c3001@smtp-brevo.com'
-    } as unknown as NodeJS.ProcessEnv);
-    expect(relayAsSender.configured).toBe(false);
-    expect(relayAsSender.incomplete).toBe(true);
-    expect(relayAsSender.missingFields).toContain('EMAIL_FROM');
-
-    const smtpKeyInApiSlot = getEmailConfigurationStatus({
-      BREVO_API_KEY: 'xsmtpsib-wrong-key-type',
-      EMAIL_FROM: 'ELECTRO-MEN <noreply@electromen.bf>'
-    } as unknown as NodeJS.ProcessEnv);
-    expect(smtpKeyInApiSlot.configured).toBe(false);
-    expect(smtpKeyInApiSlot.incomplete).toBe(true);
-    expect(smtpKeyInApiSlot.missingFields).toContain('BREVO_API_KEY');
-    expect(smtpKeyInApiSlot.errorMessage).toContain('xkeysib-');
-
-    const smtpFallbackWhenSmtpKeyProvided = getEmailConfigurationStatus({
-      BREVO_API_KEY: 'xsmtpsib-smtp-secret',
-      EMAIL_FROM: 'noreply@electromen.bf',
-      SMTP_HOST: 'smtp-relay.brevo.com',
-      SMTP_USER: 'a1b2c3001@smtp-brevo.com',
-      SMTP_PASS: 'xsmtpsib-smtp-secret'
-    } as unknown as NodeJS.ProcessEnv);
-    expect(smtpFallbackWhenSmtpKeyProvided).toMatchObject({
-      configured: true,
-      incomplete: false,
-      provider: 'smtp',
-      missingFields: []
-    });
   });
 });
 

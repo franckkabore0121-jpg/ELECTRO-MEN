@@ -72,7 +72,6 @@ import {
   EmailDeliveryError,
   EmailDeliveryNotConfiguredError,
   getEmailConfigurationStatus,
-  isEmailDeliveryConfigured,
   registerBackgroundWork,
   sendAccountWelcomeEmail,
   sendClientVerificationOtpEmail,
@@ -1563,6 +1562,7 @@ app.post('/api/auth/send-otp', otpRegisterRateLimiter, asyncRoute(async (req: Re
   await saveUserOtp(cleanEmail, hashedCode, new Date(Date.now() + 10 * 60 * 1000));
 
   const existingClient = await findUserByEmail<ServerClientUser>(cleanEmail);
+  const emailConfig = getEmailConfigurationStatus();
   const emailResult = await trySendTransactionalEmail('client-otp-resend', () =>
     sendClientVerificationOtpEmail({
       to: cleanEmail,
@@ -1572,14 +1572,24 @@ app.post('/api/auth/send-otp', otpRegisterRateLimiter, asyncRoute(async (req: Re
     })
   );
 
+  if (!emailResult.sent) {
+    const errorDetail =
+      emailResult.warning ||
+      emailConfig.errorMessage ||
+      'L’envoi de l’e-mail de vérification via Brevo a échoué.';
+    return res.status(emailConfig.configured ? 502 : 503).json({
+      success: false,
+      emailSent: false,
+      error: errorDetail,
+      emailWarning: errorDetail
+    });
+  }
+
   const allowPreviewOtp = !process.env.VERCEL && process.env.NODE_ENV !== 'production';
   return res.json({
     success: true,
-    emailSent: emailResult.sent,
-    ...(emailResult.warning ? { emailWarning: emailResult.warning } : {}),
-    message: emailResult.sent
-      ? `Code de vérification envoyé par e-mail à ${cleanEmail}.`
-      : `Code de vérification généré pour ${cleanEmail}.`,
+    emailSent: true,
+    message: `Code de vérification envoyé par e-mail à ${cleanEmail}.`,
     ...(allowPreviewOtp ? { devOtp: code } : {})
   });
 }));
@@ -2126,12 +2136,12 @@ app.post('/api/investor/password-reset/request', passwordResetRequestRateLimiter
     });
   }
 
-  const requireEmailService = Boolean(process.env.VERCEL || process.env.NODE_ENV === 'production');
   const emailConfig = getEmailConfigurationStatus();
-  if (emailConfig.incomplete || (requireEmailService && !emailConfig.configured)) {
+  if (!emailConfig.configured) {
+    console.error('[ELECTRO-MEN Email] /api/investor/password-reset/request :', emailConfig.errorMessage);
     return res.status(503).json({
       success: false,
-      error: emailConfig.errorMessage || 'Le service d’envoi d’e-mails n’est pas encore configuré sur le serveur.'
+      error: emailConfig.errorMessage
     });
   }
 
@@ -2153,32 +2163,28 @@ app.post('/api/investor/password-reset/request', passwordResetRequestRateLimiter
 
   await saveInvestorPasswordResetOtp(cleanEmail, otpHash, otpExpiresAt);
 
-  if (emailConfig.configured) {
-    try {
-      await sendInvestorPasswordResetOtpEmail({
-        to: cleanEmail,
-        recipientName: investor.firstName || investor.name,
-        code: otpCode,
-        expiresMinutes: 10
+  try {
+    await sendInvestorPasswordResetOtpEmail({
+      to: cleanEmail,
+      recipientName: investor.firstName || investor.name,
+      code: otpCode,
+      expiresMinutes: 10
+    });
+  } catch (error) {
+    await deleteInvestorPasswordReset(cleanEmail).catch(() => {});
+    if (error instanceof EmailDeliveryNotConfiguredError) {
+      return res.status(503).json({
+        success: false,
+        error: error.message
       });
-    } catch (error) {
-      await deleteInvestorPasswordReset(cleanEmail).catch(() => {});
-      if (error instanceof EmailDeliveryNotConfiguredError) {
-        return res.status(503).json({
-          success: false,
-          error: error.message
-        });
-      }
-      if (error instanceof EmailDeliveryError) {
-        return res.status(502).json({
-          success: false,
-          error: error.message
-        });
-      }
-      throw error;
     }
-  } else if (!process.env.VERCEL && process.env.NODE_ENV !== 'production') {
-    console.info(`[ELECTRO-MEN Dev] Code OTP réinitialisation (${cleanEmail}) : ${otpCode}`);
+    if (error instanceof EmailDeliveryError) {
+      return res.status(502).json({
+        success: false,
+        error: error.message
+      });
+    }
+    throw error;
   }
 
   registerBackgroundWork(
