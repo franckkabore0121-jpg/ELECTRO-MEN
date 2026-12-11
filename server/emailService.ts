@@ -245,13 +245,13 @@ function buildClassicEmailContent(
           ${cleanRows
             .map(
               (row, idx) => `
-              <tr>
-                <td style="padding:10px 14px;font-size:13px;color:#222222;font-weight:600;width:42%;background-color:#ffffff;${
+              <tr class="em-summary-row">
+                <td class="em-summary-label" style="padding:10px 14px;font-size:13px;color:#222222;font-weight:600;width:42%;vertical-align:top;background-color:#ffffff;${
                   idx < cleanRows.length - 1 ? 'border-bottom:1px solid #efe9d8;' : ''
                 }">
                   ${escapeHtml(row.label)}
                 </td>
-                <td style="padding:10px 14px;font-size:13px;color:#000000;font-weight:700;background-color:#ffffff;${
+                <td class="em-summary-value" style="padding:10px 14px;font-size:13px;color:#000000;font-weight:700;vertical-align:top;word-break:break-word;background-color:#ffffff;${
                   idx < cleanRows.length - 1 ? 'border-bottom:1px solid #efe9d8;' : ''
                 }">
                   ${escapeHtml(row.value)}
@@ -266,14 +266,14 @@ function buildClassicEmailContent(
   const paragraphsHtml = cleanParagraphs
     .map(
       (paragraph) =>
-        `<p style="margin:0 0 12px 0;font-size:14px;line-height:1.6;color:#111111;">${escapeHtml(paragraph)}</p>`
+        `<p style="margin:0 0 12px 0;font-size:14px;line-height:1.6;color:#111111;word-break:break-word;">${escapeHtml(paragraph)}</p>`
     )
     .join('');
 
   const ctaHtml =
     cleanCtaUrl && cleanCtaLabel
-      ? `<div style="margin:20px 0 8px 0;text-align:center;">
-           <a href="${escapeHtml(cleanCtaUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:12px 24px;background-color:#b8860b;border:1px solid #9a720e;border-radius:8px;color:#ffffff !important;font-size:14px;font-weight:700;text-decoration:none !important;letter-spacing:0.02em;">
+      ? `<div style="margin:22px 0 8px 0;text-align:center;">
+           <a class="em-cta-btn" href="${escapeHtml(cleanCtaUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 24px;background-color:#b8860b;border:1px solid #9a720e;border-radius:8px;color:#ffffff !important;font-size:14px;font-weight:700;text-decoration:none !important;letter-spacing:0.02em;">
              ${escapeHtml(cleanCtaLabel)}
            </a>
          </div>`
@@ -284,17 +284,30 @@ function buildClassicEmailContent(
     '<meta name="viewport" content="width=device-width,initial-scale=1.0">',
     '<meta name="format-detection" content="telephone=no,date=no,address=no,email=no">',
     `<title>${escapeHtml(cleanSubject)}</title>`,
-    '<style type="text/css">a,a:link,a:visited{color:#9a720e !important;text-decoration:none !important;}</style>',
+    '<style type="text/css">',
+    'a,a:link,a:visited{color:#9a720e !important;text-decoration:none !important;}',
+    '.em-cta-btn,.em-cta-btn:link,.em-cta-btn:visited{color:#ffffff !important;background-color:#b8860b !important;text-decoration:none !important;}',
+    '@media only screen and (max-width:600px){',
+    '.em-outer-pad{padding:10px 6px !important;}',
+    '.em-header-pad{padding:16px 16px !important;}',
+    '.em-body-pad{padding:18px 16px !important;}',
+    '.em-footer-pad{padding:12px 16px !important;}',
+    '.em-summary-row td{display:block !important;width:100% !important;box-sizing:border-box !important;}',
+    '.em-summary-label{padding:10px 12px 2px 12px !important;border-bottom:none !important;font-size:12px !important;}',
+    '.em-summary-value{padding:2px 12px 10px 12px !important;font-size:14px !important;}',
+    '.em-cta-btn{display:block !important;width:100% !important;box-sizing:border-box !important;text-align:center !important;padding:14px 16px !important;font-size:15px !important;}',
+    '}',
+    '</style>',
     '</head>',
-    '<body style="margin:0;padding:20px 12px;background-color:#f7f5ef;font-family:Arial,Helvetica,sans-serif;color:#111111;">',
-    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background-color:#f7f5ef;"><tr><td align="center">',
+    '<body style="margin:0;padding:0;background-color:#f7f5ef;font-family:Arial,Helvetica,sans-serif;color:#111111;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%;">',
+    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background-color:#f7f5ef;"><tr><td class="em-outer-pad" align="center" style="padding:20px 12px;">',
     '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#ffffff;border:1.5px solid #d4af37;border-radius:10px;overflow:hidden;">',
-    '<tr><td style="padding:18px 24px;background-color:#111111;color:#ffffff;border-bottom:3px solid #d4af37;">',
+    '<tr><td class="em-header-pad" style="padding:18px 24px;background-color:#111111;color:#ffffff;border-bottom:3px solid #d4af37;">',
     '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;"><tr>',
     `<td width="64" valign="middle" style="width:64px;padding-right:12px;"><img src="${ELECTROMEN_EMAIL_LOGO_URL}" alt="ELECTRO-MEN" width="52" height="52" style="display:block;width:52px;height:52px;border-radius:10px;border:1.5px solid #d4af37;background-color:#111111;object-fit:cover;"></td>`,
     `<td valign="middle"><div style="font-size:17px;font-weight:800;letter-spacing:0.06em;color:#ffffff;line-height:1.2;">ELECTRO<span style="color:#d4af37;">-MEN</span></div><div style="font-size:12px;color:#e7dec8;margin-top:3px;line-height:1.3;">${escapeHtml(cleanSubtitle)}</div></td>`,
     '</tr></table>',
-    '</td></tr><tr><td style="padding:24px;background-color:#ffffff;color:#111111;">',
+    '</td></tr><tr><td class="em-body-pad" style="padding:24px;background-color:#ffffff;color:#111111;">',
     `<p style="margin:0 0 12px 0;font-size:15px;line-height:1.5;color:#000000;font-weight:700;">${escapeHtml(cleanGreeting)}</p>`,
     `<p style="margin:0 0 12px 0;font-size:14px;line-height:1.6;color:#111111;">${escapeHtml(cleanIntro)}</p>`,
     highlightHtml.replace(/\n\s+/g, ''),
@@ -302,7 +315,7 @@ function buildClassicEmailContent(
     paragraphsHtml,
     ctaHtml.replace(/\n\s+/g, ''),
     `<p style="margin:18px 0 0 0;font-size:13px;line-height:1.5;color:#111111;font-weight:600;">${escapeHtml(cleanClosing)}</p>`,
-    '</td></tr><tr><td style="padding:14px 24px;background-color:#faf6ea;border-top:1px solid #e5dcc5;font-size:11px;line-height:1.5;color:#222222;">',
+    '</td></tr><tr><td class="em-footer-pad" style="padding:14px 24px;background-color:#faf6ea;border-top:1px solid #e5dcc5;font-size:11px;line-height:1.5;color:#222222;">',
     '<strong style="color:#9a720e;">ELECTRO-MEN</strong> — Message automatique, merci de ne pas y répondre directement.',
     '</td></tr></table></td></tr></table></body></html>'
   ].join('');
@@ -402,14 +415,27 @@ async function sendEmailMessage(params: {
   console.info(`[ELECTRO-MEN Email] Envoi réussi via API HTTP Brevo v3 en ${Date.now() - startedAt}ms`);
 }
 
+const pendingEmailWork = new Set<Promise<unknown>>();
+
 export function registerBackgroundWork(task: Promise<unknown>): void {
-  const safeTask = task.catch((error) => {
-    console.warn('[ELECTRO-MEN Background] Tâche asynchrone interrompue:', error instanceof Error ? error.message : String(error));
-  });
+  const safeTask = task
+    .catch((error) => {
+      console.warn('[ELECTRO-MEN Background] Tâche asynchrone interrompue:', error instanceof Error ? error.message : String(error));
+    })
+    .finally(() => {
+      pendingEmailWork.delete(safeTask);
+    });
+  pendingEmailWork.add(safeTask);
   try {
     waitUntil(safeTask);
   } catch {
     // Fallback to standard Node async execution outside Vercel runtime
+  }
+}
+
+export async function flushPendingEmailNotifications(): Promise<void> {
+  while (pendingEmailWork.size > 0) {
+    await Promise.allSettled(Array.from(pendingEmailWork));
   }
 }
 
@@ -445,6 +471,94 @@ export function dispatchTransactionalEmailInBackground(
   const backgroundPromise = trySendTransactionalEmail(context, sendFn);
   registerBackgroundWork(backgroundPromise);
   return true;
+}
+
+export interface BatchEmailResult {
+  total: number;
+  sentCount: number;
+  failedCount: number;
+  errors: Array<{ email: string; error: string }>;
+}
+
+export async function sendEmailsInControlledBatches<T extends { email: string }>(
+  context: string,
+  recipients: readonly T[],
+  sendForRecipient: (recipient: T) => Promise<void>,
+  options: { batchSize?: number } = {}
+): Promise<BatchEmailResult> {
+  const batchSize = Math.max(1, Math.min(10, Math.floor(options.batchSize ?? 5)));
+  const status = getEmailConfigurationStatus();
+  if (!status.configured) {
+    console.error(`[ELECTRO-MEN Email] Diffusion impossible (${context}) :`, status.errorMessage);
+    return {
+      total: recipients.length,
+      sentCount: 0,
+      failedCount: recipients.length,
+      errors: recipients.map((r) => ({ email: r.email, error: status.errorMessage }))
+    };
+  }
+
+  let sentCount = 0;
+  let failedCount = 0;
+  const errors: Array<{ email: string; error: string }> = [];
+
+  for (let i = 0; i < recipients.length; i += batchSize) {
+    const chunk = recipients.slice(i, i + batchSize);
+    const outcomes = await Promise.allSettled(
+      chunk.map(async (recipient) => {
+        await sendForRecipient(recipient);
+      })
+    );
+
+    outcomes.forEach((outcome, idx) => {
+      const recipientEmail = chunk[idx]?.email || 'inconnu';
+      if (outcome.status === 'fulfilled') {
+        sentCount += 1;
+      } else {
+        failedCount += 1;
+        const msg = outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason);
+        errors.push({ email: recipientEmail, error: msg });
+        console.error(`[ELECTRO-MEN Email] Échec diffusion (${context} -> ${recipientEmail}) :`, msg);
+      }
+    });
+  }
+
+  console.info(
+    `[ELECTRO-MEN Email] Lot (${context}) terminé : ${sentCount}/${recipients.length} envoyé(s), ${failedCount} échec(s).`
+  );
+
+  return {
+    total: recipients.length,
+    sentCount,
+    failedCount,
+    errors
+  };
+}
+
+export function dispatchBatchEmailsInBackground<T extends { email: string }>(
+  context: string,
+  recipients: readonly T[],
+  sendForRecipient: (recipient: T) => Promise<void>,
+  options: { batchSize?: number } = {}
+): { queued: boolean; total: number; warning?: string } {
+  const status = getEmailConfigurationStatus();
+  if (!status.configured) {
+    console.error(`[ELECTRO-MEN Email] Diffusion différée impossible (${context}) :`, status.errorMessage);
+    return { queued: false, total: recipients.length, warning: status.errorMessage };
+  }
+  if (recipients.length === 0) {
+    return { queued: false, total: 0 };
+  }
+  const batchPromise = sendEmailsInControlledBatches(context, recipients, sendForRecipient, options);
+  registerBackgroundWork(batchPromise);
+  return { queued: true, total: recipients.length };
+}
+
+export const DEFAULT_INVESTOR_SPACE_URL = 'https://electromen.bf/?tab=profil';
+export const DEFAULT_INVESTOR_OFFERS_URL = 'https://electromen.bf/?tab=bourse';
+
+function resolveInvestorCtaUrl(customUrl?: string, fallbackUrl = DEFAULT_INVESTOR_SPACE_URL): string {
+  return sanitizeHttpsActionUrl(customUrl) || fallbackUrl;
 }
 
 export interface PasswordResetOtpEmailParams {
@@ -511,6 +625,7 @@ export async function sendAccountWelcomeEmail(params: {
   accountKind: 'client' | 'investor';
   phone?: string;
   statusLabel?: string;
+  investorSpaceUrl?: string;
 }): Promise<void> {
   const safeName = sanitizeEmailText(params.recipientName, 'Client');
   const isInvestor = params.accountKind === 'investor';
@@ -539,10 +654,18 @@ export async function sendAccountWelcomeEmail(params: {
           ? 'Vous pouvez suivre l’examen de votre dossier directement depuis votre espace investisseur.'
           : 'Vous pouvez dès maintenant consulter le catalogue, enregistrer vos commandes et suivre vos demandes.'
       ],
+      ...(isInvestor
+        ? {
+            ctaButton: {
+              label: 'Accéder à mon espace investisseur',
+              url: resolveInvestorCtaUrl(params.investorSpaceUrl, DEFAULT_INVESTOR_SPACE_URL)
+            }
+          }
+        : {}),
       closingNote: 'Bienvenue chez ELECTRO-MEN.'
     }
   );
-  await sendEmailMessage({ to: params.to, ...content });
+  await sendEmailMessage({ to: params.to, recipientName: safeName, ...content });
 }
 
 export async function sendPasswordChangedNotificationEmail(params: {
@@ -550,6 +673,7 @@ export async function sendPasswordChangedNotificationEmail(params: {
   recipientName?: string;
   methodLabel: string;
   changedAt?: string;
+  investorSpaceUrl?: string;
 }): Promise<void> {
   const safeName = sanitizeEmailText(params.recipientName, 'Investisseur');
   const timestamp = params.changedAt || new Date().toLocaleString('fr-FR', { timeZone: 'Africa/Ouagadougou' });
@@ -569,10 +693,14 @@ export async function sendPasswordChangedNotificationEmail(params: {
         'Par mesure de sécurité, toutes vos autres sessions actives ont été déconnectées.',
         'Si vous n’êtes pas à l’origine de ce changement, contactez immédiatement l’administration ELECTRO-MEN.'
       ],
+      ctaButton: {
+        label: 'Accéder à mon espace investisseur',
+        url: resolveInvestorCtaUrl(params.investorSpaceUrl, DEFAULT_INVESTOR_SPACE_URL)
+      },
       closingNote: 'Cordialement, La sécurité ELECTRO-MEN.'
     }
   );
-  await sendEmailMessage({ to: params.to, ...content });
+  await sendEmailMessage({ to: params.to, recipientName: safeName, ...content });
 }
 
 export async function sendOrderConfirmationEmail(params: {
@@ -612,7 +740,7 @@ export async function sendOrderConfirmationEmail(params: {
       closingNote: 'Merci pour votre confiance. L’équipe ELECTRO-MEN.'
     }
   );
-  await sendEmailMessage({ to: params.to, ...content });
+  await sendEmailMessage({ to: params.to, recipientName: safeName, ...content });
 }
 
 export async function sendOrderStatusUpdateEmail(params: {
@@ -643,7 +771,7 @@ export async function sendOrderStatusUpdateEmail(params: {
       closingNote: 'Cordialement, L’équipe ELECTRO-MEN.'
     }
   );
-  await sendEmailMessage({ to: params.to, ...content });
+  await sendEmailMessage({ to: params.to, recipientName: safeName, ...content });
 }
 
 export async function sendCourseEnrollmentEmail(params: {
@@ -684,7 +812,7 @@ export async function sendCourseEnrollmentEmail(params: {
       closingNote: 'Cordialement, L’équipe Formations ELECTRO-MEN.'
     }
   );
-  await sendEmailMessage({ to: params.to, ...content });
+  await sendEmailMessage({ to: params.to, recipientName: safeName, ...content });
 }
 
 export async function sendCourseStatusUpdateEmail(params: {
@@ -721,7 +849,7 @@ export async function sendCourseStatusUpdateEmail(params: {
       closingNote: 'Cordialement, L’équipe Formations ELECTRO-MEN.'
     }
   );
-  await sendEmailMessage({ to: params.to, ...content });
+  await sendEmailMessage({ to: params.to, recipientName: safeName, ...content });
 }
 
 export async function sendInvestorStatusUpdateEmail(params: {
@@ -729,6 +857,7 @@ export async function sendInvestorStatusUpdateEmail(params: {
   investorName: string;
   statusLabel: string;
   reason?: string;
+  investorSpaceUrl?: string;
 }): Promise<void> {
   const safeName = sanitizeEmailText(params.investorName, 'Investisseur');
   const content = buildClassicEmailContent(
@@ -744,12 +873,16 @@ export async function sendInvestorStatusUpdateEmail(params: {
         ...(params.reason ? [{ label: 'Information', value: params.reason }] : [])
       ],
       bodyParagraphs: [
-        'Vous pouvez consulter les détails directement depuis votre espace investisseur.'
+        'Vous pouvez consulter les détails de votre dossier directement depuis votre espace investisseur.'
       ],
+      ctaButton: {
+        label: 'Accéder à mon espace investisseur',
+        url: resolveInvestorCtaUrl(params.investorSpaceUrl, DEFAULT_INVESTOR_SPACE_URL)
+      },
       closingNote: 'Cordialement, L’administration ELECTRO-MEN.'
     }
   );
-  await sendEmailMessage({ to: params.to, ...content });
+  await sendEmailMessage({ to: params.to, recipientName: safeName, ...content });
 }
 
 export async function sendSubscriptionStatusUpdateEmail(params: {
@@ -760,6 +893,7 @@ export async function sendSubscriptionStatusUpdateEmail(params: {
   amountFcfa: number;
   statusLabel: string;
   note?: string;
+  investorSpaceUrl?: string;
 }): Promise<void> {
   const safeName = sanitizeEmailText(params.investorName, 'Investisseur');
   const content = buildClassicEmailContent(
@@ -767,22 +901,26 @@ export async function sendSubscriptionStatusUpdateEmail(params: {
     {
       subtitle: 'Espace Investisseur • Souscriptions',
       greeting: `Bonjour ${safeName},`,
-      intro: 'Votre dossier de souscription d’actions a enregistré une mise à jour importante.',
-      summaryTitle: 'Détails de la souscription',
+      intro: 'Votre dossier d’investissement a été mis à jour par l’administration ELECTRO-MEN.',
+      summaryTitle: 'Détails de l’investissement',
       summaryRows: [
-        { label: 'Opération', value: params.operationTitle },
+        { label: 'Offre / Opération', value: params.operationTitle },
         { label: 'Nombre de parts', value: String(params.shares) },
         { label: 'Montant total', value: `${params.amountFcfa.toLocaleString('fr-FR')} FCFA` },
-        { label: 'Statut', value: params.statusLabel },
+        { label: 'Nouveau statut', value: params.statusLabel },
         ...(params.note ? [{ label: 'Précision', value: params.note }] : [])
       ],
       bodyParagraphs: [
-        'Consultez votre tableau de bord investisseur pour suivre l’évolution de votre portefeuille.'
+        'Consultez votre tableau de bord investisseur pour suivre l’état complet de votre portefeuille.'
       ],
+      ctaButton: {
+        label: 'Accéder à mon espace investisseur',
+        url: resolveInvestorCtaUrl(params.investorSpaceUrl, DEFAULT_INVESTOR_SPACE_URL)
+      },
       closingNote: 'Cordialement, La Direction ELECTRO-MEN.'
     }
   );
-  await sendEmailMessage({ to: params.to, ...content });
+  await sendEmailMessage({ to: params.to, recipientName: safeName, ...content });
 }
 
 export async function sendFundOperationStatusEmail(params: {
@@ -792,31 +930,234 @@ export async function sendFundOperationStatusEmail(params: {
   operationType: 'depot' | 'retrait';
   amountFcfa: number;
   approved: boolean;
+  statusLabel?: string;
+  newWalletBalance?: number;
   reason?: string;
+  investorSpaceUrl?: string;
 }): Promise<void> {
   const safeName = sanitizeEmailText(params.investorName, 'Investisseur');
-  const opLabel = params.operationType === 'depot' ? 'Dépôt sur portefeuille' : 'Retrait de portefeuille';
+  const opLabel = params.operationType === 'depot' ? 'Dépôt sur portefeuille' : 'Demande de retrait';
+  const resolvedStatus = params.statusLabel || (params.approved ? 'Confirmé' : 'Refusé');
+  const isProcessing = resolvedStatus === 'En cours de traitement';
+
+  const intro = isProcessing
+    ? `Votre ${params.operationType === 'retrait' ? 'demande de retrait' : 'demande de dépôt'} (${params.reference}) est actuellement en cours de traitement par l’administration ELECTRO-MEN.`
+    : params.approved
+      ? `Votre ${params.operationType === 'retrait' ? 'demande de retrait' : 'dépôt'} (${params.reference}) a été validé et appliqué à votre portefeuille.`
+      : `Votre ${params.operationType === 'retrait' ? 'demande de retrait' : 'demande de dépôt'} (${params.reference}) a été refusé par l’administration.`;
+
   const content = buildClassicEmailContent(
-    `ELECTRO-MEN - ${opLabel} (${params.reference})`,
+    `ELECTRO-MEN - ${opLabel} : ${resolvedStatus} (${params.reference})`,
     {
       subtitle: 'Espace Investisseur • Portefeuille',
       greeting: `Bonjour ${safeName},`,
-      intro: params.approved
-        ? `Votre demande (${params.reference}) a été confirmée et appliquée à votre portefeuille.`
-        : `Votre demande (${params.reference}) a été refusée par l’administration.`,
+      intro,
       summaryTitle: 'Récapitulatif de l’opération',
       summaryRows: [
         { label: 'Référence', value: params.reference },
         { label: 'Opération', value: opLabel },
         { label: 'Montant', value: `${params.amountFcfa.toLocaleString('fr-FR')} FCFA` },
-        { label: 'Statut', value: params.approved ? 'Confirmé' : 'Refusé' },
-        ...(!params.approved && params.reason ? [{ label: 'Motif', value: params.reason }] : [])
+        { label: 'Statut', value: resolvedStatus },
+        ...(typeof params.newWalletBalance === 'number'
+          ? [{ label: 'Nouveau solde portefeuille', value: `${params.newWalletBalance.toLocaleString('fr-FR')} FCFA` }]
+          : []),
+        ...(params.reason ? [{ label: params.approved ? 'Note' : 'Motif', value: params.reason }] : [])
       ],
       bodyParagraphs: [
-        'Votre historique de transactions reste consultable à tout moment dans votre espace investisseur.'
+        'Votre historique financier reste consultable à tout moment depuis votre espace investisseur.'
       ],
+      ctaButton: {
+        label: 'Accéder à mon espace investisseur',
+        url: resolveInvestorCtaUrl(params.investorSpaceUrl, DEFAULT_INVESTOR_SPACE_URL)
+      },
       closingNote: 'Cordialement, L’administration ELECTRO-MEN.'
     }
   );
-  await sendEmailMessage({ to: params.to, ...content });
+  await sendEmailMessage({ to: params.to, recipientName: safeName, ...content });
 }
+
+export async function sendInvestorProfitDistributionEmail(params: {
+  to: string;
+  investorName: string;
+  amountFcfa: number;
+  operationTitle: string;
+  sector: string;
+  period: string;
+  distributedAt: string;
+  newWalletBalance: number;
+  totalDividendsEarned: number;
+  notes?: string;
+  investorSpaceUrl?: string;
+}): Promise<void> {
+  const safeName = sanitizeEmailText(params.investorName, 'Investisseur');
+  const content = buildClassicEmailContent(
+    `ELECTRO-MEN - Bénéfices crédités (+${params.amountFcfa.toLocaleString('fr-FR')} FCFA)`,
+    {
+      subtitle: 'Espace Investisseur • Distribution de Bénéfices',
+      greeting: `Bonjour ${safeName},`,
+      intro: 'Une nouvelle distribution de bénéfices vient d’être validée par l’administration ELECTRO-MEN et créditée sur votre portefeuille.',
+      summaryTitle: 'Détail de votre versement',
+      summaryRows: [
+        { label: 'Montant crédité', value: `+${params.amountFcfa.toLocaleString('fr-FR')} FCFA` },
+        { label: 'Offre concernée', value: `${params.operationTitle} (${params.sector})` },
+        { label: 'Période', value: params.period },
+        { label: 'Date', value: params.distributedAt },
+        { label: 'Nouveau solde portefeuille', value: `${params.newWalletBalance.toLocaleString('fr-FR')} FCFA` },
+        { label: 'Cumul total des gains', value: `${params.totalDividendsEarned.toLocaleString('fr-FR')} FCFA` }
+      ],
+      bodyParagraphs: [
+        ...(params.notes ? [`Note officielle : ${params.notes}`] : []),
+        'Ce montant est disponible immédiatement dans votre portefeuille investisseur.'
+      ],
+      ctaButton: {
+        label: 'Accéder à mon espace investisseur',
+        url: resolveInvestorCtaUrl(params.investorSpaceUrl, DEFAULT_INVESTOR_SPACE_URL)
+      },
+      closingNote: 'Merci pour votre confiance. La Direction ELECTRO-MEN.'
+    }
+  );
+  await sendEmailMessage({ to: params.to, recipientName: safeName, ...content });
+}
+
+export async function sendInvestorOfferNotificationEmail(params: {
+  to: string;
+  investorName: string;
+  eventKind: 'published' | 'updated' | 'closed' | 'global_status';
+  operationTitle: string;
+  sector?: string;
+  sharePrice?: number;
+  yieldRate?: string;
+  duration?: string;
+  offerStatusLabel: string;
+  summaryNote?: string;
+  investorSpaceUrl?: string;
+}): Promise<void> {
+  const safeName = sanitizeEmailText(params.investorName, 'Investisseur');
+  const subjectByKind: Record<typeof params.eventKind, string> = {
+    published: `ELECTRO-MEN - Nouvelle offre d’investissement disponible (${params.operationTitle})`,
+    updated: `ELECTRO-MEN - Mise à jour de l’offre d’investissement (${params.operationTitle})`,
+    closed: `ELECTRO-MEN - Clôture / modification d’offre (${params.operationTitle})`,
+    global_status: `ELECTRO-MEN - ${params.offerStatusLabel} des investissements`
+  };
+  const introByKind: Record<typeof params.eventKind, string> = {
+    published: 'Une nouvelle opportunité d’investissement vient d’être publiée dans votre espace investisseur ELECTRO-MEN.',
+    updated: 'Les caractéristiques d’une offre d’investissement ELECTRO-MEN viennent d’être mises à jour par l’administration.',
+    closed: 'Le statut d’une offre d’investissement ELECTRO-MEN vient d’être modifié par l’administration.',
+    global_status: 'L’administration ELECTRO-MEN vient de mettre à jour l’ouverture générale des souscriptions investisseurs.'
+  };
+
+  const content = buildClassicEmailContent(subjectByKind[params.eventKind], {
+    subtitle: 'Espace Investisseur • Offres & Opérations',
+    greeting: `Bonjour ${safeName},`,
+    intro: introByKind[params.eventKind],
+    summaryTitle: 'Informations sur l’offre',
+    summaryRows: [
+      { label: 'Offre / Opération', value: params.operationTitle },
+      ...(params.sector ? [{ label: 'Secteur', value: params.sector }] : []),
+      { label: 'Statut actuel', value: params.offerStatusLabel },
+      ...(typeof params.sharePrice === 'number' && params.sharePrice > 0
+        ? [{ label: 'Prix de la part', value: `${params.sharePrice.toLocaleString('fr-FR')} FCFA` }]
+        : []),
+      ...(params.yieldRate ? [{ label: 'Rendement estimé', value: params.yieldRate }] : []),
+      ...(params.duration ? [{ label: 'Durée du cycle', value: params.duration }] : [])
+    ],
+    bodyParagraphs: [
+      ...(params.summaryNote ? [params.summaryNote] : []),
+      'Connectez-vous à votre espace investisseur pour consulter les détails complets et la clause contractuelle associée.'
+    ],
+    ctaButton: {
+      label: 'Accéder à mon espace investisseur',
+      url: resolveInvestorCtaUrl(params.investorSpaceUrl, DEFAULT_INVESTOR_OFFERS_URL)
+    },
+    closingNote: 'Cordialement, La Direction ELECTRO-MEN.'
+  });
+  await sendEmailMessage({ to: params.to, recipientName: safeName, ...content });
+}
+
+export async function sendInvestorAnnouncementOrTermsEmail(params: {
+  to: string;
+  investorName: string;
+  category: 'annonce' | 'conditions_generales' | 'clauses_investisseurs';
+  title: string;
+  message: string;
+  publishedBy?: string;
+  publishedAt?: string;
+  investorSpaceUrl?: string;
+}): Promise<void> {
+  const safeName = sanitizeEmailText(params.investorName, 'Investisseur');
+  const categoryLabels: Record<typeof params.category, string> = {
+    annonce: 'Annonce importante',
+    conditions_generales: 'Mise à jour des Conditions Générales',
+    clauses_investisseurs: 'Modification des Clauses Investisseurs'
+  };
+  const categoryLabel = categoryLabels[params.category];
+  const timestamp = params.publishedAt || new Date().toLocaleDateString('fr-FR', { timeZone: 'Africa/Ouagadougou' });
+  const messageLines = params.message
+    .split(/\r?\n+/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  const content = buildClassicEmailContent(`ELECTRO-MEN - ${categoryLabel} : ${params.title}`, {
+    subtitle: `Espace Investisseur • ${categoryLabel}`,
+    greeting: `Bonjour ${safeName},`,
+    intro:
+      params.category === 'annonce'
+        ? 'L’administration ELECTRO-MEN vous transmet une communication officielle importante concernant votre espace investisseur.'
+        : 'L’administration ELECTRO-MEN a publié une mise à jour des conditions générales ou des clauses applicables aux investisseurs.',
+    summaryTitle: 'Détails de la publication',
+    summaryRows: [
+      { label: 'Type', value: categoryLabel },
+      { label: 'Objet', value: params.title },
+      { label: 'Date', value: timestamp },
+      ...(params.publishedBy ? [{ label: 'Publié par', value: params.publishedBy }] : [])
+    ],
+    bodyParagraphs:
+      messageLines.length > 0
+        ? messageLines
+        : ['Consultez votre espace investisseur pour prendre connaissance des derniers documents officiels.'],
+    ctaButton: {
+      label: 'Accéder à mon espace investisseur',
+      url: resolveInvestorCtaUrl(params.investorSpaceUrl, DEFAULT_INVESTOR_SPACE_URL)
+    },
+    closingNote: 'Cordialement, L’administration ELECTRO-MEN.'
+  });
+  await sendEmailMessage({ to: params.to, recipientName: safeName, ...content });
+}
+
+export async function sendInvestorWalletAdjustmentEmail(params: {
+  to: string;
+  investorName: string;
+  deltaFcfa: number;
+  newWalletBalance: number;
+  reason: string;
+  adjustedAt: string;
+  investorSpaceUrl?: string;
+}): Promise<void> {
+  const safeName = sanitizeEmailText(params.investorName, 'Investisseur');
+  const signedDelta = `${params.deltaFcfa >= 0 ? '+' : '-'}${Math.abs(params.deltaFcfa).toLocaleString('fr-FR')} FCFA`;
+  const content = buildClassicEmailContent(
+    `ELECTRO-MEN - Mise à jour de votre portefeuille (${signedDelta})`,
+    {
+      subtitle: 'Espace Investisseur • Portefeuille',
+      greeting: `Bonjour ${safeName},`,
+      intro: 'Votre solde portefeuille investisseur vient d’être ajusté par l’administration ELECTRO-MEN.',
+      summaryTitle: 'Récapitulatif de l’opération',
+      summaryRows: [
+        { label: 'Mouvement', value: signedDelta },
+        { label: 'Nouveau solde portefeuille', value: `${params.newWalletBalance.toLocaleString('fr-FR')} FCFA` },
+        { label: 'Date', value: params.adjustedAt },
+        { label: 'Motif', value: params.reason }
+      ],
+      bodyParagraphs: [
+        'Votre relevé de portefeuille a été mis à jour dans votre espace investisseur.'
+      ],
+      ctaButton: {
+        label: 'Accéder à mon espace investisseur',
+        url: resolveInvestorCtaUrl(params.investorSpaceUrl, DEFAULT_INVESTOR_SPACE_URL)
+      },
+      closingNote: 'Cordialement, L’administration ELECTRO-MEN.'
+    }
+  );
+  await sendEmailMessage({ to: params.to, recipientName: safeName, ...content });
+}
+

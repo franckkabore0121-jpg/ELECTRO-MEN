@@ -903,14 +903,18 @@ export default function App() {
     setInvestorMessages((prev) => [...prev.filter((m) => m.id !== normalized.id), normalized]);
   };
 
-  const handleSendAdminMessage = async (text: string) => {
+  const handleSendAdminMessage = async (
+    text: string,
+    broadcastEmail = false
+  ): Promise<{ emailNotificationQueued?: boolean; emailRecipientCount?: number; emailWarning?: string } | void> => {
     const response = await fetch('/api/messages', {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         text,
-        senderRole: 'admin'
+        senderRole: 'admin',
+        broadcastEmail
       })
     });
     const data = await response.json();
@@ -919,6 +923,37 @@ export default function App() {
     }
     const normalized = normalizeServerMessage(data.message);
     setInvestorMessages((prev) => [...prev.filter((m) => m.id !== normalized.id), normalized]);
+    return {
+      emailNotificationQueued: Boolean(data.emailNotificationQueued),
+      emailRecipientCount: typeof data.emailRecipientCount === 'number' ? data.emailRecipientCount : undefined,
+      emailWarning: typeof data.emailWarning === 'string' ? data.emailWarning : undefined
+    };
+  };
+
+  const handlePublishInvestorAnnouncement = async (payload: {
+    category: 'annonce' | 'conditions_generales' | 'clauses_investisseurs';
+    title: string;
+    message: string;
+  }): Promise<{ recipientCount: number; emailNotificationQueued: boolean; emailWarning?: string }> => {
+    const response = await fetch('/api/admin/announcements', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.success) {
+      throw new Error(data.error || 'Publication de la communication refusée par le serveur.');
+    }
+    if (data.message) {
+      const normalized = normalizeServerMessage(data.message);
+      setInvestorMessages((prev) => [...prev.filter((m) => m.id !== normalized.id), normalized]);
+    }
+    return {
+      recipientCount: typeof data.recipientCount === 'number' ? data.recipientCount : 0,
+      emailNotificationQueued: Boolean(data.emailNotificationQueued),
+      emailWarning: typeof data.emailWarning === 'string' ? data.emailWarning : undefined
+    };
   };
 
   const handleUpdateCustomOrderStatus = async (
@@ -4223,6 +4258,7 @@ export default function App() {
             onToggleInvestorChat={handleToggleInvestorChat}
             investorMessages={investorMessages}
             onSendAdminMessage={handleSendAdminMessage}
+            onPublishInvestorAnnouncement={handlePublishInvestorAnnouncement}
             auditLogs={auditLogs}
             onAddAuditLog={handleAddAuditLog}
             onRevertAuditAction={handleRevertAuditAction}

@@ -86,6 +86,8 @@ import {
   consumeInvestorPasswordResetAndUpdatePassword,
   createInvestor,
   createInvestorSession,
+  createUser,
+  createUserSession,
   deleteInvestorPasswordReset,
   findInvestorByEmail,
   findInvestorBySession,
@@ -95,6 +97,10 @@ import {
   issueInvestorPasswordResetToken,
   saveInvestorPasswordResetOtp
 } from './investorStore.ts';
+import {
+  initializeApplicationStore,
+  writeApplicationData
+} from './applicationStore.ts';
 import { generateSecureOtpCode, hashOtpCode, verifyOtpCodeConstantTime } from './security.ts';
 import {
   BREVO_API_URL,
@@ -103,17 +109,24 @@ import {
   ELECTROMEN_EMAIL_LOGO_URL,
   EmailDeliveryError,
   EmailDeliveryNotConfiguredError,
+  flushPendingEmailNotifications,
   getEmailConfigurationStatus,
   isEmailDeliveryConfigured,
   sendAccountWelcomeEmail,
   sendClientVerificationOtpEmail,
+  sendEmailsInControlledBatches,
+  sendFundOperationStatusEmail,
+  sendInvestorAnnouncementOrTermsEmail,
+  sendInvestorOfferNotificationEmail,
   sendInvestorPasswordResetOtpEmail,
+  sendInvestorProfitDistributionEmail,
+  sendInvestorWalletAdjustmentEmail,
   sendOrderConfirmationEmail,
   sendOrderStatusUpdateEmail,
   sendPasswordChangedNotificationEmail,
   trySendTransactionalEmail
 } from './emailService.ts';
-import app, { computeOperationClauseDigest, hasValidOperationClause } from '../server.ts';
+import app, { computeOperationClauseDigest, ensureServerInitialized, hasValidOperationClause } from '../server.ts';
 import { generateClausePdfBlob } from '../src/utils/clausePdf.ts';
 
 type TestInvestorUser = StoredUser &
@@ -554,6 +567,7 @@ describe('HTTP password-reset OTP continuous session flow', () => {
     delete process.env.DATABASE_URL;
     process.env.BREVO_API_KEY = 'xkeysib-test-token';
 
+    await ensureServerInitialized();
     await initializeUserStore({
       legacyInvestorFile: 'data/__nonexistent_investors_http_reset__.json',
       legacyClientFile: 'data/__nonexistent_clients_http_reset__.json',
@@ -693,6 +707,457 @@ describe('HTTP password-reset OTP continuous session flow', () => {
         })
       });
       expect(replayConfirmRes.status).toBe(400);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      globalThis.fetch = prevFetch;
+      if (prevBrevo !== undefined) process.env.BREVO_API_KEY = prevBrevo;
+      else delete process.env.BREVO_API_KEY;
+      if (prevDbUrl !== undefined) process.env.DATABASE_URL = prevDbUrl;
+    }
+  });
+});
+
+describe('investor notification templates and controlled batch delivery', () => {
+  it('renders mobile-responsive gold/black/white investor templates with official logo, zero blue, CTA button, and XSS escaping', async () => {
+    const prevBrevo = process.env.BREVO_API_KEY;
+    const prevFetch = globalThis.fetch;
+    process.env.BREVO_API_KEY = 'xkeysib-test-templates';
+
+    const sentPayloads: Array<{ to: Array<{ email: string }>; subject: string; htmlContent: string; textContent: string }> = [];
+    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      sentPayloads.push(JSON.parse(String(init?.body || '{}')));
+      return new Response(JSON.stringify({ messageId: '<notif-test>' }), { status: 201 });
+    }) as typeof fetch;
+
+    try {
+      await sendInvestorProfitDistributionEmail({
+        to: 'investor.one@electromen.bf',
+        investorName: '<script>alert(1)</script>Koffi',
+        amountFcfa: 75000,
+        operationTitle: 'Atelier Solaire',
+        sector: 'Électrotechnique',
+        period: 'T2 2026',
+        distributedAt: '11/12/2026 10:00',
+        newWalletBalance: 225000,
+        totalDividendsEarned: 150000,
+        notes: 'Versement <b>trimestriel</b>'
+      });
+
+      await sendInvestorOfferNotificationEmail({
+        to: 'investor.one@electromen.bf',
+        investorName: 'Koffi',
+        eventKind: 'published',
+        operationTitle: 'Stock Onduleurs PRO',
+        sector: 'Électronique',
+        sharePrice: 50000,
+        yieldRate: '18%',
+        duration: '12 Mois',
+        offerStatusLabel: 'Ouvert',
+        summaryNote: 'Nouvelle opération ouverte.'
+      });
+
+      await sendInvestorAnnouncementOrTermsEmail({
+        to: 'investor.one@electromen.bf',
+        investorName: 'Koffi',
+        category: 'conditions_generales',
+        title: 'Mise à jour CGU <img src=x onerror=alert(2)>',
+        message: 'Article 1 : Nouvelles modalités.\nArticle 2 : Délai de traitement.',
+        publishedBy: 'Direction'
+      });
+
+      await sendInvestorWalletAdjustmentEmail({
+        to: 'investor.one@electromen.bf',
+        investorName: 'Koffi',
+        deltaFcfa: 25000,
+        newWalletBalance: 250000,
+        reason: 'Régularisation',
+        adjustedAt: '11/12/2026 11:00'
+      });
+
+      await sendFundOperationStatusEmail({
+        to: 'investor.one@electromen.bf',
+        investorName: 'Koffi',
+        reference: 'REQ-888',
+        operationType: 'retrait',
+        amountFcfa: 30000,
+        approved: false,
+        statusLabel: 'En cours de traitement'
+      });
+
+      expect(sentPayloads).toHaveLength(5);
+
+      for (const payload of sentPayloads) {
+        expect(payload.htmlContent).toContain(ELECTROMEN_EMAIL_LOGO_URL);
+        expect(payload.htmlContent).not.toContain('font-size:20px;font-weight:800">E</div>');
+        expect(payload.htmlContent).toContain('background-color:#ffffff;color:#111111;');
+        expect(payload.htmlContent).toContain('#d4af37');
+        expect(payload.htmlContent).toContain('@media only screen and (max-width:600px)');
+        expect(payload.htmlContent).toContain('.em-cta-btn');
+        expect(payload.htmlContent).toContain('Accéder à mon espace investisseur');
+        // No blue colors anywhere in template
+        expect(payload.htmlContent).not.toMatch(/#(?:0000ff|1d4ed8|2563eb|3b82f6|0284c7|0ea5e9|1e40af|1e3a8a)\b/i);
+        // XSS escaped cleanly
+        expect(payload.htmlContent).not.toContain('<script>');
+        expect(payload.htmlContent).not.toContain('<img src=x');
+      }
+
+      expect(sentPayloads[0].htmlContent).toContain('+75');
+      expect(sentPayloads[0].htmlContent).toContain('225');
+      expect(sentPayloads[0].htmlContent).toContain('150');
+      expect(sentPayloads[0].htmlContent).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+      expect(sentPayloads[2].htmlContent).toContain('&lt;img src=x onerror=alert(2)&gt;');
+      expect(sentPayloads[4].htmlContent).toContain('En cours de traitement');
+    } finally {
+      globalThis.fetch = prevFetch;
+      if (prevBrevo !== undefined) process.env.BREVO_API_KEY = prevBrevo;
+      else delete process.env.BREVO_API_KEY;
+    }
+  });
+
+  it('sends controlled batches and isolates partial recipient errors cleanly', async () => {
+    const prevBrevo = process.env.BREVO_API_KEY;
+    const prevFetch = globalThis.fetch;
+    const prevConsoleError = console.error;
+    process.env.BREVO_API_KEY = 'xkeysib-test-batch';
+    console.error = () => {};
+
+    const deliveredTo: string[] = [];
+    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body || '{}')) as { to: Array<{ email: string }> };
+      const email = body.to[0]?.email || '';
+      if (email === 'bad.recipient@electromen.bf') {
+        return new Response(JSON.stringify({ code: 'invalid_parameter', message: 'rejected address' }), { status: 400 });
+      }
+      deliveredTo.push(email);
+      return new Response(JSON.stringify({ messageId: `<ok-${email}>` }), { status: 201 });
+    }) as typeof fetch;
+
+    try {
+      const recipients = [
+        { email: 'inv1@electromen.bf', name: 'Inv 1' },
+        { email: 'bad.recipient@electromen.bf', name: 'Bad' },
+        { email: 'inv2@electromen.bf', name: 'Inv 2' },
+        { email: 'inv3@electromen.bf', name: 'Inv 3' }
+      ];
+
+      const result = await sendEmailsInControlledBatches(
+        'test-batch-isolation',
+        recipients,
+        (r) =>
+          sendInvestorOfferNotificationEmail({
+            to: r.email,
+            investorName: r.name,
+            eventKind: 'updated',
+            operationTitle: 'Opération Test',
+            offerStatusLabel: 'Ouvert'
+          }),
+        { batchSize: 2 }
+      );
+
+      expect(result.total).toBe(4);
+      expect(result.sentCount).toBe(3);
+      expect(result.failedCount).toBe(1);
+      expect(result.errors).toHaveLength(1);
+      expect(result.errors[0].email).toBe('bad.recipient@electromen.bf');
+      expect(deliveredTo).toEqual(['inv1@electromen.bf', 'inv2@electromen.bf', 'inv3@electromen.bf']);
+    } finally {
+      console.error = prevConsoleError;
+      globalThis.fetch = prevFetch;
+      if (prevBrevo !== undefined) process.env.BREVO_API_KEY = prevBrevo;
+      else delete process.env.BREVO_API_KEY;
+    }
+  });
+});
+
+describe('HTTP admin action triggers for automatic investor Brevo emails', () => {
+  it('enforces admin auth and sends Brevo notifications on profit sharing, offer lifecycle, fund confirmation, and official announcements', async () => {
+    const prevDbUrl = process.env.DATABASE_URL;
+    const prevBrevo = process.env.BREVO_API_KEY;
+    const prevFetch = globalThis.fetch;
+    delete process.env.DATABASE_URL;
+    process.env.BREVO_API_KEY = 'xkeysib-test-admin-triggers';
+
+    await ensureServerInitialized();
+    await initializeUserStore({
+      legacyInvestorFile: 'data/__nonexistent_investors_notif_triggers__.json',
+      legacyClientFile: 'data/__nonexistent_clients_notif_triggers__.json',
+      legacyAdmins: () => []
+    });
+    await initializeApplicationStore('data/__nonexistent_app_store_notif_triggers__', {});
+
+    // Seed clean admin session
+    const adminId = 'admin-notif-test-1';
+    const adminUser: StoredUser & { name: string } = {
+      id: adminId,
+      email: 'superadmin.notif@electromen.bf',
+      phone: '+22656283526',
+      name: 'Super Admin Test',
+      role: 'admin_principal'
+    };
+    await createUser(adminUser);
+    const rawAdminToken = 'admin-session-token-notif-test';
+    const adminTokenHash = crypto.createHash('sha256').update(rawAdminToken).digest('hex');
+    await createUserSession(adminTokenHash, adminId, new Date(Date.now() + 3600_000));
+    const adminCookie = `electromen_admin_session=${rawAdminToken}`;
+
+    type ExtraTestInvestor = TestInvestorUser & {
+      firstName?: string;
+      lastName?: string;
+      name?: string;
+      walletBalance?: number;
+      dividendsEarned?: number;
+      sharesCount?: number;
+      totalInvested?: number;
+      shareAllocations?: Array<{
+        sector: string;
+        operationId: string;
+        operationTitle: string;
+        shares: number;
+        amount: number;
+      }>;
+    };
+
+    // Seed two investors: 1 active approved + 1 pending registered + 1 blocked (should never receive announcements or offers)
+    await createInvestor(
+      withInvestorPassword<ExtraTestInvestor>(
+        {
+          id: 'inv-active-notif-1',
+          email: 'active.investor@electromen.bf',
+          firstName: 'Salif',
+          lastName: 'Kaboré',
+          name: 'Salif Kaboré',
+          phone: '+22670112233',
+          status: 'approuve',
+          role: 'investor',
+          walletBalance: 100000,
+          dividendsEarned: 20000,
+          sharesCount: 2,
+          totalInvested: 100000,
+          shareAllocations: [
+            {
+              sector: 'Électronique',
+              operationId: 'op-notif-1',
+              operationTitle: 'Lot Onduleurs 2026',
+              shares: 2,
+              amount: 100000
+            }
+          ]
+        },
+        'InvestorPass123!'
+      )
+    );
+    await createInvestor(
+      withInvestorPassword<ExtraTestInvestor>(
+        {
+          id: 'inv-pending-notif-2',
+          email: 'pending.investor@electromen.bf',
+          firstName: 'Awa',
+          lastName: 'Traoré',
+          name: 'Awa Traoré',
+          phone: '+22670445566',
+          status: 'en_attente',
+          role: 'investor',
+          walletBalance: 0,
+          dividendsEarned: 0
+        },
+        'InvestorPass123!'
+      )
+    );
+    await createInvestor(
+      withInvestorPassword<ExtraTestInvestor>(
+        {
+          id: 'inv-blocked-notif-3',
+          email: 'blocked.investor@electromen.bf',
+          firstName: 'Bloqué',
+          lastName: 'Test',
+          name: 'Bloqué Test',
+          phone: '+22670998877',
+          status: 'bloque',
+          role: 'investor'
+        },
+        'InvestorPass123!'
+      )
+    );
+
+    await writeApplicationData('operations', [
+      {
+        id: 'op-notif-1',
+        ref: 'OP-NOTIF-1',
+        title: 'Lot Onduleurs 2026',
+        sector: 'Électronique',
+        category: 'Électronique',
+        yield: '18%',
+        duration: '12 Mois',
+        sharePrice: 50000,
+        availableShares: 20,
+        subscribedShares: 2,
+        offerStatus: 'Ouvert',
+        isPublished: true,
+        contractClauseText: 'Clause contractuelle Lot Onduleurs 2026.'
+      }
+    ]);
+    await writeApplicationData('fund-requests', [
+      {
+        id: 'fr-notif-1',
+        investorId: 'inv-active-notif-1',
+        investorName: 'Salif Kaboré',
+        investorEmail: 'active.investor@electromen.bf',
+        investorPhone: '+22670112233',
+        type: 'retrait',
+        amount: 25000,
+        paymentMethod: 'Orange Money',
+        status: 'En attente',
+        reference: 'RET-NOTIF-1',
+        createdAt: new Date().toISOString()
+      }
+    ]);
+    await writeApplicationData('subscriptions', []);
+    await writeApplicationData('profit-distributions', []);
+    await writeApplicationData('wallet-transactions', []);
+    await writeApplicationData('investor-messages', []);
+
+    const sentEmails: Array<{ to: string; subject: string; htmlContent: string }> = [];
+    const originalFetch = prevFetch;
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url) === BREVO_API_URL) {
+        const body = JSON.parse(String(init?.body || '{}')) as {
+          sender?: { name: string; email: string };
+          to: Array<{ email: string }>;
+          subject: string;
+          htmlContent: string;
+        };
+        expect(body.sender).toEqual(BREVO_SENDER);
+        sentEmails.push({
+          to: body.to[0]?.email || '',
+          subject: body.subject,
+          htmlContent: body.htmlContent
+        });
+        return new Response(JSON.stringify({ messageId: `<msg-${sentEmails.length}>` }), { status: 201 });
+      }
+      return originalFetch(url, init);
+    }) as typeof fetch;
+
+    const server = await new Promise<import('node:http').Server>((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    const address = server.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      // Unauthenticated call to /api/admin/announcements is blocked
+      const unauthRes = await originalFetch(`${baseUrl}/api/admin/announcements`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: baseUrl },
+        body: JSON.stringify({
+          category: 'annonce',
+          title: 'Test non autorisé',
+          message: 'Ce message ne doit pas passer.'
+        })
+      });
+      expect(unauthRes.status).toBe(401);
+
+      // 1. Profit distribution triggers email to active investor with new wallet balance and cumulative dividends
+      const distRes = await originalFetch(`${baseUrl}/api/admin/profits/distribute`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: adminCookie,
+          Origin: baseUrl,
+          'X-Forwarded-For': '198.51.100.71'
+        },
+        body: JSON.stringify({
+          sector: 'Électronique',
+          operationId: 'op-notif-1',
+          investorsAmount: 40000,
+          companyAmount: 10000,
+          period: 'T3 2026',
+          notes: 'Distribution officielle T3'
+        })
+      });
+      expect(distRes.status).toBe(200);
+      await flushPendingEmailNotifications();
+      expect(sentEmails).toHaveLength(1);
+      expect(sentEmails[0].to).toBe('active.investor@electromen.bf');
+      expect(sentEmails[0].subject).toContain('Bénéfices crédités');
+      expect(sentEmails[0].htmlContent).toContain('140');
+      expect(sentEmails[0].htmlContent).toContain('60');
+
+      // 2. Fund request processing + confirmation sends targeted emails
+      sentEmails.length = 0;
+      const procRes = await originalFetch(`${baseUrl}/api/admin/fund-requests/fr-notif-1/processing`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: adminCookie,
+          Origin: baseUrl,
+          'X-Forwarded-For': '198.51.100.71'
+        }
+      });
+      expect(procRes.status).toBe(200);
+      await flushPendingEmailNotifications();
+      expect(sentEmails).toHaveLength(1);
+      expect(sentEmails[0].subject).toContain('En cours de traitement');
+
+      sentEmails.length = 0;
+      const confirmRes = await originalFetch(`${baseUrl}/api/admin/fund-requests/fr-notif-1/confirm`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: adminCookie,
+          Origin: baseUrl,
+          'X-Forwarded-For': '198.51.100.71'
+        }
+      });
+      expect(confirmRes.status).toBe(200);
+      await flushPendingEmailNotifications();
+      expect(sentEmails).toHaveLength(1);
+      expect(sentEmails[0].subject).toContain('Confirmé');
+      expect(sentEmails[0].htmlContent).toContain('115');
+
+      // 3. Closing an operation notifies ONLY active approved investors (not pending or blocked)
+      sentEmails.length = 0;
+      const closeOpRes = await originalFetch(`${baseUrl}/api/admin/operations/op-notif-1/status`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: adminCookie,
+          Origin: baseUrl,
+          'X-Forwarded-For': '198.51.100.71'
+        },
+        body: JSON.stringify({ offerStatus: 'Fermé' })
+      });
+      expect(closeOpRes.status).toBe(200);
+      await flushPendingEmailNotifications();
+      expect(sentEmails).toHaveLength(1);
+      expect(sentEmails[0].to).toBe('active.investor@electromen.bf');
+      expect(sentEmails[0].subject).toContain('Clôture');
+
+      // 4. Official announcement / terms update notifies all registered non-blocked investors (active + pending, not blocked)
+      sentEmails.length = 0;
+      const annRes = await originalFetch(`${baseUrl}/api/admin/announcements`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: adminCookie,
+          Origin: baseUrl,
+          'X-Forwarded-For': '198.51.100.71'
+        },
+        body: JSON.stringify({
+          category: 'clauses_investisseurs',
+          title: 'Nouvelle clause 2026',
+          message: 'Les clauses investisseurs ont été actualisées pour le second semestre.'
+        })
+      });
+      expect(annRes.status).toBe(201);
+      const annData = (await annRes.json()) as { recipientCount?: number };
+      expect(annData.recipientCount).toBe(2);
+      await flushPendingEmailNotifications();
+      expect(sentEmails.map((e) => e.to).sort()).toEqual([
+        'active.investor@electromen.bf',
+        'pending.investor@electromen.bf'
+      ]);
+      expect(sentEmails[0].subject).toContain('Modification des Clauses Investisseurs');
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       globalThis.fetch = prevFetch;

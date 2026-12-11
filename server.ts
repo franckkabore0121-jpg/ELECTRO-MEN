@@ -68,6 +68,7 @@ import {
 } from './server/investorStore.ts';
 import type { AdminSecuritySettings, ArchivedRecord, OperationInventory, StoredUser, UserRole } from './server/investorStore.ts';
 import {
+  dispatchBatchEmailsInBackground,
   dispatchTransactionalEmailInBackground,
   EmailDeliveryError,
   EmailDeliveryNotConfiguredError,
@@ -78,8 +79,12 @@ import {
   sendCourseEnrollmentEmail,
   sendCourseStatusUpdateEmail,
   sendFundOperationStatusEmail,
+  sendInvestorAnnouncementOrTermsEmail,
+  sendInvestorOfferNotificationEmail,
   sendInvestorPasswordResetOtpEmail,
+  sendInvestorProfitDistributionEmail,
   sendInvestorStatusUpdateEmail,
+  sendInvestorWalletAdjustmentEmail,
   sendOrderConfirmationEmail,
   sendOrderStatusUpdateEmail,
   sendPasswordChangedNotificationEmail,
@@ -1540,6 +1545,72 @@ async function addServerAuditLog(author: string, actionType: string, description
   broadcastDataChanged('audit-logs');
 }
 
+function resolveInvestorSpaceUrl(req?: Request, tab: 'profil' | 'bourse' = 'profil'): string {
+  const candidates = [
+    process.env.PUBLIC_APP_URL,
+    process.env.APP_URL,
+    process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : undefined,
+    process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : undefined,
+    req?.get('origin'),
+    (() => {
+      const host = req?.get('x-forwarded-host') || req?.get('host');
+      if (!host) return undefined;
+      const cleanHost = host.split(',')[0].trim();
+      if (!/^[a-z0-9.-]+(?::\d+)?$/i.test(cleanHost)) return undefined;
+      return `https://${cleanHost}`;
+    })()
+  ];
+  for (const raw of candidates) {
+    if (typeof raw !== 'string' || !raw.trim()) continue;
+    try {
+      const parsed = new URL(raw.trim());
+      if (parsed.protocol === 'https:') {
+        const hostLower = parsed.hostname.toLowerCase();
+        if (hostLower !== 'localhost' && hostLower !== '127.0.0.1') {
+          return `${parsed.origin}/?tab=${tab}`;
+        }
+      }
+    } catch {
+      // Ignore invalid origin candidate
+    }
+  }
+  return `https://electromen.bf/?tab=${tab}`;
+}
+
+interface InvestorEmailRecipient {
+  id: string;
+  email: string;
+  name: string;
+  status: InvestorStatus;
+}
+
+async function listValidInvestorRecipients(scope: 'active' | 'registered'): Promise<InvestorEmailRecipient[]> {
+  const investors = await listInvestors<ServerInvestorUser>();
+  const byEmail = new Map<string, InvestorEmailRecipient>();
+  for (const inv of investors) {
+    if (!inv || inv.role !== 'investor') continue;
+    const isEligible =
+      scope === 'active'
+        ? inv.status === 'approuve'
+        : inv.status !== 'bloque' && inv.status !== 'refuse';
+    if (!isEligible) continue;
+    const cleanEmail = validateEmailInput(inv.email);
+    if (!cleanEmail) continue;
+    if (!byEmail.has(cleanEmail)) {
+      const displayName =
+        sanitizePlainText(inv.firstName || inv.name || `${inv.firstName || ''} ${inv.lastName || ''}`, { maxLength: 100 }) ||
+        'Investisseur';
+      byEmail.set(cleanEmail, {
+        id: inv.id,
+        email: cleanEmail,
+        name: displayName,
+        status: inv.status
+      });
+    }
+  }
+  return Array.from(byEmail.values());
+}
+
 // =========================================================================
 // 1. OTP VERIFICATION ENDPOINTS (EMAIL / PHONE VALIDATION)
 // =========================================================================
@@ -2685,6 +2756,23 @@ app.patch('/api/admin/fund-requests/:id/processing', asyncRoute(async (req: Requ
       return res.status(409).json({ success: false, error: `Seule une demande en attente peut passer en cours de traitement (statut actuel : "${notPendingStatus}").` });
     }
     broadcastDataChanged('fund-requests');
+    const investor = await findInvestorByIdentifier<ServerInvestorUser>(updated.investorId || updated.investorEmail);
+    const recipientEmail = validateEmailInput(investor?.email || updated.investorEmail);
+    if (recipientEmail) {
+      const profileUrl = resolveInvestorSpaceUrl(req, 'profil');
+      dispatchTransactionalEmailInBackground('fund-operation-processing', () =>
+        sendFundOperationStatusEmail({
+          to: recipientEmail,
+          investorName: investor?.firstName || investor?.name || updated.investorName,
+          reference: updated.reference,
+          operationType: updated.type,
+          amountFcfa: updated.amount,
+          approved: false,
+          statusLabel: 'En cours de traitement',
+          investorSpaceUrl: profileUrl
+        })
+      );
+    }
     return res.json({ success: true, request: updated });
   } finally {
     processingFundRequests.delete(id);
@@ -2796,6 +2884,7 @@ app.post('/api/admin/fund-requests/:id/confirm', sensitiveActionRateLimiter, asy
     broadcastDataChanged('fund-requests');
     broadcastDataChanged('investors');
     if (investor.email) {
+      const profileUrl = resolveInvestorSpaceUrl(req, 'profil');
       dispatchTransactionalEmailInBackground('fund-operation-confirmed', () =>
         sendFundOperationStatusEmail({
           to: investor.email,
@@ -2803,7 +2892,10 @@ app.post('/api/admin/fund-requests/:id/confirm', sensitiveActionRateLimiter, asy
           reference: target.reference,
           operationType: target.type,
           amountFcfa: target.amount,
-          approved: true
+          approved: true,
+          statusLabel: 'Confirmé',
+          newWalletBalance: balanceResult.newBalance,
+          investorSpaceUrl: profileUrl
         })
       );
     }
@@ -2870,6 +2962,7 @@ app.post('/api/admin/fund-requests/:id/reject', asyncRoute(async (req: Request, 
     );
     broadcastDataChanged('fund-requests');
     if (rejectedTarget.investorEmail) {
+      const profileUrl = resolveInvestorSpaceUrl(req, 'profil');
       dispatchTransactionalEmailInBackground('fund-operation-rejected', () =>
         sendFundOperationStatusEmail({
           to: rejectedTarget!.investorEmail,
@@ -2878,7 +2971,9 @@ app.post('/api/admin/fund-requests/:id/reject', asyncRoute(async (req: Request, 
           operationType: rejectedTarget!.type,
           amountFcfa: rejectedTarget!.amount,
           approved: false,
-          reason
+          statusLabel: 'Refusé',
+          reason,
+          investorSpaceUrl: profileUrl
         })
       );
     }
@@ -2983,6 +3078,22 @@ app.post('/api/admin/wallet/adjust', sensitiveActionRateLimiter, asyncRoute(asyn
   );
   broadcastDataChanged('investors');
   broadcastDataChanged('fund-requests');
+
+  const validEmail = validateEmailInput(result.investor.email);
+  if (validEmail) {
+    const profileUrl = resolveInvestorSpaceUrl(req, 'profil');
+    dispatchTransactionalEmailInBackground('wallet-adjusted', () =>
+      sendInvestorWalletAdjustmentEmail({
+        to: validEmail,
+        investorName: result.investor.firstName || result.investor.name,
+        deltaFcfa: parsedDelta,
+        newWalletBalance: result.newBalance,
+        reason: cleanReason,
+        adjustedAt: formattedDate,
+        investorSpaceUrl: profileUrl
+      })
+    );
+  }
 
   return res.json({
     success: true,
@@ -3118,12 +3229,28 @@ app.post('/api/admin/profits/distribute', sensitiveActionRateLimiter, asyncRoute
       minute: '2-digit'
     })}`;
 
+    const creditedRecipients: Array<{
+      email: string;
+      name: string;
+      newWalletBalance: number;
+      totalDividendsEarned: number;
+    }> = [];
+
     for (const inv of eligible) {
-      await updateInvestor<ServerInvestorUser>(inv.id, (current) => ({
+      const updatedInv = await updateInvestor<ServerInvestorUser>(inv.id, (current) => ({
         ...current,
         walletBalance: getRealInvestorBalance(current) + individualAmount,
         dividendsEarned: (current.dividendsEarned || 0) + individualAmount
       }));
+      const validEmail = validateEmailInput(updatedInv?.email || inv.email);
+      if (validEmail) {
+        creditedRecipients.push({
+          email: validEmail,
+          name: sanitizePlainText(inv.firstName || inv.name, { maxLength: 100 }) || 'Investisseur',
+          newWalletBalance: updatedInv ? getRealInvestorBalance(updatedInv) : getRealInvestorBalance(inv) + individualAmount,
+          totalDividendsEarned: updatedInv?.dividendsEarned ?? ((inv.dividendsEarned || 0) + individualAmount)
+        });
+      }
       await appendApplicationRecord('wallet-transactions', {
         id: `tx-dist-${Date.now()}-${inv.id.slice(0, 6)}`,
         investorId: inv.id,
@@ -3169,13 +3296,36 @@ app.post('/api/admin/profits/distribute', sensitiveActionRateLimiter, asyncRoute
     broadcastDataChanged('fund-requests');
     broadcastDataChanged('profits');
 
+    const profileUrl = resolveInvestorSpaceUrl(req, 'profil');
+    const emailBatch = dispatchBatchEmailsInBackground(
+      'profit-distribution',
+      creditedRecipients,
+      (recipient) =>
+        sendInvestorProfitDistributionEmail({
+          to: recipient.email,
+          investorName: recipient.name,
+          amountFcfa: individualAmount,
+          operationTitle: operation.title,
+          sector: cleanSector,
+          period: cleanPeriod,
+          distributedAt: formattedDate,
+          newWalletBalance: recipient.newWalletBalance,
+          totalDividendsEarned: recipient.totalDividendsEarned,
+          notes: cleanNotes,
+          investorSpaceUrl: profileUrl
+        })
+    );
+
     return res.json({
       success: true,
       distribution: distributionRecord,
       eligibleCount: eligible.length,
       individualAmount,
       investorsShareTotal: parsedInvestorsAmount,
-      companyShare: parsedCompanyAmount
+      companyShare: parsedCompanyAmount,
+      emailNotificationQueued: emailBatch.queued,
+      emailRecipientCount: emailBatch.total,
+      ...(emailBatch.warning ? { emailWarning: emailBatch.warning } : {})
     });
   } finally {
     processingProfitDistributions.delete(lockKey);
@@ -3827,6 +3977,28 @@ app.post('/api/admin/operations', asyncRoute(async (req: Request, res: Response)
   broadcastDataChanged('operations');
 
   await addServerAuditLog(admin.name, 'create_operation', `Création et publication de l'opération "${newOp.title}" (${statusStr})`, 'operation', opId);
+  if (newOp.isPublished && newOp.offerStatus !== 'Brouillon') {
+    const activeRecipients = await listValidInvestorRecipients('active');
+    const offersUrl = resolveInvestorSpaceUrl(req, 'bourse');
+    dispatchBatchEmailsInBackground(
+      'operation-published',
+      activeRecipients,
+      (recipient) =>
+        sendInvestorOfferNotificationEmail({
+          to: recipient.email,
+          investorName: recipient.name,
+          eventKind: newOp.offerStatus === 'Fermé' || newOp.offerStatus === 'Suspendu' ? 'closed' : 'published',
+          operationTitle: newOp.title,
+          sector: newOp.sector,
+          sharePrice: newOp.sharePrice,
+          yieldRate: newOp.yield,
+          duration: newOp.duration,
+          offerStatusLabel: newOp.offerStatus || 'Ouvert',
+          summaryNote: newOp.objective || newOp.description,
+          investorSpaceUrl: offersUrl
+        })
+    );
+  }
   res.status(201).json({ success: true, operation: newOp });
 }));
 
@@ -3847,6 +4019,8 @@ app.patch('/api/admin/operations/:id/status', asyncRoute(async (req: Request, re
     return res.status(404).json({ success: false, error: 'Opération introuvable.' });
   }
 
+  const previousStatus = operations[idx].offerStatus;
+  const previousPublished = Boolean(operations[idx].isPublished);
   const nextStatus = offerStatus ? (offerStatus as InvestmentOperation['offerStatus']) : operations[idx].offerStatus;
   const nextPublished = isPublished !== undefined ? Boolean(isPublished) : operations[idx].isPublished;
   if ((nextStatus === 'Ouvert' || nextPublished) && !hasValidOperationClause(operations[idx])) {
@@ -3863,6 +4037,43 @@ app.patch('/api/admin/operations/:id/status', asyncRoute(async (req: Request, re
   broadcastDataChanged('operations');
 
   await addServerAuditLog(admin.name, 'update_operation_status', `Statut de l'opération "${operations[idx].title}" -> ${offerStatus || operations[idx].offerStatus}`, 'operation', id);
+
+  const updatedOp = operations[idx];
+  const statusChanged = updatedOp.offerStatus !== previousStatus || Boolean(updatedOp.isPublished) !== previousPublished;
+  if (statusChanged && (updatedOp.isPublished || previousPublished)) {
+    const isClosing = !updatedOp.isPublished || updatedOp.offerStatus === 'Fermé' || updatedOp.offerStatus === 'Suspendu';
+    const isOpeningPublish = Boolean(updatedOp.isPublished) && updatedOp.offerStatus === 'Ouvert' && (!previousPublished || previousStatus === 'Brouillon');
+    const eventKind: 'published' | 'updated' | 'closed' = isClosing
+      ? 'closed'
+      : isOpeningPublish
+        ? 'published'
+        : 'updated';
+    const statusDisplay = !updatedOp.isPublished
+      ? 'Clôturée / Retirée de la publication'
+      : updatedOp.offerStatus || 'Mise à jour';
+    const activeRecipients = await listValidInvestorRecipients('active');
+    const offersUrl = resolveInvestorSpaceUrl(req, 'bourse');
+    dispatchBatchEmailsInBackground(
+      'operation-status-changed',
+      activeRecipients,
+      (recipient) =>
+        sendInvestorOfferNotificationEmail({
+          to: recipient.email,
+          investorName: recipient.name,
+          eventKind,
+          operationTitle: updatedOp.title,
+          sector: updatedOp.sector,
+          sharePrice: updatedOp.sharePrice,
+          yieldRate: updatedOp.yield,
+          duration: updatedOp.duration,
+          offerStatusLabel: statusDisplay,
+          summaryNote: isClosing
+            ? 'Les souscriptions pour cette opération sont actuellement clôturées ou suspendues.'
+            : updatedOp.objective || updatedOp.description,
+          investorSpaceUrl: offersUrl
+        })
+    );
+  }
   res.json({ success: true, operation: operations[idx] });
 }));
 
@@ -3950,6 +4161,9 @@ app.put('/api/admin/operations/:id', asyncRoute(async (req: Request, res: Respon
     });
   }
 
+  const previousClauseDigest = current.clauseDigest || computeOperationClauseDigest(current);
+  const previousOfferStatus = current.offerStatus;
+  const previousPublished = Boolean(current.isPublished);
   const clauseUpdatedAt = hasClauseUpdate ? new Date().toISOString() : current.contractClauseUpdatedAt;
 
   operations[idx] = {
@@ -3982,6 +4196,61 @@ app.put('/api/admin/operations/:id', asyncRoute(async (req: Request, res: Respon
   broadcastDataChanged('operations');
 
   await addServerAuditLog(admin.name, 'update_operation', `Mise à jour de l'opération "${operations[idx].title}"`, 'operation', id);
+
+  const updatedOp = operations[idx];
+  const clauseChanged = updatedOp.clauseDigest !== previousClauseDigest;
+  const offersUrl = resolveInvestorSpaceUrl(req, 'bourse');
+
+  if (clauseChanged && (updatedOp.isPublished || updatedOp.offerStatus === 'Ouvert')) {
+    const registeredRecipients = await listValidInvestorRecipients('registered');
+    const clausePreview = cleanClauseText
+      ? (cleanClauseText.length > 600 ? `${cleanClauseText.slice(0, 600)}…` : cleanClauseText)
+      : 'La clause contractuelle officielle (et/ou son document PDF) vient d’être mise à jour.';
+    dispatchBatchEmailsInBackground(
+      'operation-clause-updated',
+      registeredRecipients,
+      (recipient) =>
+        sendInvestorAnnouncementOrTermsEmail({
+          to: recipient.email,
+          investorName: recipient.name,
+          category: 'clauses_investisseurs',
+          title: `Clause contractuelle — ${updatedOp.title}`,
+          message: clausePreview,
+          publishedBy: admin.name,
+          investorSpaceUrl: offersUrl
+        })
+    );
+  }
+
+  if (updatedOp.isPublished || previousPublished) {
+    const isClosing = !updatedOp.isPublished || updatedOp.offerStatus === 'Fermé' || updatedOp.offerStatus === 'Suspendu';
+    const isOpeningPublish = Boolean(updatedOp.isPublished) && updatedOp.offerStatus === 'Ouvert' && (!previousPublished || previousOfferStatus === 'Brouillon');
+    const eventKind: 'published' | 'updated' | 'closed' = isClosing
+      ? 'closed'
+      : isOpeningPublish
+        ? 'published'
+        : 'updated';
+    const activeRecipients = await listValidInvestorRecipients('active');
+    dispatchBatchEmailsInBackground(
+      'operation-updated',
+      activeRecipients,
+      (recipient) =>
+        sendInvestorOfferNotificationEmail({
+          to: recipient.email,
+          investorName: recipient.name,
+          eventKind,
+          operationTitle: updatedOp.title,
+          sector: updatedOp.sector,
+          sharePrice: updatedOp.sharePrice,
+          yieldRate: updatedOp.yield,
+          duration: updatedOp.duration,
+          offerStatusLabel: !updatedOp.isPublished ? 'Clôturée / Retirée' : (updatedOp.offerStatus || 'Mise à jour'),
+          summaryNote: updatedOp.objective || updatedOp.description,
+          investorSpaceUrl: offersUrl
+        })
+    );
+  }
+
   res.json({ success: true, operation: operations[idx] });
 }));
 
@@ -4058,6 +4327,28 @@ app.post('/api/admin/operations/:opId/offers', asyncRoute(async (req: Request, r
   await writeJson(OPERATIONS_FILE, operations);
 
   await addServerAuditLog(admin.name, 'add_offer', `Ajout de l'offre "${newOffer.title}" dans l'opération "${op.title}"`, 'offer', newOffer.id);
+  if (op.isPublished && newOffer.isPublished !== false) {
+    const activeRecipients = await listValidInvestorRecipients('active');
+    const offersUrl = resolveInvestorSpaceUrl(req, 'bourse');
+    dispatchBatchEmailsInBackground(
+      'offer-published',
+      activeRecipients,
+      (recipient) =>
+        sendInvestorOfferNotificationEmail({
+          to: recipient.email,
+          investorName: recipient.name,
+          eventKind: newOffer.isOpen ? 'published' : 'updated',
+          operationTitle: `${op.title} — ${newOffer.title}`,
+          sector: op.sector,
+          sharePrice: newOffer.sharePrice,
+          yieldRate: newOffer.yield,
+          duration: newOffer.duration,
+          offerStatusLabel: newOffer.isOpen ? 'Ouverte' : 'Fermée',
+          summaryNote: newOffer.description || op.description,
+          investorSpaceUrl: offersUrl
+        })
+    );
+  }
   res.status(201).json({ success: true, offer: newOffer });
 }));
 
@@ -5716,6 +6007,26 @@ app.patch('/api/admin/investors/:id', asyncRoute(async (req: Request, res: Respo
       updatedInvestor.id
     );
     broadcastDataChanged('investors');
+    if (updatedInvestor.status !== investor.status && updatedInvestor.email) {
+      const statusLabels: Record<InvestorStatus, string> = {
+        demande_non_soumise: 'Demande non soumise',
+        en_attente: 'En attente d’examen',
+        approuve: 'Approuvé',
+        refuse: 'Refusé',
+        suspendu: 'Suspendu',
+        bloque: 'Bloqué'
+      };
+      const profileUrl = resolveInvestorSpaceUrl(req, 'profil');
+      dispatchTransactionalEmailInBackground('investor-profile-status-updated', () =>
+        sendInvestorStatusUpdateEmail({
+          to: updatedInvestor.email,
+          investorName: updatedInvestor.firstName || updatedInvestor.name,
+          statusLabel: statusLabels[updatedInvestor.status] || String(updatedInvestor.status),
+          reason: updatedInvestor.statusReason,
+          investorSpaceUrl: profileUrl
+        })
+      );
+    }
     return res.json({ success: true, investor: publicInvestor(updatedInvestor) });
   } catch (error) {
     const conflictMessage = investorConflictMessage(error);
@@ -5872,6 +6183,32 @@ app.patch('/api/admin/investors/:id/subscriptions/:subscriptionId', asyncRoute(a
   );
   broadcastDataChanged('investors');
   broadcastDataChanged('subscriptions');
+  const validEmail = validateEmailInput(investor.email);
+  if (
+    validEmail &&
+    (updatedSubscription.status !== target.status ||
+      updatedSubscription.shares !== target.shares ||
+      updatedSubscription.totalAmount !== target.totalAmount)
+  ) {
+    const subStatusLabels: Record<ShareSubscription['status'], string> = {
+      pending_admin: 'En attente de validation',
+      approved_pending_payment: 'Approuvée — En attente de règlement',
+      paid_and_issued: 'Paiement validé — Parts attribuées',
+      rejected: 'Refusée'
+    };
+    const profileUrl = resolveInvestorSpaceUrl(req, 'profil');
+    dispatchTransactionalEmailInBackground('investor-subscription-patched', () =>
+      sendSubscriptionStatusUpdateEmail({
+        to: validEmail,
+        investorName: investor.firstName || investor.name || updatedSubscription.investorName,
+        operationTitle: updatedSubscription.operationTitle,
+        shares: updatedSubscription.shares,
+        amountFcfa: updatedSubscription.totalAmount,
+        statusLabel: subStatusLabels[updatedSubscription.status] || updatedSubscription.status,
+        investorSpaceUrl: profileUrl
+      })
+    );
+  }
   return res.json({ success: true, subscription: updatedSubscription });
 }));
 
@@ -5934,12 +6271,14 @@ const handleUpdateInvestorStatus = async (req: Request, res: Response) => {
       bloque: 'Bloqué'
     };
     const typedStatus = status as InvestorStatus;
+    const profileUrl = resolveInvestorSpaceUrl(req, 'profil');
     dispatchTransactionalEmailInBackground('investor-status-updated', () =>
       sendInvestorStatusUpdateEmail({
         to: updatedInvestor.email,
         investorName: updatedInvestor.firstName || updatedInvestor.name,
         statusLabel: statusLabels[typedStatus] || String(typedStatus),
-        reason: updatedInvestor.statusReason
+        reason: updatedInvestor.statusReason,
+        investorSpaceUrl: profileUrl
       })
     );
   }
@@ -6064,6 +6403,7 @@ app.post('/api/admin/subscriptions/:id/approve', sensitiveActionRateLimiter, asy
     await addServerAuditLog(admin.name, 'approve_subscription', `Approbation souscription ${id} (${updated.investorName})`, 'subscription', id);
     broadcastDataChanged('subscriptions');
     if (updated.investorEmail) {
+      const profileUrl = resolveInvestorSpaceUrl(req, 'profil');
       dispatchTransactionalEmailInBackground('subscription-approved', () =>
         sendSubscriptionStatusUpdateEmail({
           to: updated.investorEmail,
@@ -6071,7 +6411,8 @@ app.post('/api/admin/subscriptions/:id/approve', sensitiveActionRateLimiter, asy
           operationTitle: updated.operationTitle,
           shares: updated.shares,
           amountFcfa: updated.totalAmount,
-          statusLabel: 'Approuvée — En attente de règlement'
+          statusLabel: 'Approuvée — En attente de règlement',
+          investorSpaceUrl: profileUrl
         })
       );
     }
@@ -6161,6 +6502,7 @@ app.post('/api/admin/subscriptions/:id/validate', sensitiveActionRateLimiter, as
     broadcastDataChanged('investors');
     broadcastDataChanged('operations');
     if (updated.investorEmail) {
+      const profileUrl = resolveInvestorSpaceUrl(req, 'profil');
       dispatchTransactionalEmailInBackground('subscription-validated', () =>
         sendSubscriptionStatusUpdateEmail({
           to: updated.investorEmail,
@@ -6169,7 +6511,8 @@ app.post('/api/admin/subscriptions/:id/validate', sensitiveActionRateLimiter, as
           shares: updated.shares,
           amountFcfa: updated.totalAmount,
           statusLabel: 'Paiement validé — Parts attribuées',
-          note: `Mode de règlement : ${cleanMethod}`
+          note: `Mode de règlement : ${cleanMethod}`,
+          investorSpaceUrl: profileUrl
         })
       );
     }
@@ -6190,6 +6533,10 @@ app.post('/api/admin/subscriptions/:id/reject', sensitiveActionRateLimiter, asyn
   processingSubscriptions.add(id);
 
   try {
+    const cleanReason = req.body?.reason !== undefined ? sanitizePlainText(req.body.reason, { maxLength: 300 }) : undefined;
+    if (cleanReason === null) {
+      return res.status(400).json({ success: false, error: 'Le motif du refus est invalide.' });
+    }
     let invalidState: string | undefined;
     let wasCreditedBefore = false;
     const updated = await updateApplicationRecord<ShareSubscription>('subscriptions', id, (current) => {
@@ -6241,6 +6588,7 @@ app.post('/api/admin/subscriptions/:id/reject', sensitiveActionRateLimiter, asyn
     broadcastDataChanged('subscriptions');
     broadcastDataChanged('operations');
     if (updated.investorEmail) {
+      const profileUrl = resolveInvestorSpaceUrl(req, 'profil');
       dispatchTransactionalEmailInBackground('subscription-rejected', () =>
         sendSubscriptionStatusUpdateEmail({
           to: updated.investorEmail,
@@ -6248,7 +6596,9 @@ app.post('/api/admin/subscriptions/:id/reject', sensitiveActionRateLimiter, asyn
           operationTitle: updated.operationTitle,
           shares: updated.shares,
           amountFcfa: updated.totalAmount,
-          statusLabel: 'Refusée'
+          statusLabel: 'Refusée',
+          ...(cleanReason ? { note: cleanReason } : {}),
+          investorSpaceUrl: profileUrl
         })
       );
     }
@@ -6365,6 +6715,27 @@ app.post('/api/admin/documents', asyncRoute(async (req: Request, res: Response) 
   await writeJson(DOCUMENTS_FILE, docs);
 
   await addServerAuditLog(admin.name, 'add_document', `Publication document "${newDoc.title}"`, 'document', newDoc.id);
+  if (newDoc.isPublished !== false) {
+    const registeredRecipients = await listValidInvestorRecipients('registered');
+    const profileUrl = resolveInvestorSpaceUrl(req, 'profil');
+    dispatchBatchEmailsInBackground(
+      'document-published',
+      registeredRecipients,
+      (recipient) =>
+        sendInvestorAnnouncementOrTermsEmail({
+          to: recipient.email,
+          investorName: recipient.name,
+          category: 'conditions_generales',
+          title: newDoc.title,
+          message:
+            newDoc.description ||
+            'Un nouveau document officiel / conditions générales vient d’être publié dans votre espace investisseur.',
+          publishedBy: admin.name,
+          publishedAt: newDoc.date,
+          investorSpaceUrl: profileUrl
+        })
+    );
+  }
   res.status(201).json({ success: true, document: newDoc });
 }));
 
@@ -7807,7 +8178,126 @@ app.post('/api/messages', asyncRoute(async (req: Request, res: Response) => {
   await writeJson(MESSAGES_FILE, messages);
   broadcastDataChanged('messages');
 
-  return res.status(201).json({ success: true, message: msg });
+  let emailBatch: { queued: boolean; total: number; warning?: string } | undefined;
+  if (senderIsAdmin && req.body?.broadcastEmail === true) {
+    const registeredRecipients = await listValidInvestorRecipients('registered');
+    const profileUrl = resolveInvestorSpaceUrl(req, 'profil');
+    emailBatch = dispatchBatchEmailsInBackground(
+      'admin-message-broadcast',
+      registeredRecipients,
+      (recipient) =>
+        sendInvestorAnnouncementOrTermsEmail({
+          to: recipient.email,
+          investorName: recipient.name,
+          category: 'annonce',
+          title: 'Communication officielle ELECTRO-MEN',
+          message: cleanText,
+          publishedBy: admin!.name,
+          investorSpaceUrl: profileUrl
+        })
+    );
+  }
+
+  return res.status(201).json({
+    success: true,
+    message: msg,
+    ...(emailBatch
+      ? {
+          emailNotificationQueued: emailBatch.queued,
+          emailRecipientCount: emailBatch.total,
+          ...(emailBatch.warning ? { emailWarning: emailBatch.warning } : {})
+        }
+      : {})
+  });
+}));
+
+app.post('/api/admin/announcements', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
+  const admin = await requireAdminAnyPermission(req, res, ['manage_content', 'manage_operations']);
+  if (!admin) return;
+
+  const rawCategory = req.body?.category;
+  const allowedCategories = new Set<'annonce' | 'conditions_generales' | 'clauses_investisseurs'>([
+    'annonce',
+    'conditions_generales',
+    'clauses_investisseurs'
+  ]);
+  const category: 'annonce' | 'conditions_generales' | 'clauses_investisseurs' =
+    typeof rawCategory === 'string' && allowedCategories.has(rawCategory as 'annonce' | 'conditions_generales' | 'clauses_investisseurs')
+      ? (rawCategory as 'annonce' | 'conditions_generales' | 'clauses_investisseurs')
+      : 'annonce';
+
+  const cleanTitle = sanitizePlainText(req.body?.title, { minLength: 2, maxLength: 160, required: true });
+  const cleanMessage = sanitizePlainText(req.body?.message, { minLength: 5, maxLength: 4000, required: true, allowNewlines: true });
+  if (!cleanTitle || !cleanMessage) {
+    return res.status(400).json({
+      success: false,
+      error: 'Veuillez saisir un objet (2 à 160 caractères) et un message complet (5 à 4 000 caractères).'
+    });
+  }
+
+  const categoryLabels: Record<typeof category, string> = {
+    annonce: 'Annonce importante',
+    conditions_generales: 'Mise à jour des Conditions Générales',
+    clauses_investisseurs: 'Modification des Clauses Investisseurs'
+  };
+
+  const now = new Date();
+  const formattedText = `[${categoryLabels[category]}] ${cleanTitle}\n${cleanMessage}`;
+  const msg: ServerInvestorMessage = {
+    id: `msg-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+    senderId: admin.id,
+    senderName: `${admin.name} (${admin.role === 'admin_principal' ? 'Super-Admin' : 'Admin'})`,
+    senderEmail: admin.email,
+    senderRole: 'admin',
+    messageType: 'text',
+    text: formattedText.length > 1500 ? `${formattedText.slice(0, 1497)}…` : formattedText,
+    time: now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
+    createdAt: now.toISOString()
+  };
+
+  const messages = await readJson<ServerInvestorMessage[]>(MESSAGES_FILE, []);
+  messages.push(msg);
+  await writeJson(MESSAGES_FILE, messages);
+  broadcastDataChanged('messages');
+
+  const registeredRecipients = await listValidInvestorRecipients('registered');
+  const profileUrl = resolveInvestorSpaceUrl(req, category === 'clauses_investisseurs' ? 'bourse' : 'profil');
+  const emailBatch = dispatchBatchEmailsInBackground(
+    `announcement-${category}`,
+    registeredRecipients,
+    (recipient) =>
+      sendInvestorAnnouncementOrTermsEmail({
+        to: recipient.email,
+        investorName: recipient.name,
+        category,
+        title: cleanTitle,
+        message: cleanMessage,
+        publishedBy: admin.name,
+        publishedAt: now.toLocaleDateString('fr-FR'),
+        investorSpaceUrl: profileUrl
+      })
+  );
+
+  await addServerAuditLog(
+    admin.name,
+    'publish_investor_announcement',
+    `${categoryLabels[category]} : "${cleanTitle}" (${emailBatch.total} destinataire(s))`,
+    'system',
+    msg.id
+  );
+
+  return res.status(201).json({
+    success: true,
+    message: msg,
+    announcement: {
+      category,
+      title: cleanTitle,
+      message: cleanMessage
+    },
+    emailNotificationQueued: emailBatch.queued,
+    recipientCount: emailBatch.total,
+    ...(emailBatch.warning ? { emailWarning: emailBatch.warning } : {})
+  });
 }));
 
 app.patch('/api/admin/messages/status', asyncRoute(async (req: Request, res: Response) => {
@@ -7832,6 +8322,7 @@ app.patch('/api/admin/investments/status', asyncRoute(async (req: Request, res: 
   if (!admin) return;
   const isInvestmentsOpen = Boolean(req.body?.isInvestmentsOpen);
   const config = await loadConfig();
+  const previousOpen = config.isInvestmentsOpen !== false;
   config.isInvestmentsOpen = isInvestmentsOpen;
   await saveConfig(config);
   await addServerAuditLog(
@@ -7841,6 +8332,28 @@ app.patch('/api/admin/investments/status', asyncRoute(async (req: Request, res: 
     'system'
   );
   broadcastDataChanged('config');
+  if (isInvestmentsOpen !== previousOpen) {
+    const activeRecipients = await listValidInvestorRecipients('active');
+    const offersUrl = resolveInvestorSpaceUrl(req, 'bourse');
+    dispatchBatchEmailsInBackground(
+      'investments-global-status',
+      activeRecipients,
+      (recipient) =>
+        sendInvestorOfferNotificationEmail({
+          to: recipient.email,
+          investorName: recipient.name,
+          eventKind: 'global_status',
+          operationTitle: 'Portail des Investissements ELECTRO-MEN',
+          offerStatusLabel: isInvestmentsOpen
+            ? 'Ouverture des investissements'
+            : 'Fermeture temporaire des investissements',
+          summaryNote: isInvestmentsOpen
+            ? 'Les souscriptions aux offres actives ELECTRO-MEN sont désormais ouvertes dans votre espace.'
+            : 'Les nouvelles souscriptions sont temporairement suspendues par l’administration ELECTRO-MEN.',
+          investorSpaceUrl: offersUrl
+        })
+    );
+  }
   return res.json({ success: true, isInvestmentsOpen });
 }));
 
@@ -8755,7 +9268,7 @@ async function startServer() {
   });
 }
 
-if (!process.env.VERCEL && process.env.NODE_ENV !== 'test') {
+if (!process.env.VERCEL && !process.env.VITEST && process.env.NODE_ENV !== 'test') {
   startServer().catch((err) => {
     console.error('Failed to start server:', err);
     process.exit(1);

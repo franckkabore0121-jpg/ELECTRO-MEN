@@ -177,7 +177,15 @@ export interface AdminPageProps {
   isInvestmentsOpen?: boolean;
   onToggleInvestmentsOpen?: () => void;
   investorMessages?: InvestorMessage[];
-  onSendAdminMessage?: (text: string) => void | Promise<void>;
+  onSendAdminMessage?: (
+    text: string,
+    broadcastEmail?: boolean
+  ) => void | Promise<{ emailNotificationQueued?: boolean; emailRecipientCount?: number; emailWarning?: string } | void>;
+  onPublishInvestorAnnouncement?: (payload: {
+    category: 'annonce' | 'conditions_generales' | 'clauses_investisseurs';
+    title: string;
+    message: string;
+  }) => Promise<{ recipientCount: number; emailNotificationQueued: boolean; emailWarning?: string }>;
 
   auditLogs: AuditAction[];
   onAddAuditLog: (action: Omit<AuditAction, 'id'>) => void;
@@ -315,6 +323,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   onToggleInvestorChat,
   investorMessages = [],
   onSendAdminMessage,
+  onPublishInvestorAnnouncement,
   isMaintenanceMode = false,
   onToggleMaintenanceMode,
   onDistributeProfits,
@@ -703,8 +712,18 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
   // Investor Chat Admin Message state & Custom Written Orders state
   const [adminChatText, setAdminChatText] = useState('');
+  const [adminChatBroadcastEmail, setAdminChatBroadcastEmail] = useState(false);
+  const [adminChatStatusMsg, setAdminChatStatusMsg] = useState<string | null>(null);
   const [isSendingAdminChat, setIsSendingAdminChat] = useState(false);
   const [adminChatError, setAdminChatError] = useState<string | null>(null);
+  const [announcementCategory, setAnnouncementCategory] = useState<'annonce' | 'conditions_generales' | 'clauses_investisseurs'>('annonce');
+  const [announcementTitle, setAnnouncementTitle] = useState('');
+  const [announcementMessage, setAnnouncementMessage] = useState('');
+  const [isPublishingAnnouncement, setIsPublishingAnnouncement] = useState(false);
+  const [announcementFeedback, setAnnouncementFeedback] = useState<{
+    type: 'success' | 'warning' | 'error';
+    text: string;
+  } | null>(null);
   const [customOrderFilter, setCustomOrderFilter] = useState<'all' | CustomOrderRecord['status']>('all');
   const [updatingCustomOrderId, setUpdatingCustomOrderId] = useState<string | null>(null);
 
@@ -2937,20 +2956,81 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
     setIsSendingAdminChat(true);
     setAdminChatError(null);
+    setAdminChatStatusMsg(null);
     try {
-      await Promise.resolve(onSendAdminMessage(adminChatText.trim()));
+      const outcome = await Promise.resolve(onSendAdminMessage(adminChatText.trim(), adminChatBroadcastEmail));
       setAdminChatText('');
+      if (adminChatBroadcastEmail && outcome && typeof outcome === 'object') {
+        if (outcome.emailWarning) {
+          setAdminChatStatusMsg(`Message publié dans l’espace, mais alerte e-mail : ${outcome.emailWarning}`);
+        } else {
+          setAdminChatStatusMsg(
+            `Message publié et diffusé par e-mail à ${outcome.emailRecipientCount ?? 0} investisseur(s) inscrit(s).`
+          );
+        }
+      }
+      setAdminChatBroadcastEmail(false);
       onAddAuditLog({
         author: currentAdminName,
         date: new Date().toLocaleString('fr-FR'),
         actionType: 'admin_chat_message',
-        description: `Message officiel envoyé sur l'espace Investisseurs`,
+        description: `Message officiel envoyé sur l'espace Investisseurs${adminChatBroadcastEmail ? ' (avec diffusion e-mail)' : ''}`,
         entityType: 'chat'
       });
     } catch (err) {
       setAdminChatError(err instanceof Error ? err.message : 'Envoi du message refusé.');
     } finally {
       setIsSendingAdminChat(false);
+    }
+  };
+
+  const handlePublishAnnouncementSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (
+      (!hasPerm('manage_content') && !hasPerm('manage_operations')) ||
+      isPublishingAnnouncement ||
+      !onPublishInvestorAnnouncement
+    ) {
+      return;
+    }
+    const cleanTitle = announcementTitle.trim();
+    const cleanMessage = announcementMessage.trim();
+    if (cleanTitle.length < 2 || cleanMessage.length < 5) {
+      setAnnouncementFeedback({
+        type: 'error',
+        text: 'Veuillez saisir un objet (min. 2 caractères) et un message complet (min. 5 caractères).'
+      });
+      return;
+    }
+
+    setIsPublishingAnnouncement(true);
+    setAnnouncementFeedback(null);
+    try {
+      const result = await onPublishInvestorAnnouncement({
+        category: announcementCategory,
+        title: cleanTitle,
+        message: cleanMessage
+      });
+      setAnnouncementTitle('');
+      setAnnouncementMessage('');
+      if (result.emailWarning) {
+        setAnnouncementFeedback({
+          type: 'warning',
+          text: `Publication enregistrée dans l’espace investisseur, mais envoi e-mail interrompu : ${result.emailWarning}`
+        });
+      } else {
+        setAnnouncementFeedback({
+          type: 'success',
+          text: `Communication publiée et notification e-mail lancée pour ${result.recipientCount} investisseur(s) inscrit(s).`
+        });
+      }
+    } catch (err) {
+      setAnnouncementFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Erreur lors de la publication.'
+      });
+    } finally {
+      setIsPublishingAnnouncement(false);
     }
   };
 
@@ -5612,6 +5692,92 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             )}
           </div>
 
+          {/* Diffusion Officielle E-mail : Annonces, Conditions Générales & Clauses */}
+          {(hasPerm('manage_content') || hasPerm('manage_operations')) && onPublishInvestorAnnouncement && (
+            <div className="p-4 rounded-2xl bg-white border border-amber-300 shadow-xs space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-syne text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                  <span className="material-symbols-outlined text-amber-600 text-base">mark_email_read</span>
+                  <span>Diffusion Officielle : Annonces, Conditions Générales &amp; Clauses (E-mail + Espace)</span>
+                </h3>
+                <span className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2 py-0.5">
+                  Envoi automatique Brevo aux investisseurs inscrits
+                </span>
+              </div>
+
+              {announcementFeedback && (
+                <p
+                  role="status"
+                  className={`text-xs font-semibold rounded-lg px-3 py-2 border ${
+                    announcementFeedback.type === 'success'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : announcementFeedback.type === 'warning'
+                        ? 'bg-amber-50 border-amber-300 text-amber-900'
+                        : 'bg-red-50 border-red-200 text-red-700'
+                  }`}
+                >
+                  {announcementFeedback.text}
+                </p>
+              )}
+
+              <form onSubmit={handlePublishAnnouncementSubmit} className="space-y-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <select
+                    value={announcementCategory}
+                    onChange={(e) =>
+                      setAnnouncementCategory(
+                        e.target.value as 'annonce' | 'conditions_generales' | 'clauses_investisseurs'
+                      )
+                    }
+                    disabled={isPublishingAnnouncement}
+                    aria-label="Type de publication"
+                    className="bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-2 text-xs text-slate-900 font-semibold outline-none focus:border-amber-500 disabled:opacity-60"
+                  >
+                    <option value="annonce">Annonce importante</option>
+                    <option value="conditions_generales">Modification des Conditions Générales</option>
+                    <option value="clauses_investisseurs">Mise à jour des Clauses Investisseurs</option>
+                  </select>
+                  <input
+                    type="text"
+                    required
+                    minLength={2}
+                    maxLength={160}
+                    value={announcementTitle}
+                    onChange={(e) => setAnnouncementTitle(e.target.value)}
+                    disabled={isPublishingAnnouncement}
+                    placeholder="Objet officiel (ex. Mise à jour des clauses T2)"
+                    className="bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 outline-none focus:border-amber-500 disabled:opacity-60"
+                  />
+                </div>
+                <textarea
+                  required
+                  minLength={5}
+                  maxLength={4000}
+                  rows={3}
+                  value={announcementMessage}
+                  onChange={(e) => setAnnouncementMessage(e.target.value)}
+                  disabled={isPublishingAnnouncement}
+                  placeholder="Rédigez le contenu complet de l’annonce ou des conditions à notifier par e-mail à tous les investisseurs inscrits..."
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2.5 text-xs text-slate-900 outline-none focus:border-amber-500 disabled:opacity-60"
+                />
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={
+                      isPublishingAnnouncement ||
+                      announcementTitle.trim().length < 2 ||
+                      announcementMessage.trim().length < 5
+                    }
+                    className="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <span className="material-symbols-outlined text-sm">mail</span>
+                    <span>{isPublishingAnnouncement ? 'Diffusion…' : 'Publier & Notifier par E-mail'}</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
           {/* Admin Chat Broadcast Box (Texte uniquement) */}
           {hasPerm('manage_content') && (
             <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs space-y-3">
@@ -5626,24 +5792,42 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 </p>
               )}
 
-              <form onSubmit={handleSendAdminChatMessage} className="flex flex-col sm:flex-row gap-2">
-                <input
-                  type="text"
-                  required
-                  value={adminChatText}
-                  onChange={(e) => setAdminChatText(e.target.value)}
-                  disabled={isSendingAdminChat}
-                  placeholder="Rédigez un communiqué officiel ou une réponse collective..."
-                  className="flex-1 bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs text-slate-900 outline-none focus:border-emerald-500 disabled:opacity-60"
-                />
-                <button
-                  type="submit"
-                  disabled={isSendingAdminChat || !adminChatText.trim()}
-                  className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <span className="material-symbols-outlined text-sm">send</span>
-                  <span>{isSendingAdminChat ? 'Envoi…' : 'Envoyer'}</span>
-                </button>
+              {adminChatStatusMsg && (
+                <p role="status" className="text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
+                  {adminChatStatusMsg}
+                </p>
+              )}
+
+              <form onSubmit={handleSendAdminChatMessage} className="space-y-2">
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    required
+                    value={adminChatText}
+                    onChange={(e) => setAdminChatText(e.target.value)}
+                    disabled={isSendingAdminChat}
+                    placeholder="Rédigez un communiqué officiel ou une réponse collective..."
+                    className="flex-1 bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs text-slate-900 outline-none focus:border-emerald-500 disabled:opacity-60"
+                  />
+                  <button
+                    type="submit"
+                    disabled={isSendingAdminChat || !adminChatText.trim()}
+                    className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <span className="material-symbols-outlined text-sm">send</span>
+                    <span>{isSendingAdminChat ? 'Envoi…' : 'Envoyer'}</span>
+                  </button>
+                </div>
+                <label className="inline-flex items-center gap-2 text-[11px] font-medium text-slate-700 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={adminChatBroadcastEmail}
+                    onChange={(e) => setAdminChatBroadcastEmail(e.target.checked)}
+                    disabled={isSendingAdminChat}
+                    className="rounded border-slate-300 text-amber-600 focus:ring-amber-500"
+                  />
+                  <span>Diffuser également par e-mail aux investisseurs inscrits</span>
+                </label>
               </form>
             </div>
           )}
