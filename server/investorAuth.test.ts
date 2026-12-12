@@ -120,6 +120,7 @@ import {
   sendInvestorOfferNotificationEmail,
   sendInvestorPasswordResetOtpEmail,
   sendInvestorProfitDistributionEmail,
+  sendInvestorStatusUpdateEmail,
   sendInvestorWalletAdjustmentEmail,
   sendOrderConfirmationEmail,
   sendOrderStatusUpdateEmail,
@@ -784,16 +785,28 @@ describe('investor notification templates and controlled batch delivery', () => 
         statusLabel: 'En cours de traitement'
       });
 
-      expect(sentPayloads).toHaveLength(5);
+      await sendInvestorStatusUpdateEmail({
+        to: 'franckjumeau29@gmail.com',
+        investorName: 'Franck',
+        statusLabel: 'Approuvé',
+        reason: 'Compte formellement approuvé et validé par l’administrateur.'
+      });
+
+      expect(sentPayloads).toHaveLength(6);
 
       for (const payload of sentPayloads) {
         expect(payload.htmlContent).toContain(ELECTROMEN_EMAIL_LOGO_URL);
         expect(payload.htmlContent).not.toContain('font-size:20px;font-weight:800">E</div>');
         expect(payload.htmlContent).toContain('background-color:#ffffff;color:#111111;');
+        expect(payload.htmlContent).toContain('<meta name="color-scheme" content="light only">');
+        expect(payload.htmlContent).toContain('<meta name="supported-color-schemes" content="light only">');
+        expect(payload.htmlContent).toContain('color-scheme:light only;supported-color-schemes:light only;');
         expect(payload.htmlContent).toContain('#d4af37');
         expect(payload.htmlContent).toContain('@media only screen and (max-width:600px)');
         expect(payload.htmlContent).toContain('.em-cta-btn');
         expect(payload.htmlContent).toContain('Accéder à mon espace investisseur');
+        // Entire email must remain black on pure white (never dark #111111 / #000000 backgrounds)
+        expect(payload.htmlContent).not.toMatch(/background-color:#(?:111111|000000|0f172a|1e293b)/i);
         // No blue colors anywhere in template
         expect(payload.htmlContent).not.toMatch(/#(?:0000ff|1d4ed8|2563eb|3b82f6|0284c7|0ea5e9|1e40af|1e3a8a)\b/i);
         // XSS escaped cleanly
@@ -807,6 +820,9 @@ describe('investor notification templates and controlled batch delivery', () => 
       expect(sentPayloads[0].htmlContent).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
       expect(sentPayloads[2].htmlContent).toContain('&lt;img src=x onerror=alert(2)&gt;');
       expect(sentPayloads[4].htmlContent).toContain('En cours de traitement');
+      expect(sentPayloads[5].htmlContent).toContain('Situation du compte');
+      expect(sentPayloads[5].htmlContent).toContain('bgcolor="#ffffff"');
+      expect(sentPayloads[5].htmlContent).toContain('color:#000000;font-weight:700');
     } finally {
       globalThis.fetch = prevFetch;
       if (prevBrevo !== undefined) process.env.BREVO_API_KEY = prevBrevo;

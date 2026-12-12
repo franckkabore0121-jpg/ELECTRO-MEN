@@ -220,8 +220,8 @@ function buildClassicEmailContent(
 
   const highlightHtml = template.highlightCode?.code
     ? `
-      <div style="margin:20px 0;padding:18px 20px;background-color:#fffdf5;border:2px solid #d4af37;border-radius:8px;text-align:center;">
-        <div style="font-size:12px;color:#785706;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;margin-bottom:8px;">
+      <div class="em-otp-box" style="margin:20px 0;padding:18px 20px;background-color:#ffffff;border:2px solid #d4af37;border-radius:8px;text-align:center;">
+        <div style="font-size:12px;color:#111111;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;margin-bottom:8px;">
           ${escapeHtml(sanitizeEmailText(template.highlightCode.label))}
         </div>
         <div style="font-family:'Courier New',Courier,monospace;font-size:30px;font-weight:800;letter-spacing:8px;color:#000000;">
@@ -233,26 +233,26 @@ function buildClassicEmailContent(
   const summaryHtml =
     cleanRows.length > 0
       ? `
-      <div style="margin:18px 0;border:1px solid #d4af37;border-radius:8px;overflow:hidden;background-color:#ffffff;">
+      <div class="em-summary-box" style="margin:18px 0;border:1.5px solid #d4af37;border-radius:8px;overflow:hidden;background-color:#ffffff;color:#000000;">
         ${
           template.summaryTitle
-            ? `<div style="padding:10px 14px;background-color:#faf6ea;border-bottom:1px solid #e5dcc5;font-size:12px;font-weight:700;color:#111111;text-transform:uppercase;letter-spacing:0.04em;">
+            ? `<div class="em-summary-head" style="padding:10px 14px;background-color:#ffffff;border-bottom:2px solid #d4af37;font-size:12px;font-weight:800;color:#000000;text-transform:uppercase;letter-spacing:0.04em;">
                  ${escapeHtml(sanitizeEmailText(template.summaryTitle))}
                </div>`
             : ''
         }
-        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background-color:#ffffff;">
+        <table class="em-summary-table" role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#ffffff" style="border-collapse:collapse;background-color:#ffffff;color:#000000;">
           ${cleanRows
             .map(
               (row, idx) => `
-              <tr class="em-summary-row">
-                <td class="em-summary-label" style="padding:10px 14px;font-size:13px;color:#222222;font-weight:600;width:42%;vertical-align:top;background-color:#ffffff;${
-                  idx < cleanRows.length - 1 ? 'border-bottom:1px solid #efe9d8;' : ''
+              <tr class="em-summary-row" bgcolor="#ffffff" style="background-color:#ffffff;">
+                <td class="em-summary-label" bgcolor="#ffffff" style="padding:10px 14px;font-size:13px;color:#111111;font-weight:600;width:42%;vertical-align:top;background-color:#ffffff;${
+                  idx < cleanRows.length - 1 ? 'border-bottom:1px solid #e5dcc5;' : ''
                 }">
                   ${escapeHtml(row.label)}
                 </td>
-                <td class="em-summary-value" style="padding:10px 14px;font-size:13px;color:#000000;font-weight:700;vertical-align:top;word-break:break-word;background-color:#ffffff;${
-                  idx < cleanRows.length - 1 ? 'border-bottom:1px solid #efe9d8;' : ''
+                <td class="em-summary-value" bgcolor="#ffffff" style="padding:10px 14px;font-size:13px;color:#000000;font-weight:700;vertical-align:top;word-break:break-word;background-color:#ffffff;${
+                  idx < cleanRows.length - 1 ? 'border-bottom:1px solid #e5dcc5;' : ''
                 }">
                   ${escapeHtml(row.value)}
                 </td>
@@ -266,14 +266,14 @@ function buildClassicEmailContent(
   const paragraphsHtml = cleanParagraphs
     .map(
       (paragraph) =>
-        `<p style="margin:0 0 12px 0;font-size:14px;line-height:1.6;color:#111111;word-break:break-word;">${escapeHtml(paragraph)}</p>`
+        `<p class="em-text" style="margin:0 0 12px 0;font-size:14px;line-height:1.6;color:#111111;word-break:break-word;">${escapeHtml(paragraph)}</p>`
     )
     .join('');
 
   const ctaHtml =
     cleanCtaUrl && cleanCtaLabel
       ? `<div style="margin:22px 0 8px 0;text-align:center;">
-           <a class="em-cta-btn" href="${escapeHtml(cleanCtaUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 24px;background-color:#b8860b;border:1px solid #9a720e;border-radius:8px;color:#ffffff !important;font-size:14px;font-weight:700;text-decoration:none !important;letter-spacing:0.02em;">
+           <a class="em-cta-btn" href="${escapeHtml(cleanCtaUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 24px;background-color:#d4af37;border:1.5px solid #9a720e;border-radius:8px;color:#000000 !important;font-size:14px;font-weight:800;text-decoration:none !important;letter-spacing:0.02em;">
              ${escapeHtml(cleanCtaLabel)}
            </a>
          </div>`
@@ -282,11 +282,20 @@ function buildClassicEmailContent(
   const compactHtml = [
     '<!doctype html><html lang="fr"><head><meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width,initial-scale=1.0">',
+    '<meta name="color-scheme" content="light only">',
+    '<meta name="supported-color-schemes" content="light only">',
     '<meta name="format-detection" content="telephone=no,date=no,address=no,email=no">',
     `<title>${escapeHtml(cleanSubject)}</title>`,
     '<style type="text/css">',
-    'a,a:link,a:visited{color:#9a720e !important;text-decoration:none !important;}',
-    '.em-cta-btn,.em-cta-btn:link,.em-cta-btn:visited{color:#ffffff !important;background-color:#b8860b !important;text-decoration:none !important;}',
+    ':root{color-scheme:light only;supported-color-schemes:light only;}',
+    'a,a:link,a:visited{color:#111111 !important;text-decoration:none !important;}',
+    '.em-summary-value a,.em-summary-value a:link,.em-summary-value a:visited{color:#000000 !important;text-decoration:none !important;}',
+    '.em-cta-btn,.em-cta-btn:link,.em-cta-btn:visited{color:#000000 !important;background-color:#d4af37 !important;border:1.5px solid #9a720e !important;text-decoration:none !important;}',
+    '[data-ogsc] .em-body,[data-ogsb] .em-body,[data-ogsc] .em-outer,[data-ogsb] .em-outer,[data-ogsc] .em-card,[data-ogsb] .em-card,[data-ogsc] .em-header,[data-ogsb] .em-header,[data-ogsc] .em-content,[data-ogsb] .em-content,[data-ogsc] .em-summary-box,[data-ogsb] .em-summary-box,[data-ogsc] .em-summary-head,[data-ogsb] .em-summary-head,[data-ogsc] .em-summary-label,[data-ogsb] .em-summary-label,[data-ogsc] .em-summary-value,[data-ogsb] .em-summary-value,[data-ogsc] .em-otp-box,[data-ogsb] .em-otp-box,[data-ogsc] .em-footer,[data-ogsb] .em-footer,[data-ogsc] .em-text,[data-ogsb] .em-text{background-color:#ffffff !important;color:#000000 !important;}',
+    '@media (prefers-color-scheme: dark){',
+    'body,.em-body,.em-outer,.em-card,.em-header,.em-content,.em-summary-box,.em-summary-head,.em-summary-table,.em-summary-row,.em-summary-label,.em-summary-value,.em-otp-box,.em-footer,.em-text{background-color:#ffffff !important;color:#000000 !important;}',
+    '.em-cta-btn,.em-cta-btn:link,.em-cta-btn:visited{background-color:#d4af37 !important;color:#000000 !important;}',
+    '}',
     '@media only screen and (max-width:600px){',
     '.em-outer-pad{padding:10px 6px !important;}',
     '.em-header-pad{padding:16px 16px !important;}',
@@ -299,24 +308,24 @@ function buildClassicEmailContent(
     '}',
     '</style>',
     '</head>',
-    '<body style="margin:0;padding:0;background-color:#f7f5ef;font-family:Arial,Helvetica,sans-serif;color:#111111;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%;">',
-    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background-color:#f7f5ef;"><tr><td class="em-outer-pad" align="center" style="padding:20px 12px;">',
-    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#ffffff;border:1.5px solid #d4af37;border-radius:10px;overflow:hidden;">',
-    '<tr><td class="em-header-pad" style="padding:18px 24px;background-color:#111111;color:#ffffff;border-bottom:3px solid #d4af37;">',
-    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;"><tr>',
-    `<td width="64" valign="middle" style="width:64px;padding-right:12px;"><img src="${ELECTROMEN_EMAIL_LOGO_URL}" alt="ELECTRO-MEN" width="52" height="52" style="display:block;width:52px;height:52px;border-radius:10px;border:1.5px solid #d4af37;background-color:#111111;object-fit:cover;"></td>`,
-    `<td valign="middle"><div style="font-size:17px;font-weight:800;letter-spacing:0.06em;color:#ffffff;line-height:1.2;">ELECTRO<span style="color:#d4af37;">-MEN</span></div><div style="font-size:12px;color:#e7dec8;margin-top:3px;line-height:1.3;">${escapeHtml(cleanSubtitle)}</div></td>`,
+    '<body class="em-body" bgcolor="#ffffff" style="margin:0;padding:0;background-color:#ffffff;font-family:Arial,Helvetica,sans-serif;color:#111111;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%;">',
+    '<table class="em-outer" role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#ffffff" style="border-collapse:collapse;background-color:#ffffff;"><tr><td class="em-outer em-outer-pad" align="center" bgcolor="#ffffff" style="padding:20px 12px;background-color:#ffffff;">',
+    '<table class="em-card" role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#ffffff" style="max-width:560px;background-color:#ffffff;color:#111111;border:2px solid #d4af37;border-radius:10px;overflow:hidden;">',
+    '<tr><td class="em-header em-header-pad" bgcolor="#ffffff" style="padding:18px 24px;background-color:#ffffff;color:#000000;border-bottom:3px solid #d4af37;">',
+    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#ffffff" style="border-collapse:collapse;background-color:#ffffff;"><tr>',
+    `<td width="64" valign="middle" bgcolor="#ffffff" style="width:64px;padding-right:12px;background-color:#ffffff;"><img src="${ELECTROMEN_EMAIL_LOGO_URL}" alt="ELECTRO-MEN" width="52" height="52" style="display:block;width:52px;height:52px;border-radius:10px;border:2px solid #d4af37;background-color:#ffffff;object-fit:cover;"></td>`,
+    `<td valign="middle" bgcolor="#ffffff" style="background-color:#ffffff;"><div style="font-size:17px;font-weight:800;letter-spacing:0.06em;color:#000000;line-height:1.2;">ELECTRO<span style="color:#9a720e;">-MEN</span></div><div style="font-size:12px;color:#111111;font-weight:600;margin-top:3px;line-height:1.3;">${escapeHtml(cleanSubtitle)}</div></td>`,
     '</tr></table>',
-    '</td></tr><tr><td class="em-body-pad" style="padding:24px;background-color:#ffffff;color:#111111;">',
-    `<p style="margin:0 0 12px 0;font-size:15px;line-height:1.5;color:#000000;font-weight:700;">${escapeHtml(cleanGreeting)}</p>`,
-    `<p style="margin:0 0 12px 0;font-size:14px;line-height:1.6;color:#111111;">${escapeHtml(cleanIntro)}</p>`,
+    '</td></tr><tr><td class="em-content em-body-pad" bgcolor="#ffffff" style="padding:24px;background-color:#ffffff;color:#111111;">',
+    `<p class="em-text" style="margin:0 0 12px 0;font-size:15px;line-height:1.5;color:#000000;font-weight:700;">${escapeHtml(cleanGreeting)}</p>`,
+    `<p class="em-text" style="margin:0 0 12px 0;font-size:14px;line-height:1.6;color:#111111;">${escapeHtml(cleanIntro)}</p>`,
     highlightHtml.replace(/\n\s+/g, ''),
     summaryHtml.replace(/\n\s+/g, ''),
     paragraphsHtml,
     ctaHtml.replace(/\n\s+/g, ''),
-    `<p style="margin:18px 0 0 0;font-size:13px;line-height:1.5;color:#111111;font-weight:600;">${escapeHtml(cleanClosing)}</p>`,
-    '</td></tr><tr><td class="em-footer-pad" style="padding:14px 24px;background-color:#faf6ea;border-top:1px solid #e5dcc5;font-size:11px;line-height:1.5;color:#222222;">',
-    '<strong style="color:#9a720e;">ELECTRO-MEN</strong> — Message automatique, merci de ne pas y répondre directement.',
+    `<p class="em-text" style="margin:18px 0 0 0;font-size:13px;line-height:1.5;color:#000000;font-weight:600;">${escapeHtml(cleanClosing)}</p>`,
+    '</td></tr><tr><td class="em-footer em-footer-pad" bgcolor="#ffffff" style="padding:14px 24px;background-color:#ffffff;border-top:2px solid #d4af37;font-size:11px;line-height:1.5;color:#111111;">',
+    '<strong style="color:#000000;">ELECTRO<span style="color:#9a720e;">-MEN</span></strong> — Message automatique, merci de ne pas y répondre directement.',
     '</td></tr></table></td></tr></table></body></html>'
   ].join('');
 
