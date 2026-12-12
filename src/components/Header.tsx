@@ -41,7 +41,7 @@ export const Header: React.FC<HeaderProps> = ({
   const [currentMode, setCurrentMode] = useState<'light' | 'dark'>('light');
   const [aboutModalOpen, setAboutModalOpen] = useState(false);
   const [installGuideOpen, setInstallGuideOpen] = useState(false);
-  const { canNativeInstall, isIOS, install } = usePWAInstall();
+  const { isIOS } = usePWAInstall();
 
   const kebabRef = useRef<HTMLDivElement>(null);
 
@@ -260,7 +260,7 @@ export const Header: React.FC<HeaderProps> = ({
                     }}
                     className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-50 flex items-center gap-2.5 text-left text-xs font-semibold text-slate-700 hover:text-slate-950 transition-colors cursor-pointer"
                   >
-                    <span className="material-symbols-outlined text-base text-cyan-600">
+                    <span className="material-symbols-outlined text-base text-[#b48c1e]">
                       info
                     </span>
                     <span>{currentLang === 'FR' ? 'À propos' : 'About'}</span>
@@ -276,7 +276,7 @@ export const Header: React.FC<HeaderProps> = ({
                     className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-50 flex items-center justify-between text-left text-xs font-semibold text-slate-700 hover:text-slate-950 transition-colors cursor-pointer"
                   >
                     <div className="flex items-center gap-2.5">
-                      <span className="material-symbols-outlined text-base text-indigo-600">
+                      <span className="material-symbols-outlined text-base text-[#b48c1e]">
                         {currentMode === 'light' ? 'dark_mode' : 'light_mode'}
                       </span>
                       <span>{currentLang === 'FR' ? 'Mode d\'affichage' : 'Theme Mode'}</span>
@@ -444,16 +444,11 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       )}
 
-      {/* MODAL INSTRUCTIONS D'INSTALLATION PWA (iOS Safari / Fallback navigateurs) */}
+      {/* MODAL INSTRUCTIONS D'INSTALLATION PWA (iOS Safari uniquement) */}
       <PWAInstallGuideModal
-        isOpen={installGuideOpen}
+        isOpen={installGuideOpen && isIOS}
         onClose={() => setInstallGuideOpen(false)}
         isIOS={isIOS}
-        canNativeInstall={canNativeInstall}
-        onRetryNativeInstall={() => {
-          setInstallGuideOpen(false);
-          void install();
-        }}
         lang={currentLang}
       />
 

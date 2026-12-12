@@ -9028,6 +9028,35 @@ app.use('/api', (_req: Request, res: Response) => {
   res.status(404).json({ success: false, error: 'Route API introuvable.' });
 });
 
+function resolvePublicOrDistAsset(fileName: string): string | null {
+  const candidates = process.env.NODE_ENV === 'production'
+    ? [path.resolve('dist', fileName), path.resolve('public', fileName)]
+    : [path.resolve('public', fileName), path.resolve('dist', fileName)];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+app.get('/manifest.json', (_req: Request, res: Response, next: NextFunction) => {
+  const manifestPath = resolvePublicOrDistAsset('manifest.json');
+  if (!manifestPath) return next();
+  res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+  return res.sendFile(manifestPath);
+});
+
+app.get('/sw.js', (_req: Request, res: Response, next: NextFunction) => {
+  const swPath = resolvePublicOrDistAsset('sw.js');
+  if (!swPath) return next();
+  res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+  res.setHeader('Service-Worker-Allowed', '/');
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  return res.sendFile(swPath);
+});
+
 app.use(asyncRoute(async (req: Request, res: Response, next: NextFunction) => {
   if (!['GET', 'HEAD'].includes(req.method)) return next();
   if (

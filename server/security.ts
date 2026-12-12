@@ -83,6 +83,8 @@ export function buildContentSecurityPolicy(options: { isVercel?: boolean } = {})
     "media-src 'self' data: blob: https:",
     "frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com",
     "connect-src 'self' https: wss:",
+    "worker-src 'self'",
+    "manifest-src 'self'",
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
