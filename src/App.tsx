@@ -4573,8 +4573,16 @@ export default function App() {
   return (
     <div
       className={`${
-        currentTab === 'bourse' && !currentProfile ? 'bg-[#faf9f5]' : 'bg-white'
-      } text-slate-900 min-h-screen font-jakarta selection:bg-[#d4af37] selection:text-slate-950 relative pb-24`}
+        currentTab === 'admin'
+          ? 'bg-[#F8FAFC]'
+          : currentTab === 'bourse' && !currentProfile
+            ? 'bg-[#faf9f5]'
+            : 'bg-white'
+      } text-slate-900 min-h-screen font-jakarta ${
+        currentTab === 'admin'
+          ? 'selection:bg-[#0EA5E9] selection:text-white'
+          : 'selection:bg-[#d4af37] selection:text-slate-950'
+      } relative pb-24`}
     >
       {/* Top Header & Ticker */}
       <Header
@@ -4671,11 +4679,13 @@ export default function App() {
         </main>
       ) : (
         <main className={
-          currentTab === 'accueil' ||
-          currentTab === 'boutique_electronique' ||
-          currentTab === 'composants' ||
-          currentTab === 'boutique_electrotechnique' ||
-          currentTab === 'boutique_informatique'
+          currentTab === 'admin'
+            ? "max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 pt-4"
+            : currentTab === 'accueil' ||
+              currentTab === 'boutique_electronique' ||
+              currentTab === 'composants' ||
+              currentTab === 'boutique_electrotechnique' ||
+              currentTab === 'boutique_informatique'
             ? "max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pt-2"
             : "max-w-4xl mx-auto px-3 sm:px-4 pt-4"
         }>
