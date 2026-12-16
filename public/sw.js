@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'electromen-pwa-v4';
+const CACHE_VERSION = 'electromen-pwa-v5';
 const APP_SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const MEDIA_CACHE = `${CACHE_VERSION}-media`;
@@ -20,8 +20,6 @@ async function trimCacheEntries(cacheName, maxEntries) {
 }
 
 const APP_SHELL_URLS = [
-  '/',
-  '/index.html',
   '/manifest.json',
   '/icon.svg',
   '/pwa-192x192.png',
@@ -103,12 +101,13 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Navigation requests (App Shell SPA): Network-First -> fallback to cached /index.html
+  // Navigation requests (App Shell SPA): strict Network-First with cache: 'no-store'
+  // Never serve stale admin HTML or stale CSS/JS references after a Vercel deploy.
   if (request.mode === 'navigate' && isSameOrigin) {
     event.respondWith(
       (async () => {
         try {
-          const networkResponse = await fetch(request);
+          const networkResponse = await fetch(new Request(request, { cache: 'no-store' }));
           if (networkResponse && networkResponse.ok && networkResponse.headers.get('X-Admin-Route') !== 'active') {
             const shellCache = await caches.open(APP_SHELL_CACHE);
             shellCache.put('/index.html', networkResponse.clone()).catch(() => {});
@@ -165,33 +164,44 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Static App Shell / Vite bundles (/assets/*, icons, manifest)
+  // Static App Shell / Vite bundles:
+  // - Hashed Vite assets (/assets/*) -> Cache-First (content hash guarantees immutability)
+  // - Unhashed static files (manifest, icons, root css/js) -> Network-First with cache fallback
   if (isSameOrigin) {
+    if (url.pathname.startsWith('/assets/')) {
+      event.respondWith(
+        (async () => {
+          const cached = await caches.match(request);
+          if (cached) {
+            return cached;
+          }
+          try {
+            const networkResponse = await fetch(request);
+            if (networkResponse && networkResponse.ok) {
+              const runtimeCache = await caches.open(RUNTIME_CACHE);
+              runtimeCache.put(request, networkResponse.clone()).catch(() => {});
+            }
+            return networkResponse;
+          } catch {
+            return new Response('', { status: 504, statusText: 'Offline' });
+          }
+        })()
+      );
+      return;
+    }
+
     event.respondWith(
       (async () => {
-        const cached = await caches.match(request);
-        if (cached) {
-          // Background refresh for unhashed shell icons/manifest
-          if (!url.pathname.startsWith('/assets/')) {
-            fetch(request)
-              .then(async (res) => {
-                if (res && res.ok) {
-                  const shellCache = await caches.open(APP_SHELL_CACHE);
-                  await shellCache.put(request, res);
-                }
-              })
-              .catch(() => {});
-          }
-          return cached;
-        }
         try {
-          const networkResponse = await fetch(request);
+          const networkResponse = await fetch(new Request(request, { cache: 'no-cache' }));
           if (networkResponse && networkResponse.ok) {
-            const runtimeCache = await caches.open(RUNTIME_CACHE);
-            runtimeCache.put(request, networkResponse.clone()).catch(() => {});
+            const shellCache = await caches.open(APP_SHELL_CACHE);
+            shellCache.put(request, networkResponse.clone()).catch(() => {});
           }
           return networkResponse;
         } catch {
+          const cached = await caches.match(request);
+          if (cached) return cached;
           return new Response('', { status: 504, statusText: 'Offline' });
         }
       })()

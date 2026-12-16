@@ -8,10 +8,31 @@ initPWAListeners();
 createRoot(document.getElementById('root')!).render(<App />);
 
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+  let hasReloadedForSwUpdate = false;
+  const hadActiveController = Boolean(navigator.serviceWorker.controller);
+
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadActiveController || hasReloadedForSwUpdate) return;
+    hasReloadedForSwUpdate = true;
+    window.location.reload();
+  });
+
   const registerServiceWorker = () => {
     navigator.serviceWorker
       .register('/sw.js', { scope: '/', updateViaCache: 'none' })
       .then((registration) => {
+        if (registration.waiting) {
+          registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+        }
+        registration.addEventListener('updatefound', () => {
+          const installingWorker = registration.installing;
+          if (!installingWorker) return;
+          installingWorker.addEventListener('statechange', () => {
+            if (installingWorker.state === 'installed' && navigator.serviceWorker.controller) {
+              installingWorker.postMessage({ type: 'SKIP_WAITING' });
+            }
+          });
+        });
         registration.update().catch(() => {});
       })
       .catch(() => {

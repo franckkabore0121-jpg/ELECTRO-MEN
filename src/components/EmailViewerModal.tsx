@@ -35,14 +35,14 @@ export const EmailViewerModal: React.FC<EmailViewerModalProps> = ({
         {/* Header */}
         <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-white">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-cyan-50 border border-cyan-300 flex items-center justify-center text-cyan-700">
+            <div className="w-9 h-9 rounded-xl bg-[#FBF7EC] border border-[#E5D29A] flex items-center justify-center text-[#9A6F07]">
               <span className="material-symbols-outlined text-[20px]">mark_email_unread</span>
             </div>
             <div>
               <h3 className="font-syne text-[15px] font-bold text-slate-900">
                 Boîte de Réception Personnelle • Investisseur
               </h3>
-              <span className="text-[11px] text-cyan-800 font-mono">
+              <span className="text-[11px] text-[#7A5403] font-mono">
                 {currentInvestorEmail ? `Compte sécurisé : ${currentInvestorEmail}` : "Notifications officielles d'accord de l'Administrateur"}
               </span>
             </div>
@@ -78,7 +78,7 @@ export const EmailViewerModal: React.FC<EmailViewerModalProps> = ({
                       onClick={() => setSelectedEmailIndex(idx)}
                       className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
                         idx === selectedEmailIndex
-                          ? 'bg-cyan-50 text-cyan-900 border border-cyan-300 shadow-sm'
+                          ? 'bg-[#FBF7EC] text-[#7A5403] border border-[#D4AF37]/60 shadow-sm'
                           : 'bg-slate-50 text-slate-600 hover:bg-slate-100'
                       }`}
                     >
@@ -130,7 +130,7 @@ export const EmailViewerModal: React.FC<EmailViewerModalProps> = ({
                       <div className="font-syne text-[24px] font-mono font-extrabold text-amber-900 tracking-widest selection:bg-amber-200">
                         {currentEmail.code}
                       </div>
-                      <p className="text-[11px] text-cyan-800 font-medium">
+                      <p className="text-[11px] text-[#7A5403] font-medium">
                         Saisissez ce mot de passe dans l'application pour débloquer le règlement de vos actions.
                       </p>
                     </div>

@@ -183,7 +183,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                       <span>{notif.timestamp}</span>
                       {notif.isRead ? (
                         <span
-                          className="material-symbols-outlined text-cyan-600 text-sm font-bold"
+                          className="material-symbols-outlined text-[#9A6F07] text-sm font-bold"
                           title="Message lu"
                         >
                           done_all

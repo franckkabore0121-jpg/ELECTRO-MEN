@@ -66,7 +66,7 @@
 .circuit-grid {
   background-color: #ffffff;
   background-image: radial-gradient(rgba(212, 175, 55, 0.14) 1.2px, transparent 1.2px),
-                    radial-gradient(rgba(14, 165, 233, 0.07) 1.2px, transparent 1.2px);
+                    radial-gradient(rgba(180, 140, 30, 0.08) 1.2px, transparent 1.2px);
   background-size: 24px 24px;
   background-position: 0 0, 12px 12px;
 }
@@ -117,16 +117,16 @@
   border: 1px solid rgba(212, 175, 55, 0.28);
 }
 
-.hairline-cyan-border {
-  border: 1px solid rgba(0, 227, 253, 0.35);
+.hairline-champagne-border {
+  border: 1px solid rgba(212, 175, 55, 0.35);
 }
 
 .gold-border-glow {
   box-shadow: 0 0 16px -2px rgba(212, 175, 55, 0.15);
 }
 
-.cyan-pulse-indicator {
-  box-shadow: 0 0 10px rgba(0, 227, 253, 0.6);
+.gold-pulse-indicator {
+  box-shadow: 0 0 10px rgba(212, 175, 55, 0.55);
 }
 
 /* Hide scrollbar for smooth carousel */
@@ -191,6 +191,11 @@
 }
 
 /* Scoped ELECTRO-MEN Gold Command Center shell refinements (/adp012 only) */
+.admin-command-root {
+  color-scheme: light;
+  accent-color: #9e7308;
+}
+
 .admin-command-root button:focus-visible,
 .admin-command-root a:focus-visible {
   outline: 2px solid #9a6f07;
@@ -206,13 +211,13 @@
 }
 
 .admin-gold-cta {
-  background: linear-gradient(180deg, #a6790a 0%, #875f03 100%);
+  background: linear-gradient(180deg, #b5840c 0%, #8e6303 100%);
   color: #ffffff;
-  border: 1px solid rgba(212, 175, 55, 0.45);
-  box-shadow: 0 2px 8px rgba(135, 95, 3, 0.22), inset 0 1px 0 rgba(255, 240, 185, 0.28);
+  border: 1px solid rgba(212, 175, 55, 0.55);
+  box-shadow: 0 2px 8px rgba(135, 95, 3, 0.24), inset 0 1px 0 rgba(255, 240, 185, 0.32);
 }
 
 .admin-gold-cta:hover:not(:disabled) {
-  background: linear-gradient(180deg, #946b07 0%, #735002 100%);
-  box-shadow: 0 4px 12px rgba(135, 95, 3, 0.3), inset 0 1px 0 rgba(255, 240, 185, 0.35);
+  background: linear-gradient(180deg, #9f7308 0%, #785202 100%);
+  box-shadow: 0 4px 14px rgba(135, 95, 3, 0.32), inset 0 1px 0 rgba(255, 240, 185, 0.4);
 }

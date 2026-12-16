@@ -113,7 +113,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
         {/* Header */}
         <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-white">
           <div className="flex items-center gap-2">
-            <span className="text-xs text-cyan-900 bg-cyan-50 px-2.5 py-0.5 rounded-lg border border-cyan-200 font-mono font-bold">
+            <span className="text-xs text-[#7A5403] bg-[#FBF7EC] px-2.5 py-0.5 rounded-lg border border-[#E5D29A] font-mono font-bold">
               RÉF : {product.ref}
             </span>
             {product.brand && (
@@ -148,7 +148,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 product.badgeStyle === 'gold'
                   ? 'bg-amber-500 text-slate-950 font-extrabold'
                   : product.badgeStyle === 'cyan'
-                  ? 'bg-cyan-100 text-cyan-900 border border-cyan-300'
+                  ? 'bg-[#F5E8C3] text-[#7A5403] border border-[#D4AF37]/60'
                   : 'bg-slate-200 text-slate-800'
               }`}
             >
@@ -328,7 +328,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               <ul className="space-y-1.5 text-xs text-slate-600">
                 {product.details.map((detail, i) => (
                   <li key={i} className="flex items-start gap-2">
-                    <span className="material-symbols-outlined text-cyan-600 text-sm mt-0.5">
+                    <span className="material-symbols-outlined text-[#9A6F07] text-sm mt-0.5">
                       check
                     </span>
                     <span>{detail}</span>
@@ -342,7 +342,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
           <div className="pt-2 border-t border-slate-100 flex justify-between items-center text-xs">
             <button
               onClick={onOpenPdf}
-              className="text-cyan-700 hover:underline flex items-center gap-1 text-xs font-semibold cursor-pointer"
+              className="text-[#8A6304] hover:underline flex items-center gap-1 text-xs font-semibold cursor-pointer"
             >
               <span className="material-symbols-outlined text-sm">picture_as_pdf</span>
               <span>Consulter la fiche technique</span>

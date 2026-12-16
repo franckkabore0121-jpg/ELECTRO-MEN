@@ -5047,7 +5047,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleAdminLogout}
-                className="text-[11px] text-slate-600 hover:text-slate-900 font-semibold flex items-center gap-1.5 cursor-pointer bg-slate-100 hover:bg-slate-200 px-3 py-1 rounded transition-colors"
+                className="text-[11px] text-[#7A5403] hover:text-[#5C3D02] font-semibold flex items-center gap-1.5 cursor-pointer bg-[#FBF7EC] hover:bg-[#F5E8C3] border border-[#E5D29A] px-3.5 py-1.5 rounded-xl transition-colors"
               >
                 <span className="material-symbols-outlined text-sm">arrow_back</span>
                 <span>Quitter l'Admin et revenir à la Vue Publique</span>

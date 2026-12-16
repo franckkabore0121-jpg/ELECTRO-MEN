@@ -132,7 +132,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
               <h3 className="font-syne text-sm sm:text-base font-extrabold text-white truncate">
                 {courseTitle}
               </h3>
-              <span className="text-[11px] text-cyan-400 font-medium truncate block">
+              <span className="text-[11px] text-[#EBC867] font-medium truncate block">
                 {currentModuleTitle} • Durée : {currentDuration}
               </span>
             </div>
@@ -223,7 +223,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenPdf(currentPdfUrl)}
-                className="px-3 py-1.5 rounded-lg bg-cyan-700 hover:bg-cyan-600 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-sm transition-colors"
+                className="px-3 py-1.5 rounded-lg bg-[#9A6F07] hover:bg-[#7A5403] text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-sm transition-colors"
               >
                 <span className="material-symbols-outlined text-sm">picture_as_pdf</span>
                 <span>Support de Cours (PDF)</span>
