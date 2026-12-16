@@ -1,0 +1,1129 @@
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type {
+  Course,
+  CourseModule,
+  InvestmentOffer,
+  InvestmentProject,
+  InvestorActivity,
+  InvestorDocument,
+  MarketplaceBoutique,
+  Product,
+  ProductStockStatus
+} from '../data/mockData.ts';
+import { normalizeClientProduct } from './productFormat.ts';
+
+export interface PublishDestinationSelection {
+  mobile: boolean;
+  website: boolean;
+}
+
+export type PublicationDestinationLabel = 'Mobile' | 'Site web' | 'Mobile + Site web';
+export type ProductPublicationLabel = PublicationDestinationLabel;
+
+export interface PublicationDestinationFlags {
+  publishedOnMobile?: boolean;
+  publishedOnWebsite?: boolean;
+}
+
+function cleanEnvString(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function isValidHttpUrl(rawUrl: string): boolean {
+  if (!rawUrl) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+export function createSiteSupabaseClient(
+  rawUrl?: string,
+  rawAnonKey?: string
+): SupabaseClient | null {
+  const url = cleanEnvString(rawUrl);
+  const anonKey = cleanEnvString(rawAnonKey);
+
+  if (!url || !anonKey || !isValidHttpUrl(url)) {
+    return null;
+  }
+
+  return createClient(url, anonKey, {
+    auth: {
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+      persistSession: false
+    }
+  });
+}
+
+const siteSupabaseUrl = import.meta.env?.VITE_SITE_SUPABASE_URL;
+const siteSupabaseAnonKey = import.meta.env?.VITE_SITE_SUPABASE_ANON_KEY;
+
+export const siteSupabase: SupabaseClient | null = createSiteSupabaseClient(
+  siteSupabaseUrl,
+  siteSupabaseAnonKey
+);
+
+export function isSiteSupabaseConfigured(client: SupabaseClient | null = siteSupabase): boolean {
+  return client !== null;
+}
+
+export function getPublicationDestinations(
+  item?: PublicationDestinationFlags | null
+): PublishDestinationSelection {
+  if (!item) {
+    return { mobile: true, website: false };
+  }
+  const mobile = item.publishedOnMobile !== false;
+  const website = Boolean(item.publishedOnWebsite);
+  return {
+    mobile: mobile || !website,
+    website
+  };
+}
+
+export function getPublicationBadge(
+  item?: PublicationDestinationFlags | null
+): {
+  label: PublicationDestinationLabel;
+  mobile: boolean;
+  website: boolean;
+} {
+  const { mobile, website } = getPublicationDestinations(item);
+  if (mobile && website) {
+    return { label: 'Mobile + Site web', mobile: true, website: true };
+  }
+  if (website) {
+    return { label: 'Site web', mobile: false, website: true };
+  }
+  return { label: 'Mobile', mobile: true, website: false };
+}
+
+export const getProductPublicationDestinations = (
+  product: Pick<Product, 'publishedOnMobile' | 'publishedOnWebsite'>
+): PublishDestinationSelection => getPublicationDestinations(product);
+
+export const getProductPublicationBadge = (
+  product: Pick<Product, 'publishedOnMobile' | 'publishedOnWebsite'>
+) => getPublicationBadge(product);
+
+function formatSiteSupabaseError(context: string, err: unknown): Error {
+  const detail =
+    err instanceof Error
+      ? err.message
+      : typeof err === 'object' && err !== null && 'message' in err
+      ? String((err as { message?: unknown }).message)
+      : 'Erreur réseau ou serveur inconnue';
+  return new Error(`${context} : ${detail}`);
+}
+
+function assertSiteClient(client: SupabaseClient | null): SupabaseClient {
+  if (!client) {
+    throw new Error(
+      'Le client Supabase du site officiel (siteSupabase) n’est pas configuré (VITE_SITE_SUPABASE_URL et VITE_SITE_SUPABASE_ANON_KEY requis).'
+    );
+  }
+  return client;
+}
+
+export function mergeAdminEntitiesByDestination<
+  T extends { id: string } & PublicationDestinationFlags
+>(mobileItems: T[], websiteItems: T[], siteConfigured: boolean): T[] {
+  if (!siteConfigured) {
+    return mobileItems.map((item) => ({
+      ...item,
+      publishedOnMobile: item.publishedOnMobile !== false,
+      publishedOnWebsite: Boolean(item.publishedOnWebsite)
+    }));
+  }
+
+  const websiteById = new Map<string, T>();
+  for (const webItem of websiteItems) {
+    websiteById.set(webItem.id, webItem);
+  }
+
+  const seenIds = new Set<string>();
+  const merged: T[] = [];
+
+  for (const mobItem of mobileItems) {
+    seenIds.add(mobItem.id);
+    merged.push({
+      ...mobItem,
+      publishedOnMobile: true,
+      publishedOnWebsite: websiteById.has(mobItem.id)
+    });
+  }
+
+  for (const webItem of websiteItems) {
+    if (seenIds.has(webItem.id)) continue;
+    merged.push({
+      ...webItem,
+      publishedOnMobile: false,
+      publishedOnWebsite: true
+    });
+  }
+
+  return merged;
+}
+
+/* ============================================================================
+ * 1. PRODUITS (table: products)
+ * ============================================================================ */
+
+export function toSiteSupabaseProductPayload(product: Product): Record<string, unknown> {
+  const normalized = normalizeClientProduct(product);
+  const nowIso = new Date().toISOString();
+  return {
+    id: normalized.id,
+    ref: normalized.ref,
+    name: normalized.name,
+    brand: normalized.brand ?? null,
+    category: normalized.category,
+    categoryLabel: normalized.categoryLabel,
+    domain: normalized.domain,
+    subGroup: normalized.subGroup ?? null,
+    subGroupLabel: normalized.subGroupLabel ?? null,
+    price: normalized.price,
+    oldPrice: normalized.oldPrice ?? null,
+    image: normalized.image || '',
+    hasRealPhoto: Boolean(normalized.hasRealPhoto),
+    description: normalized.description || '',
+    details: Array.isArray(normalized.details) ? normalized.details : normalized.specs || [],
+    specs: Array.isArray(normalized.specs) ? normalized.specs : normalized.details || [],
+    stock: Number.isFinite(Number(normalized.stock)) ? Number(normalized.stock) : 0,
+    inStock: Boolean(normalized.inStock),
+    stockStatus: normalized.stockStatus || (normalized.stock > 0 ? 'in_stock' : 'out_of_stock'),
+    videoUrl: normalized.videoUrl ?? null,
+    isPublished: normalized.isPublished !== false && !normalized.isDraft,
+    isDraft: Boolean(normalized.isDraft),
+    isFeaturedOnHome: Boolean(normalized.isFeaturedOnHome),
+    isPremium: Boolean(normalized.isPremium ?? normalized.isFeaturedOnHome),
+    isPromo: Boolean(normalized.isPromo),
+    isNew: Boolean(normalized.isNew ?? normalized.isNewArrival),
+    isNewArrival: Boolean(normalized.isNewArrival ?? normalized.isNew),
+    isFlashSale: Boolean(normalized.isFlashSale),
+    createdAt: normalized.createdAt || nowIso,
+    updatedAt: nowIso
+  };
+}
+
+export function normalizeSiteSupabaseProductRow(raw: unknown): Product | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  const source =
+    record.data && typeof record.data === 'object' && !Array.isArray(record.data)
+      ? ({ ...(record.data as Record<string, unknown>), ...record } as Record<string, unknown>)
+      : record;
+
+  const id = typeof source.id === 'string' ? source.id.trim() : '';
+  const name = typeof source.name === 'string' ? source.name.trim() : '';
+  if (!id || !name) return null;
+
+  const rawDomain = source.domain;
+  const domain: Product['domain'] =
+    rawDomain === 'informatique' || rawDomain === 'electrotechnique' || rawDomain === 'electronique'
+      ? rawDomain
+      : 'electronique';
+
+  const rawStockStatus = source.stockStatus ?? source.stock_status;
+  const stock = Number.isFinite(Number(source.stock)) ? Number(source.stock) : 0;
+  const stockStatus: ProductStockStatus =
+    rawStockStatus === 'in_stock' || rawStockStatus === 'out_of_stock' || rawStockStatus === 'on_order'
+      ? rawStockStatus
+      : stock > 0
+      ? 'in_stock'
+      : 'out_of_stock';
+
+  const oldPriceRaw = source.oldPrice ?? source.old_price;
+  const oldPrice =
+    oldPriceRaw !== null && oldPriceRaw !== undefined && Number(oldPriceRaw) > 0
+      ? Number(oldPriceRaw)
+      : undefined;
+
+  const specsRaw = source.specs ?? source.details;
+  const specs = Array.isArray(specsRaw)
+    ? specsRaw.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
+    : undefined;
+
+  const product: Product = {
+    id,
+    ref: typeof source.ref === 'string' && source.ref.trim() ? source.ref.trim() : id.toUpperCase(),
+    name,
+    ...(typeof source.brand === 'string' && source.brand.trim() ? { brand: source.brand.trim() } : {}),
+    category: typeof source.category === 'string' && source.category.trim() ? source.category.trim() : domain,
+    categoryLabel:
+      typeof (source.categoryLabel ?? source.category_label) === 'string'
+        ? String(source.categoryLabel ?? source.category_label).trim()
+        : '',
+    domain,
+    ...(typeof (source.subGroup ?? source.sub_group) === 'string' &&
+    String(source.subGroup ?? source.sub_group).trim()
+      ? { subGroup: String(source.subGroup ?? source.sub_group).trim() }
+      : {}),
+    ...(typeof (source.subGroupLabel ?? source.sub_group_label) === 'string' &&
+    String(source.subGroupLabel ?? source.sub_group_label).trim()
+      ? { subGroupLabel: String(source.subGroupLabel ?? source.sub_group_label).trim() }
+      : {}),
+    price: Number.isFinite(Number(source.price)) && Number(source.price) >= 0 ? Number(source.price) : 0,
+    ...(oldPrice !== undefined ? { oldPrice } : {}),
+    image: typeof source.image === 'string' ? source.image : '',
+    hasRealPhoto: Boolean(
+      (source.hasRealPhoto ?? source.has_real_photo) !== false &&
+        typeof source.image === 'string' &&
+        source.image.trim()
+    ),
+    description: typeof source.description === 'string' ? source.description : '',
+    ...(specs ? { specs, details: specs } : {}),
+    stock,
+    stockStatus,
+    inStock: Boolean((source.inStock ?? source.in_stock) ?? (stockStatus === 'in_stock' && stock > 0)),
+    ...(typeof (source.videoUrl ?? source.video_url) === 'string' &&
+    String(source.videoUrl ?? source.video_url).trim()
+      ? { videoUrl: String(source.videoUrl ?? source.video_url).trim() }
+      : {}),
+    isPublished: (source.isPublished ?? source.is_published) !== false && !(source.isDraft ?? source.is_draft),
+    isDraft: Boolean(source.isDraft ?? source.is_draft),
+    isFeaturedOnHome: Boolean(source.isFeaturedOnHome ?? source.is_featured_on_home),
+    isPremium: Boolean(source.isPremium ?? source.is_premium ?? source.isFeaturedOnHome ?? source.is_featured_on_home),
+    isPromo: Boolean(source.isPromo ?? source.is_promo),
+    isNew: Boolean(source.isNew ?? source.is_new ?? source.isNewArrival ?? source.is_new_arrival),
+    isNewArrival: Boolean(source.isNewArrival ?? source.is_new_arrival ?? source.isNew ?? source.is_new),
+    isFlashSale: Boolean(source.isFlashSale ?? source.is_flash_sale),
+    createdAt: typeof (source.createdAt ?? source.created_at) === 'string'
+      ? String(source.createdAt ?? source.created_at)
+      : undefined,
+    updatedAt: typeof (source.updatedAt ?? source.updated_at) === 'string'
+      ? String(source.updatedAt ?? source.updated_at)
+      : undefined,
+    publishedOnWebsite: true
+  };
+
+  return normalizeClientProduct(product);
+}
+
+export async function fetchProductsFromSiteSupabase(
+  client: SupabaseClient | null = siteSupabase
+): Promise<Product[]> {
+  if (!client) return [];
+  try {
+    const { data, error } = await client.from('products').select('*');
+    if (error) {
+      throw formatSiteSupabaseError('Erreur lecture produits sur siteSupabase', error);
+    }
+    if (!Array.isArray(data)) return [];
+    return data
+      .map(normalizeSiteSupabaseProductRow)
+      .filter((item): item is Product => Boolean(item));
+  } catch (err) {
+    throw formatSiteSupabaseError('Erreur réseau lecture produits sur siteSupabase', err);
+  }
+}
+
+export async function saveProductToSiteSupabase(
+  product: Product,
+  client: SupabaseClient | null = siteSupabase
+): Promise<Product> {
+  const resolvedClient = assertSiteClient(client);
+  const payload = toSiteSupabaseProductPayload(product);
+  try {
+    const { data, error } = await resolvedClient
+      .from('products')
+      .upsert(payload, { onConflict: 'id' })
+      .select()
+      .maybeSingle();
+
+    if (error) {
+      throw formatSiteSupabaseError('Erreur enregistrement produit sur le site officiel (siteSupabase)', error);
+    }
+
+    const normalized = normalizeSiteSupabaseProductRow(data ?? payload);
+    return {
+      ...(normalized ?? normalizeClientProduct(product)),
+      publishedOnWebsite: true
+    };
+  } catch (err) {
+    throw formatSiteSupabaseError('Erreur réseau lors de l’enregistrement produit sur siteSupabase', err);
+  }
+}
+
+export async function deleteProductFromSiteSupabase(
+  productId: string,
+  client: SupabaseClient | null = siteSupabase
+): Promise<void> {
+  const resolvedClient = assertSiteClient(client);
+  try {
+    const { error } = await resolvedClient.from('products').delete().eq('id', productId);
+    if (error) {
+      throw formatSiteSupabaseError('Erreur suppression produit sur le site officiel (siteSupabase)', error);
+    }
+  } catch (err) {
+    throw formatSiteSupabaseError('Erreur réseau lors de la suppression produit sur siteSupabase', err);
+  }
+}
+
+export function mergeAdminCatalogProducts(
+  mobileProducts: Product[],
+  websiteProducts: Product[],
+  siteConfigured: boolean
+): Product[] {
+  return mergeAdminEntitiesByDestination(mobileProducts, websiteProducts, siteConfigured);
+}
+
+/* ============================================================================
+ * 2. BOUTIQUES (table: boutiques)
+ * ============================================================================ */
+
+export function toSiteSupabaseBoutiquePayload(boutique: MarketplaceBoutique): Record<string, unknown> {
+  return {
+    id: boutique.id,
+    name: boutique.name,
+    category: boutique.category,
+    categoryLabel: boutique.categoryLabel,
+    location: boutique.location || 'Ouagadougou',
+    country: boutique.country || '',
+    countryCode: boutique.countryCode || '',
+    flag: boutique.flag || '',
+    activities: boutique.activities || '',
+    tabId: boutique.tabId,
+    status: boutique.status === 'Inactif' ? 'Inactif' : 'Actif',
+    logoUrl: boutique.logoUrl || null,
+    phone: boutique.phone || null,
+    updatedAt: new Date().toISOString()
+  };
+}
+
+export function normalizeSiteSupabaseBoutiqueRow(raw: unknown): MarketplaceBoutique | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const source = raw as Record<string, unknown>;
+  const id = typeof source.id === 'string' ? source.id.trim() : '';
+  const name = typeof source.name === 'string' ? source.name.trim() : '';
+  if (!id || !name) return null;
+
+  const rawCategory = source.category;
+  const category: MarketplaceBoutique['category'] =
+    rawCategory === 'electronique' || rawCategory === 'electrotechnique' || rawCategory === 'informatique'
+      ? rawCategory
+      : 'electronique';
+
+  const categoryLabel: MarketplaceBoutique['categoryLabel'] =
+    category === 'electrotechnique'
+      ? 'Électrotechnique'
+      : category === 'informatique'
+      ? 'Informatique'
+      : 'Électronique';
+
+  const tabId: MarketplaceBoutique['tabId'] =
+    category === 'electrotechnique'
+      ? 'boutique_electrotechnique'
+      : category === 'informatique'
+      ? 'boutique_informatique'
+      : 'boutique_electronique';
+
+  const logoRaw = source.logoUrl ?? source.logo_url;
+  return {
+    id,
+    name,
+    category,
+    categoryLabel:
+      typeof (source.categoryLabel ?? source.category_label) === 'string' &&
+      String(source.categoryLabel ?? source.category_label).trim()
+        ? (String(source.categoryLabel ?? source.category_label).trim() as MarketplaceBoutique['categoryLabel'])
+        : categoryLabel,
+    location: typeof source.location === 'string' && source.location.trim() ? source.location.trim() : 'Ouagadougou',
+    country: typeof source.country === 'string' ? source.country : '',
+    countryCode: typeof (source.countryCode ?? source.country_code) === 'string'
+      ? String(source.countryCode ?? source.country_code)
+      : '',
+    flag: typeof source.flag === 'string' ? source.flag : '',
+    activities: typeof source.activities === 'string' ? source.activities : '',
+    tabId:
+      typeof (source.tabId ?? source.tab_id) === 'string' &&
+      ['boutique_electronique', 'boutique_electrotechnique', 'boutique_informatique'].includes(
+        String(source.tabId ?? source.tab_id)
+      )
+        ? (String(source.tabId ?? source.tab_id) as MarketplaceBoutique['tabId'])
+        : tabId,
+    status: source.status === 'Inactif' ? 'Inactif' : 'Actif',
+    ...(typeof logoRaw === 'string' && logoRaw.trim() ? { logoUrl: logoRaw.trim() } : {}),
+    ...(typeof source.phone === 'string' && source.phone.trim() ? { phone: source.phone.trim() } : {}),
+    publishedOnWebsite: true
+  };
+}
+
+export async function fetchBoutiquesFromSiteSupabase(
+  client: SupabaseClient | null = siteSupabase
+): Promise<MarketplaceBoutique[]> {
+  if (!client) return [];
+  try {
+    const { data, error } = await client.from('boutiques').select('*');
+    if (error) {
+      throw formatSiteSupabaseError('Erreur lecture boutiques sur siteSupabase', error);
+    }
+    if (!Array.isArray(data)) return [];
+    return data
+      .map(normalizeSiteSupabaseBoutiqueRow)
+      .filter((item): item is MarketplaceBoutique => Boolean(item));
+  } catch (err) {
+    throw formatSiteSupabaseError('Erreur réseau lecture boutiques sur siteSupabase', err);
+  }
+}
+
+export async function saveBoutiqueToSiteSupabase(
+  boutique: MarketplaceBoutique,
+  client: SupabaseClient | null = siteSupabase
+): Promise<MarketplaceBoutique> {
+  const resolvedClient = assertSiteClient(client);
+  const payload = toSiteSupabaseBoutiquePayload(boutique);
+  try {
+    const { data, error } = await resolvedClient
+      .from('boutiques')
+      .upsert(payload, { onConflict: 'id' })
+      .select()
+      .maybeSingle();
+
+    if (error) {
+      throw formatSiteSupabaseError('Erreur enregistrement boutique sur le site officiel (siteSupabase)', error);
+    }
+
+    const normalized = normalizeSiteSupabaseBoutiqueRow(data ?? payload);
+    return {
+      ...(normalized ?? boutique),
+      publishedOnWebsite: true
+    };
+  } catch (err) {
+    throw formatSiteSupabaseError('Erreur réseau lors de l’enregistrement boutique sur siteSupabase', err);
+  }
+}
+
+export async function deleteBoutiqueFromSiteSupabase(
+  boutiqueId: string,
+  client: SupabaseClient | null = siteSupabase
+): Promise<void> {
+  const resolvedClient = assertSiteClient(client);
+  try {
+    const { error } = await resolvedClient.from('boutiques').delete().eq('id', boutiqueId);
+    if (error) {
+      throw formatSiteSupabaseError('Erreur suppression boutique sur le site officiel (siteSupabase)', error);
+    }
+  } catch (err) {
+    throw formatSiteSupabaseError('Erreur réseau lors de la suppression boutique sur siteSupabase', err);
+  }
+}
+
+/* ============================================================================
+ * 3. ESPACE ACADÉMIQUE — FORMATIONS (table: courses)
+ * ============================================================================ */
+
+export function toSiteSupabaseCoursePayload(course: Course): Record<string, unknown> {
+  const isDraft = course.status === 'draft';
+  return {
+    id: course.id,
+    title: course.title,
+    category: course.category || '',
+    domain: course.domain,
+    level: course.level ?? null,
+    duration: course.duration ?? null,
+    coursesCount: course.coursesCount ?? course.modulesCount ?? null,
+    modulesCount: course.modulesCount ?? course.coursesCount ?? null,
+    rating: course.rating ?? null,
+    price: typeof course.price === 'number' ? course.price : 0,
+    isFree: Boolean(course.isFree || course.price === 0),
+    badge: course.badge ?? null,
+    description: course.description || '',
+    instructor: course.instructor ?? null,
+    imageUrl: course.imageUrl ?? null,
+    videoUrl: course.videoUrl ?? course.promoVideoUrl ?? null,
+    accessUrl: course.accessUrl ?? null,
+    hasAccessUrl: Boolean(course.accessUrl || course.hasAccessUrl),
+    pdfUrl: course.pdfUrl ?? null,
+    pdfTitle: course.pdfTitle ?? null,
+    syllabus: Array.isArray(course.syllabus) ? course.syllabus : [],
+    status: course.status || 'published',
+    isPublished: !isDraft && course.isPublished !== false,
+    updatedAt: new Date().toISOString()
+  };
+}
+
+export function normalizeSiteSupabaseCourseRow(raw: unknown): Course | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const source = raw as Record<string, unknown>;
+  const id = typeof source.id === 'string' ? source.id.trim() : '';
+  const title = typeof source.title === 'string' ? source.title.trim() : '';
+  if (!id || !title) return null;
+
+  const rawDomain = source.domain;
+  const domain: Course['domain'] =
+    rawDomain === 'informatique' || rawDomain === 'electrotechnique' || rawDomain === 'electronique'
+      ? rawDomain
+      : 'informatique';
+
+  const price =
+    typeof source.price === 'number' && Number.isFinite(source.price)
+      ? source.price
+      : Number.isFinite(Number(source.price))
+      ? Number(source.price)
+      : 0;
+  const isFree = Boolean((source.isFree ?? source.is_free) || price === 0);
+  const rawCount = source.coursesCount ?? source.courses_count ?? source.modulesCount ?? source.modules_count;
+  const coursesCount =
+    rawCount !== null && rawCount !== undefined && Number.isFinite(Number(rawCount)) && Number(rawCount) >= 1
+      ? Math.floor(Number(rawCount))
+      : undefined;
+
+  const rawStatus = source.status;
+  const status: Course['status'] =
+    rawStatus === 'draft' || rawStatus === 'published' || rawStatus === 'suspended' || rawStatus === 'archived'
+      ? rawStatus
+      : 'published';
+
+  const accessUrlRaw = source.accessUrl ?? source.access_url;
+  const imageUrlRaw = source.imageUrl ?? source.image_url;
+  const videoUrlRaw = source.videoUrl ?? source.video_url;
+  const pdfUrlRaw = source.pdfUrl ?? source.pdf_url;
+  const pdfTitleRaw = source.pdfTitle ?? source.pdf_title;
+  const syllabus = Array.isArray(source.syllabus) ? (source.syllabus as CourseModule[]) : [];
+
+  return {
+    id,
+    title,
+    category: typeof source.category === 'string' ? source.category : '',
+    domain,
+    ...(typeof source.level === 'string' && source.level.trim() ? { level: source.level.trim() } : {}),
+    ...(typeof source.duration === 'string' && source.duration.trim() ? { duration: source.duration.trim() } : {}),
+    ...(coursesCount !== undefined ? { coursesCount, modulesCount: coursesCount } : {}),
+    price,
+    isFree,
+    ...(typeof source.description === 'string' ? { description: source.description } : {}),
+    ...(typeof imageUrlRaw === 'string' && imageUrlRaw.trim() ? { imageUrl: imageUrlRaw.trim() } : {}),
+    ...(typeof videoUrlRaw === 'string' && videoUrlRaw.trim() ? { videoUrl: videoUrlRaw.trim() } : {}),
+    ...(typeof accessUrlRaw === 'string' && accessUrlRaw.trim() ? { accessUrl: accessUrlRaw.trim() } : {}),
+    hasAccessUrl: Boolean((source.hasAccessUrl ?? source.has_access_url) || (typeof accessUrlRaw === 'string' && accessUrlRaw.trim())),
+    ...(typeof pdfUrlRaw === 'string' && pdfUrlRaw.trim() ? { pdfUrl: pdfUrlRaw.trim() } : {}),
+    ...(typeof pdfTitleRaw === 'string' && pdfTitleRaw.trim() ? { pdfTitle: pdfTitleRaw.trim() } : {}),
+    syllabus,
+    status,
+    isPublished: status === 'published' && (source.isPublished ?? source.is_published) !== false,
+    publishedOnWebsite: true
+  };
+}
+
+export async function fetchCoursesFromSiteSupabase(
+  client: SupabaseClient | null = siteSupabase
+): Promise<Course[]> {
+  if (!client) return [];
+  try {
+    const { data, error } = await client.from('courses').select('*');
+    if (error) {
+      throw formatSiteSupabaseError('Erreur lecture formations sur siteSupabase', error);
+    }
+    if (!Array.isArray(data)) return [];
+    return data
+      .map(normalizeSiteSupabaseCourseRow)
+      .filter((item): item is Course => Boolean(item));
+  } catch (err) {
+    throw formatSiteSupabaseError('Erreur réseau lecture formations sur siteSupabase', err);
+  }
+}
+
+export async function saveCourseToSiteSupabase(
+  course: Course,
+  client: SupabaseClient | null = siteSupabase
+): Promise<Course> {
+  const resolvedClient = assertSiteClient(client);
+  const payload = toSiteSupabaseCoursePayload(course);
+  try {
+    const { data, error } = await resolvedClient
+      .from('courses')
+      .upsert(payload, { onConflict: 'id' })
+      .select()
+      .maybeSingle();
+
+    if (error) {
+      throw formatSiteSupabaseError('Erreur enregistrement formation sur le site officiel (siteSupabase)', error);
+    }
+
+    const normalized = normalizeSiteSupabaseCourseRow(data ?? payload);
+    return {
+      ...(normalized ?? course),
+      publishedOnWebsite: true
+    };
+  } catch (err) {
+    throw formatSiteSupabaseError('Erreur réseau lors de l’enregistrement formation sur siteSupabase', err);
+  }
+}
+
+export async function deleteCourseFromSiteSupabase(
+  courseId: string,
+  client: SupabaseClient | null = siteSupabase
+): Promise<void> {
+  const resolvedClient = assertSiteClient(client);
+  try {
+    const { error } = await resolvedClient.from('courses').delete().eq('id', courseId);
+    if (error) {
+      throw formatSiteSupabaseError('Erreur suppression formation sur le site officiel (siteSupabase)', error);
+    }
+  } catch (err) {
+    throw formatSiteSupabaseError('Erreur réseau lors de la suppression formation sur siteSupabase', err);
+  }
+}
+
+/* ============================================================================
+ * 4. ESPACE INVESTISSEMENT — OPÉRATIONS / PROJETS (table: investment_operations)
+ * ============================================================================ */
+
+export function toSiteSupabaseOperationPayload(project: InvestmentProject): Record<string, unknown> {
+  return {
+    id: project.id,
+    ref: project.ref,
+    title: project.title,
+    category: project.category,
+    sector: project.sector || project.category,
+    categoryStyle: project.categoryStyle,
+    yield: project.yield,
+    yieldType: project.yieldType,
+    description: project.description,
+    objective: project.objective ?? null,
+    conditions: project.conditions ?? null,
+    duration: project.duration,
+    risk: project.risk,
+    riskColor: project.riskColor,
+    targetAmount: project.targetAmount,
+    collectedAmount: project.collectedAmount,
+    percent: project.percent,
+    distribution: project.distribution,
+    investorsCount: project.investorsCount,
+    privilege: project.privilege ?? null,
+    isPublished: project.isPublished !== false,
+    cycleNumber: project.cycleNumber ?? 1,
+    status: project.status || (project.isPublished !== false ? 'published' : 'draft'),
+    offerStatus: project.offerStatus || (project.isPublished !== false ? 'Ouvert' : 'Brouillon'),
+    sharePrice: project.sharePrice ?? project.offers?.[0]?.sharePrice ?? 0,
+    availableShares: project.availableShares ?? 0,
+    subscribedShares: project.subscribedShares ?? 0,
+    openDate: project.openDate ?? null,
+    closeDate: project.closeDate ?? null,
+    contractClauseText: project.contractClauseText ?? null,
+    contractClausePdfUrl: project.contractClausePdfUrl ?? null,
+    contractClausePdfName: project.contractClausePdfName ?? null,
+    contractClauseUpdatedAt: project.contractClauseUpdatedAt ?? null,
+    clauseDigest: project.clauseDigest ?? null,
+    offers: Array.isArray(project.offers) ? project.offers : [],
+    updatedAt: new Date().toISOString()
+  };
+}
+
+export function normalizeSiteSupabaseOperationRow(raw: unknown): InvestmentProject | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const source = raw as Record<string, unknown>;
+  const id = typeof source.id === 'string' ? source.id.trim() : '';
+  const title = typeof source.title === 'string' ? source.title.trim() : '';
+  if (!id || !title) return null;
+
+  const category =
+    typeof source.category === 'string' && source.category.trim() ? source.category.trim() : 'Électronique';
+  const rawStyle = source.categoryStyle ?? source.category_style;
+  const categoryStyle: InvestmentProject['categoryStyle'] =
+    rawStyle === 'gold' || rawStyle === 'cyan' || rawStyle === 'neutral'
+      ? rawStyle
+      : category === 'Électronique'
+      ? 'gold'
+      : category === 'Électrotechnique'
+      ? 'cyan'
+      : 'neutral';
+
+  const offerStatusRaw = source.offerStatus ?? source.offer_status;
+  const offerStatus: InvestmentProject['offerStatus'] =
+    offerStatusRaw === 'Brouillon' ||
+    offerStatusRaw === 'Ouvert' ||
+    offerStatusRaw === 'Suspendu' ||
+    offerStatusRaw === 'Fermé'
+      ? offerStatusRaw
+      : (source.isPublished ?? source.is_published) === false
+      ? 'Brouillon'
+      : 'Ouvert';
+
+  const rawStatus = source.status;
+  const status: InvestmentProject['status'] =
+    rawStatus === 'draft' || rawStatus === 'published' || rawStatus === 'completed'
+      ? rawStatus
+      : offerStatus === 'Brouillon'
+      ? 'draft'
+      : 'published';
+
+  const targetAmount = Number(source.targetAmount ?? source.target_amount ?? 0) || 0;
+  const collectedAmount = Number(source.collectedAmount ?? source.collected_amount ?? 0) || 0;
+  const percent =
+    typeof source.percent === 'number' && Number.isFinite(source.percent)
+      ? source.percent
+      : targetAmount > 0
+      ? Math.min(100, Math.round((collectedAmount / targetAmount) * 100))
+      : 0;
+
+  return {
+    id,
+    ref: typeof source.ref === 'string' && source.ref.trim() ? source.ref.trim() : `OP-${id.slice(-4)}`,
+    title,
+    category,
+    ...(typeof source.sector === 'string' &&
+    ['Électronique', 'Électrotechnique', 'Informatique'].includes(source.sector)
+      ? { sector: source.sector as InvestmentProject['sector'] }
+      : {}),
+    categoryStyle,
+    yield: typeof source.yield === 'string' && source.yield.trim() ? source.yield.trim() : '15% à 18%',
+    yieldType:
+      typeof (source.yieldType ?? source.yield_type) === 'string'
+        ? String(source.yieldType ?? source.yield_type)
+        : 'Dividendes directs',
+    description: typeof source.description === 'string' ? source.description : '',
+    ...(typeof source.objective === 'string' ? { objective: source.objective } : {}),
+    ...(typeof source.conditions === 'string' ? { conditions: source.conditions } : {}),
+    duration: typeof source.duration === 'string' && source.duration.trim() ? source.duration.trim() : '12 Mois',
+    risk: typeof source.risk === 'string' && source.risk.trim() ? source.risk.trim() : 'Faible',
+    riskColor:
+      typeof (source.riskColor ?? source.risk_color) === 'string'
+        ? String(source.riskColor ?? source.risk_color)
+        : 'emerald',
+    targetAmount,
+    collectedAmount,
+    percent,
+    distribution:
+      typeof source.distribution === 'string' && source.distribution.trim()
+        ? source.distribution.trim()
+        : 'Trimestrielle',
+    investorsCount: Number(source.investorsCount ?? source.investors_count ?? 0) || 0,
+    isPublished: offerStatus !== 'Brouillon' && (source.isPublished ?? source.is_published) !== false,
+    status,
+    offerStatus,
+    sharePrice: Number(source.sharePrice ?? source.share_price ?? 0) || 0,
+    availableShares: Number(source.availableShares ?? source.available_shares ?? 0) || 0,
+    subscribedShares: Number(source.subscribedShares ?? source.subscribed_shares ?? 0) || 0,
+    ...(typeof (source.openDate ?? source.open_date) === 'string'
+      ? { openDate: String(source.openDate ?? source.open_date) }
+      : {}),
+    ...(typeof (source.contractClauseText ?? source.contract_clause_text) === 'string'
+      ? { contractClauseText: String(source.contractClauseText ?? source.contract_clause_text) }
+      : {}),
+    ...(typeof (source.contractClausePdfUrl ?? source.contract_clause_pdf_url) === 'string'
+      ? { contractClausePdfUrl: String(source.contractClausePdfUrl ?? source.contract_clause_pdf_url) }
+      : {}),
+    ...(typeof (source.contractClausePdfName ?? source.contract_clause_pdf_name) === 'string'
+      ? { contractClausePdfName: String(source.contractClausePdfName ?? source.contract_clause_pdf_name) }
+      : {}),
+    ...(typeof (source.contractClauseUpdatedAt ?? source.contract_clause_updated_at) === 'string'
+      ? { contractClauseUpdatedAt: String(source.contractClauseUpdatedAt ?? source.contract_clause_updated_at) }
+      : {}),
+    offers: Array.isArray(source.offers) ? (source.offers as InvestmentOffer[]) : [],
+    publishedOnWebsite: true
+  };
+}
+
+export async function fetchOperationsFromSiteSupabase(
+  client: SupabaseClient | null = siteSupabase
+): Promise<InvestmentProject[]> {
+  if (!client) return [];
+  try {
+    const { data, error } = await client.from('investment_operations').select('*');
+    if (error) {
+      throw formatSiteSupabaseError('Erreur lecture opérations d’investissement sur siteSupabase', error);
+    }
+    if (!Array.isArray(data)) return [];
+    return data
+      .map(normalizeSiteSupabaseOperationRow)
+      .filter((item): item is InvestmentProject => Boolean(item));
+  } catch (err) {
+    throw formatSiteSupabaseError('Erreur réseau lecture opérations sur siteSupabase', err);
+  }
+}
+
+export async function saveOperationToSiteSupabase(
+  project: InvestmentProject,
+  client: SupabaseClient | null = siteSupabase
+): Promise<InvestmentProject> {
+  const resolvedClient = assertSiteClient(client);
+  const payload = toSiteSupabaseOperationPayload(project);
+  try {
+    const { data, error } = await resolvedClient
+      .from('investment_operations')
+      .upsert(payload, { onConflict: 'id' })
+      .select()
+      .maybeSingle();
+
+    if (error) {
+      throw formatSiteSupabaseError(
+        'Erreur enregistrement opération d’investissement sur le site officiel (siteSupabase)',
+        error
+      );
+    }
+
+    const normalized = normalizeSiteSupabaseOperationRow(data ?? payload);
+    return {
+      ...(normalized ?? project),
+      publishedOnWebsite: true
+    };
+  } catch (err) {
+    throw formatSiteSupabaseError(
+      'Erreur réseau lors de l’enregistrement de l’opération sur siteSupabase',
+      err
+    );
+  }
+}
+
+export async function deleteOperationFromSiteSupabase(
+  projectId: string,
+  client: SupabaseClient | null = siteSupabase
+): Promise<void> {
+  const resolvedClient = assertSiteClient(client);
+  try {
+    const { error } = await resolvedClient
+      .from('investment_operations')
+      .delete()
+      .eq('id', projectId);
+    if (error) {
+      throw formatSiteSupabaseError(
+        'Erreur suppression opération d’investissement sur le site officiel (siteSupabase)',
+        error
+      );
+    }
+  } catch (err) {
+    throw formatSiteSupabaseError(
+      'Erreur réseau lors de la suppression de l’opération sur siteSupabase',
+      err
+    );
+  }
+}
+
+/* ============================================================================
+ * 5. ESPACE INVESTISSEMENT — ACTIVITÉS & DOCUMENTS
+ * ============================================================================ */
+
+export function toSiteSupabaseActivityPayload(activity: InvestorActivity): Record<string, unknown> {
+  return {
+    id: activity.id,
+    title: activity.title,
+    description: activity.description ?? activity.desc ?? '',
+    sector: activity.sector ?? null,
+    badge: activity.badge ?? null,
+    imageUrl: activity.imageUrl ?? activity.photoUrl ?? null,
+    date: activity.date ?? null,
+    updatedAt: new Date().toISOString()
+  };
+}
+
+export function normalizeSiteSupabaseActivityRow(raw: unknown): InvestorActivity | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const source = raw as Record<string, unknown>;
+  const id = typeof source.id === 'string' ? source.id.trim() : '';
+  const title = typeof source.title === 'string' ? source.title.trim() : '';
+  if (!id || !title) return null;
+
+  const imageUrlRaw = source.imageUrl ?? source.image_url ?? source.photoUrl ?? source.photo_url;
+  return {
+    id,
+    title,
+    description: typeof (source.description ?? source.desc) === 'string'
+      ? String(source.description ?? source.desc)
+      : '',
+    ...(typeof source.sector === 'string' && source.sector.trim() ? { sector: source.sector.trim() } : {}),
+    ...(typeof source.badge === 'string' && source.badge.trim() ? { badge: source.badge.trim() } : {}),
+    ...(typeof imageUrlRaw === 'string' && imageUrlRaw.trim() ? { imageUrl: imageUrlRaw.trim() } : {}),
+    ...(typeof source.date === 'string' && source.date.trim() ? { date: source.date.trim() } : {}),
+    publishedOnWebsite: true
+  };
+}
+
+export async function fetchActivitiesFromSiteSupabase(
+  client: SupabaseClient | null = siteSupabase
+): Promise<InvestorActivity[]> {
+  if (!client) return [];
+  try {
+    const { data, error } = await client.from('investor_activities').select('*');
+    if (error) {
+      throw formatSiteSupabaseError('Erreur lecture activités investisseurs sur siteSupabase', error);
+    }
+    if (!Array.isArray(data)) return [];
+    return data
+      .map(normalizeSiteSupabaseActivityRow)
+      .filter((item): item is InvestorActivity => Boolean(item));
+  } catch (err) {
+    throw formatSiteSupabaseError('Erreur réseau lecture activités investisseurs sur siteSupabase', err);
+  }
+}
+
+export async function saveActivityToSiteSupabase(
+  activity: InvestorActivity,
+  client: SupabaseClient | null = siteSupabase
+): Promise<InvestorActivity> {
+  const resolvedClient = assertSiteClient(client);
+  const payload = toSiteSupabaseActivityPayload(activity);
+  try {
+    const { data, error } = await resolvedClient
+      .from('investor_activities')
+      .upsert(payload, { onConflict: 'id' })
+      .select()
+      .maybeSingle();
+
+    if (error) {
+      throw formatSiteSupabaseError(
+        'Erreur enregistrement activité investisseur sur le site officiel (siteSupabase)',
+        error
+      );
+    }
+
+    const normalized = normalizeSiteSupabaseActivityRow(data ?? payload);
+    return {
+      ...(normalized ?? activity),
+      publishedOnWebsite: true
+    };
+  } catch (err) {
+    throw formatSiteSupabaseError(
+      'Erreur réseau lors de l’enregistrement activité investisseur sur siteSupabase',
+      err
+    );
+  }
+}
+
+export async function deleteActivityFromSiteSupabase(
+  activityId: string,
+  client: SupabaseClient | null = siteSupabase
+): Promise<void> {
+  const resolvedClient = assertSiteClient(client);
+  try {
+    const { error } = await resolvedClient
+      .from('investor_activities')
+      .delete()
+      .eq('id', activityId);
+    if (error) {
+      throw formatSiteSupabaseError(
+        'Erreur suppression activité investisseur sur le site officiel (siteSupabase)',
+        error
+      );
+    }
+  } catch (err) {
+    throw formatSiteSupabaseError(
+      'Erreur réseau lors de la suppression activité investisseur sur siteSupabase',
+      err
+    );
+  }
+}
+
+export function toSiteSupabaseDocumentPayload(doc: InvestorDocument): Record<string, unknown> {
+  return {
+    id: doc.id,
+    title: doc.title,
+    description: doc.description ?? doc.desc ?? null,
+    format: doc.format ?? 'PDF',
+    size: doc.size ?? null,
+    url: doc.url ?? doc.fileUrl ?? null,
+    date: doc.date ?? null,
+    updatedAt: new Date().toISOString()
+  };
+}
+
+export function normalizeSiteSupabaseDocumentRow(raw: unknown): InvestorDocument | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const source = raw as Record<string, unknown>;
+  const id = typeof source.id === 'string' ? source.id.trim() : '';
+  const title = typeof source.title === 'string' ? source.title.trim() : '';
+  if (!id || !title) return null;
+
+  const urlRaw = source.url ?? source.fileUrl ?? source.file_url;
+  return {
+    id,
+    title,
+    ...(typeof (source.description ?? source.desc) === 'string'
+      ? { description: String(source.description ?? source.desc) }
+      : {}),
+    ...(typeof source.format === 'string' && source.format.trim() ? { format: source.format.trim() } : {}),
+    ...(typeof source.size === 'string' && source.size.trim() ? { size: source.size.trim() } : {}),
+    ...(typeof urlRaw === 'string' && urlRaw.trim() ? { url: urlRaw.trim() } : {}),
+    ...(typeof source.date === 'string' && source.date.trim() ? { date: source.date.trim() } : {}),
+    publishedOnWebsite: true
+  };
+}
+
+export async function fetchDocumentsFromSiteSupabase(
+  client: SupabaseClient | null = siteSupabase
+): Promise<InvestorDocument[]> {
+  if (!client) return [];
+  try {
+    const { data, error } = await client.from('investor_documents').select('*');
+    if (error) {
+      throw formatSiteSupabaseError('Erreur lecture documents investisseurs sur siteSupabase', error);
+    }
+    if (!Array.isArray(data)) return [];
+    return data
+      .map(normalizeSiteSupabaseDocumentRow)
+      .filter((item): item is InvestorDocument => Boolean(item));
+  } catch (err) {
+    throw formatSiteSupabaseError('Erreur réseau lecture documents investisseurs sur siteSupabase', err);
+  }
+}
+
+export async function saveDocumentToSiteSupabase(
+  doc: InvestorDocument,
+  client: SupabaseClient | null = siteSupabase
+): Promise<InvestorDocument> {
+  const resolvedClient = assertSiteClient(client);
+  const payload = toSiteSupabaseDocumentPayload(doc);
+  try {
+    const { data, error } = await resolvedClient
+      .from('investor_documents')
+      .upsert(payload, { onConflict: 'id' })
+      .select()
+      .maybeSingle();
+
+    if (error) {
+      throw formatSiteSupabaseError(
+        'Erreur enregistrement document investisseur sur le site officiel (siteSupabase)',
+        error
+      );
+    }
+
+    const normalized = normalizeSiteSupabaseDocumentRow(data ?? payload);
+    return {
+      ...(normalized ?? doc),
+      publishedOnWebsite: true
+    };
+  } catch (err) {
+    throw formatSiteSupabaseError(
+      'Erreur réseau lors de l’enregistrement document investisseur sur siteSupabase',
+      err
+    );
+  }
+}
+
+export async function deleteDocumentFromSiteSupabase(
+  docId: string,
+  client: SupabaseClient | null = siteSupabase
+): Promise<void> {
+  const resolvedClient = assertSiteClient(client);
+  try {
+    const { error } = await resolvedClient
+      .from('investor_documents')
+      .delete()
+      .eq('id', docId);
+    if (error) {
+      throw formatSiteSupabaseError(
+        'Erreur suppression document investisseur sur le site officiel (siteSupabase)',
+        error
+      );
+    }
+  } catch (err) {
+    throw formatSiteSupabaseError(
+      'Erreur réseau lors de la suppression document investisseur sur siteSupabase',
+      err
+    );
+  }
+}

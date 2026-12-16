@@ -37,6 +37,8 @@ export interface Product {
   isNewArrival?: boolean;
   isFlashSale?: boolean;
   flashSaleDiscountPercent?: number;
+  publishedOnMobile?: boolean;
+  publishedOnWebsite?: boolean;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -107,6 +109,8 @@ export interface Course {
   syllabus: CourseModule[];
   status?: 'draft' | 'published' | 'suspended' | 'archived';
   isPublished?: boolean;
+  publishedOnMobile?: boolean;
+  publishedOnWebsite?: boolean;
 }
 
 export type CourseEnrollmentStatus = 'En attente' | 'Confirmé' | 'Refusé';
@@ -226,6 +230,8 @@ export interface InvestmentProject {
   contractClauseUpdatedAt?: string;
   clauseDigest?: string;
   offers?: InvestmentOffer[];
+  publishedOnMobile?: boolean;
+  publishedOnWebsite?: boolean;
 }
 
 export interface InvestorClauseAcceptance {
@@ -274,6 +280,8 @@ export interface InvestorActivity {
   photoUrl?: string;
   imageUrl?: string;
   date?: string;
+  publishedOnMobile?: boolean;
+  publishedOnWebsite?: boolean;
 }
 
 export interface InvestorDocument {
@@ -286,6 +294,8 @@ export interface InvestorDocument {
   format?: string;
   size?: string;
   date?: string;
+  publishedOnMobile?: boolean;
+  publishedOnWebsite?: boolean;
 }
 
 export const INITIAL_INVESTOR_ACTIVITIES: InvestorActivity[] = [];
@@ -560,6 +570,8 @@ export interface MarketplaceBoutique {
   status: 'Actif' | 'Inactif';
   logoUrl?: string;
   phone?: string;
+  publishedOnMobile?: boolean;
+  publishedOnWebsite?: boolean;
 }
 
 export const MARKETPLACE_BOUTIQUES: MarketplaceBoutique[] = [

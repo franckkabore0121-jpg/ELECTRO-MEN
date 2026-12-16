@@ -66,6 +66,15 @@ import {
 } from '../utils/validation.ts';
 import { extractYouTubeVideoId, isYouTubeShortsUrl, normalizeYouTubeUrlIfNeeded } from '../utils/youtube.ts';
 import { YouTubeCleanPlayer } from './YouTubeCleanPlayer.tsx';
+import {
+  getProductPublicationBadge,
+  getProductPublicationDestinations,
+  getPublicationBadge,
+  getPublicationDestinations,
+  isSiteSupabaseConfigured,
+  type PublicationDestinationFlags,
+  type PublishDestinationSelection
+} from '../utils/siteSupabase.ts';
 
 export type AdminRole = 'admin_principal' | 'admin_secondaire' | 'utilisateur';
 
@@ -123,11 +132,12 @@ export interface AdminPageProps {
   onChangeFormationsVideoUrl?: (newUrl: string) => void;
 
   products: Product[];
+  siteSupabaseConfigured?: boolean;
   isLoadingProducts?: boolean;
   onRefreshProducts?: () => void;
-  onUpdateProduct: (p: Product) => void | Promise<void>;
-  onAddProduct: (p: Product) => void | Promise<void>;
-  onDeleteProduct: (id: string) => void | Promise<boolean | void>;
+  onUpdateProduct: (p: Product, targets?: PublishDestinationSelection) => void | Promise<void>;
+  onAddProduct: (p: Product, targets?: PublishDestinationSelection) => void | Promise<void>;
+  onDeleteProduct: (id: string, targets?: PublishDestinationSelection) => void | Promise<boolean | void>;
   onImportProducts?: (
     items: Product[],
     options: { upsertByRef: boolean; filename: string; importMode?: 'csv' | 'single' | 'batch' }
@@ -138,9 +148,9 @@ export interface AdminPageProps {
   }) => Promise<{ updatedProductsCount: number; updatedBoutiquesCount: number }>;
 
   courses: Course[];
-  onUpdateCourse: (c: Course) => void | Promise<void>;
-  onAddCourse: (c: Course) => void | Promise<void>;
-  onDeleteCourse: (id: string) => void | Promise<boolean | void>;
+  onUpdateCourse: (c: Course, targets?: PublishDestinationSelection) => void | Promise<void>;
+  onAddCourse: (c: Course, targets?: PublishDestinationSelection) => void | Promise<void>;
+  onDeleteCourse: (id: string, targets?: PublishDestinationSelection) => void | Promise<boolean | void>;
   courseEnrollments?: CourseEnrollment[];
   onConfirmCourseEnrollment?: (id: string) => Promise<void> | void;
   onRejectCourseEnrollment?: (id: string, reason: string) => Promise<void> | void;
@@ -151,8 +161,8 @@ export interface AdminPageProps {
   onForceValidateSubscription: (id: string) => void | Promise<void>;
   onRejectSubscription: (id: string) => void | Promise<void>;
   projects: InvestmentProject[];
-  onUpdateProject: (p: InvestmentProject) => void;
-  onAddProject: (p: InvestmentProject) => void;
+  onUpdateProject: (p: InvestmentProject, targets?: PublishDestinationSelection) => void | Promise<void>;
+  onAddProject: (p: InvestmentProject, targets?: PublishDestinationSelection) => void | Promise<void>;
 
   registeredInvestors: RegisteredInvestor[];
   onUpdateInvestorStatus?: (investorId: string, status: any, reason?: string) => void;
@@ -234,7 +244,7 @@ export interface AdminPageProps {
   ) => Promise<void>;
   onDeleteSubscription?: (subId: string) => void | Promise<boolean | void>;
   onDeleteFundRequest?: (reqId: string) => void | Promise<boolean | void>;
-  onDeleteProject?: (projectId: string) => void | Promise<boolean | void>;
+  onDeleteProject?: (projectId: string, targets?: PublishDestinationSelection) => void | Promise<boolean | void>;
   onDeleteProfitDistribution?: (distId: string) => void | Promise<boolean | void>;
   onDeleteInvestorMessage?: (msgId: string) => void | Promise<boolean | void>;
   onClearInvestorMessages?: () => void | Promise<boolean | void>;
@@ -249,16 +259,18 @@ export interface AdminPageProps {
   onTotalReset?: () => void | Promise<void>;
 
   investorActivities?: InvestorActivity[];
-  onAddInvestorActivity?: (act: InvestorActivity) => void;
-  onDeleteInvestorActivity?: (actId: string) => void | Promise<boolean | void>;
+  onAddInvestorActivity?: (act: InvestorActivity, targets?: PublishDestinationSelection) => void | Promise<void>;
+  onDeleteInvestorActivity?: (actId: string, targets?: PublishDestinationSelection) => void | Promise<boolean | void>;
 
   investorDocuments?: InvestorDocument[];
-  onAddInvestorDocument?: (doc: InvestorDocument) => void;
-  onDeleteInvestorDocument?: (docId: string) => void | Promise<boolean | void>;
+  onAddInvestorDocument?: (doc: InvestorDocument, targets?: PublishDestinationSelection) => void | Promise<void>;
+  onDeleteInvestorDocument?: (docId: string, targets?: PublishDestinationSelection) => void | Promise<boolean | void>;
 
   marketplaceBoutiques?: MarketplaceBoutique[];
-  onUpdateBoutiqueFlag?: (boutiqueId: string, newFlag: string, countryName?: string) => void;
-  onUpdateBoutiqueLogo?: (boutiqueId: string, logoUrl: string) => void;
+  onSaveBoutique?: (boutique: MarketplaceBoutique, targets?: PublishDestinationSelection) => void | Promise<void>;
+  onDeleteBoutique?: (boutiqueId: string, targets?: PublishDestinationSelection) => void | Promise<boolean | void>;
+  onUpdateBoutiqueFlag?: (boutiqueId: string, newFlag: string, countryName?: string, targets?: PublishDestinationSelection) => void | Promise<void>;
+  onUpdateBoutiqueLogo?: (boutiqueId: string, logoUrl: string, targets?: PublishDestinationSelection) => void | Promise<void>;
 
   onArchiveRestored?: (entityType: string) => void | Promise<void>;
 
@@ -280,6 +292,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   formationsVideoUrl = '/assets/videos/electromen-hero.mp4',
   onChangeFormationsVideoUrl,
   products,
+  siteSupabaseConfigured,
   isLoadingProducts = false,
   onRefreshProducts,
   onUpdateProduct,
@@ -363,6 +376,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   onAddInvestorDocument,
   onDeleteInvestorDocument,
   marketplaceBoutiques = [],
+  onSaveBoutique,
+  onDeleteBoutique,
   onUpdateBoutiqueFlag,
   onUpdateBoutiqueLogo,
   onArchiveRestored,
@@ -681,6 +696,26 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [newProdIsNew, setNewProdIsNew] = useState(false);
   const [newProdIsFlashSale, setNewProdIsFlashSale] = useState(false);
   const [notifyUsersOnPublish, setNotifyUsersOnPublish] = useState(true);
+  const effectiveSiteSupabaseConfigured =
+    siteSupabaseConfigured ?? isSiteSupabaseConfigured();
+  const [publishToMobile, setPublishToMobile] = useState(true);
+  const [publishToWebsite, setPublishToWebsite] = useState(false);
+  const [publishTargetError, setPublishTargetError] = useState<string | null>(null);
+  const [deleteProductTargetModal, setDeleteProductTargetModal] = useState<{
+    isOpen: boolean;
+    product: Product | null;
+    deleteMobile: boolean;
+    deleteWebsite: boolean;
+    error: string | null;
+    busy: boolean;
+  }>({
+    isOpen: false,
+    product: null,
+    deleteMobile: true,
+    deleteWebsite: false,
+    error: null,
+    busy: false
+  });
 
   // Product Preview modal before publish
   const [previewProduct, setPreviewProduct] = useState<Product | null>(null);
@@ -710,10 +745,56 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [newCourseVideoUrl, setNewCourseVideoUrl] = useState('');
   const [newCourseModules, setNewCourseModules] = useState<CourseModule[]>([]);
   const [notifyCourseOnPublish, setNotifyCourseOnPublish] = useState(false);
+  const [coursePublishMobile, setCoursePublishMobile] = useState(true);
+  const [coursePublishWebsite, setCoursePublishWebsite] = useState(false);
+  const [courseTargetError, setCourseTargetError] = useState<string | null>(null);
+  const [isSavingCourse, setIsSavingCourse] = useState(false);
   const [courseEnrollFilter, setCourseEnrollFilter] = useState<'all' | 'En attente' | 'Confirmé' | 'Refusé'>('all');
   const [processingCourseEnrollIds, setProcessingCourseEnrollIds] = useState<Record<string, boolean>>({});
   const [rejectingEnrollment, setRejectingEnrollment] = useState<CourseEnrollment | null>(null);
   const [rejectEnrollmentReason, setRejectEnrollmentReason] = useState('');
+
+  // Boutiques add/edit & destination state
+  const [isBoutiqueFormOpen, setIsBoutiqueFormOpen] = useState(false);
+  const [editingBoutiqueId, setEditingBoutiqueId] = useState<string | null>(null);
+  const [boutiqueNameInput, setBoutiqueNameInput] = useState('');
+  const [boutiqueCategoryInput, setBoutiqueCategoryInput] = useState<'electronique' | 'electrotechnique' | 'informatique'>('electronique');
+  const [boutiqueLocationInput, setBoutiqueLocationInput] = useState('Ouagadougou');
+  const [boutiqueFlagInput, setBoutiqueFlagInput] = useState('🇧🇫');
+  const [boutiqueCountryInput, setBoutiqueCountryInput] = useState('Burkina Faso');
+  const [boutiqueActivitiesInput, setBoutiqueActivitiesInput] = useState('');
+  const [boutiquePhoneInput, setBoutiquePhoneInput] = useState('');
+  const [boutiqueLogoInput, setBoutiqueLogoInput] = useState('');
+  const [boutiqueStatusInput, setBoutiqueStatusInput] = useState<'Actif' | 'Inactif'>('Actif');
+  const [boutiquePublishMobile, setBoutiquePublishMobile] = useState(true);
+  const [boutiquePublishWebsite, setBoutiquePublishWebsite] = useState(false);
+  const [boutiqueFormError, setBoutiqueFormError] = useState<string | null>(null);
+  const [isSavingBoutique, setIsSavingBoutique] = useState(false);
+
+  // Generic destination-aware delete modal for Boutiques, Courses, Operations, Activities, Documents
+  const [deleteEntityModal, setDeleteEntityModal] = useState<{
+    isOpen: boolean;
+    title: string;
+    itemName: string;
+    itemMeta?: string;
+    badgeLabel: string;
+    deleteMobile: boolean;
+    deleteWebsite: boolean;
+    error: string | null;
+    busy: boolean;
+    onConfirm: (targets: PublishDestinationSelection) => Promise<void>;
+  }>({
+    isOpen: false,
+    title: '',
+    itemName: '',
+    itemMeta: '',
+    badgeLabel: 'Mobile',
+    deleteMobile: true,
+    deleteWebsite: false,
+    error: null,
+    busy: false,
+    onConfirm: async () => {}
+  });
 
   // Investor Chat Admin Message state & Custom Written Orders state
   const [adminChatText, setAdminChatText] = useState('');
@@ -797,6 +878,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [newActivityBadge, setNewActivityBadge] = useState('Production Active');
   const [newActivityImage, setNewActivityImage] = useState('');
   const [newActivityDate, setNewActivityDate] = useState('Octobre 2026');
+  const [activityPublishMobile, setActivityPublishMobile] = useState(true);
+  const [activityPublishWebsite, setActivityPublishWebsite] = useState(false);
+  const [activityFormError, setActivityFormError] = useState<string | null>(null);
+  const [isSavingActivity, setIsSavingActivity] = useState(false);
 
   const [isAddDocOpen, setIsAddDocOpen] = useState(false);
   const [newDocTitle, setNewDocTitle] = useState('');
@@ -804,6 +889,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [newDocFormat, setNewDocFormat] = useState('PDF Juridique (Certifié)');
   const [newDocSize, setNewDocSize] = useState('1.4 Mo');
   const [newDocUrl, setNewDocUrl] = useState('');
+  const [docPublishMobile, setDocPublishMobile] = useState(true);
+  const [docPublishWebsite, setDocPublishWebsite] = useState(false);
+  const [docFormError, setDocFormError] = useState<string | null>(null);
+  const [isSavingDoc, setIsSavingDoc] = useState(false);
 
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
   const [secondaryAdminPermissions, setSecondaryAdminPermissions] = useState<AdminPermission[]>([]);
@@ -991,6 +1080,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [newProjClausePdfName, setNewProjClausePdfName] = useState('');
   const [newProjClauseUploading, setNewProjClauseUploading] = useState(false);
   const [newProjClauseError, setNewProjClauseError] = useState<string | null>(null);
+  const [projPublishMobile, setProjPublishMobile] = useState(true);
+  const [projPublishWebsite, setProjPublishWebsite] = useState(false);
+  const [projTargetError, setProjTargetError] = useState<string | null>(null);
+  const [isSavingProject, setIsSavingProject] = useState(false);
   const [editingOperation, setEditingOperation] = useState<{
     id: string;
     sharePrice: string;
@@ -998,7 +1091,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     contractClauseText: string;
     contractClausePdfUrl: string;
     contractClausePdfName: string;
+    publishMobile: boolean;
+    publishWebsite: boolean;
     uploadingPdf?: boolean;
+    saving?: boolean;
     error?: string | null;
   } | null>(null);
   const [investorProvisioningMode, setInvestorProvisioningMode] = useState<'existing' | 'new'>('existing');
@@ -1118,11 +1214,164 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     return { url: data.url, name: file.name };
   };
 
-  const handleCreateAndPublishOperation = (e: React.FormEvent) => {
+  const validatePublishTargets = (targets: PublishDestinationSelection): string | null => {
+    if (!targets.mobile && !targets.website) {
+      return 'Veuillez sélectionner au moins une destination de publication (Application mobile et/ou Site officiel).';
+    }
+    if (targets.website && !effectiveSiteSupabaseConfigured) {
+      return 'Le client siteSupabase du Site officiel n’est pas configuré (variables VITE_SITE_SUPABASE_URL et VITE_SITE_SUPABASE_ANON_KEY manquantes).';
+    }
+    return null;
+  };
+
+  const renderPublicationBadge = (item?: PublicationDestinationFlags | null) => {
+    const badge = getPublicationBadge(item);
+    return (
+      <span
+        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold border shrink-0 ${
+          badge.label === 'Mobile + Site web'
+            ? 'bg-amber-100 text-amber-900 border-amber-400'
+            : badge.label === 'Site web'
+            ? 'bg-neutral-900 text-amber-300 border-neutral-800'
+            : 'bg-slate-100 text-slate-800 border-slate-300'
+        }`}
+        title={`Publié sur : ${badge.label}`}
+      >
+        <span className="material-symbols-outlined text-[11px]">
+          {badge.label === 'Mobile + Site web'
+            ? 'devices'
+            : badge.label === 'Site web'
+            ? 'language'
+            : 'smartphone'}
+        </span>
+        <span>{badge.label}</span>
+      </span>
+    );
+  };
+
+  const renderDestinationSelector = ({
+    mobile,
+    website,
+    onChangeMobile,
+    onChangeWebsite,
+    error,
+    subtitle = 'Choisissez manuellement sur quelle(s) base(s) publier ou mettre à jour cet élément.'
+  }: {
+    mobile: boolean;
+    website: boolean;
+    onChangeMobile: (checked: boolean) => void;
+    onChangeWebsite: (checked: boolean) => void;
+    error: string | null;
+    subtitle?: string;
+  }) => (
+    <div className="p-3.5 rounded-xl bg-white border-2 border-amber-200 space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <label className="text-xs text-slate-900 font-extrabold flex items-center gap-1.5">
+            <span className="material-symbols-outlined text-amber-600 text-base">hub</span>
+            <span>Destination de publication *</span>
+          </label>
+          <p className="text-[11px] text-slate-500 mt-0.5">{subtitle}</p>
+        </div>
+        <span
+          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+            effectiveSiteSupabaseConfigured
+              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+              : 'bg-amber-50 text-amber-800 border-amber-200'
+          }`}
+        >
+          {effectiveSiteSupabaseConfigured
+            ? 'siteSupabase connecté'
+            : 'siteSupabase non configuré'}
+        </span>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <label
+          className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-colors ${
+            mobile
+              ? 'bg-amber-50/90 border-amber-500 text-slate-900'
+              : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-slate-300'
+          }`}
+        >
+          <input
+            type="checkbox"
+            checked={mobile}
+            onChange={(e) => onChangeMobile(e.target.checked)}
+            className="mt-0.5 rounded text-amber-600 focus:ring-0"
+          />
+          <div className="min-w-0">
+            <span className="block text-xs font-extrabold text-slate-900">
+              Application mobile (base principale Supabase)
+            </span>
+            <span className="block text-[10px] text-slate-500 mt-0.5">
+              Base principale de l’application mobile ELECTRO-MEN.
+            </span>
+          </div>
+        </label>
+
+        <label
+          className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-colors ${
+            website
+              ? 'bg-neutral-900 border-amber-500 text-white'
+              : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-slate-300'
+          }`}
+        >
+          <input
+            type="checkbox"
+            checked={website}
+            onChange={(e) => onChangeWebsite(e.target.checked)}
+            className="mt-0.5 rounded text-amber-500 focus:ring-0"
+          />
+          <div className="min-w-0">
+            <span
+              className={`block text-xs font-extrabold ${
+                website ? 'text-amber-300' : 'text-slate-900'
+              }`}
+            >
+              Site officiel (base secondaire siteSupabase)
+            </span>
+            <span
+              className={`block text-[10px] mt-0.5 ${
+                website ? 'text-neutral-300' : 'text-slate-500'
+              }`}
+            >
+              Base dédiée au site vitrine officiel (VITE_SITE_SUPABASE_*).
+            </span>
+          </div>
+        </label>
+      </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-[11px] font-bold flex items-center gap-1.5"
+        >
+          <span className="material-symbols-outlined text-sm shrink-0">error</span>
+          <span>{error}</span>
+        </div>
+      )}
+    </div>
+  );
+
+  const handleCreateAndPublishOperation = async (e: React.FormEvent) => {
     e.preventDefault();
     setNewProjClauseError(null);
+    setProjTargetError(null);
     if (!hasPerm('manage_operations')) {
       alert('Action restreinte : Vous ne disposez pas du droit de gestion des opérations.');
+      return;
+    }
+    if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+      setProjTargetError('Mode hors ligne : la création ou publication d’une opération nécessite une connexion Internet.');
+      return;
+    }
+    const targetError = validatePublishTargets({
+      mobile: projPublishMobile,
+      website: projPublishWebsite
+    });
+    if (targetError) {
+      setProjTargetError(targetError);
       return;
     }
     if (!newProjTitle.trim()) {
@@ -1172,6 +1421,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       ...(newProjClausePdfName.trim() ? { contractClausePdfName: newProjClausePdfName.trim() } : {})
     };
 
+    const selectedTargets: PublishDestinationSelection = {
+      mobile: projPublishMobile,
+      website: projPublishWebsite
+    };
+
     const newProject: InvestmentProject = {
       id: opId,
       ref: `OP-${Date.now().toString().slice(-4)}`,
@@ -1204,37 +1458,54 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       availableShares: newProjAvailableShares,
       subscribedShares: 0,
       openDate: new Date().toLocaleDateString('fr-FR'),
-      offers: [defaultOffer]
+      offers: [defaultOffer],
+      publishedOnMobile: selectedTargets.mobile,
+      publishedOnWebsite: selectedTargets.website
     };
 
-    if (onAddProject) {
-      onAddProject(newProject);
+    setIsSavingProject(true);
+    try {
+      if (onAddProject) {
+        await Promise.resolve(onAddProject(newProject, selectedTargets));
+      }
+
+      const destLabel = getPublicationBadge(newProject).label;
+      onAddAuditLog({
+        author: currentAdminName,
+        date: new Date().toLocaleString('fr-FR'),
+        actionType: 'create_operation',
+        description: `Création et ${isPub ? 'publication officielle' : 'enregistrement en brouillon'} de l'opération "${newProjTitle.trim()}" [${destLabel}] (Cible: ${Number(newProjTarget).toLocaleString('fr-FR')} FCFA)`,
+        entityType: 'subscription'
+      });
+
+      setNewProjTitle('');
+      setNewProjObjective('');
+      setNewProjTarget(10000000);
+      setNewProjDuration('12 Mois');
+      setNewProjYield('15% à 18%');
+      setNewProjSharePrice(0);
+      setNewProjAvailableShares(0);
+      setNewProjConditions('Conditions définies spécifiquement pour cette opération.');
+      setNewProjOfferTitle('Parts Ordinaires Standard');
+      setNewProjOfferDesc('Souscription ouverte avec attribution directe de parts certifiées.');
+      setNewProjClauseText('');
+      setNewProjClausePdfUrl('');
+      setNewProjClausePdfName('');
+      setNewProjClauseError(null);
+      setNewProjStatus('Ouvert');
+      setProjPublishMobile(true);
+      setProjPublishWebsite(false);
+      setProjTargetError(null);
+      setIsAddProjectOpen(false);
+    } catch (err) {
+      setProjTargetError(
+        err instanceof Error
+          ? err.message
+          : "Erreur lors de l'enregistrement de l'opération d'investissement."
+      );
+    } finally {
+      setIsSavingProject(false);
     }
-
-    onAddAuditLog({
-      author: currentAdminName,
-      date: new Date().toLocaleString('fr-FR'),
-      actionType: 'create_operation',
-      description: `Création et ${isPub ? 'publication officielle' : 'enregistrement en brouillon'} de l'opération "${newProjTitle.trim()}" (Cible: ${Number(newProjTarget).toLocaleString('fr-FR')} FCFA)`,
-      entityType: 'subscription'
-    });
-
-    setNewProjTitle('');
-    setNewProjObjective('');
-    setNewProjTarget(10000000);
-    setNewProjDuration('12 Mois');
-    setNewProjYield('15% à 18%');
-    setNewProjSharePrice(0);
-    setNewProjAvailableShares(0);
-    setNewProjConditions('Conditions définies spécifiquement pour cette opération.');
-    setNewProjOfferTitle('Parts Ordinaires Standard');
-    setNewProjOfferDesc('Souscription ouverte avec attribution directe de parts certifiées.');
-    setNewProjClauseText('');
-    setNewProjClausePdfUrl('');
-    setNewProjClausePdfName('');
-    setNewProjClauseError(null);
-    setNewProjStatus('Ouvert');
-    setIsAddProjectOpen(false);
   };
 
   // Secondary admin appointment (collapsible accordion state & inputs)
@@ -2127,7 +2398,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         for (const item of updates) {
           const target = products.find((p) => p.id === item.id);
           if (target) {
-            await Promise.resolve(onUpdateProduct({ ...target, image: item.image, hasRealPhoto: true }));
+            await Promise.resolve(
+              onUpdateProduct(
+                { ...target, image: item.image, hasRealPhoto: true },
+                getProductPublicationDestinations(target)
+              )
+            );
           }
         }
         const savedKb = Math.max(1, Math.round(totalSavedBytes / 1024));
@@ -2298,6 +2574,23 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       return;
     }
     if (!newProdName.trim()) return;
+    if (!publishToMobile && !publishToWebsite) {
+      setPublishTargetError(
+        'Veuillez sélectionner au moins une destination de publication (Application mobile et/ou Site officiel).'
+      );
+      return;
+    }
+    if (publishToWebsite && !effectiveSiteSupabaseConfigured) {
+      setPublishTargetError(
+        'Le client siteSupabase du Site officiel n’est pas configuré (variables VITE_SITE_SUPABASE_URL et VITE_SITE_SUPABASE_ANON_KEY manquantes).'
+      );
+      return;
+    }
+    setPublishTargetError(null);
+    const selectedPublishTargets: PublishDestinationSelection = {
+      mobile: publishToMobile,
+      website: publishToWebsite
+    };
 
     let subGroupKey = newProdSubGroup;
     let categoryKey: any = 'kit';
@@ -2394,30 +2687,38 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
     try {
       if (editingProductId) {
-        await Promise.resolve(onUpdateProduct(productData));
+        await Promise.resolve(onUpdateProduct(productData, selectedPublishTargets));
+        const destLabel = getProductPublicationBadge({
+          publishedOnMobile: selectedPublishTargets.mobile,
+          publishedOnWebsite: selectedPublishTargets.website
+        }).label;
         onAddAuditLog({
           author: currentAdminName,
           date: new Date().toLocaleString('fr-FR'),
           actionType: 'update_product',
-          description: `Mise à jour du produit "${productData.name}" (${productData.ref}) - Disponibilité: ${getStockStatusLabel(effectiveStockStatus)}`,
+          description: `Mise à jour du produit "${productData.name}" (${productData.ref}) [${destLabel}] - Disponibilité: ${getStockStatusLabel(effectiveStockStatus)}`,
           entityType: 'product',
           newState: productData,
           targetId: productData.id
         });
       } else {
-        await Promise.resolve(onAddProduct(productData));
+        await Promise.resolve(onAddProduct(productData, selectedPublishTargets));
+        const destLabel = getProductPublicationBadge({
+          publishedOnMobile: selectedPublishTargets.mobile,
+          publishedOnWebsite: selectedPublishTargets.website
+        }).label;
         onAddAuditLog({
           author: currentAdminName,
           date: new Date().toLocaleString('fr-FR'),
           actionType: 'create_product',
-          description: `Ajout du produit "${productData.name}" (${productData.ref}) - Disponibilité: ${getStockStatusLabel(effectiveStockStatus)}`,
+          description: `Ajout du produit "${productData.name}" (${productData.ref}) [${destLabel}] - Disponibilité: ${getStockStatusLabel(effectiveStockStatus)}`,
           entityType: 'product',
           newState: productData,
           targetId: productData.id
         });
 
-        // Dispatch WhatsApp-style notification if requested
-        if (notifyUsersOnPublish && !newProdIsDraft && onAddNotification) {
+        // Dispatch WhatsApp-style notification if published to mobile and requested
+        if (notifyUsersOnPublish && !newProdIsDraft && selectedPublishTargets.mobile && onAddNotification) {
           onAddNotification({
             type: 'product',
             title: `Nouveau produit : ${productData.name}`,
@@ -2449,6 +2750,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       setNewProdIsPromo(false);
       setNewProdIsNew(false);
       setNewProdIsFlashSale(false);
+      setPublishToMobile(true);
+      setPublishToWebsite(false);
+      setPublishTargetError(null);
     } catch (err) {
       alert(err instanceof Error ? err.message : 'Erreur lors de la sauvegarde du produit.');
     }
@@ -2467,7 +2771,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       inStock: newStatus === 'in_stock' && (prod.stock > 0),
       stock: newStatus === 'out_of_stock' ? 0 : prod.stock > 0 ? prod.stock : 5
     };
-    onUpdateProduct(updatedProd);
+    onUpdateProduct(updatedProd, getProductPublicationDestinations(prod));
     onAddAuditLog({
       author: currentAdminName,
       date: new Date().toLocaleString('fr-FR'),
@@ -2483,6 +2787,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   // Open edit modal for an existing product
   const handleEditProduct = (prod: Product) => {
     if (!hasPerm('manage_products')) return;
+    const destinations = getProductPublicationDestinations(prod);
     setEditingProductId(prod.id);
     setNewProdName(prod.name);
     setNewProdBrand(prod.brand || '');
@@ -2504,10 +2809,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     setNewProdIsPromo(Boolean(prod.isPromo || (prod.oldPrice && prod.oldPrice > prod.price)));
     setNewProdIsNew(Boolean(prod.isNew || prod.isNewArrival));
     setNewProdIsFlashSale(Boolean(prod.isFlashSale));
+    setPublishToMobile(destinations.mobile);
+    setPublishToWebsite(destinations.website);
+    setPublishTargetError(null);
     setIsAddProdOpen(true);
   };
 
-  // Handle Product Delete with confirmation
+  // Handle Product Delete with destination selection modal
   const handleRequestDeleteProduct = (prod: Product) => {
     if (!hasPerm('delete_products')) {
       alert('Action restreinte : Vous ne disposez pas du droit de suppression de produits.');
@@ -2518,25 +2826,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       return;
     }
 
-    setConfirmModal({
+    const destinations = getProductPublicationDestinations(prod);
+    setDeleteProductTargetModal({
       isOpen: true,
-      title: 'Supprimer ce produit ?',
-      message: `Voulez-vous supprimer définitivement "${prod.name}" (${prod.ref}) ?`,
-      onConfirm: async () => {
-        const deleted = await Promise.resolve(onDeleteProduct(prod.id));
-        if (deleted !== false) {
-          onAddAuditLog({
-            author: currentAdminName,
-            date: new Date().toLocaleString('fr-FR'),
-            actionType: 'delete_product',
-            description: `Suppression du produit "${prod.name}" (${prod.ref})`,
-            entityType: 'product',
-            previousState: prod,
-            targetId: prod.id
-          });
-        }
-        setConfirmModal((prev) => ({ ...prev, isOpen: false }));
-      }
+      product: prod,
+      deleteMobile: destinations.mobile,
+      deleteWebsite: destinations.website,
+      error: null,
+      busy: false
     });
   };
 
@@ -2793,6 +3090,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     setNewCoursePdfTitle('');
     setNewCourseVideoUrl('');
     setNewCourseModules([]);
+    setCoursePublishMobile(true);
+    setCoursePublishWebsite(false);
+    setCourseTargetError(null);
     setVideoUploadState((prev) =>
       prev.target === 'course'
         ? { target: null, isUploading: false, progress: 0, message: '', error: null }
@@ -2802,6 +3102,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
   const handleEditCourse = (course: Course) => {
     if (!hasPerm('manage_courses')) return;
+    const destinations = getPublicationDestinations(course);
     setEditingCourseId(course.id);
     setNewCourseTitle(course.title || '');
     setNewCourseDomain(course.domain || 'informatique');
@@ -2825,6 +3126,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     setNewCoursePdfUrl(course.pdfUrl || '');
     setNewCoursePdfTitle(course.pdfTitle || '');
     setNewCourseVideoUrl(course.videoUrl || '');
+    setCoursePublishMobile(destinations.mobile);
+    setCoursePublishWebsite(destinations.website);
+    setCourseTargetError(null);
     setIsAddCourseOpen(true);
   };
 
@@ -2856,6 +3160,19 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       alert('Action restreinte : Vous ne disposez pas du droit de gestion des formations.');
       return;
     }
+    if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+      setCourseTargetError('Mode hors ligne : l’enregistrement d’une formation nécessite une connexion Internet.');
+      return;
+    }
+    const targetError = validatePublishTargets({
+      mobile: coursePublishMobile,
+      website: coursePublishWebsite
+    });
+    if (targetError) {
+      setCourseTargetError(targetError);
+      return;
+    }
+    setCourseTargetError(null);
     if (!newCourseTitle.trim()) return;
 
     let finalImageUrl = newCourseImageUrl.trim();
@@ -2892,6 +3209,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     const existing = editingCourseId ? courses.find((c) => c.id === editingCourseId) : undefined;
     const finalVideoUrl = normalizeYouTubeUrlIfNeeded(newCourseVideoUrl);
 
+    const selectedTargets: PublishDestinationSelection = {
+      mobile: coursePublishMobile,
+      website: coursePublishWebsite
+    };
+
     const courseData: Course = {
       ...(existing || {}),
       id: editingCourseId || `crs-${Date.now()}`,
@@ -2912,45 +3234,57 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       pdfUrl: newCoursePdfUrl.trim() || undefined,
       pdfTitle: newCoursePdfTitle.trim() || undefined,
       videoUrl: finalVideoUrl || undefined,
-      syllabus: existing?.syllabus || newCourseModules
+      syllabus: existing?.syllabus || newCourseModules,
+      publishedOnMobile: selectedTargets.mobile,
+      publishedOnWebsite: selectedTargets.website
     };
 
-    if (editingCourseId) {
-      await Promise.resolve(onUpdateCourse(courseData));
-      onAddAuditLog({
-        author: currentAdminName,
-        date: new Date().toLocaleString('fr-FR'),
-        actionType: 'update_course',
-        description: `Mise à jour de la formation "${courseData.title}"`,
-        entityType: 'course',
-        newState: courseData,
-        targetId: courseData.id
-      });
-    } else {
-      await Promise.resolve(onAddCourse(courseData));
-      onAddAuditLog({
-        author: currentAdminName,
-        date: new Date().toLocaleString('fr-FR'),
-        actionType: 'create_course',
-        description: `Création du programme de formation "${courseData.title}" (${newCourseDomain})`,
-        entityType: 'course',
-        newState: courseData,
-        targetId: courseData.id
-      });
-
-      if (notifyCourseOnPublish && onAddNotification) {
-        onAddNotification({
-          type: 'course',
-          title: `Nouvelle Formation : ${courseData.title}`,
-          message: `Nouveau programme ${newCourseDomain} : ${courseData.title} (${courseData.isFree ? 'Gratuit' : `${courseData.price} FCFA`}).`,
-          actionTab: 'solutions',
-          priority: 'medium'
+    setIsSavingCourse(true);
+    try {
+      const destLabel = getPublicationBadge(courseData).label;
+      if (editingCourseId) {
+        await Promise.resolve(onUpdateCourse(courseData, selectedTargets));
+        onAddAuditLog({
+          author: currentAdminName,
+          date: new Date().toLocaleString('fr-FR'),
+          actionType: 'update_course',
+          description: `Mise à jour de la formation "${courseData.title}" [${destLabel}]`,
+          entityType: 'course',
+          newState: courseData,
+          targetId: courseData.id
         });
-      }
-    }
+      } else {
+        await Promise.resolve(onAddCourse(courseData, selectedTargets));
+        onAddAuditLog({
+          author: currentAdminName,
+          date: new Date().toLocaleString('fr-FR'),
+          actionType: 'create_course',
+          description: `Création du programme de formation "${courseData.title}" (${newCourseDomain}) [${destLabel}]`,
+          entityType: 'course',
+          newState: courseData,
+          targetId: courseData.id
+        });
 
-    setIsAddCourseOpen(false);
-    resetCourseForm();
+        if (notifyCourseOnPublish && selectedTargets.mobile && onAddNotification) {
+          onAddNotification({
+            type: 'course',
+            title: `Nouvelle Formation : ${courseData.title}`,
+            message: `Nouveau programme ${newCourseDomain} : ${courseData.title} (${courseData.isFree ? 'Gratuit' : `${courseData.price} FCFA`}).`,
+            actionTab: 'solutions',
+            priority: 'medium'
+          });
+        }
+      }
+
+      setIsAddCourseOpen(false);
+      resetCourseForm();
+    } catch (err) {
+      setCourseTargetError(
+        err instanceof Error ? err.message : 'Erreur lors de la sauvegarde de la formation.'
+      );
+    } finally {
+      setIsSavingCourse(false);
+    }
   };
 
   // Admin writes to Investor Chat (text-only, anti-double-send lock)
@@ -3661,8 +3995,31 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    const nextOpen = !isAddProdOpen;
                     setEditingProductId(null);
-                    setIsAddProdOpen(!isAddProdOpen);
+                    if (nextOpen) {
+                      setNewProdName('');
+                      setNewProdBrand('');
+                      setNewProdRef('');
+                      setNewProdPrice(150000);
+                      setNewProdOldPrice('');
+                      setNewProdStock(5);
+                      setNewProdStockStatus('in_stock');
+                      setNewProdDesc('');
+                      setNewProdSpecs('');
+                      setNewProdImage('');
+                      setNewProdHasRealPhoto(false);
+                      setNewProdVideoUrl('');
+                      setNewProdIsDraft(false);
+                      setNewProdIsFeaturedOnHome(false);
+                      setNewProdIsPromo(false);
+                      setNewProdIsNew(false);
+                      setNewProdIsFlashSale(false);
+                      setPublishToMobile(true);
+                      setPublishToWebsite(false);
+                      setPublishTargetError(null);
+                    }
+                    setIsAddProdOpen(nextOpen);
                   }}
                   className="py-2 px-3 rounded-xl btn-gold-prestige font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-sm"
                 >
@@ -4175,6 +4532,108 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 </div>
               </div>
 
+              {/* 6. Destination de publication */}
+              <div className="p-3.5 rounded-xl bg-white border-2 border-amber-200 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <label className="text-xs text-slate-900 font-extrabold flex items-center gap-1.5">
+                      <span className="material-symbols-outlined text-amber-600 text-base">hub</span>
+                      <span>Destination de publication *</span>
+                    </label>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Choisissez manuellement sur quelle(s) base(s) enregistrer, mettre à jour ou publier ce produit.
+                    </p>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                      effectiveSiteSupabaseConfigured
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                        : 'bg-amber-50 text-amber-800 border-amber-200'
+                    }`}
+                  >
+                    {effectiveSiteSupabaseConfigured
+                      ? 'siteSupabase connecté'
+                      : 'siteSupabase non configuré'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <label
+                    className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-colors ${
+                      publishToMobile
+                        ? 'bg-amber-50/90 border-amber-500 text-slate-900'
+                        : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-slate-300'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={publishToMobile}
+                      onChange={(e) => {
+                        setPublishToMobile(e.target.checked);
+                        if (e.target.checked || publishToWebsite) {
+                          setPublishTargetError(null);
+                        }
+                      }}
+                      className="mt-0.5 rounded text-amber-600 focus:ring-0"
+                    />
+                    <div className="min-w-0">
+                      <span className="block text-xs font-extrabold text-slate-900">
+                        Application mobile (base principale Supabase)
+                      </span>
+                      <span className="block text-[10px] text-slate-500 mt-0.5">
+                        Boutique mobile ELECTRO-MEN et catalogue principal.
+                      </span>
+                    </div>
+                  </label>
+
+                  <label
+                    className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-colors ${
+                      publishToWebsite
+                        ? 'bg-neutral-900 border-amber-500 text-white'
+                        : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-slate-300'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={publishToWebsite}
+                      onChange={(e) => {
+                        setPublishToWebsite(e.target.checked);
+                        if (e.target.checked || publishToMobile) {
+                          setPublishTargetError(null);
+                        }
+                      }}
+                      className="mt-0.5 rounded text-amber-500 focus:ring-0"
+                    />
+                    <div className="min-w-0">
+                      <span
+                        className={`block text-xs font-extrabold ${
+                          publishToWebsite ? 'text-amber-300' : 'text-slate-900'
+                        }`}
+                      >
+                        Site officiel (base secondaire siteSupabase)
+                      </span>
+                      <span
+                        className={`block text-[10px] mt-0.5 ${
+                          publishToWebsite ? 'text-neutral-300' : 'text-slate-500'
+                        }`}
+                      >
+                        Base dédiée au site vitrine officiel (VITE_SITE_SUPABASE_*).
+                      </span>
+                    </div>
+                  </label>
+                </div>
+
+                {publishTargetError && (
+                  <div
+                    role="alert"
+                    className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-[11px] font-bold flex items-center gap-1.5"
+                  >
+                    <span className="material-symbols-outlined text-sm shrink-0">error</span>
+                    <span>{publishTargetError}</span>
+                  </div>
+                )}
+              </div>
+
               {/* Buttons */}
               <div className="pt-2 flex items-center justify-end gap-2 border-t border-amber-200">
                 <button
@@ -4182,6 +4641,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   onClick={() => {
                     setIsAddProdOpen(false);
                     setEditingProductId(null);
+                    setPublishTargetError(null);
                   }}
                   className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer"
                 >
@@ -4475,6 +4935,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 .map((prod) => {
                   const status = getProductStockStatus(prod);
                   const displayTitle = formatProductTitle(prod.name);
+                  const publicationBadge = getProductPublicationBadge(prod);
                   return (
                     <div
                       key={prod.id}
@@ -4509,6 +4970,25 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                               }`}
                             >
                               {prod.domain || 'Électro'}
+                            </span>
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${
+                                publicationBadge.label === 'Mobile + Site web'
+                                  ? 'bg-amber-100 text-amber-900 border-amber-400'
+                                  : publicationBadge.label === 'Site web'
+                                  ? 'bg-neutral-900 text-amber-300 border-neutral-800'
+                                  : 'bg-slate-100 text-slate-800 border-slate-300'
+                              }`}
+                              title={`Publié sur : ${publicationBadge.label}`}
+                            >
+                              <span className="material-symbols-outlined text-[11px]">
+                                {publicationBadge.label === 'Mobile + Site web'
+                                  ? 'devices'
+                                  : publicationBadge.label === 'Site web'
+                                  ? 'language'
+                                  : 'smartphone'}
+                              </span>
+                              <span>{publicationBadge.label}</span>
                             </span>
                             {prod.isDraft && (
                               <span className="text-[9px] bg-slate-200 text-slate-700 font-bold px-1.5 py-0.2 rounded">
@@ -4603,7 +5083,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                     ...prod,
                                     isFeaturedOnHome: !prod.isFeaturedOnHome
                                   };
-                                  onUpdateProduct(updated);
+                                  onUpdateProduct(updated, getProductPublicationDestinations(prod));
                                   onAddAuditLog({
                                     author: currentAdminName,
                                     date: new Date().toLocaleString('fr-FR'),
@@ -4633,7 +5113,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                     ...prod,
                                     isFlashSale: !prod.isFlashSale
                                   };
-                                  onUpdateProduct(updated);
+                                  onUpdateProduct(updated, getProductPublicationDestinations(prod));
                                   onAddAuditLog({
                                     author: currentAdminName,
                                     date: new Date().toLocaleString('fr-FR'),
@@ -4978,6 +5458,21 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 />
               </div>
 
+              {renderDestinationSelector({
+                mobile: coursePublishMobile,
+                website: coursePublishWebsite,
+                onChangeMobile: (checked) => {
+                  setCoursePublishMobile(checked);
+                  if (checked || coursePublishWebsite) setCourseTargetError(null);
+                },
+                onChangeWebsite: (checked) => {
+                  setCoursePublishWebsite(checked);
+                  if (checked || coursePublishMobile) setCourseTargetError(null);
+                },
+                error: courseTargetError,
+                subtitle: 'Sélectionnez sur quelle(s) base(s) publier cette formation académique.'
+              })}
+
               <div className="flex items-center justify-between pt-2 border-t border-cyan-200">
                 <label className="flex items-center gap-2 text-slate-800 font-bold cursor-pointer">
                   <input
@@ -4992,21 +5487,24 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 <div className="flex gap-2">
                   <button
                     type="button"
+                    disabled={isSavingCourse}
                     onClick={() => {
                       setIsAddCourseOpen(false);
                       resetCourseForm();
                     }}
-                    className="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 font-bold cursor-pointer"
+                    className="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 font-bold cursor-pointer disabled:opacity-50"
                   >
                     Annuler
                   </button>
                   <button
                     type="submit"
-                    disabled={videoUploadState.isUploading && videoUploadState.target === 'course'}
+                    disabled={isSavingCourse || (videoUploadState.isUploading && videoUploadState.target === 'course')}
                     className="px-4 py-2 rounded-xl bg-cyan-700 hover:bg-cyan-800 disabled:opacity-60 text-white font-bold cursor-pointer shadow-sm"
                   >
                     {videoUploadState.isUploading && videoUploadState.target === 'course'
                       ? 'Envoi vidéo en cours…'
+                      : isSavingCourse
+                      ? 'Enregistrement…'
                       : editingCourseId
                       ? 'Mettre à jour'
                       : 'Enregistrer la Formation'}
@@ -5072,6 +5570,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                               <div className="min-w-0">
                                 <div className="flex flex-wrap items-center gap-2">
                                   <span className="text-xs font-bold text-slate-900 truncate">{c.title}</span>
+                                  {renderPublicationBadge(c)}
                                   {c.status === 'draft' && (
                                     <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px] font-bold">
                                       Brouillon
@@ -5118,23 +5617,37 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    setConfirmModal({
+                                    if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+                                      alert('Mode hors ligne : la suppression d’une formation nécessite une connexion Internet.');
+                                      return;
+                                    }
+                                    const dest = getPublicationDestinations(c);
+                                    setDeleteEntityModal({
                                       isOpen: true,
                                       title: 'Supprimer cette formation ?',
-                                      message: `Voulez-vous supprimer définitivement la formation "${c.title}" ?`,
-                                      onConfirm: async () => {
-                                        const ok = await Promise.resolve(onDeleteCourse(c.id));
+                                      itemName: c.title,
+                                      itemMeta: domainTitle,
+                                      badgeLabel: getPublicationBadge(c).label,
+                                      deleteMobile: dest.mobile,
+                                      deleteWebsite: dest.website,
+                                      error: null,
+                                      busy: false,
+                                      onConfirm: async (targets) => {
+                                        const ok = await Promise.resolve(onDeleteCourse(c.id, targets));
                                         if (ok !== false) {
+                                          const targetLabel = getPublicationBadge({
+                                            publishedOnMobile: targets.mobile,
+                                            publishedOnWebsite: targets.website
+                                          }).label;
                                           onAddAuditLog({
                                             author: currentAdminName,
                                             date: new Date().toLocaleString('fr-FR'),
                                             actionType: 'delete_course',
-                                            description: `Suppression du cours "${c.title}"`,
+                                            description: `Suppression du cours "${c.title}" [${targetLabel}]`,
                                             entityType: 'course',
                                             previousState: c
                                           });
                                         }
-                                        setConfirmModal((prev) => ({ ...prev, isOpen: false }));
                                       }
                                     });
                                   }}
@@ -5416,34 +5929,275 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* 1. Drapeaux des Boutiques (Contrôle Administrateur Exclusif) */}
+            {/* 1. Boutiques Officielles (Multi-destination : Mobile / Site officiel / Les deux) */}
             <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs space-y-3">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
                 <h3 className="font-syne text-sm font-bold text-slate-900 flex items-center gap-1.5">
-                  <span className="material-symbols-outlined text-[#b48c1e] text-base">flag</span>
-                  <span>Drapeaux Officiels des Boutiques</span>
+                  <span className="material-symbols-outlined text-[#b48c1e] text-base">storefront</span>
+                  <span>Gestion des Boutiques ({marketplaceBoutiques.length})</span>
                 </h3>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
-                  Exclusif Admin
-                </span>
+                {(hasPerm('manage_delivery') || hasPerm('manage_content')) && onSaveBoutique && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextOpen = !isBoutiqueFormOpen;
+                      setEditingBoutiqueId(null);
+                      if (nextOpen) {
+                        setBoutiqueNameInput('');
+                        setBoutiqueCategoryInput('electronique');
+                        setBoutiqueLocationInput('Ouagadougou');
+                        setBoutiqueFlagInput('🇧🇫');
+                        setBoutiqueCountryInput('Burkina Faso');
+                        setBoutiqueActivitiesInput('');
+                        setBoutiquePhoneInput('');
+                        setBoutiqueLogoInput('/assets/aistudio/Image_1_397aca35.jpeg');
+                        setBoutiqueStatusInput('Actif');
+                        setBoutiquePublishMobile(true);
+                        setBoutiquePublishWebsite(false);
+                        setBoutiqueFormError(null);
+                      }
+                      setIsBoutiqueFormOpen(nextOpen);
+                    }}
+                    className="px-2.5 py-1 rounded-lg btn-gold-prestige text-slate-950 font-bold text-[11px] flex items-center gap-1 cursor-pointer shadow-2xs"
+                  >
+                    <span className="material-symbols-outlined text-xs">
+                      {isBoutiqueFormOpen ? 'close' : 'add'}
+                    </span>
+                    <span>{isBoutiqueFormOpen ? 'Fermer' : '+ Boutique'}</span>
+                  </button>
+                )}
               </div>
               <p className="text-xs text-slate-500">
-                Attribuez le drapeau national correspondant à chaque boutique pour la vitrine de la marketplace.
+                Gérez les boutiques (drapeau, logo, activité, statut) et choisissez manuellement où chaque boutique est publiée.
               </p>
+
+              {isBoutiqueFormOpen && (hasPerm('manage_delivery') || hasPerm('manage_content')) && onSaveBoutique && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+                      setBoutiqueFormError('Mode hors ligne : la modification d’une boutique nécessite une connexion Internet.');
+                      return;
+                    }
+                    const targetErr = validatePublishTargets({
+                      mobile: boutiquePublishMobile,
+                      website: boutiquePublishWebsite
+                    });
+                    if (targetErr) {
+                      setBoutiqueFormError(targetErr);
+                      return;
+                    }
+                    if (!boutiqueNameInput.trim()) {
+                      setBoutiqueFormError('Veuillez saisir le nom de la boutique.');
+                      return;
+                    }
+                    setBoutiqueFormError(null);
+
+                    const existing = editingBoutiqueId
+                      ? marketplaceBoutiques.find((item) => item.id === editingBoutiqueId)
+                      : undefined;
+                    const categoryLabel: MarketplaceBoutique['categoryLabel'] =
+                      boutiqueCategoryInput === 'electrotechnique'
+                        ? 'Électrotechnique'
+                        : boutiqueCategoryInput === 'informatique'
+                        ? 'Informatique'
+                        : 'Électronique';
+                    const tabId: MarketplaceBoutique['tabId'] =
+                      boutiqueCategoryInput === 'electrotechnique'
+                        ? 'boutique_electrotechnique'
+                        : boutiqueCategoryInput === 'informatique'
+                        ? 'boutique_informatique'
+                        : 'boutique_electronique';
+
+                    const selectedTargets: PublishDestinationSelection = {
+                      mobile: boutiquePublishMobile,
+                      website: boutiquePublishWebsite
+                    };
+
+                    const boutiquePayload: MarketplaceBoutique = {
+                      ...(existing || {}),
+                      id: editingBoutiqueId || `boutique-${Date.now()}`,
+                      name: boutiqueNameInput.trim(),
+                      category: boutiqueCategoryInput,
+                      categoryLabel,
+                      location: boutiqueLocationInput.trim() || 'Ouagadougou',
+                      country: boutiqueCountryInput.trim() || 'Burkina Faso',
+                      countryCode: existing?.countryCode || '',
+                      flag: boutiqueFlagInput || '🇧🇫',
+                      activities: boutiqueActivitiesInput.trim() || 'Équipements techniques & solutions ELECTRO-MEN',
+                      tabId,
+                      status: boutiqueStatusInput,
+                      logoUrl: boutiqueLogoInput.trim() || '/assets/aistudio/Image_1_397aca35.jpeg',
+                      ...(boutiquePhoneInput.trim() ? { phone: boutiquePhoneInput.trim() } : {}),
+                      publishedOnMobile: selectedTargets.mobile,
+                      publishedOnWebsite: selectedTargets.website
+                    };
+
+                    setIsSavingBoutique(true);
+                    try {
+                      await Promise.resolve(onSaveBoutique(boutiquePayload, selectedTargets));
+                      const destLabel = getPublicationBadge(boutiquePayload).label;
+                      onAddAuditLog({
+                        author: currentAdminName,
+                        date: new Date().toLocaleString('fr-FR'),
+                        actionType: editingBoutiqueId ? 'update_boutique' : 'create_boutique',
+                        description: `${editingBoutiqueId ? 'Mise à jour' : 'Ajout'} de la boutique "${boutiquePayload.name}" [${destLabel}]`,
+                        entityType: 'system',
+                        targetId: boutiquePayload.id
+                      });
+                      setIsBoutiqueFormOpen(false);
+                      setEditingBoutiqueId(null);
+                      setBoutiqueFormError(null);
+                    } catch (err) {
+                      setBoutiqueFormError(
+                        err instanceof Error ? err.message : 'Erreur lors de la sauvegarde de la boutique.'
+                      );
+                    } finally {
+                      setIsSavingBoutique(false);
+                    }
+                  }}
+                  className="p-3 rounded-xl bg-amber-50/70 border border-amber-300 space-y-2.5 text-xs"
+                >
+                  <div className="font-syne font-bold text-amber-950">
+                    {editingBoutiqueId ? 'Modifier la Boutique' : 'Nouvelle Boutique'}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-700 block mb-1">Nom de la boutique *</label>
+                      <input
+                        type="text"
+                        required
+                        value={boutiqueNameInput}
+                        onChange={(e) => setBoutiqueNameInput(e.target.value)}
+                        placeholder="Ex: Électronique & IoT"
+                        className="w-full bg-white border border-slate-300 rounded-lg p-1.5 text-slate-900 font-semibold outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-700 block mb-1">Rayon / Catégorie *</label>
+                      <select
+                        value={boutiqueCategoryInput}
+                        onChange={(e) =>
+                          setBoutiqueCategoryInput(
+                            e.target.value as 'electronique' | 'electrotechnique' | 'informatique'
+                          )
+                        }
+                        className="w-full bg-white border border-slate-300 rounded-lg p-1.5 text-slate-900 font-semibold outline-none"
+                      >
+                        <option value="electronique">Électronique</option>
+                        <option value="electrotechnique">Électrotechnique</option>
+                        <option value="informatique">Informatique</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-700 block mb-1">Ville / Localisation</label>
+                      <input
+                        type="text"
+                        value={boutiqueLocationInput}
+                        onChange={(e) => setBoutiqueLocationInput(e.target.value)}
+                        placeholder="Ouagadougou"
+                        className="w-full bg-white border border-slate-300 rounded-lg p-1.5 text-slate-900 outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-700 block mb-1">Téléphone</label>
+                      <input
+                        type="text"
+                        value={boutiquePhoneInput}
+                        onChange={(e) => setBoutiquePhoneInput(e.target.value)}
+                        placeholder="+226 ..."
+                        className="w-full bg-white border border-slate-300 rounded-lg p-1.5 text-slate-900 outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-700 block mb-1">Statut</label>
+                      <select
+                        value={boutiqueStatusInput}
+                        onChange={(e) =>
+                          setBoutiqueStatusInput(e.target.value === 'Inactif' ? 'Inactif' : 'Actif')
+                        }
+                        className="w-full bg-white border border-slate-300 rounded-lg p-1.5 text-slate-900 font-semibold outline-none"
+                      >
+                        <option value="Actif">Actif</option>
+                        <option value="Inactif">Inactif</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-700 block mb-1">Activités affichées</label>
+                    <input
+                      type="text"
+                      value={boutiqueActivitiesInput}
+                      onChange={(e) => setBoutiqueActivitiesInput(e.target.value)}
+                      placeholder="Composants, IoT, Prototypage & Capteurs"
+                      className="w-full bg-white border border-slate-300 rounded-lg p-1.5 text-slate-900 outline-none"
+                    />
+                  </div>
+
+                  {renderDestinationSelector({
+                    mobile: boutiquePublishMobile,
+                    website: boutiquePublishWebsite,
+                    onChangeMobile: (checked) => {
+                      setBoutiquePublishMobile(checked);
+                      if (checked || boutiquePublishWebsite) setBoutiqueFormError(null);
+                    },
+                    onChangeWebsite: (checked) => {
+                      setBoutiquePublishWebsite(checked);
+                      if (checked || boutiquePublishMobile) setBoutiqueFormError(null);
+                    },
+                    error: boutiqueFormError,
+                    subtitle: 'Choisissez sur quelle(s) base(s) enregistrer cette boutique.'
+                  })}
+
+                  <div className="flex justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={isSavingBoutique}
+                      onClick={() => {
+                        setIsBoutiqueFormOpen(false);
+                        setEditingBoutiqueId(null);
+                        setBoutiqueFormError(null);
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-slate-200 text-slate-700 font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      Annuler
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isSavingBoutique}
+                      className="px-3.5 py-1.5 rounded-lg btn-gold-prestige text-slate-950 font-bold cursor-pointer shadow-2xs disabled:opacity-60"
+                    >
+                      {isSavingBoutique
+                        ? 'Enregistrement…'
+                        : editingBoutiqueId
+                        ? 'Enregistrer'
+                        : 'Publier la Boutique'}
+                    </button>
+                  </div>
+                </form>
+              )}
 
               <div className="space-y-3 max-h-[380px] overflow-y-auto pr-1">
                 {marketplaceBoutiques.map((b) => (
                   <div key={b.id} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
                       <div className="flex items-center gap-2 min-w-0">
                         <span className="text-2xl shrink-0">{b.flag || '🇧🇫'}</span>
                         <div className="min-w-0">
-                          <div className="font-syne font-bold text-xs text-slate-900 truncate">{b.name}</div>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-syne font-bold text-xs text-slate-900 truncate">{b.name}</span>
+                            {renderPublicationBadge(b)}
+                          </div>
                           <div className="text-[10px] text-slate-500 truncate">{b.country || 'Burkina Faso'} • {b.location || 'Ouagadougou'}</div>
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1 shrink-0">
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <select
                           value={b.flag || '🇧🇫'}
                           disabled={!hasPerm('manage_delivery') && !hasPerm('manage_content')}
@@ -5451,7 +6205,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             const selectedOption = e.target.selectedOptions[0];
                             const cName = selectedOption?.getAttribute('data-country') || 'Burkina Faso';
                             if (onUpdateBoutiqueFlag) {
-                              onUpdateBoutiqueFlag(b.id, e.target.value, cName);
+                              onUpdateBoutiqueFlag(
+                                b.id,
+                                e.target.value,
+                                cName,
+                                getPublicationDestinations(b)
+                              );
                             }
                           }}
                           className="text-xs bg-white border border-slate-300 rounded-lg px-2 py-1 outline-none font-medium cursor-pointer disabled:opacity-50"
@@ -5473,6 +6232,78 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                           <option value="🇪🇺" data-country="Union Européenne">🇪🇺 Union Européenne</option>
                           <option value="🌍" data-country="International">🌍 International</option>
                         </select>
+
+                        {(hasPerm('manage_delivery') || hasPerm('manage_content')) && onSaveBoutique && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const dest = getPublicationDestinations(b);
+                              setEditingBoutiqueId(b.id);
+                              setBoutiqueNameInput(b.name);
+                              setBoutiqueCategoryInput(b.category);
+                              setBoutiqueLocationInput(b.location || 'Ouagadougou');
+                              setBoutiqueFlagInput(b.flag || '🇧🇫');
+                              setBoutiqueCountryInput(b.country || 'Burkina Faso');
+                              setBoutiqueActivitiesInput(b.activities || '');
+                              setBoutiquePhoneInput(b.phone || '');
+                              setBoutiqueLogoInput(b.logoUrl || '/assets/aistudio/Image_1_397aca35.jpeg');
+                              setBoutiqueStatusInput(b.status === 'Inactif' ? 'Inactif' : 'Actif');
+                              setBoutiquePublishMobile(dest.mobile);
+                              setBoutiquePublishWebsite(dest.website);
+                              setBoutiqueFormError(null);
+                              setIsBoutiqueFormOpen(true);
+                            }}
+                            className="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 text-[10px] font-bold cursor-pointer"
+                            title="Modifier et choisir la destination de publication"
+                          >
+                            Modifier
+                          </button>
+                        )}
+
+                        {(hasPerm('manage_delivery') || hasPerm('manage_content')) && onDeleteBoutique && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+                                alert('Mode hors ligne : la suppression d’une boutique nécessite une connexion Internet.');
+                                return;
+                              }
+                              const dest = getPublicationDestinations(b);
+                              setDeleteEntityModal({
+                                isOpen: true,
+                                title: 'Supprimer cette boutique ?',
+                                itemName: b.name,
+                                itemMeta: b.location || 'Ouagadougou',
+                                badgeLabel: getPublicationBadge(b).label,
+                                deleteMobile: dest.mobile,
+                                deleteWebsite: dest.website,
+                                error: null,
+                                busy: false,
+                                onConfirm: async (targets) => {
+                                  const ok = await Promise.resolve(onDeleteBoutique(b.id, targets));
+                                  if (ok !== false) {
+                                    const targetLabel = getPublicationBadge({
+                                      publishedOnMobile: targets.mobile,
+                                      publishedOnWebsite: targets.website
+                                    }).label;
+                                    onAddAuditLog({
+                                      author: currentAdminName,
+                                      date: new Date().toLocaleString('fr-FR'),
+                                      actionType: 'delete_boutique',
+                                      description: `Suppression de la boutique "${b.name}" [${targetLabel}]`,
+                                      entityType: 'system',
+                                      targetId: b.id
+                                    });
+                                  }
+                                }
+                              });
+                            }}
+                            className="px-2 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 text-[10px] font-bold cursor-pointer"
+                            title="Supprimer par destination"
+                          >
+                            Supprimer
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -5487,7 +6318,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                           type="text"
                           value={b.logoUrl || ''}
                           disabled={!hasPerm('manage_delivery') && !hasPerm('manage_content')}
-                          onChange={(e) => onUpdateBoutiqueLogo(b.id, e.target.value)}
+                          onChange={(e) =>
+                            onUpdateBoutiqueLogo(b.id, e.target.value, getPublicationDestinations(b))
+                          }
                           placeholder="URL externe du logo boutique..."
                           className="flex-1 min-w-0 bg-white border border-slate-300 rounded-lg px-2 py-1 text-[11px] text-slate-800 outline-none focus:border-amber-500 disabled:opacity-50"
                         />
@@ -5511,7 +6344,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                   maxHeight: 400,
                                   maxSizeBytes: 55 * 1024
                                 });
-                                onUpdateBoutiqueLogo(b.id, url);
+                                onUpdateBoutiqueLogo(b.id, url, getPublicationDestinations(b));
                               } catch {
                                 // Handled in helper
                               }
@@ -7388,27 +8221,53 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 </div>
               </div>
 
+              {renderDestinationSelector({
+                mobile: projPublishMobile,
+                website: projPublishWebsite,
+                onChangeMobile: (checked) => {
+                  setProjPublishMobile(checked);
+                  if (checked || projPublishWebsite) setProjTargetError(null);
+                },
+                onChangeWebsite: (checked) => {
+                  setProjPublishWebsite(checked);
+                  if (checked || projPublishMobile) setProjTargetError(null);
+                },
+                error: projTargetError,
+                subtitle: 'Choisissez sur quelle(s) base(s) publier cette opération et ses offres d’investissement.'
+              })}
+
               <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-1 border-t border-amber-200">
                 <span className="text-[11px] text-amber-950 font-medium">
                   {newProjStatus === 'Ouvert'
-                    ? "✓ Cette opération sera immédiatement visible et accessible aux investisseurs approuvés."
+                    ? "✓ Cette opération sera immédiatement visible et accessible sur la/les destination(s) sélectionnée(s)."
                     : "ℹ Cette opération restera en brouillon. Vous pourrez la publier d'un clic ultérieurement."}
                 </span>
 
                 <div className="flex items-center gap-2 w-full sm:w-auto">
                   <button
                     type="button"
-                    onClick={() => setIsAddProjectOpen(false)}
-                    className="flex-1 sm:flex-none px-3.5 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-xs cursor-pointer"
+                    disabled={isSavingProject}
+                    onClick={() => {
+                      setIsAddProjectOpen(false);
+                      setProjTargetError(null);
+                    }}
+                    className="flex-1 sm:flex-none px-3.5 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-xs cursor-pointer disabled:opacity-50"
                   >
                     Annuler
                   </button>
                   <button
                     type="submit"
-                    className="flex-1 sm:flex-none px-5 py-2 rounded-xl btn-gold-prestige font-bold text-xs uppercase tracking-wider text-slate-950 shadow-md cursor-pointer active:scale-95 flex items-center justify-center gap-1.5"
+                    disabled={isSavingProject}
+                    className="flex-1 sm:flex-none px-5 py-2 rounded-xl btn-gold-prestige font-bold text-xs uppercase tracking-wider text-slate-950 shadow-md cursor-pointer active:scale-95 flex items-center justify-center gap-1.5 disabled:opacity-60"
                   >
                     <span className="material-symbols-outlined text-sm">publish</span>
-                    <span>{newProjStatus === 'Ouvert' ? "Publier l'Opération Officielle" : "Enregistrer l'Opération"}</span>
+                    <span>
+                      {isSavingProject
+                        ? 'Enregistrement…'
+                        : newProjStatus === 'Ouvert'
+                        ? "Publier l'Opération Officielle"
+                        : "Enregistrer l'Opération"}
+                    </span>
                   </button>
                 </div>
               </div>
@@ -7470,10 +8329,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 flex flex-col justify-between space-y-3"
                   >
                     <div>
-                      <div className="flex items-center justify-between gap-1 mb-1">
-                        <span className="text-[10px] font-bold text-cyan-800 bg-cyan-100 px-1.5 py-0.2 rounded">
-                          {proj.category}
-                        </span>
+                      <div className="flex items-center justify-between gap-1 flex-wrap mb-1">
+                        <div className="flex items-center gap-1 flex-wrap">
+                          <span className="text-[10px] font-bold text-cyan-800 bg-cyan-100 px-1.5 py-0.2 rounded">
+                            {proj.category}
+                          </span>
+                          {renderPublicationBadge(proj)}
+                        </div>
                         <span
                           className={`text-[9px] font-bold px-2 py-0.5 rounded-full ${
                             currentStatus === 'Ouvert'
@@ -7530,8 +8392,23 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         {editingOperation?.id === proj.id ? (
                           <form
                             className="space-y-2"
-                            onSubmit={(event) => {
+                            onSubmit={async (event) => {
                               event.preventDefault();
+                              if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+                                setEditingOperation({
+                                  ...editingOperation,
+                                  error: 'Mode hors ligne : la mise à jour d’une opération nécessite une connexion Internet.'
+                                });
+                                return;
+                              }
+                              const targetErr = validatePublishTargets({
+                                mobile: editingOperation.publishMobile,
+                                website: editingOperation.publishWebsite
+                              });
+                              if (targetErr) {
+                                setEditingOperation({ ...editingOperation, error: targetErr });
+                                return;
+                              }
                               const price = Number(editingOperation.sharePrice);
                               const availableShares = Number(editingOperation.availableShares);
                               if (!Number.isSafeInteger(price) || price < 1 || !Number.isSafeInteger(availableShares) || availableShares < 1) {
@@ -7550,23 +8427,50 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                 });
                                 return;
                               }
-                              onUpdateProject({
-                                ...proj,
-                                sharePrice: price,
-                                availableShares,
-                                contractClauseText: clauseText,
-                                contractClausePdfUrl: clausePdfUrl,
-                                contractClausePdfName: editingOperation.contractClausePdfName.trim(),
-                                contractClauseUpdatedAt: new Date().toISOString(),
-                                offers: proj.offers?.map((offer) => ({
-                                  ...offer,
-                                  sharePrice: price,
-                                  contractClauseText: clauseText,
-                                  contractClausePdfUrl: clausePdfUrl,
-                                  contractClausePdfName: editingOperation.contractClausePdfName.trim()
-                                }))
-                              });
-                              setEditingOperation(null);
+                              const selectedTargets: PublishDestinationSelection = {
+                                mobile: editingOperation.publishMobile,
+                                website: editingOperation.publishWebsite
+                              };
+                              setEditingOperation((prev) => (prev ? { ...prev, saving: true, error: null } : prev));
+                              try {
+                                await Promise.resolve(
+                                  onUpdateProject(
+                                    {
+                                      ...proj,
+                                      sharePrice: price,
+                                      availableShares,
+                                      contractClauseText: clauseText,
+                                      contractClausePdfUrl: clausePdfUrl,
+                                      contractClausePdfName: editingOperation.contractClausePdfName.trim(),
+                                      contractClauseUpdatedAt: new Date().toISOString(),
+                                      publishedOnMobile: selectedTargets.mobile,
+                                      publishedOnWebsite: selectedTargets.website,
+                                      offers: proj.offers?.map((offer) => ({
+                                        ...offer,
+                                        sharePrice: price,
+                                        contractClauseText: clauseText,
+                                        contractClausePdfUrl: clausePdfUrl,
+                                        contractClausePdfName: editingOperation.contractClausePdfName.trim()
+                                      }))
+                                    },
+                                    selectedTargets
+                                  )
+                                );
+                                setEditingOperation(null);
+                              } catch (err) {
+                                setEditingOperation((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        saving: false,
+                                        error:
+                                          err instanceof Error
+                                            ? err.message
+                                            : "Erreur lors de la mise à jour de l'opération."
+                                      }
+                                    : prev
+                                );
+                              }
                             }}
                           >
                             <div className="grid grid-cols-2 gap-2">
@@ -7662,16 +8566,58 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                 </span>
                               )}
                             </div>
+
+                            <div className="p-2 rounded-lg bg-white border border-amber-200 space-y-1.5">
+                              <span className="text-[10px] font-bold text-slate-800 block">
+                                Destination de publication *
+                              </span>
+                              <label className="flex items-center gap-1.5 text-[10px] font-bold text-slate-800 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={editingOperation.publishMobile}
+                                  onChange={(event) =>
+                                    setEditingOperation((prev) =>
+                                      prev ? { ...prev, publishMobile: event.target.checked, error: null } : prev
+                                    )
+                                  }
+                                  className="rounded text-amber-600 focus:ring-0"
+                                />
+                                <span>Application mobile</span>
+                              </label>
+                              <label className="flex items-center gap-1.5 text-[10px] font-bold text-slate-800 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={editingOperation.publishWebsite}
+                                  onChange={(event) =>
+                                    setEditingOperation((prev) =>
+                                      prev ? { ...prev, publishWebsite: event.target.checked, error: null } : prev
+                                    )
+                                  }
+                                  className="rounded text-amber-600 focus:ring-0"
+                                />
+                                <span>Site officiel (siteSupabase)</span>
+                              </label>
+                            </div>
+
                             {editingOperation.error && (
                               <p role="alert" className="text-[10px] font-semibold text-red-700">
                                 {editingOperation.error}
                               </p>
                             )}
                             <div className="grid grid-cols-2 gap-2">
-                              <button type="submit" disabled={editingOperation.uploadingPdf} className="rounded-lg bg-emerald-600 px-2 py-1.5 text-[10px] font-bold text-white cursor-pointer disabled:opacity-50">
-                                Enregistrer
+                              <button
+                                type="submit"
+                                disabled={editingOperation.uploadingPdf || editingOperation.saving}
+                                className="rounded-lg bg-emerald-600 px-2 py-1.5 text-[10px] font-bold text-white cursor-pointer disabled:opacity-50"
+                              >
+                                {editingOperation.saving ? 'Enregistrement…' : 'Enregistrer'}
                               </button>
-                              <button type="button" onClick={() => setEditingOperation(null)} className="rounded-lg border border-slate-300 px-2 py-1.5 text-[10px] font-bold text-slate-700 cursor-pointer">
+                              <button
+                                type="button"
+                                disabled={editingOperation.saving}
+                                onClick={() => setEditingOperation(null)}
+                                className="rounded-lg border border-slate-300 px-2 py-1.5 text-[10px] font-bold text-slate-700 cursor-pointer disabled:opacity-50"
+                              >
                                 Annuler
                               </button>
                             </div>
@@ -7679,15 +8625,20 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         ) : (
                           <button
                             type="button"
-                            onClick={() => setEditingOperation({
-                              id: proj.id,
-                              sharePrice: String(proj.sharePrice || proj.offers?.[0]?.sharePrice || ''),
-                              availableShares: String(proj.availableShares || ''),
-                              contractClauseText: proj.contractClauseText || '',
-                              contractClausePdfUrl: proj.contractClausePdfUrl || '',
-                              contractClausePdfName: proj.contractClausePdfName || '',
-                              error: null
-                            })}
+                            onClick={() => {
+                              const dest = getPublicationDestinations(proj);
+                              setEditingOperation({
+                                id: proj.id,
+                                sharePrice: String(proj.sharePrice || proj.offers?.[0]?.sharePrice || ''),
+                                availableShares: String(proj.availableShares || ''),
+                                contractClauseText: proj.contractClauseText || '',
+                                contractClausePdfUrl: proj.contractClausePdfUrl || '',
+                                contractClausePdfName: proj.contractClausePdfName || '',
+                                publishMobile: dest.mobile,
+                                publishWebsite: dest.website,
+                                error: null
+                              });
+                            }}
                             className="w-full rounded-lg border border-amber-300 bg-amber-50 px-2 py-1.5 text-[10px] font-bold text-amber-900 hover:bg-amber-100 cursor-pointer"
                           >
                             Modifier offre &amp; clause
@@ -7699,7 +8650,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             <button
                               key={st}
                               type="button"
-                              onClick={() => {
+                              onClick={async () => {
+                                if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+                                  alert('Mode hors ligne : la mise à jour du statut nécessite une connexion Internet.');
+                                  return;
+                                }
                                 if (st === 'Ouvert' && !proj.contractClauseText?.trim() && !proj.contractClausePdfUrl?.trim()) {
                                   alert("Impossible d'ouvrir cette opération aux investisseurs sans clause du contrat d'investissement (texte ou PDF). Cliquez sur « Modifier offre & clause » pour l'ajouter.");
                                   return;
@@ -7714,14 +8669,22 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                   offerStatus: st,
                                   isPublished: st === 'Ouvert' || st === 'Suspendu' || st === 'Fermé'
                                 };
-                                onUpdateProject(updated);
-                                onAddAuditLog({
-                                  author: currentAdminName,
-                                  date: new Date().toLocaleString('fr-FR'),
-                                  actionType: 'update_offer_status',
-                                  description: `Passage de l'offre "${proj.title}" au statut ${st}`,
-                                  entityType: 'subscription'
-                                });
+                                try {
+                                  await Promise.resolve(onUpdateProject(updated, getPublicationDestinations(proj)));
+                                  onAddAuditLog({
+                                    author: currentAdminName,
+                                    date: new Date().toLocaleString('fr-FR'),
+                                    actionType: 'update_offer_status',
+                                    description: `Passage de l'offre "${proj.title}" au statut ${st} [${getPublicationBadge(proj).label}]`,
+                                    entityType: 'subscription'
+                                  });
+                                } catch (err) {
+                                  alert(
+                                    err instanceof Error
+                                      ? err.message
+                                      : "Erreur réseau lors du changement de statut de l'opération."
+                                  );
+                                }
                               }}
                               className={`py-1 rounded font-bold cursor-pointer transition-colors ${
                                 currentStatus === st
@@ -7737,22 +8700,36 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                           <button
                             type="button"
                             onClick={() => {
-                              setConfirmModal({
+                              if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+                                alert('Mode hors ligne : la suppression d’une opération nécessite une connexion Internet.');
+                                return;
+                              }
+                              const dest = getPublicationDestinations(proj);
+                              setDeleteEntityModal({
                                 isOpen: true,
                                 title: 'Supprimer cette opération d’investissement ?',
-                                message: `Confirmez-vous la suppression définitive du projet d'investissement "${proj.title}" ?`,
-                                onConfirm: async () => {
-                                  const ok = await Promise.resolve(onDeleteProject(proj.id));
+                                itemName: proj.title,
+                                itemMeta: proj.ref,
+                                badgeLabel: getPublicationBadge(proj).label,
+                                deleteMobile: dest.mobile,
+                                deleteWebsite: dest.website,
+                                error: null,
+                                busy: false,
+                                onConfirm: async (targets) => {
+                                  const ok = await Promise.resolve(onDeleteProject(proj.id, targets));
                                   if (ok !== false) {
+                                    const targetLabel = getPublicationBadge({
+                                      publishedOnMobile: targets.mobile,
+                                      publishedOnWebsite: targets.website
+                                    }).label;
                                     onAddAuditLog({
                                       author: currentAdminName,
                                       date: new Date().toLocaleString('fr-FR'),
                                       actionType: 'delete_project',
-                                      description: `Suppression du projet d'investissement "${proj.title}" (${proj.id})`,
+                                      description: `Suppression du projet d'investissement "${proj.title}" (${proj.id}) [${targetLabel}]`,
                                       entityType: 'subscription'
                                     });
                                   }
-                                  setConfirmModal((prev) => ({ ...prev, isOpen: false }));
                                 }
                               });
                             }}
@@ -8070,31 +9047,63 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             {/* Formulaire ajout activité */}
             {hasPerm('manage_content') && isAddActivityOpen && (
               <form
-                onSubmit={(e) => {
+                onSubmit={async (e) => {
                   e.preventDefault();
-                  if (!newActivityTitle.trim() || !newActivityDesc.trim()) return;
-                  if (onAddInvestorActivity) {
-                    onAddInvestorActivity({
-                      id: `act-${Date.now()}`,
-                      title: newActivityTitle.trim(),
-                      description: newActivityDesc.trim(),
-                      sector: newActivitySector,
-                      badge: newActivityBadge,
-                      imageUrl: newActivityImage.trim() || undefined,
-                      date: newActivityDate.trim() || 'Octobre 2026'
-                    });
+                  if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+                    setActivityFormError('Mode hors ligne : la publication d’une activité nécessite une connexion Internet.');
+                    return;
                   }
-                  onAddAuditLog({
-                    author: currentAdminName,
-                    date: new Date().toLocaleString('fr-FR'),
-                    actionType: 'create_course',
-                    description: `Ajout de l'activité investisseur "${newActivityTitle.trim()}"`,
-                    entityType: 'subscription'
+                  const targetErr = validatePublishTargets({
+                    mobile: activityPublishMobile,
+                    website: activityPublishWebsite
                   });
-                  setNewActivityTitle('');
-                  setNewActivityDesc('');
-                  setNewActivityImage('');
-                  setIsAddActivityOpen(false);
+                  if (targetErr) {
+                    setActivityFormError(targetErr);
+                    return;
+                  }
+                  if (!newActivityTitle.trim() || !newActivityDesc.trim()) return;
+                  setActivityFormError(null);
+                  const selectedTargets: PublishDestinationSelection = {
+                    mobile: activityPublishMobile,
+                    website: activityPublishWebsite
+                  };
+                  const newAct: InvestorActivity = {
+                    id: `act-${Date.now()}`,
+                    title: newActivityTitle.trim(),
+                    description: newActivityDesc.trim(),
+                    sector: newActivitySector,
+                    badge: newActivityBadge,
+                    imageUrl: newActivityImage.trim() || undefined,
+                    date: newActivityDate.trim() || 'Octobre 2026',
+                    publishedOnMobile: selectedTargets.mobile,
+                    publishedOnWebsite: selectedTargets.website
+                  };
+                  setIsSavingActivity(true);
+                  try {
+                    if (onAddInvestorActivity) {
+                      await Promise.resolve(onAddInvestorActivity(newAct, selectedTargets));
+                    }
+                    onAddAuditLog({
+                      author: currentAdminName,
+                      date: new Date().toLocaleString('fr-FR'),
+                      actionType: 'create_course',
+                      description: `Ajout de l'activité investisseur "${newActivityTitle.trim()}" [${getPublicationBadge(newAct).label}]`,
+                      entityType: 'subscription'
+                    });
+                    setNewActivityTitle('');
+                    setNewActivityDesc('');
+                    setNewActivityImage('');
+                    setActivityPublishMobile(true);
+                    setActivityPublishWebsite(false);
+                    setActivityFormError(null);
+                    setIsAddActivityOpen(false);
+                  } catch (err) {
+                    setActivityFormError(
+                      err instanceof Error ? err.message : "Erreur lors de la publication de l'activité."
+                    );
+                  } finally {
+                    setIsSavingActivity(false);
+                  }
                 }}
                 className="p-4 rounded-xl bg-amber-50/60 border border-amber-200 space-y-3 text-xs"
               >
@@ -8167,19 +9176,39 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   />
                 </div>
 
+                {renderDestinationSelector({
+                  mobile: activityPublishMobile,
+                  website: activityPublishWebsite,
+                  onChangeMobile: (checked) => {
+                    setActivityPublishMobile(checked);
+                    if (checked || activityPublishWebsite) setActivityFormError(null);
+                  },
+                  onChangeWebsite: (checked) => {
+                    setActivityPublishWebsite(checked);
+                    if (checked || activityPublishMobile) setActivityFormError(null);
+                  },
+                  error: activityFormError,
+                  subtitle: 'Choisissez sur quelle(s) base(s) publier cette activité investisseur.'
+                })}
+
                 <div className="flex justify-end gap-2 pt-1">
                   <button
                     type="button"
-                    onClick={() => setIsAddActivityOpen(false)}
-                    className="px-3 py-1.5 rounded-lg bg-slate-200 text-slate-700 font-bold cursor-pointer"
+                    disabled={isSavingActivity}
+                    onClick={() => {
+                      setIsAddActivityOpen(false);
+                      setActivityFormError(null);
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-slate-200 text-slate-700 font-bold cursor-pointer disabled:opacity-50"
                   >
                     Annuler
                   </button>
                   <button
                     type="submit"
-                    className="px-4 py-1.5 rounded-lg btn-gold-prestige font-bold text-white cursor-pointer shadow-xs"
+                    disabled={isSavingActivity}
+                    className="px-4 py-1.5 rounded-lg btn-gold-prestige font-bold text-white cursor-pointer shadow-xs disabled:opacity-60"
                   >
-                    Publier l'Activité
+                    {isSavingActivity ? 'Enregistrement…' : "Publier l'Activité"}
                   </button>
                 </div>
               </form>
@@ -8197,6 +9226,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-bold text-slate-900 text-xs">{act.title}</span>
+                        {renderPublicationBadge(act)}
                         {act.badge && (
                           <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-amber-100 text-amber-800">
                             {act.badge}
@@ -8215,22 +9245,36 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          setConfirmModal({
+                          if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+                            alert('Mode hors ligne : la suppression d’une activité nécessite une connexion Internet.');
+                            return;
+                          }
+                          const dest = getPublicationDestinations(act);
+                          setDeleteEntityModal({
                             isOpen: true,
                             title: 'Supprimer cette activité ?',
-                            message: `Supprimer définitivement l'activité "${act.title}" ?`,
-                            onConfirm: async () => {
-                              const ok = await Promise.resolve(onDeleteInvestorActivity(act.id));
+                            itemName: act.title,
+                            itemMeta: act.sector || act.date,
+                            badgeLabel: getPublicationBadge(act).label,
+                            deleteMobile: dest.mobile,
+                            deleteWebsite: dest.website,
+                            error: null,
+                            busy: false,
+                            onConfirm: async (targets) => {
+                              const ok = await Promise.resolve(onDeleteInvestorActivity(act.id, targets));
                               if (ok !== false) {
+                                const targetLabel = getPublicationBadge({
+                                  publishedOnMobile: targets.mobile,
+                                  publishedOnWebsite: targets.website
+                                }).label;
                                 onAddAuditLog({
                                   author: currentAdminName,
                                   date: new Date().toLocaleString('fr-FR'),
                                   actionType: 'delete_course',
-                                  description: `Suppression de l'activité investisseur "${act.title}"`,
+                                  description: `Suppression de l'activité investisseur "${act.title}" [${targetLabel}]`,
                                   entityType: 'subscription'
                                 });
                               }
-                              setConfirmModal((prev) => ({ ...prev, isOpen: false }));
                             }
                           });
                         }}
@@ -8273,30 +9317,62 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             {/* Formulaire ajout document */}
             {hasPerm('manage_content') && isAddDocOpen && (
               <form
-                onSubmit={(e) => {
+                onSubmit={async (e) => {
                   e.preventDefault();
-                  if (!newDocTitle.trim()) return;
-                  if (onAddInvestorDocument) {
-                    onAddInvestorDocument({
-                      id: `doc-${Date.now()}`,
-                      title: newDocTitle.trim(),
-                      format: newDocFormat,
-                      size: newDocSize.trim() || '1.0 Mo',
-                      description: newDocDesc.trim() || undefined,
-                      url: newDocUrl.trim() || undefined
-                    });
+                  if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+                    setDocFormError('Mode hors ligne : la publication d’un document nécessite une connexion Internet.');
+                    return;
                   }
-                  onAddAuditLog({
-                    author: currentAdminName,
-                    date: new Date().toLocaleString('fr-FR'),
-                    actionType: 'create_course',
-                    description: `Ajout du document investisseur "${newDocTitle.trim()}"`,
-                    entityType: 'subscription'
+                  const targetErr = validatePublishTargets({
+                    mobile: docPublishMobile,
+                    website: docPublishWebsite
                   });
-                  setNewDocTitle('');
-                  setNewDocDesc('');
-                  setNewDocUrl('');
-                  setIsAddDocOpen(false);
+                  if (targetErr) {
+                    setDocFormError(targetErr);
+                    return;
+                  }
+                  if (!newDocTitle.trim()) return;
+                  setDocFormError(null);
+                  const selectedTargets: PublishDestinationSelection = {
+                    mobile: docPublishMobile,
+                    website: docPublishWebsite
+                  };
+                  const newDoc: InvestorDocument = {
+                    id: `doc-${Date.now()}`,
+                    title: newDocTitle.trim(),
+                    format: newDocFormat,
+                    size: newDocSize.trim() || '1.0 Mo',
+                    description: newDocDesc.trim() || undefined,
+                    url: newDocUrl.trim() || undefined,
+                    publishedOnMobile: selectedTargets.mobile,
+                    publishedOnWebsite: selectedTargets.website
+                  };
+                  setIsSavingDoc(true);
+                  try {
+                    if (onAddInvestorDocument) {
+                      await Promise.resolve(onAddInvestorDocument(newDoc, selectedTargets));
+                    }
+                    onAddAuditLog({
+                      author: currentAdminName,
+                      date: new Date().toLocaleString('fr-FR'),
+                      actionType: 'create_course',
+                      description: `Ajout du document investisseur "${newDocTitle.trim()}" [${getPublicationBadge(newDoc).label}]`,
+                      entityType: 'subscription'
+                    });
+                    setNewDocTitle('');
+                    setNewDocDesc('');
+                    setNewDocUrl('');
+                    setDocPublishMobile(true);
+                    setDocPublishWebsite(false);
+                    setDocFormError(null);
+                    setIsAddDocOpen(false);
+                  } catch (err) {
+                    setDocFormError(
+                      err instanceof Error ? err.message : "Erreur lors de l'enregistrement du document."
+                    );
+                  } finally {
+                    setIsSavingDoc(false);
+                  }
                 }}
                 className="p-4 rounded-xl bg-cyan-50/60 border border-cyan-200 space-y-3 text-xs"
               >
@@ -8347,19 +9423,39 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   </div>
                 </div>
 
+                {renderDestinationSelector({
+                  mobile: docPublishMobile,
+                  website: docPublishWebsite,
+                  onChangeMobile: (checked) => {
+                    setDocPublishMobile(checked);
+                    if (checked || docPublishWebsite) setDocFormError(null);
+                  },
+                  onChangeWebsite: (checked) => {
+                    setDocPublishWebsite(checked);
+                    if (checked || docPublishMobile) setDocFormError(null);
+                  },
+                  error: docFormError,
+                  subtitle: 'Choisissez sur quelle(s) base(s) publier ce document investisseur.'
+                })}
+
                 <div className="flex justify-end gap-2 pt-1">
                   <button
                     type="button"
-                    onClick={() => setIsAddDocOpen(false)}
-                    className="px-3 py-1.5 rounded-lg bg-slate-200 text-slate-700 font-bold cursor-pointer"
+                    disabled={isSavingDoc}
+                    onClick={() => {
+                      setIsAddDocOpen(false);
+                      setDocFormError(null);
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-slate-200 text-slate-700 font-bold cursor-pointer disabled:opacity-50"
                   >
                     Annuler
                   </button>
                   <button
                     type="submit"
-                    className="px-4 py-1.5 rounded-lg bg-cyan-700 hover:bg-cyan-800 font-bold text-white cursor-pointer shadow-xs"
+                    disabled={isSavingDoc}
+                    className="px-4 py-1.5 rounded-lg bg-cyan-700 hover:bg-cyan-800 font-bold text-white cursor-pointer shadow-xs disabled:opacity-60"
                   >
-                    Enregistrer le Document
+                    {isSavingDoc ? 'Enregistrement…' : 'Enregistrer le Document'}
                   </button>
                 </div>
               </form>
@@ -8379,7 +9475,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         <span className="material-symbols-outlined text-lg">picture_as_pdf</span>
                       </div>
                       <div>
-                        <span className="font-bold text-slate-900 text-xs">{doc.title}</span>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-slate-900 text-xs">{doc.title}</span>
+                          {renderPublicationBadge(doc)}
+                        </div>
                         <div className="text-[10px] text-slate-500">
                           {doc.format} • {doc.size}
                         </div>
@@ -8390,22 +9489,36 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          setConfirmModal({
+                          if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+                            alert('Mode hors ligne : la suppression d’un document nécessite une connexion Internet.');
+                            return;
+                          }
+                          const dest = getPublicationDestinations(doc);
+                          setDeleteEntityModal({
                             isOpen: true,
                             title: 'Supprimer ce document ?',
-                            message: `Supprimer définitivement le document "${doc.title}" ?`,
-                            onConfirm: async () => {
-                              const ok = await Promise.resolve(onDeleteInvestorDocument(doc.id));
+                            itemName: doc.title,
+                            itemMeta: `${doc.format || 'PDF'} • ${doc.size || ''}`,
+                            badgeLabel: getPublicationBadge(doc).label,
+                            deleteMobile: dest.mobile,
+                            deleteWebsite: dest.website,
+                            error: null,
+                            busy: false,
+                            onConfirm: async (targets) => {
+                              const ok = await Promise.resolve(onDeleteInvestorDocument(doc.id, targets));
                               if (ok !== false) {
+                                const targetLabel = getPublicationBadge({
+                                  publishedOnMobile: targets.mobile,
+                                  publishedOnWebsite: targets.website
+                                }).label;
                                 onAddAuditLog({
                                   author: currentAdminName,
                                   date: new Date().toLocaleString('fr-FR'),
                                   actionType: 'delete_course',
-                                  description: `Suppression du document investisseur "${doc.title}"`,
+                                  description: `Suppression du document investisseur "${doc.title}" [${targetLabel}]`,
                                   entityType: 'subscription'
                                 });
                               }
-                              setConfirmModal((prev) => ({ ...prev, isOpen: false }));
                             }
                           });
                         }}
@@ -10616,6 +11729,289 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 className="flex-1 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold text-xs cursor-pointer shadow-sm disabled:opacity-60"
               >
                 {confirmModalBusy ? 'Traitement...' : 'Confirmer'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+          MODAL: SUPPRESSION PRODUIT PAR DESTINATION
+          ========================================================================= */}
+      {deleteProductTargetModal.isOpen && deleteProductTargetModal.product && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fadeIn">
+          <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl p-5 space-y-3.5 border border-slate-200">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="font-syne text-sm font-bold text-slate-900">Supprimer ce produit ?</h3>
+                <p className="text-xs text-slate-600 mt-1">
+                  Produit :{' '}
+                  <span className="font-bold text-slate-900">
+                    {formatProductTitle(deleteProductTargetModal.product.name)}
+                  </span>{' '}
+                  ({deleteProductTargetModal.product.ref})
+                </p>
+              </div>
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-extrabold shrink-0">
+                {getProductPublicationBadge(deleteProductTargetModal.product).label}
+              </span>
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <p className="text-[11px] font-bold text-slate-800">
+                Choisissez où supprimer ce produit :
+              </p>
+
+              <label className="flex items-start gap-2.5 p-2.5 rounded-xl border border-slate-200 bg-slate-50 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={deleteProductTargetModal.deleteMobile}
+                  onChange={(e) =>
+                    setDeleteProductTargetModal((prev) => ({
+                      ...prev,
+                      deleteMobile: e.target.checked,
+                      error: null
+                    }))
+                  }
+                  className="mt-0.5 rounded text-amber-600 focus:ring-0"
+                />
+                <span className="text-xs font-bold text-slate-900">
+                  Application mobile (base principale Supabase)
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2.5 p-2.5 rounded-xl border border-slate-200 bg-slate-50 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={deleteProductTargetModal.deleteWebsite}
+                  onChange={(e) =>
+                    setDeleteProductTargetModal((prev) => ({
+                      ...prev,
+                      deleteWebsite: e.target.checked,
+                      error: null
+                    }))
+                  }
+                  className="mt-0.5 rounded text-amber-600 focus:ring-0"
+                />
+                <span className="text-xs font-bold text-slate-900">
+                  Site officiel (base secondaire siteSupabase)
+                </span>
+              </label>
+            </div>
+
+            {deleteProductTargetModal.error && (
+              <div
+                role="alert"
+                className="p-2 rounded-lg bg-red-50 border border-red-200 text-red-700 text-[11px] font-bold"
+              >
+                {deleteProductTargetModal.error}
+              </div>
+            )}
+
+            <div className="flex gap-2 pt-2">
+              <button
+                type="button"
+                disabled={deleteProductTargetModal.busy}
+                onClick={() =>
+                  setDeleteProductTargetModal({
+                    isOpen: false,
+                    product: null,
+                    deleteMobile: true,
+                    deleteWebsite: false,
+                    error: null,
+                    busy: false
+                  })
+                }
+                className="flex-1 py-2 rounded-lg bg-slate-100 text-slate-700 font-bold text-xs cursor-pointer disabled:opacity-50"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                disabled={deleteProductTargetModal.busy}
+                onClick={async () => {
+                  const targetProd = deleteProductTargetModal.product;
+                  if (!targetProd || deleteProductTargetModal.busy) return;
+                  if (!deleteProductTargetModal.deleteMobile && !deleteProductTargetModal.deleteWebsite) {
+                    setDeleteProductTargetModal((prev) => ({
+                      ...prev,
+                      error: 'Sélectionnez au moins une destination à supprimer.'
+                    }));
+                    return;
+                  }
+                  if (deleteProductTargetModal.deleteWebsite && !effectiveSiteSupabaseConfigured) {
+                    setDeleteProductTargetModal((prev) => ({
+                      ...prev,
+                      error:
+                        'Le client siteSupabase n’est pas configuré (VITE_SITE_SUPABASE_URL et VITE_SITE_SUPABASE_ANON_KEY requis).'
+                    }));
+                    return;
+                  }
+
+                  const deleteTargets: PublishDestinationSelection = {
+                    mobile: deleteProductTargetModal.deleteMobile,
+                    website: deleteProductTargetModal.deleteWebsite
+                  };
+
+                  setDeleteProductTargetModal((prev) => ({ ...prev, busy: true, error: null }));
+                  try {
+                    const deleted = await Promise.resolve(onDeleteProduct(targetProd.id, deleteTargets));
+                    if (deleted !== false) {
+                      const targetLabel = getProductPublicationBadge({
+                        publishedOnMobile: deleteTargets.mobile,
+                        publishedOnWebsite: deleteTargets.website
+                      }).label;
+                      onAddAuditLog({
+                        author: currentAdminName,
+                        date: new Date().toLocaleString('fr-FR'),
+                        actionType: 'delete_product',
+                        description: `Suppression du produit "${targetProd.name}" (${targetProd.ref}) [${targetLabel}]`,
+                        entityType: 'product',
+                        previousState: targetProd,
+                        targetId: targetProd.id
+                      });
+                    }
+                    setDeleteProductTargetModal({
+                      isOpen: false,
+                      product: null,
+                      deleteMobile: true,
+                      deleteWebsite: false,
+                      error: null,
+                      busy: false
+                    });
+                  } catch (err) {
+                    setDeleteProductTargetModal((prev) => ({
+                      ...prev,
+                      busy: false,
+                      error:
+                        err instanceof Error ? err.message : 'Erreur lors de la suppression du produit.'
+                    }));
+                  }
+                }}
+                className="flex-1 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold text-xs cursor-pointer shadow-sm disabled:opacity-60"
+              >
+                {deleteProductTargetModal.busy ? 'Suppression...' : 'Supprimer'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+          MODAL: SUPPRESSION PAR DESTINATION (BOUTIQUES, FORMATIONS, INVESTISSEMENTS)
+          ========================================================================= */}
+      {deleteEntityModal.isOpen && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fadeIn">
+          <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl p-5 space-y-3.5 border border-slate-200">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="font-syne text-sm font-bold text-slate-900">{deleteEntityModal.title}</h3>
+                <p className="text-xs text-slate-600 mt-1">
+                  Élément :{' '}
+                  <span className="font-bold text-slate-900">{deleteEntityModal.itemName}</span>
+                  {deleteEntityModal.itemMeta ? ` (${deleteEntityModal.itemMeta})` : ''}
+                </p>
+              </div>
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-extrabold shrink-0">
+                {deleteEntityModal.badgeLabel}
+              </span>
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <p className="text-[11px] font-bold text-slate-800">
+                Choisissez où supprimer cet élément :
+              </p>
+
+              <label className="flex items-start gap-2.5 p-2.5 rounded-xl border border-slate-200 bg-slate-50 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={deleteEntityModal.deleteMobile}
+                  onChange={(e) =>
+                    setDeleteEntityModal((prev) => ({
+                      ...prev,
+                      deleteMobile: e.target.checked,
+                      error: null
+                    }))
+                  }
+                  className="mt-0.5 rounded text-amber-600 focus:ring-0"
+                />
+                <span className="text-xs font-bold text-slate-900">
+                  Application mobile (base principale Supabase)
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2.5 p-2.5 rounded-xl border border-slate-200 bg-slate-50 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={deleteEntityModal.deleteWebsite}
+                  onChange={(e) =>
+                    setDeleteEntityModal((prev) => ({
+                      ...prev,
+                      deleteWebsite: e.target.checked,
+                      error: null
+                    }))
+                  }
+                  className="mt-0.5 rounded text-amber-600 focus:ring-0"
+                />
+                <span className="text-xs font-bold text-slate-900">
+                  Site officiel (base secondaire siteSupabase)
+                </span>
+              </label>
+            </div>
+
+            {deleteEntityModal.error && (
+              <div
+                role="alert"
+                className="p-2 rounded-lg bg-red-50 border border-red-200 text-red-700 text-[11px] font-bold"
+              >
+                {deleteEntityModal.error}
+              </div>
+            )}
+
+            <div className="flex gap-2 pt-2">
+              <button
+                type="button"
+                disabled={deleteEntityModal.busy}
+                onClick={() =>
+                  setDeleteEntityModal((prev) => ({ ...prev, isOpen: false, error: null, busy: false }))
+                }
+                className="flex-1 py-2 rounded-lg bg-slate-100 text-slate-700 font-bold text-xs cursor-pointer disabled:opacity-50"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                disabled={deleteEntityModal.busy}
+                onClick={async () => {
+                  if (deleteEntityModal.busy) return;
+                  const targetErr = validatePublishTargets({
+                    mobile: deleteEntityModal.deleteMobile,
+                    website: deleteEntityModal.deleteWebsite
+                  });
+                  if (targetErr) {
+                    setDeleteEntityModal((prev) => ({ ...prev, error: targetErr }));
+                    return;
+                  }
+                  setDeleteEntityModal((prev) => ({ ...prev, busy: true, error: null }));
+                  try {
+                    await Promise.resolve(
+                      deleteEntityModal.onConfirm({
+                        mobile: deleteEntityModal.deleteMobile,
+                        website: deleteEntityModal.deleteWebsite
+                      })
+                    );
+                    setDeleteEntityModal((prev) => ({ ...prev, isOpen: false, busy: false, error: null }));
+                  } catch (err) {
+                    setDeleteEntityModal((prev) => ({
+                      ...prev,
+                      busy: false,
+                      error: err instanceof Error ? err.message : 'Erreur réseau lors de la suppression.'
+                    }));
+                  }
+                }}
+                className="flex-1 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold text-xs cursor-pointer shadow-sm disabled:opacity-60"
+              >
+                {deleteEntityModal.busy ? 'Suppression...' : 'Supprimer'}
               </button>
             </div>
           </div>

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Header } from './components/Header.tsx';
 import { Navigation, TabType } from './components/Navigation.tsx';
 import { ScreenAccueil } from './components/ScreenAccueil.tsx';
@@ -61,6 +61,32 @@ import {
   ELECTROTECHNIQUE_GROUPS,
   INFORMATIQUE_GROUPS
 } from './data/mockData.ts';
+import {
+  deleteActivityFromSiteSupabase,
+  deleteBoutiqueFromSiteSupabase,
+  deleteCourseFromSiteSupabase,
+  deleteDocumentFromSiteSupabase,
+  deleteOperationFromSiteSupabase,
+  deleteProductFromSiteSupabase,
+  fetchActivitiesFromSiteSupabase,
+  fetchBoutiquesFromSiteSupabase,
+  fetchCoursesFromSiteSupabase,
+  fetchDocumentsFromSiteSupabase,
+  fetchOperationsFromSiteSupabase,
+  fetchProductsFromSiteSupabase,
+  getProductPublicationDestinations,
+  getPublicationDestinations,
+  isSiteSupabaseConfigured,
+  mergeAdminCatalogProducts,
+  mergeAdminEntitiesByDestination,
+  type PublishDestinationSelection,
+  saveActivityToSiteSupabase,
+  saveBoutiqueToSiteSupabase,
+  saveCourseToSiteSupabase,
+  saveDocumentToSiteSupabase,
+  saveOperationToSiteSupabase,
+  saveProductToSiteSupabase
+} from './utils/siteSupabase.ts';
 import {
   NO_CACHE_FETCH_INIT,
   normalizeClientProduct,
@@ -195,11 +221,84 @@ export default function App() {
 
   // Catalog Products state loaded from 10-min local cache first, then PostgreSQL Neon with degraded fallback
   const [products, setProducts] = useState<Product[]>(() => loadOfflineProducts());
+  const [siteProducts, setSiteProducts] = useState<Product[]>([]);
+  const [siteBoutiques, setSiteBoutiques] = useState<MarketplaceBoutique[]>([]);
+  const [siteCourses, setSiteCourses] = useState<Course[]>([]);
+  const [siteProjects, setSiteProjects] = useState<InvestmentProject[]>([]);
+  const [siteActivities, setSiteActivities] = useState<InvestorActivity[]>([]);
+  const [siteDocuments, setSiteDocuments] = useState<InvestorDocument[]>([]);
+  const siteSupabaseConfigured = isSiteSupabaseConfigured();
   const [isLoadingProducts, setIsLoadingProducts] = useState<boolean>(() => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) return false;
     return !isCatalogCacheFresh();
   });
   const [productsLoadError, setProductsLoadError] = useState<string | null>(null);
+
+  const fetchSiteProductsNow = useCallback(async () => {
+    if (!siteSupabaseConfigured) {
+      setSiteProducts([]);
+      setSiteBoutiques([]);
+      setSiteCourses([]);
+      setSiteProjects([]);
+      setSiteActivities([]);
+      setSiteDocuments([]);
+      return;
+    }
+
+    const [
+      prodRes,
+      boutiquesRes,
+      coursesRes,
+      opsRes,
+      activitiesRes,
+      docsRes
+    ] = await Promise.allSettled([
+      fetchProductsFromSiteSupabase(),
+      fetchBoutiquesFromSiteSupabase(),
+      fetchCoursesFromSiteSupabase(),
+      fetchOperationsFromSiteSupabase(),
+      fetchActivitiesFromSiteSupabase(),
+      fetchDocumentsFromSiteSupabase()
+    ]);
+
+    if (!catalogMountedRef.current) return;
+
+    if (prodRes.status === 'fulfilled') {
+      setSiteProducts(prodRes.value);
+    } else {
+      console.warn('Impossible de charger les produits du site officiel (siteSupabase) :', prodRes.reason);
+    }
+    if (boutiquesRes.status === 'fulfilled') {
+      setSiteBoutiques(boutiquesRes.value);
+    } else {
+      console.warn('Impossible de charger les boutiques du site officiel (siteSupabase) :', boutiquesRes.reason);
+    }
+    if (coursesRes.status === 'fulfilled') {
+      setSiteCourses(coursesRes.value);
+    } else {
+      console.warn('Impossible de charger les formations du site officiel (siteSupabase) :', coursesRes.reason);
+    }
+    if (opsRes.status === 'fulfilled') {
+      setSiteProjects(opsRes.value);
+    } else {
+      console.warn('Impossible de charger les opérations du site officiel (siteSupabase) :', opsRes.reason);
+    }
+    if (activitiesRes.status === 'fulfilled') {
+      setSiteActivities(activitiesRes.value);
+    } else {
+      console.warn('Impossible de charger les activités du site officiel (siteSupabase) :', activitiesRes.reason);
+    }
+    if (docsRes.status === 'fulfilled') {
+      setSiteDocuments(docsRes.value);
+    } else {
+      console.warn('Impossible de charger les documents du site officiel (siteSupabase) :', docsRes.reason);
+    }
+  }, [siteSupabaseConfigured]);
+
+  const adminCatalogProducts = useMemo(
+    () => mergeAdminCatalogProducts(products, siteProducts, siteSupabaseConfigured),
+    [products, siteProducts, siteSupabaseConfigured]
+  );
 
   const applyServerGroups = useCallback(
     (
@@ -455,7 +554,10 @@ export default function App() {
     }
     invalidateCatalogCache();
     void fetchProductsNow(true, true);
-  }, [fetchProductsNow]);
+    if (currentAdminRole) {
+      void fetchSiteProductsNow();
+    }
+  }, [currentAdminRole, fetchProductsNow, fetchSiteProductsNow]);
 
   useEffect(() => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -524,59 +626,168 @@ export default function App() {
     return MARKETPLACE_BOUTIQUES;
   });
 
-  const handleUpdateBoutiqueFlag = (boutiqueId: string, newFlag: string, countryName?: string) => {
-    setMarketplaceBoutiques((prev) => {
-      const next = prev.map((b) =>
-        b.id === boutiqueId
-          ? { ...b, flag: newFlag, country: countryName || b.country }
-          : b
-      );
-      saveOfflineBoutiques(next);
-      markCatalogCacheUpdated();
-      void fetch(withNoCacheParam('/api/admin/boutiques'), {
+  const persistMobileBoutiques = async (
+    nextBoutiques: MarketplaceBoutique[],
+    previousBoutiques: MarketplaceBoutique[]
+  ): Promise<MarketplaceBoutique[]> => {
+    try {
+      const res = await fetch(withNoCacheParam('/api/admin/boutiques'), {
         method: 'PUT',
         ...NO_CACHE_FETCH_INIT,
         headers: {
           ...NO_CACHE_FETCH_INIT.headers,
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify({ boutiques: next })
-      }).catch((err) => {
-        console.error('Unable to persist boutique configuration to PostgreSQL:', err);
+        body: JSON.stringify({ boutiques: nextBoutiques })
       });
-      return next;
-    });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        setMarketplaceBoutiques(previousBoutiques);
+        saveOfflineBoutiques(previousBoutiques);
+        throw new Error(data?.error || 'Mise à jour des boutiques refusée par le serveur principal.');
+      }
+      const persisted = Array.isArray(data.boutiques) ? data.boutiques : nextBoutiques;
+      setMarketplaceBoutiques(persisted);
+      saveOfflineBoutiques(persisted);
+      markCatalogCacheUpdated();
+      return persisted;
+    } catch (err) {
+      setMarketplaceBoutiques(previousBoutiques);
+      saveOfflineBoutiques(previousBoutiques);
+      if (err instanceof Error && err.message) {
+        throw err;
+      }
+      throw new Error('Erreur réseau lors de la sauvegarde des boutiques sur la base principale.');
+    }
   };
 
-  const handleUpdateBoutiqueLogo = (boutiqueId: string, logoUrl: string) => {
-    setMarketplaceBoutiques((prev) => {
-      const next = prev.map((b) =>
-        b.id === boutiqueId ? { ...b, logoUrl } : b
+  const handleAdminSaveBoutique = async (
+    boutique: MarketplaceBoutique,
+    targets?: PublishDestinationSelection
+  ) => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      throw new Error('Connexion Internet requise : impossible de modifier une boutique en mode hors ligne.');
+    }
+    const existingMerged =
+      marketplaceBoutiques.find((b) => b.id === boutique.id) ||
+      siteBoutiques.find((b) => b.id === boutique.id);
+    const effectiveTargets = targets ?? getPublicationDestinations(existingMerged ?? boutique);
+
+    if (!effectiveTargets.mobile && !effectiveTargets.website) {
+      throw new Error(
+        'Sélectionnez au moins une destination de publication (Application mobile et/ou Site officiel).'
       );
+    }
+
+    const cleanBoutique: MarketplaceBoutique = {
+      ...boutique,
+      publishedOnMobile: effectiveTargets.mobile,
+      publishedOnWebsite: effectiveTargets.website
+    };
+
+    if (effectiveTargets.mobile) {
+      const previous = marketplaceBoutiques;
+      const exists = previous.some((b) => b.id === cleanBoutique.id);
+      const next = exists
+        ? previous.map((b) => (b.id === cleanBoutique.id ? cleanBoutique : b))
+        : [...previous, cleanBoutique];
+      setMarketplaceBoutiques(next);
       saveOfflineBoutiques(next);
-      markCatalogCacheUpdated();
-      void fetch(withNoCacheParam('/api/admin/boutiques'), {
-        method: 'PUT',
-        ...NO_CACHE_FETCH_INIT,
-        headers: {
-          ...NO_CACHE_FETCH_INIT.headers,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ boutiques: next })
-      })
-        .then((res) => res.json().catch(() => null))
-        .then((data) => {
-          if (data?.success && Array.isArray(data.boutiques)) {
-            setMarketplaceBoutiques(data.boutiques);
-            saveOfflineBoutiques(data.boutiques);
-            markCatalogCacheUpdated();
-          }
-        })
-        .catch((err) => {
-          console.error('Unable to persist boutique logo to PostgreSQL:', err);
-        });
-      return next;
-    });
+      await persistMobileBoutiques(next, previous);
+    }
+
+    if (effectiveTargets.website) {
+      const savedSite = await saveBoutiqueToSiteSupabase(cleanBoutique);
+      setSiteBoutiques((prev) => {
+        const exists = prev.some((b) => b.id === savedSite.id);
+        return exists
+          ? prev.map((b) => (b.id === savedSite.id ? savedSite : b))
+          : [...prev, savedSite];
+      });
+    }
+  };
+
+  const handleAdminDeleteBoutique = async (
+    boutiqueId: string,
+    targets?: PublishDestinationSelection
+  ): Promise<boolean> => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      throw new Error('Connexion Internet requise : impossible de supprimer une boutique en mode hors ligne.');
+    }
+    const existsMobile = marketplaceBoutiques.some((b) => b.id === boutiqueId);
+    const existsWebsite = siteBoutiques.some((b) => b.id === boutiqueId);
+    const effectiveTargets = targets ?? {
+      mobile: existsMobile || !existsWebsite,
+      website: existsWebsite
+    };
+    if (!effectiveTargets.mobile && !effectiveTargets.website) {
+      throw new Error('Sélectionnez au moins une destination pour la suppression de la boutique.');
+    }
+
+    if (effectiveTargets.mobile) {
+      const previous = marketplaceBoutiques;
+      const next = previous.filter((b) => b.id !== boutiqueId);
+      setMarketplaceBoutiques(next);
+      saveOfflineBoutiques(next);
+      await persistMobileBoutiques(next, previous);
+    }
+
+    if (effectiveTargets.website) {
+      await deleteBoutiqueFromSiteSupabase(boutiqueId);
+      setSiteBoutiques((prev) => prev.filter((b) => b.id !== boutiqueId));
+    }
+
+    return true;
+  };
+
+  const handleUpdateBoutiqueFlag = async (
+    boutiqueId: string,
+    newFlag: string,
+    countryName?: string,
+    targets?: PublishDestinationSelection
+  ) => {
+    const mobileTarget = marketplaceBoutiques.find((b) => b.id === boutiqueId);
+    const siteTarget = siteBoutiques.find((b) => b.id === boutiqueId);
+    const base = mobileTarget || siteTarget;
+    if (!base) return;
+    const updated: MarketplaceBoutique = {
+      ...base,
+      flag: newFlag,
+      country: countryName || base.country
+    };
+    const effectiveTargets = targets ?? {
+      mobile: Boolean(mobileTarget) || !siteTarget,
+      website: Boolean(siteTarget)
+    };
+    try {
+      await handleAdminSaveBoutique(updated, effectiveTargets);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Erreur lors de la mise à jour du drapeau de la boutique.');
+    }
+  };
+
+  const handleUpdateBoutiqueLogo = async (
+    boutiqueId: string,
+    logoUrl: string,
+    targets?: PublishDestinationSelection
+  ) => {
+    const mobileTarget = marketplaceBoutiques.find((b) => b.id === boutiqueId);
+    const siteTarget = siteBoutiques.find((b) => b.id === boutiqueId);
+    const base = mobileTarget || siteTarget;
+    if (!base) return;
+    const updated: MarketplaceBoutique = {
+      ...base,
+      logoUrl
+    };
+    const effectiveTargets = targets ?? {
+      mobile: Boolean(mobileTarget) || !siteTarget,
+      website: Boolean(siteTarget)
+    };
+    try {
+      await handleAdminSaveBoutique(updated, effectiveTargets);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Erreur lors de la mise à jour du logo de la boutique.');
+    }
   };
 
   // Wallets isolated per investor email
@@ -1785,6 +1996,31 @@ export default function App() {
     } catch {}
   }, [investorDocuments]);
 
+  const adminBoutiques = useMemo(
+    () => mergeAdminEntitiesByDestination(marketplaceBoutiques, siteBoutiques, siteSupabaseConfigured),
+    [marketplaceBoutiques, siteBoutiques, siteSupabaseConfigured]
+  );
+
+  const adminCourses = useMemo(
+    () => mergeAdminEntitiesByDestination(adminCoursesList ?? courses, siteCourses, siteSupabaseConfigured),
+    [adminCoursesList, courses, siteCourses, siteSupabaseConfigured]
+  );
+
+  const adminProjects = useMemo(
+    () => mergeAdminEntitiesByDestination(projects, siteProjects, siteSupabaseConfigured),
+    [projects, siteProjects, siteSupabaseConfigured]
+  );
+
+  const adminInvestorActivities = useMemo(
+    () => mergeAdminEntitiesByDestination(investorActivities, siteActivities, siteSupabaseConfigured),
+    [investorActivities, siteActivities, siteSupabaseConfigured]
+  );
+
+  const adminInvestorDocuments = useMemo(
+    () => mergeAdminEntitiesByDestination(investorDocuments, siteDocuments, siteSupabaseConfigured),
+    [investorDocuments, siteDocuments, siteSupabaseConfigured]
+  );
+
   useEffect(() => {
     let active = true;
     let refreshTimer: number | undefined;
@@ -1901,6 +2137,7 @@ export default function App() {
 
       const [
         ,
+        ,
         adminOperationData,
         adminFundData,
         adminAuditData,
@@ -1915,6 +2152,9 @@ export default function App() {
       ] = await Promise.all([
         shouldFetchPublic
           ? fetchProductsNow(false, forcePublicRefresh || Boolean(currentAdminRole))
+          : Promise.resolve(),
+        currentAdminRole && siteSupabaseConfigured
+          ? fetchSiteProductsNow()
           : Promise.resolve(),
         canReadAdminOperations
           ? fetchSnapshot<{ operations: InvestmentProject[] }>('/api/admin/operations', controller.signal)
@@ -2275,114 +2515,236 @@ export default function App() {
     }
   };
 
-  const handleAdminUpdateProduct = async (updated: Product) => {
+  const handleAdminUpdateProduct = async (
+    updated: Product,
+    targets?: PublishDestinationSelection
+  ) => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       alert('Connexion Internet requise : impossible de modifier un produit en mode hors ligne.');
       return;
     }
-    const cleanUpdated = normalizeClientProduct(updated);
-    const previous = products;
-    setProducts((prev) => prev.map((p) => (p.id === cleanUpdated.id ? cleanUpdated : p)));
-    try {
-      const res = await fetch(withNoCacheParam(`/api/admin/products/${encodeURIComponent(cleanUpdated.id)}`), {
-        method: 'PUT',
-        ...NO_CACHE_FETCH_INIT,
-        headers: {
-          ...NO_CACHE_FETCH_INIT.headers,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(cleanUpdated)
+    const effectiveTargets = targets ?? getProductPublicationDestinations(updated);
+    if (!effectiveTargets.mobile && !effectiveTargets.website) {
+      const msg = 'Sélectionnez au moins une destination de publication (Application mobile et/ou Site officiel).';
+      alert(msg);
+      throw new Error(msg);
+    }
+
+    const cleanUpdated = normalizeClientProduct({
+      ...updated,
+      publishedOnMobile: effectiveTargets.mobile,
+      publishedOnWebsite: effectiveTargets.website
+    });
+    const previousMobile = products;
+    const previousSite = siteProducts;
+
+    if (effectiveTargets.mobile) {
+      setProducts((prev) => {
+        const exists = prev.some((p) => p.id === cleanUpdated.id);
+        return exists
+          ? prev.map((p) => (p.id === cleanUpdated.id ? cleanUpdated : p))
+          : [cleanUpdated, ...prev];
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.success) {
-        setProducts(previous);
-        alert(data.error || 'La mise à jour du produit a été refusée par le serveur.');
-        return;
-      }
-      if (data.product) {
-        const normalizedServer = normalizeClientProduct(data.product);
-        setProducts((prev) => {
-          const next = prev.map((p) => (p.id === cleanUpdated.id ? normalizedServer : p));
-          saveOfflineProducts(next);
-          markCatalogCacheUpdated();
-          return next;
+      try {
+        const res = await fetch(withNoCacheParam(`/api/admin/products/${encodeURIComponent(cleanUpdated.id)}`), {
+          method: 'PUT',
+          ...NO_CACHE_FETCH_INIT,
+          headers: {
+            ...NO_CACHE_FETCH_INIT.headers,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify(cleanUpdated)
         });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+          setProducts(previousMobile);
+          const msg = data.error || 'La mise à jour du produit a été refusée par le serveur.';
+          alert(msg);
+          throw new Error(msg);
+        }
+        if (data.product) {
+          const normalizedServer = normalizeClientProduct({
+            ...data.product,
+            publishedOnMobile: true,
+            publishedOnWebsite: effectiveTargets.website
+          });
+          setProducts((prev) => {
+            const exists = prev.some((p) => p.id === cleanUpdated.id);
+            const next = exists
+              ? prev.map((p) => (p.id === cleanUpdated.id ? normalizedServer : p))
+              : [normalizedServer, ...prev];
+            saveOfflineProducts(next);
+            markCatalogCacheUpdated();
+            return next;
+          });
+        }
+      } catch (err) {
+        setProducts(previousMobile);
+        if (!(err instanceof Error && err.message)) {
+          alert('Impossible de contacter le serveur pour mettre à jour le produit.');
+        }
+        throw err;
       }
-    } catch {
-      setProducts(previous);
-      alert('Impossible de contacter le serveur pour mettre à jour le produit.');
+    }
+
+    if (effectiveTargets.website) {
+      try {
+        const savedSiteProd = await saveProductToSiteSupabase(cleanUpdated);
+        setSiteProducts((prev) => {
+          const exists = prev.some((p) => p.id === savedSiteProd.id);
+          return exists
+            ? prev.map((p) => (p.id === savedSiteProd.id ? savedSiteProd : p))
+            : [savedSiteProd, ...prev];
+        });
+      } catch (err) {
+        setSiteProducts(previousSite);
+        const msg = err instanceof Error ? err.message : 'Erreur lors de la mise à jour sur siteSupabase.';
+        alert(msg);
+        throw err instanceof Error ? err : new Error(msg);
+      }
     }
   };
 
-  const handleAdminAddProduct = async (newProd: Product) => {
+  const handleAdminAddProduct = async (
+    newProd: Product,
+    targets?: PublishDestinationSelection
+  ) => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       alert('Connexion Internet requise : impossible d’ajouter un produit en mode hors ligne.');
       return;
     }
-    const cleanNewProd = normalizeClientProduct(newProd);
-    const previous = products;
-    setProducts((prev) => [cleanNewProd, ...prev]);
-    try {
-      const res = await fetch(withNoCacheParam('/api/admin/products'), {
-        method: 'POST',
-        ...NO_CACHE_FETCH_INIT,
-        headers: {
-          ...NO_CACHE_FETCH_INIT.headers,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(cleanNewProd)
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.success) {
-        setProducts(previous);
-        alert(data.error || 'L’ajout du produit a été refusé par le serveur.');
-        return;
-      }
-      if (data.product) {
-        const normalizedServer = normalizeClientProduct(data.product);
-        setProducts((prev) => {
-          const next = [
-            normalizedServer,
-            ...prev.filter((p) => p.id !== cleanNewProd.id && p.id !== normalizedServer.id)
-          ];
-          saveOfflineProducts(next);
-          markCatalogCacheUpdated();
-          return next;
+    const effectiveTargets = targets ?? { mobile: true, website: false };
+    if (!effectiveTargets.mobile && !effectiveTargets.website) {
+      const msg = 'Sélectionnez au moins une destination de publication (Application mobile et/ou Site officiel).';
+      alert(msg);
+      throw new Error(msg);
+    }
+
+    const cleanNewProd = normalizeClientProduct({
+      ...newProd,
+      publishedOnMobile: effectiveTargets.mobile,
+      publishedOnWebsite: effectiveTargets.website
+    });
+    const previousMobile = products;
+    const previousSite = siteProducts;
+    let persistedProduct = cleanNewProd;
+
+    if (effectiveTargets.mobile) {
+      setProducts((prev) => [cleanNewProd, ...prev]);
+      try {
+        const res = await fetch(withNoCacheParam('/api/admin/products'), {
+          method: 'POST',
+          ...NO_CACHE_FETCH_INIT,
+          headers: {
+            ...NO_CACHE_FETCH_INIT.headers,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify(cleanNewProd)
         });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+          setProducts(previousMobile);
+          const msg = data.error || 'L’ajout du produit a été refusé par le serveur.';
+          alert(msg);
+          throw new Error(msg);
+        }
+        if (data.product) {
+          const normalizedServer = normalizeClientProduct({
+            ...data.product,
+            publishedOnMobile: true,
+            publishedOnWebsite: effectiveTargets.website
+          });
+          persistedProduct = normalizedServer;
+          setProducts((prev) => {
+            const next = [
+              normalizedServer,
+              ...prev.filter((p) => p.id !== cleanNewProd.id && p.id !== normalizedServer.id)
+            ];
+            saveOfflineProducts(next);
+            markCatalogCacheUpdated();
+            return next;
+          });
+        }
+      } catch (err) {
+        setProducts(previousMobile);
+        if (!(err instanceof Error && err.message)) {
+          alert('Impossible de contacter le serveur pour enregistrer le produit.');
+        }
+        throw err;
       }
-    } catch {
-      setProducts(previous);
-      alert('Impossible de contacter le serveur pour enregistrer le produit.');
+    }
+
+    if (effectiveTargets.website) {
+      try {
+        const savedSiteProd = await saveProductToSiteSupabase(persistedProduct);
+        setSiteProducts((prev) => [
+          savedSiteProd,
+          ...prev.filter((p) => p.id !== savedSiteProd.id)
+        ]);
+      } catch (err) {
+        setSiteProducts(previousSite);
+        const msg = err instanceof Error ? err.message : 'Erreur lors de la publication sur siteSupabase.';
+        alert(msg);
+        throw err instanceof Error ? err : new Error(msg);
+      }
     }
   };
 
-  const handleAdminDeleteProduct = async (id: string): Promise<boolean> => {
+  const handleAdminDeleteProduct = async (
+    id: string,
+    targets?: PublishDestinationSelection
+  ): Promise<boolean> => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       alert('Connexion Internet requise : impossible de supprimer un produit en mode hors ligne.');
       return false;
     }
-    try {
-      const res = await fetch(withNoCacheParam(`/api/admin/products/${encodeURIComponent(id)}`), {
-        method: 'DELETE',
-        ...NO_CACHE_FETCH_INIT
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || data.success === false) {
-        alert(data.error || 'Suppression du produit refusée par le serveur.');
-        return false;
-      }
-      setProducts((prev) => {
-        const next = prev.filter((p) => p.id !== id);
-        saveOfflineProducts(next);
-        return next;
-      });
-      setSelectedProduct((prev) => (prev?.id === id ? null : prev));
-      invalidateCatalogCache();
-      return true;
-    } catch {
-      alert('Erreur réseau lors de la suppression du produit.');
+    const existsMobile = products.some((p) => p.id === id);
+    const existsWebsite = siteProducts.some((p) => p.id === id);
+    const effectiveTargets = targets ?? {
+      mobile: existsMobile || !existsWebsite,
+      website: existsWebsite
+    };
+
+    if (!effectiveTargets.mobile && !effectiveTargets.website) {
+      alert('Sélectionnez au moins une destination pour la suppression.');
       return false;
     }
+
+    if (effectiveTargets.mobile) {
+      try {
+        const res = await fetch(withNoCacheParam(`/api/admin/products/${encodeURIComponent(id)}`), {
+          method: 'DELETE',
+          ...NO_CACHE_FETCH_INIT
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.success === false) {
+          alert(data.error || 'Suppression du produit refusée par le serveur.');
+          return false;
+        }
+        setProducts((prev) => {
+          const next = prev.filter((p) => p.id !== id);
+          saveOfflineProducts(next);
+          return next;
+        });
+        setSelectedProduct((prev) => (prev?.id === id ? null : prev));
+        invalidateCatalogCache();
+      } catch {
+        alert('Erreur réseau lors de la suppression du produit.');
+        return false;
+      }
+    }
+
+    if (effectiveTargets.website) {
+      try {
+        await deleteProductFromSiteSupabase(id);
+        setSiteProducts((prev) => prev.filter((p) => p.id !== id));
+      } catch (err) {
+        alert(err instanceof Error ? err.message : 'Erreur lors de la suppression sur siteSupabase.');
+        return false;
+      }
+    }
+
+    return true;
   };
 
   const handleAdminImportProducts = async (
@@ -2461,99 +2823,228 @@ export default function App() {
     };
   };
 
-  const handleAdminUpdateCourse = async (updated: Course) => {
-    const previous = courses;
-    const previousAdmin = adminCoursesList;
-    const publicSafeUpdated: Course = { ...updated, accessUrl: undefined, hasAccessUrl: Boolean(updated.accessUrl || updated.hasAccessUrl) };
-    setCourses((prev) => prev.map((c) => (c.id === updated.id ? publicSafeUpdated : c)));
-    setAdminCoursesList((prev) => (prev ? prev.map((c) => (c.id === updated.id ? updated : c)) : prev));
-    try {
-      const res = await fetch(`/api/admin/courses/${encodeURIComponent(updated.id)}`, {
-        method: 'PUT',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updated)
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.success) {
-        setCourses(previous);
-        setAdminCoursesList(previousAdmin);
-        alert(data.error || 'Mise à jour de la formation refusée par le serveur.');
-        return;
-      }
-      if (data.course) {
-        const saved: Course = data.course;
-        const savedPublic: Course = { ...saved, accessUrl: undefined, hasAccessUrl: Boolean(saved.accessUrl) };
-        setCourses((prev) => prev.map((c) => (c.id === saved.id ? savedPublic : c)));
-        setAdminCoursesList((prev) => (prev ? prev.map((c) => (c.id === saved.id ? saved : c)) : prev));
-      }
-      invalidateCatalogCache();
-    } catch {
-      setCourses(previous);
-      setAdminCoursesList(previousAdmin);
-      alert('Erreur réseau lors de la mise à jour de la formation.');
+  const handleAdminUpdateCourse = async (
+    updated: Course,
+    targets?: PublishDestinationSelection
+  ) => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      throw new Error('Connexion Internet requise : impossible de modifier une formation en mode hors ligne.');
     }
-  };
-
-  const handleAdminAddCourse = async (newCourse: Course) => {
-    const previous = courses;
-    const previousAdmin = adminCoursesList;
-    const publicSafeNew: Course = { ...newCourse, accessUrl: undefined, hasAccessUrl: Boolean(newCourse.accessUrl || newCourse.hasAccessUrl) };
-    setCourses((prev) => [publicSafeNew, ...prev]);
-    setAdminCoursesList((prev) => (prev ? [newCourse, ...prev] : [newCourse, ...previous]));
-    try {
-      const res = await fetch('/api/admin/courses', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newCourse)
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.success) {
-        setCourses(previous);
-        setAdminCoursesList(previousAdmin);
-        alert(data.error || 'Création de la formation refusée par le serveur.');
-        return;
-      }
-      if (data.course) {
-        const saved: Course = data.course;
-        const savedPublic: Course = { ...saved, accessUrl: undefined, hasAccessUrl: Boolean(saved.accessUrl) };
-        setCourses((prev) => [savedPublic, ...prev.filter((c) => c.id !== newCourse.id && c.id !== saved.id)]);
-        setAdminCoursesList((prev) =>
-          prev ? [saved, ...prev.filter((c) => c.id !== newCourse.id && c.id !== saved.id)] : [saved, ...previous]
-        );
-      }
-      invalidateCatalogCache();
-    } catch {
-      setCourses(previous);
-      setAdminCoursesList(previousAdmin);
-      alert('Erreur réseau lors de l’ajout de la formation.');
+    const effectiveTargets = targets ?? getPublicationDestinations(updated);
+    if (!effectiveTargets.mobile && !effectiveTargets.website) {
+      throw new Error(
+        'Sélectionnez au moins une destination de publication (Application mobile et/ou Site officiel).'
+      );
     }
-  };
 
-  const handleAdminDeleteCourse = async (id: string): Promise<boolean> => {
-    try {
-      const res = await fetch(withNoCacheParam(`/api/admin/courses/${encodeURIComponent(id)}`), {
-        method: 'DELETE',
-        ...NO_CACHE_FETCH_INIT
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || data.success === false) {
-        alert(data.error || 'Suppression de la formation refusée par le serveur.');
-        return false;
-      }
+    const cleanUpdated: Course = {
+      ...updated,
+      publishedOnMobile: effectiveTargets.mobile,
+      publishedOnWebsite: effectiveTargets.website
+    };
+
+    if (effectiveTargets.mobile) {
+      const previous = courses;
+      const previousAdmin = adminCoursesList;
+      const publicSafeUpdated: Course = {
+        ...cleanUpdated,
+        accessUrl: undefined,
+        hasAccessUrl: Boolean(cleanUpdated.accessUrl || cleanUpdated.hasAccessUrl)
+      };
       setCourses((prev) => {
-        const next = prev.filter((c) => c.id !== id);
-        saveOfflineCourses(next);
-        return next;
+        const exists = prev.some((c) => c.id === cleanUpdated.id);
+        return exists
+          ? prev.map((c) => (c.id === cleanUpdated.id ? publicSafeUpdated : c))
+          : [publicSafeUpdated, ...prev];
       });
-      setAdminCoursesList((prev) => (prev ? prev.filter((c) => c.id !== id) : prev));
-      invalidateCatalogCache();
-      return true;
-    } catch {
-      alert('Erreur réseau lors de la suppression de la formation.');
-      return false;
+      setAdminCoursesList((prev) => {
+        if (!prev) return prev;
+        const exists = prev.some((c) => c.id === cleanUpdated.id);
+        return exists
+          ? prev.map((c) => (c.id === cleanUpdated.id ? cleanUpdated : c))
+          : [cleanUpdated, ...prev];
+      });
+      try {
+        const res = await fetch(`/api/admin/courses/${encodeURIComponent(cleanUpdated.id)}`, {
+          method: 'PUT',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(cleanUpdated)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+          setCourses(previous);
+          setAdminCoursesList(previousAdmin);
+          throw new Error(data.error || 'Mise à jour de la formation refusée par le serveur principal.');
+        }
+        if (data.course) {
+          const saved: Course = {
+            ...data.course,
+            publishedOnMobile: true,
+            publishedOnWebsite: effectiveTargets.website
+          };
+          const savedPublic: Course = {
+            ...saved,
+            accessUrl: undefined,
+            hasAccessUrl: Boolean(saved.accessUrl)
+          };
+          setCourses((prev) => {
+            const exists = prev.some((c) => c.id === saved.id);
+            return exists ? prev.map((c) => (c.id === saved.id ? savedPublic : c)) : [savedPublic, ...prev];
+          });
+          setAdminCoursesList((prev) => {
+            if (!prev) return prev;
+            const exists = prev.some((c) => c.id === saved.id);
+            return exists ? prev.map((c) => (c.id === saved.id ? saved : c)) : [saved, ...prev];
+          });
+        }
+        invalidateCatalogCache();
+      } catch (err) {
+        setCourses(previous);
+        setAdminCoursesList(previousAdmin);
+        if (err instanceof Error && err.message) throw err;
+        throw new Error('Erreur réseau lors de la mise à jour de la formation sur la base principale.');
+      }
     }
+
+    if (effectiveTargets.website) {
+      const savedSiteCourse = await saveCourseToSiteSupabase(cleanUpdated);
+      setSiteCourses((prev) => {
+        const exists = prev.some((c) => c.id === savedSiteCourse.id);
+        return exists
+          ? prev.map((c) => (c.id === savedSiteCourse.id ? savedSiteCourse : c))
+          : [savedSiteCourse, ...prev];
+      });
+    }
+  };
+
+  const handleAdminAddCourse = async (
+    newCourse: Course,
+    targets?: PublishDestinationSelection
+  ) => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      throw new Error('Connexion Internet requise : impossible de créer une formation en mode hors ligne.');
+    }
+    const effectiveTargets = targets ?? { mobile: true, website: false };
+    if (!effectiveTargets.mobile && !effectiveTargets.website) {
+      throw new Error(
+        'Sélectionnez au moins une destination de publication (Application mobile et/ou Site officiel).'
+      );
+    }
+
+    const cleanNewCourse: Course = {
+      ...newCourse,
+      publishedOnMobile: effectiveTargets.mobile,
+      publishedOnWebsite: effectiveTargets.website
+    };
+    let persistedCourse = cleanNewCourse;
+
+    if (effectiveTargets.mobile) {
+      const previous = courses;
+      const previousAdmin = adminCoursesList;
+      const publicSafeNew: Course = {
+        ...cleanNewCourse,
+        accessUrl: undefined,
+        hasAccessUrl: Boolean(cleanNewCourse.accessUrl || cleanNewCourse.hasAccessUrl)
+      };
+      setCourses((prev) => [publicSafeNew, ...prev]);
+      setAdminCoursesList((prev) => (prev ? [cleanNewCourse, ...prev] : [cleanNewCourse, ...previous]));
+      try {
+        const res = await fetch('/api/admin/courses', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(cleanNewCourse)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+          setCourses(previous);
+          setAdminCoursesList(previousAdmin);
+          throw new Error(data.error || 'Création de la formation refusée par le serveur principal.');
+        }
+        if (data.course) {
+          const saved: Course = {
+            ...data.course,
+            publishedOnMobile: true,
+            publishedOnWebsite: effectiveTargets.website
+          };
+          persistedCourse = saved;
+          const savedPublic: Course = {
+            ...saved,
+            accessUrl: undefined,
+            hasAccessUrl: Boolean(saved.accessUrl)
+          };
+          setCourses((prev) => [savedPublic, ...prev.filter((c) => c.id !== cleanNewCourse.id && c.id !== saved.id)]);
+          setAdminCoursesList((prev) =>
+            prev
+              ? [saved, ...prev.filter((c) => c.id !== cleanNewCourse.id && c.id !== saved.id)]
+              : [saved, ...previous]
+          );
+        }
+        invalidateCatalogCache();
+      } catch (err) {
+        setCourses(previous);
+        setAdminCoursesList(previousAdmin);
+        if (err instanceof Error && err.message) throw err;
+        throw new Error('Erreur réseau lors de l’ajout de la formation sur la base principale.');
+      }
+    }
+
+    if (effectiveTargets.website) {
+      const savedSiteCourse = await saveCourseToSiteSupabase(persistedCourse);
+      setSiteCourses((prev) => [
+        savedSiteCourse,
+        ...prev.filter((c) => c.id !== savedSiteCourse.id)
+      ]);
+    }
+  };
+
+  const handleAdminDeleteCourse = async (
+    id: string,
+    targets?: PublishDestinationSelection
+  ): Promise<boolean> => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      throw new Error('Connexion Internet requise : impossible de supprimer une formation en mode hors ligne.');
+    }
+    const existsMobile = (adminCoursesList ?? courses).some((c) => c.id === id);
+    const existsWebsite = siteCourses.some((c) => c.id === id);
+    const effectiveTargets = targets ?? {
+      mobile: existsMobile || !existsWebsite,
+      website: existsWebsite
+    };
+    if (!effectiveTargets.mobile && !effectiveTargets.website) {
+      throw new Error('Sélectionnez au moins une destination pour la suppression.');
+    }
+
+    if (effectiveTargets.mobile) {
+      try {
+        const res = await fetch(withNoCacheParam(`/api/admin/courses/${encodeURIComponent(id)}`), {
+          method: 'DELETE',
+          ...NO_CACHE_FETCH_INIT
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.success === false) {
+          throw new Error(data.error || 'Suppression de la formation refusée par le serveur principal.');
+        }
+        setCourses((prev) => {
+          const next = prev.filter((c) => c.id !== id);
+          saveOfflineCourses(next);
+          return next;
+        });
+        setAdminCoursesList((prev) => (prev ? prev.filter((c) => c.id !== id) : prev));
+        invalidateCatalogCache();
+      } catch (err) {
+        if (err instanceof Error && err.message) throw err;
+        throw new Error('Erreur réseau lors de la suppression de la formation.');
+      }
+    }
+
+    if (effectiveTargets.website) {
+      await deleteCourseFromSiteSupabase(id);
+      setSiteCourses((prev) => prev.filter((c) => c.id !== id));
+    }
+
+    return true;
   };
 
   const handleCourseEnrollmentCreated = (
@@ -2642,49 +3133,124 @@ export default function App() {
     }
   };
 
-  const handleAdminUpdateProject = async (updated: InvestmentProject) => {
-    const previous = projects;
-    setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
-    try {
-      const res = await fetch(`/api/admin/operations/${encodeURIComponent(updated.id)}`, {
-        method: 'PUT',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updated)
+  const handleAdminUpdateProject = async (
+    updated: InvestmentProject,
+    targets?: PublishDestinationSelection
+  ) => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      throw new Error('Connexion Internet requise : impossible de modifier une opération en mode hors ligne.');
+    }
+    const effectiveTargets = targets ?? getPublicationDestinations(updated);
+    if (!effectiveTargets.mobile && !effectiveTargets.website) {
+      throw new Error(
+        'Sélectionnez au moins une destination de publication (Application mobile et/ou Site officiel).'
+      );
+    }
+
+    const cleanUpdated: InvestmentProject = {
+      ...updated,
+      publishedOnMobile: effectiveTargets.mobile,
+      publishedOnWebsite: effectiveTargets.website
+    };
+
+    if (effectiveTargets.mobile) {
+      const previous = projects;
+      setProjects((prev) => {
+        const exists = prev.some((p) => p.id === cleanUpdated.id);
+        return exists
+          ? prev.map((p) => (p.id === cleanUpdated.id ? cleanUpdated : p))
+          : [cleanUpdated, ...prev];
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.success) {
+      try {
+        const res = await fetch(`/api/admin/operations/${encodeURIComponent(cleanUpdated.id)}`, {
+          method: 'PUT',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(cleanUpdated)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+          setProjects(previous);
+          throw new Error(data.error || 'Mise à jour de l’opération refusée par le serveur principal.');
+        }
+      } catch (err) {
         setProjects(previous);
-        alert(data.error || 'Mise à jour de l’opération refusée par le serveur.');
+        if (err instanceof Error && err.message) throw err;
+        throw new Error('Erreur réseau lors de la mise à jour de l’opération sur la base principale.');
       }
-    } catch {
-      setProjects(previous);
-      alert('Erreur réseau lors de la mise à jour de l’opération.');
+    }
+
+    if (effectiveTargets.website) {
+      const savedSiteOp = await saveOperationToSiteSupabase(cleanUpdated);
+      setSiteProjects((prev) => {
+        const exists = prev.some((p) => p.id === savedSiteOp.id);
+        return exists
+          ? prev.map((p) => (p.id === savedSiteOp.id ? savedSiteOp : p))
+          : [savedSiteOp, ...prev];
+      });
     }
   };
 
-  const handleAdminAddProject = async (newProj: InvestmentProject) => {
-    const previous = projects;
-    setProjects((prev) => [newProj, ...prev]);
-    try {
-      const res = await fetch('/api/admin/operations', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newProj)
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.success) {
+  const handleAdminAddProject = async (
+    newProj: InvestmentProject,
+    targets?: PublishDestinationSelection
+  ) => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      throw new Error('Connexion Internet requise : impossible de créer une opération en mode hors ligne.');
+    }
+    const effectiveTargets = targets ?? { mobile: true, website: false };
+    if (!effectiveTargets.mobile && !effectiveTargets.website) {
+      throw new Error(
+        'Sélectionnez au moins une destination de publication (Application mobile et/ou Site officiel).'
+      );
+    }
+
+    const cleanNewProj: InvestmentProject = {
+      ...newProj,
+      publishedOnMobile: effectiveTargets.mobile,
+      publishedOnWebsite: effectiveTargets.website
+    };
+    let persistedProj = cleanNewProj;
+
+    if (effectiveTargets.mobile) {
+      const previous = projects;
+      setProjects((prev) => [cleanNewProj, ...prev]);
+      try {
+        const res = await fetch('/api/admin/operations', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(cleanNewProj)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+          setProjects(previous);
+          throw new Error(data.error || 'Création de l’opération refusée par le serveur principal.');
+        }
+        if (data.operation) {
+          persistedProj = {
+            ...data.operation,
+            publishedOnMobile: true,
+            publishedOnWebsite: effectiveTargets.website
+          };
+          setProjects((prev) => [
+            persistedProj,
+            ...prev.filter((p) => p.id !== cleanNewProj.id && p.id !== persistedProj.id)
+          ]);
+        }
+      } catch (err) {
         setProjects(previous);
-        alert(data.error || 'Création de l’opération refusée par le serveur.');
-        return;
+        if (err instanceof Error && err.message) throw err;
+        throw new Error('Erreur réseau lors de la création de l’opération sur la base principale.');
       }
-      if (data.operation) {
-        setProjects((prev) => [data.operation, ...prev.filter((p) => p.id !== newProj.id && p.id !== data.operation.id)]);
-      }
-    } catch {
-      setProjects(previous);
-      alert('Erreur réseau lors de la création de l’opération.');
+    }
+
+    if (effectiveTargets.website) {
+      const savedSiteOp = await saveOperationToSiteSupabase(persistedProj);
+      setSiteProjects((prev) => [
+        savedSiteOp,
+        ...prev.filter((p) => p.id !== savedSiteOp.id)
+      ]);
     }
   };
 
@@ -3173,28 +3739,51 @@ export default function App() {
     }
   };
 
-  const handleAdminDeleteProject = async (projectId: string): Promise<boolean> => {
-    try {
-      const res = await fetch(withNoCacheParam(`/api/admin/operations/${encodeURIComponent(projectId)}`), {
-        method: 'DELETE',
-        ...NO_CACHE_FETCH_INIT
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || data.success === false) {
-        alert(data.error || 'Suppression de l’opération refusée.');
-        return false;
-      }
-      setProjects((prev) => {
-        const next = prev.filter((p) => p.id !== projectId);
-        saveOfflineProjects(next);
-        return next;
-      });
-      invalidateCatalogCache();
-      return true;
-    } catch {
-      alert('Erreur réseau lors de la suppression de l’opération.');
-      return false;
+  const handleAdminDeleteProject = async (
+    projectId: string,
+    targets?: PublishDestinationSelection
+  ): Promise<boolean> => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      throw new Error('Connexion Internet requise : impossible de supprimer une opération en mode hors ligne.');
     }
+    const existsMobile = projects.some((p) => p.id === projectId);
+    const existsWebsite = siteProjects.some((p) => p.id === projectId);
+    const effectiveTargets = targets ?? {
+      mobile: existsMobile || !existsWebsite,
+      website: existsWebsite
+    };
+    if (!effectiveTargets.mobile && !effectiveTargets.website) {
+      throw new Error('Sélectionnez au moins une destination pour la suppression.');
+    }
+
+    if (effectiveTargets.mobile) {
+      try {
+        const res = await fetch(withNoCacheParam(`/api/admin/operations/${encodeURIComponent(projectId)}`), {
+          method: 'DELETE',
+          ...NO_CACHE_FETCH_INIT
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.success === false) {
+          throw new Error(data.error || 'Suppression de l’opération refusée.');
+        }
+        setProjects((prev) => {
+          const next = prev.filter((p) => p.id !== projectId);
+          saveOfflineProjects(next);
+          return next;
+        });
+        invalidateCatalogCache();
+      } catch (err) {
+        if (err instanceof Error && err.message) throw err;
+        throw new Error('Erreur réseau lors de la suppression de l’opération.');
+      }
+    }
+
+    if (effectiveTargets.website) {
+      await deleteOperationFromSiteSupabase(projectId);
+      setSiteProjects((prev) => prev.filter((p) => p.id !== projectId));
+    }
+
+    return true;
   };
 
   const handleAdminDeleteProfitDistribution = async (distId: string): Promise<boolean> => {
@@ -3427,118 +4016,240 @@ export default function App() {
   };
 
   // Investor Activities & Documents Handlers
-  const handleAdminAddActivity = async (act: InvestorActivity) => {
-    const previous = investorActivities;
-    setInvestorActivities((prev) => [act, ...prev]);
-    try {
-      const res = await fetch(withNoCacheParam('/api/admin/activities'), {
-        method: 'POST',
-        ...NO_CACHE_FETCH_INIT,
-        headers: {
-          ...NO_CACHE_FETCH_INIT.headers,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(act)
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.success) {
+  const handleAdminAddActivity = async (
+    act: InvestorActivity,
+    targets?: PublishDestinationSelection
+  ) => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      throw new Error('Connexion Internet requise : impossible de publier une activité en mode hors ligne.');
+    }
+    const effectiveTargets = targets ?? { mobile: true, website: false };
+    if (!effectiveTargets.mobile && !effectiveTargets.website) {
+      throw new Error(
+        'Sélectionnez au moins une destination de publication (Application mobile et/ou Site officiel).'
+      );
+    }
+
+    const cleanAct: InvestorActivity = {
+      ...act,
+      publishedOnMobile: effectiveTargets.mobile,
+      publishedOnWebsite: effectiveTargets.website
+    };
+    let persistedAct = cleanAct;
+
+    if (effectiveTargets.mobile) {
+      const previous = investorActivities;
+      setInvestorActivities((prev) => [cleanAct, ...prev]);
+      try {
+        const res = await fetch(withNoCacheParam('/api/admin/activities'), {
+          method: 'POST',
+          ...NO_CACHE_FETCH_INIT,
+          headers: {
+            ...NO_CACHE_FETCH_INIT.headers,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify(cleanAct)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+          setInvestorActivities(previous);
+          throw new Error(data.error || 'Publication de l’activité refusée par le serveur principal.');
+        }
+        if (data.activity) {
+          persistedAct = {
+            ...data.activity,
+            publishedOnMobile: true,
+            publishedOnWebsite: effectiveTargets.website
+          };
+          setInvestorActivities((prev) => {
+            const next = [
+              persistedAct,
+              ...prev.filter((a) => a.id !== cleanAct.id && a.id !== persistedAct.id)
+            ];
+            saveOfflineActivities(next);
+            return next;
+          });
+        }
+        invalidateCatalogCache();
+      } catch (err) {
         setInvestorActivities(previous);
-        alert(data.error || 'Publication de l’activité refusée par le serveur.');
-        return;
+        if (err instanceof Error && err.message) throw err;
+        throw new Error('Erreur réseau lors de la publication de l’activité sur la base principale.');
       }
-      if (data.activity) {
+    }
+
+    if (effectiveTargets.website) {
+      const savedSiteAct = await saveActivityToSiteSupabase(persistedAct);
+      setSiteActivities((prev) => [
+        savedSiteAct,
+        ...prev.filter((a) => a.id !== savedSiteAct.id)
+      ]);
+    }
+  };
+
+  const handleAdminDeleteActivity = async (
+    actId: string,
+    targets?: PublishDestinationSelection
+  ): Promise<boolean> => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      throw new Error('Connexion Internet requise : impossible de supprimer une activité en mode hors ligne.');
+    }
+    const existsMobile = investorActivities.some((a) => a.id === actId);
+    const existsWebsite = siteActivities.some((a) => a.id === actId);
+    const effectiveTargets = targets ?? {
+      mobile: existsMobile || !existsWebsite,
+      website: existsWebsite
+    };
+    if (!effectiveTargets.mobile && !effectiveTargets.website) {
+      throw new Error('Sélectionnez au moins une destination pour la suppression.');
+    }
+
+    if (effectiveTargets.mobile) {
+      try {
+        const res = await fetch(withNoCacheParam(`/api/admin/activities/${encodeURIComponent(actId)}`), {
+          method: 'DELETE',
+          ...NO_CACHE_FETCH_INIT
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.success === false) {
+          throw new Error(data.error || 'Suppression de l’activité refusée.');
+        }
         setInvestorActivities((prev) => {
-          const next = [data.activity, ...prev.filter((a) => a.id !== act.id && a.id !== data.activity.id)];
+          const next = prev.filter((a) => a.id !== actId);
           saveOfflineActivities(next);
           return next;
         });
+        invalidateCatalogCache();
+      } catch (err) {
+        if (err instanceof Error && err.message) throw err;
+        throw new Error('Erreur réseau lors de la suppression de l’activité.');
       }
-      invalidateCatalogCache();
-    } catch {
-      setInvestorActivities(previous);
-      alert('Erreur réseau lors de la publication de l’activité.');
     }
+
+    if (effectiveTargets.website) {
+      await deleteActivityFromSiteSupabase(actId);
+      setSiteActivities((prev) => prev.filter((a) => a.id !== actId));
+    }
+
+    return true;
   };
 
-  const handleAdminDeleteActivity = async (actId: string): Promise<boolean> => {
-    try {
-      const res = await fetch(withNoCacheParam(`/api/admin/activities/${encodeURIComponent(actId)}`), {
-        method: 'DELETE',
-        ...NO_CACHE_FETCH_INIT
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || data.success === false) {
-        alert(data.error || 'Suppression de l’activité refusée.');
-        return false;
-      }
-      setInvestorActivities((prev) => {
-        const next = prev.filter((a) => a.id !== actId);
-        saveOfflineActivities(next);
-        return next;
-      });
-      invalidateCatalogCache();
-      return true;
-    } catch {
-      alert('Erreur réseau lors de la suppression de l’activité.');
-      return false;
+  const handleAdminAddDocument = async (
+    doc: InvestorDocument,
+    targets?: PublishDestinationSelection
+  ) => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      throw new Error('Connexion Internet requise : impossible de publier un document en mode hors ligne.');
     }
-  };
+    const effectiveTargets = targets ?? { mobile: true, website: false };
+    if (!effectiveTargets.mobile && !effectiveTargets.website) {
+      throw new Error(
+        'Sélectionnez au moins une destination de publication (Application mobile et/ou Site officiel).'
+      );
+    }
 
-  const handleAdminAddDocument = async (doc: InvestorDocument) => {
-    const previous = investorDocuments;
-    setInvestorDocuments((prev) => [doc, ...prev]);
-    try {
-      const res = await fetch(withNoCacheParam('/api/admin/documents'), {
-        method: 'POST',
-        ...NO_CACHE_FETCH_INIT,
-        headers: {
-          ...NO_CACHE_FETCH_INIT.headers,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(doc)
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.success) {
+    const cleanDoc: InvestorDocument = {
+      ...doc,
+      publishedOnMobile: effectiveTargets.mobile,
+      publishedOnWebsite: effectiveTargets.website
+    };
+    let persistedDoc = cleanDoc;
+
+    if (effectiveTargets.mobile) {
+      const previous = investorDocuments;
+      setInvestorDocuments((prev) => [cleanDoc, ...prev]);
+      try {
+        const res = await fetch(withNoCacheParam('/api/admin/documents'), {
+          method: 'POST',
+          ...NO_CACHE_FETCH_INIT,
+          headers: {
+            ...NO_CACHE_FETCH_INIT.headers,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify(cleanDoc)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+          setInvestorDocuments(previous);
+          throw new Error(data.error || 'Publication du document refusée par le serveur principal.');
+        }
+        if (data.document) {
+          persistedDoc = {
+            ...data.document,
+            publishedOnMobile: true,
+            publishedOnWebsite: effectiveTargets.website
+          };
+          setInvestorDocuments((prev) => {
+            const next = [
+              persistedDoc,
+              ...prev.filter((d) => d.id !== cleanDoc.id && d.id !== persistedDoc.id)
+            ];
+            saveOfflineDocuments(next);
+            return next;
+          });
+        }
+        invalidateCatalogCache();
+      } catch (err) {
         setInvestorDocuments(previous);
-        alert(data.error || 'Publication du document refusée par le serveur.');
-        return;
+        if (err instanceof Error && err.message) throw err;
+        throw new Error('Erreur réseau lors de l’ajout du document sur la base principale.');
       }
-      if (data.document) {
+    }
+
+    if (effectiveTargets.website) {
+      const savedSiteDoc = await saveDocumentToSiteSupabase(persistedDoc);
+      setSiteDocuments((prev) => [
+        savedSiteDoc,
+        ...prev.filter((d) => d.id !== savedSiteDoc.id)
+      ]);
+    }
+  };
+
+  const handleAdminDeleteDocument = async (
+    docId: string,
+    targets?: PublishDestinationSelection
+  ): Promise<boolean> => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      throw new Error('Connexion Internet requise : impossible de supprimer un document en mode hors ligne.');
+    }
+    const existsMobile = investorDocuments.some((d) => d.id === docId);
+    const existsWebsite = siteDocuments.some((d) => d.id === docId);
+    const effectiveTargets = targets ?? {
+      mobile: existsMobile || !existsWebsite,
+      website: existsWebsite
+    };
+    if (!effectiveTargets.mobile && !effectiveTargets.website) {
+      throw new Error('Sélectionnez au moins une destination pour la suppression.');
+    }
+
+    if (effectiveTargets.mobile) {
+      try {
+        const res = await fetch(withNoCacheParam(`/api/admin/documents/${encodeURIComponent(docId)}`), {
+          method: 'DELETE',
+          ...NO_CACHE_FETCH_INIT
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.success === false) {
+          throw new Error(data.error || 'Suppression du document refusée.');
+        }
         setInvestorDocuments((prev) => {
-          const next = [data.document, ...prev.filter((d) => d.id !== doc.id && d.id !== data.document.id)];
+          const next = prev.filter((d) => d.id !== docId);
           saveOfflineDocuments(next);
           return next;
         });
+        invalidateCatalogCache();
+      } catch (err) {
+        if (err instanceof Error && err.message) throw err;
+        throw new Error('Erreur réseau lors de la suppression du document.');
       }
-      invalidateCatalogCache();
-    } catch {
-      setInvestorDocuments(previous);
-      alert('Erreur réseau lors de l’ajout du document.');
     }
-  };
 
-  const handleAdminDeleteDocument = async (docId: string): Promise<boolean> => {
-    try {
-      const res = await fetch(withNoCacheParam(`/api/admin/documents/${encodeURIComponent(docId)}`), {
-        method: 'DELETE',
-        ...NO_CACHE_FETCH_INIT
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || data.success === false) {
-        alert(data.error || 'Suppression du document refusée.');
-        return false;
-      }
-      setInvestorDocuments((prev) => {
-        const next = prev.filter((d) => d.id !== docId);
-        saveOfflineDocuments(next);
-        return next;
-      });
-      invalidateCatalogCache();
-      return true;
-    } catch {
-      alert('Erreur réseau lors de la suppression du document.');
-      return false;
+    if (effectiveTargets.website) {
+      await deleteDocumentFromSiteSupabase(docId);
+      setSiteDocuments((prev) => prev.filter((d) => d.id !== docId));
     }
+
+    return true;
   };
 
   // Total Reset Handler (Remise à zéro Totale)
@@ -4220,7 +4931,8 @@ export default function App() {
             onChangeHeroVideoUrl={setHeroVideoUrl}
             formationsVideoUrl={formationsVideoUrl}
             onChangeFormationsVideoUrl={setFormationsVideoUrl}
-            products={products}
+            products={adminCatalogProducts}
+            siteSupabaseConfigured={siteSupabaseConfigured}
             isLoadingProducts={isLoadingProducts}
             onRefreshProducts={handleManualCatalogRefresh}
             onUpdateProduct={handleAdminUpdateProduct}
@@ -4228,7 +4940,7 @@ export default function App() {
             onDeleteProduct={handleAdminDeleteProduct}
             onImportProducts={handleAdminImportProducts}
             onOptimizeImages={handleAdminOptimizeImages}
-            courses={adminCoursesList ?? courses}
+            courses={adminCourses}
             onUpdateCourse={handleAdminUpdateCourse}
             onAddCourse={handleAdminAddCourse}
             onDeleteCourse={handleAdminDeleteCourse}
@@ -4240,7 +4952,7 @@ export default function App() {
             onApproveSubscription={handleAdminApproveSubscription}
             onForceValidateSubscription={handleAdminForceValidateSubscription}
             onRejectSubscription={handleAdminRejectSubscription}
-            projects={projects}
+            projects={adminProjects}
             onUpdateProject={handleAdminUpdateProject}
             onAddProject={handleAdminAddProject}
             registeredInvestors={registeredInvestors}
@@ -4276,10 +4988,10 @@ export default function App() {
             onDeleteAuditLog={handleAdminDeleteAuditLog}
             onClearAuditLogs={handleAdminClearAuditLogs}
             onTotalReset={handleAdminTotalReset}
-            investorActivities={investorActivities}
+            investorActivities={adminInvestorActivities}
             onAddInvestorActivity={handleAdminAddActivity}
             onDeleteInvestorActivity={handleAdminDeleteActivity}
-            investorDocuments={investorDocuments}
+            investorDocuments={adminInvestorDocuments}
             onAddInvestorDocument={handleAdminAddDocument}
             onDeleteInvestorDocument={handleAdminDeleteDocument}
             fundRequests={fundRequests}
@@ -4299,7 +5011,9 @@ export default function App() {
             onDeleteInvestorMessage={handleAdminDeleteInvestorMessage}
             onClearInvestorMessages={handleAdminClearInvestorMessages}
             onPurgeTestData={handleAdminPurgeTestData}
-            marketplaceBoutiques={marketplaceBoutiques}
+            marketplaceBoutiques={adminBoutiques}
+            onSaveBoutique={handleAdminSaveBoutique}
+            onDeleteBoutique={handleAdminDeleteBoutique}
             onUpdateBoutiqueFlag={handleUpdateBoutiqueFlag}
             onUpdateBoutiqueLogo={handleUpdateBoutiqueLogo}
             onArchiveRestored={() => {

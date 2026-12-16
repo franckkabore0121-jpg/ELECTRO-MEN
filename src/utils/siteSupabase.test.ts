@@ -1,0 +1,405 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import type {
+  Course,
+  InvestmentProject,
+  InvestorActivity,
+  InvestorDocument,
+  MarketplaceBoutique,
+  Product
+} from '../data/mockData.ts';
+import {
+  createSiteSupabaseClient,
+  deleteActivityFromSiteSupabase,
+  deleteBoutiqueFromSiteSupabase,
+  deleteCourseFromSiteSupabase,
+  deleteDocumentFromSiteSupabase,
+  deleteOperationFromSiteSupabase,
+  deleteProductFromSiteSupabase,
+  fetchActivitiesFromSiteSupabase,
+  fetchBoutiquesFromSiteSupabase,
+  fetchCoursesFromSiteSupabase,
+  fetchDocumentsFromSiteSupabase,
+  fetchOperationsFromSiteSupabase,
+  fetchProductsFromSiteSupabase,
+  getProductPublicationBadge,
+  getProductPublicationDestinations,
+  getPublicationBadge,
+  mergeAdminCatalogProducts,
+  mergeAdminEntitiesByDestination,
+  saveActivityToSiteSupabase,
+  saveBoutiqueToSiteSupabase,
+  saveCourseToSiteSupabase,
+  saveDocumentToSiteSupabase,
+  saveOperationToSiteSupabase,
+  saveProductToSiteSupabase
+} from './siteSupabase.ts';
+
+function buildSampleProduct(overrides: Partial<Product> = {}): Product {
+  return {
+    id: 'prod-sample-1',
+    ref: 'REF-SAMPLE-1',
+    name: 'Onduleur Hybride 5kVA',
+    brand: 'ELECTRO-MEN',
+    category: 'energie',
+    categoryLabel: 'Énergie & Onduleurs',
+    domain: 'electrotechnique',
+    subGroup: 'energie',
+    price: 450000,
+    stock: 4,
+    stockStatus: 'in_stock',
+    inStock: true,
+    description: 'Onduleur solaire hybride haute performance.',
+    specs: ['5000W', '48V', 'MPPT 100A'],
+    hasRealPhoto: false,
+    ...overrides
+  };
+}
+
+function buildSampleBoutique(overrides: Partial<MarketplaceBoutique> = {}): MarketplaceBoutique {
+  return {
+    id: 'btq-sample-1',
+    name: 'ELECTRO-MEN Énergie',
+    category: 'electrotechnique',
+    categoryLabel: 'Électrotechnique',
+    location: 'Ouagadougou',
+    country: 'Burkina Faso',
+    countryCode: 'BF',
+    flag: '🇧🇫',
+    activities: 'Onduleurs, tableaux industriels, solaire',
+    tabId: 'boutique_electrotechnique',
+    status: 'Actif',
+    ...overrides
+  };
+}
+
+function buildSampleCourse(overrides: Partial<Course> = {}): Course {
+  return {
+    id: 'course-sample-1',
+    title: 'Automatisme Industriel Siemens S7',
+    category: 'Électrotechnique',
+    domain: 'electrotechnique',
+    level: 'Intermédiaire',
+    duration: '8 semaines',
+    coursesCount: 10,
+    modulesCount: 10,
+    price: 75000,
+    isFree: false,
+    description: 'Programmation PLC et diagnostic de pannes.',
+    syllabus: [],
+    status: 'published',
+    isPublished: true,
+    ...overrides
+  };
+}
+
+function buildSampleOperation(overrides: Partial<InvestmentProject> = {}): InvestmentProject {
+  return {
+    id: 'op-sample-1',
+    ref: 'OP-2026-01',
+    title: 'Déploiement Kits Solaires PME',
+    category: 'Électrotechnique',
+    sector: 'Électrotechnique',
+    categoryStyle: 'cyan',
+    yield: '18% / an',
+    yieldType: 'Dividendes trimestriels',
+    description: 'Approvisionnement et installation de systèmes hybrides.',
+    duration: '12 Mois',
+    risk: 'Faible',
+    riskColor: 'emerald',
+    targetAmount: 10000000,
+    collectedAmount: 2500000,
+    percent: 25,
+    distribution: 'Trimestrielle',
+    investorsCount: 12,
+    isPublished: true,
+    status: 'published',
+    offerStatus: 'Ouvert',
+    sharePrice: 50000,
+    availableShares: 200,
+    subscribedShares: 50,
+    ...overrides
+  };
+}
+
+function buildSampleActivity(overrides: Partial<InvestorActivity> = {}): InvestorActivity {
+  return {
+    id: 'act-sample-1',
+    title: 'Réception conteneur onduleurs 5kVA',
+    description: 'Arrivée de 120 unités au dépôt central.',
+    sector: 'Électrotechnique',
+    badge: 'Logistique',
+    date: '2026-12-10',
+    ...overrides
+  };
+}
+
+function buildSampleDocument(overrides: Partial<InvestorDocument> = {}): InvestorDocument {
+  return {
+    id: 'doc-sample-1',
+    title: 'Rapport Trimestriel T4 2026',
+    description: 'Bilan complet des rendements distribués.',
+    format: 'PDF',
+    size: '1.4 Mo',
+    url: 'https://example.com/rapport-t4.pdf',
+    date: '2026-12-12',
+    ...overrides
+  };
+}
+
+function createMockSupabaseTableClient(rows: Record<string, unknown>[]) {
+  const maybeSingleMock = vi.fn().mockImplementation(async () => ({
+    data: rows[0] ?? null,
+    error: null
+  }));
+  const selectAfterUpsertMock = vi.fn().mockReturnValue({ maybeSingle: maybeSingleMock });
+  const upsertMock = vi.fn().mockImplementation((payload: Record<string, unknown>) => {
+    rows[0] = payload;
+    return { select: selectAfterUpsertMock };
+  });
+  const selectAllMock = vi.fn().mockImplementation(async () => ({ data: rows, error: null }));
+  const eqMock = vi.fn().mockResolvedValue({ error: null });
+  const deleteMock = vi.fn().mockReturnValue({ eq: eqMock });
+
+  const fromMock = vi.fn().mockReturnValue({
+    upsert: upsertMock,
+    select: selectAllMock,
+    delete: deleteMock
+  });
+
+  return {
+    client: { from: fromMock } as unknown as SupabaseClient,
+    fromMock,
+    upsertMock,
+    selectAllMock,
+    deleteMock,
+    eqMock
+  };
+}
+
+describe('siteSupabase secondary client and destination helpers', () => {
+  it('returns null when VITE_SITE_SUPABASE_URL or VITE_SITE_SUPABASE_ANON_KEY is missing or invalid', () => {
+    expect(createSiteSupabaseClient(undefined, undefined)).toBeNull();
+    expect(createSiteSupabaseClient('https://site.supabase.co', '')).toBeNull();
+    expect(createSiteSupabaseClient('', 'anon-key')).toBeNull();
+    expect(createSiteSupabaseClient('not-a-valid-url', 'anon-key')).toBeNull();
+
+    const validClient = createSiteSupabaseClient(
+      'https://example-site.supabase.co',
+      'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.test'
+    );
+    expect(validClient).not.toBeNull();
+  });
+
+  it('computes Mobile, Site web, and Mobile + Site web badges accurately', () => {
+    const mobileOnly = buildSampleProduct({
+      publishedOnMobile: true,
+      publishedOnWebsite: false
+    });
+    const websiteOnly = buildSampleProduct({
+      publishedOnMobile: false,
+      publishedOnWebsite: true
+    });
+    const both = buildSampleProduct({
+      publishedOnMobile: true,
+      publishedOnWebsite: true
+    });
+
+    expect(getProductPublicationDestinations(mobileOnly)).toEqual({
+      mobile: true,
+      website: false
+    });
+    expect(getProductPublicationBadge(mobileOnly).label).toBe('Mobile');
+
+    expect(getProductPublicationDestinations(websiteOnly)).toEqual({
+      mobile: false,
+      website: true
+    });
+    expect(getProductPublicationBadge(websiteOnly).label).toBe('Site web');
+
+    expect(getProductPublicationDestinations(both)).toEqual({
+      mobile: true,
+      website: true
+    });
+    expect(getProductPublicationBadge(both).label).toBe('Mobile + Site web');
+  });
+
+  it('merges mobile and website catalogs cleanly for the admin product list', () => {
+    const mobileOnly = buildSampleProduct({ id: 'p-mobile', name: 'Produit Mobile' });
+    const sharedMobile = buildSampleProduct({ id: 'p-shared', name: 'Produit Partagé' });
+    const sharedWebsite = buildSampleProduct({
+      id: 'p-shared',
+      name: 'Produit Partagé',
+      publishedOnWebsite: true
+    });
+    const websiteOnly = buildSampleProduct({
+      id: 'p-web',
+      name: 'Produit Site Web',
+      publishedOnWebsite: true
+    });
+
+    const merged = mergeAdminCatalogProducts(
+      [mobileOnly, sharedMobile],
+      [sharedWebsite, websiteOnly],
+      true
+    );
+
+    expect(merged).toHaveLength(3);
+    expect(getProductPublicationBadge(merged.find((p) => p.id === 'p-mobile')!).label).toBe('Mobile');
+    expect(getProductPublicationBadge(merged.find((p) => p.id === 'p-shared')!).label).toBe(
+      'Mobile + Site web'
+    );
+    expect(getProductPublicationBadge(merged.find((p) => p.id === 'p-web')!).label).toBe('Site web');
+  });
+
+  it('merges boutiques, courses, operations, activities, and documents across Mobile and Site web destinations', () => {
+    const mergedBoutiques = mergeAdminEntitiesByDestination(
+      [buildSampleBoutique({ id: 'b-mob' }), buildSampleBoutique({ id: 'b-both' })],
+      [buildSampleBoutique({ id: 'b-both' }), buildSampleBoutique({ id: 'b-web' })],
+      true
+    );
+    expect(mergedBoutiques).toHaveLength(3);
+    expect(getPublicationBadge(mergedBoutiques.find((b) => b.id === 'b-mob')).label).toBe('Mobile');
+    expect(getPublicationBadge(mergedBoutiques.find((b) => b.id === 'b-both')).label).toBe('Mobile + Site web');
+    expect(getPublicationBadge(mergedBoutiques.find((b) => b.id === 'b-web')).label).toBe('Site web');
+
+    const mergedCourses = mergeAdminEntitiesByDestination(
+      [buildSampleCourse({ id: 'c-mob' })],
+      [buildSampleCourse({ id: 'c-web' })],
+      true
+    );
+    expect(mergedCourses).toHaveLength(2);
+    expect(getPublicationBadge(mergedCourses.find((c) => c.id === 'c-mob')).label).toBe('Mobile');
+    expect(getPublicationBadge(mergedCourses.find((c) => c.id === 'c-web')).label).toBe('Site web');
+
+    const mergedOperations = mergeAdminEntitiesByDestination(
+      [buildSampleOperation({ id: 'op-both' })],
+      [buildSampleOperation({ id: 'op-both' })],
+      true
+    );
+    expect(mergedOperations).toHaveLength(1);
+    expect(getPublicationBadge(mergedOperations[0]).label).toBe('Mobile + Site web');
+
+    const mergedWithoutSiteConfig = mergeAdminEntitiesByDestination(
+      [buildSampleActivity({ id: 'act-1' })],
+      [buildSampleActivity({ id: 'act-web-ignored' })],
+      false
+    );
+    expect(mergedWithoutSiteConfig).toHaveLength(1);
+    expect(getPublicationBadge(mergedWithoutSiteConfig[0]).label).toBe('Mobile');
+  });
+
+  it('saves, fetches, and deletes products cleanly on siteSupabase without touching primary DB', async () => {
+    const sample = buildSampleProduct({ id: 'p-web-1', name: 'Automate PLC S7' });
+    const mock = createMockSupabaseTableClient([{ ...sample, isPublished: true }]);
+
+    const saved = await saveProductToSiteSupabase(sample, mock.client);
+    expect(mock.fromMock).toHaveBeenCalledWith('products');
+    expect(mock.upsertMock).toHaveBeenCalledTimes(1);
+    expect(saved.publishedOnWebsite).toBe(true);
+
+    const fetched = await fetchProductsFromSiteSupabase(mock.client);
+    expect(fetched).toHaveLength(1);
+    expect(fetched[0].id).toBe('p-web-1');
+    expect(fetched[0].publishedOnWebsite).toBe(true);
+
+    await deleteProductFromSiteSupabase('p-web-1', mock.client);
+    expect(mock.deleteMock).toHaveBeenCalledTimes(1);
+    expect(mock.eqMock).toHaveBeenCalledWith('id', 'p-web-1');
+  });
+
+  it('saves, fetches, and deletes boutiques, courses, operations, activities, and documents on siteSupabase', async () => {
+    const boutique = buildSampleBoutique();
+    const boutiqueMock = createMockSupabaseTableClient([]);
+    const savedBoutique = await saveBoutiqueToSiteSupabase(boutique, boutiqueMock.client);
+    expect(boutiqueMock.fromMock).toHaveBeenCalledWith('boutiques');
+    expect(savedBoutique.publishedOnWebsite).toBe(true);
+    expect((await fetchBoutiquesFromSiteSupabase(boutiqueMock.client))[0].id).toBe(boutique.id);
+    await deleteBoutiqueFromSiteSupabase(boutique.id, boutiqueMock.client);
+    expect(boutiqueMock.eqMock).toHaveBeenCalledWith('id', boutique.id);
+
+    const course = buildSampleCourse();
+    const courseMock = createMockSupabaseTableClient([]);
+    const savedCourse = await saveCourseToSiteSupabase(course, courseMock.client);
+    expect(courseMock.fromMock).toHaveBeenCalledWith('courses');
+    expect(savedCourse.publishedOnWebsite).toBe(true);
+    expect((await fetchCoursesFromSiteSupabase(courseMock.client))[0].id).toBe(course.id);
+    await deleteCourseFromSiteSupabase(course.id, courseMock.client);
+    expect(courseMock.eqMock).toHaveBeenCalledWith('id', course.id);
+
+    const operation = buildSampleOperation();
+    const opMock = createMockSupabaseTableClient([]);
+    const savedOp = await saveOperationToSiteSupabase(operation, opMock.client);
+    expect(opMock.fromMock).toHaveBeenCalledWith('investment_operations');
+    expect(savedOp.publishedOnWebsite).toBe(true);
+    expect((await fetchOperationsFromSiteSupabase(opMock.client))[0].id).toBe(operation.id);
+    await deleteOperationFromSiteSupabase(operation.id, opMock.client);
+    expect(opMock.eqMock).toHaveBeenCalledWith('id', operation.id);
+
+    const activity = buildSampleActivity();
+    const actMock = createMockSupabaseTableClient([]);
+    const savedAct = await saveActivityToSiteSupabase(activity, actMock.client);
+    expect(actMock.fromMock).toHaveBeenCalledWith('investor_activities');
+    expect(savedAct.publishedOnWebsite).toBe(true);
+    expect((await fetchActivitiesFromSiteSupabase(actMock.client))[0].id).toBe(activity.id);
+    await deleteActivityFromSiteSupabase(activity.id, actMock.client);
+    expect(actMock.eqMock).toHaveBeenCalledWith('id', activity.id);
+
+    const doc = buildSampleDocument();
+    const docMock = createMockSupabaseTableClient([]);
+    const savedDoc = await saveDocumentToSiteSupabase(doc, docMock.client);
+    expect(docMock.fromMock).toHaveBeenCalledWith('investor_documents');
+    expect(savedDoc.publishedOnWebsite).toBe(true);
+    expect((await fetchDocumentsFromSiteSupabase(docMock.client))[0].id).toBe(doc.id);
+    await deleteDocumentFromSiteSupabase(doc.id, docMock.client);
+    expect(docMock.eqMock).toHaveBeenCalledWith('id', doc.id);
+  });
+
+  it('rejects explicitly when siteSupabase is null on write or delete across all entities', async () => {
+    const sample = buildSampleProduct();
+    await expect(saveProductToSiteSupabase(sample, null)).rejects.toThrow(/siteSupabase/i);
+    await expect(deleteProductFromSiteSupabase(sample.id, null)).rejects.toThrow(/siteSupabase/i);
+
+    const boutique = buildSampleBoutique();
+    await expect(saveBoutiqueToSiteSupabase(boutique, null)).rejects.toThrow(/siteSupabase/i);
+    await expect(deleteBoutiqueFromSiteSupabase(boutique.id, null)).rejects.toThrow(/siteSupabase/i);
+
+    const course = buildSampleCourse();
+    await expect(saveCourseToSiteSupabase(course, null)).rejects.toThrow(/siteSupabase/i);
+    await expect(deleteCourseFromSiteSupabase(course.id, null)).rejects.toThrow(/siteSupabase/i);
+
+    const operation = buildSampleOperation();
+    await expect(saveOperationToSiteSupabase(operation, null)).rejects.toThrow(/siteSupabase/i);
+    await expect(deleteOperationFromSiteSupabase(operation.id, null)).rejects.toThrow(/siteSupabase/i);
+
+    const activity = buildSampleActivity();
+    await expect(saveActivityToSiteSupabase(activity, null)).rejects.toThrow(/siteSupabase/i);
+    await expect(deleteActivityFromSiteSupabase(activity.id, null)).rejects.toThrow(/siteSupabase/i);
+
+    const doc = buildSampleDocument();
+    await expect(saveDocumentToSiteSupabase(doc, null)).rejects.toThrow(/siteSupabase/i);
+    await expect(deleteDocumentFromSiteSupabase(doc.id, null)).rejects.toThrow(/siteSupabase/i);
+  });
+
+  it('surfaces explicit non-crashing French errors when Supabase returns an error or network rejects', async () => {
+    const failingFromMock = vi.fn().mockReturnValue({
+      select: vi.fn().mockRejectedValue(new Error('Failed to fetch')),
+      upsert: vi.fn().mockReturnValue({
+        select: vi.fn().mockReturnValue({
+          maybeSingle: vi.fn().mockResolvedValue({ data: null, error: { message: 'permission denied' } })
+        })
+      }),
+      delete: vi.fn().mockReturnValue({
+        eq: vi.fn().mockRejectedValue(new TypeError('NetworkError when attempting to fetch resource'))
+      })
+    });
+    const failingClient = { from: failingFromMock } as unknown as SupabaseClient;
+
+    await expect(fetchCoursesFromSiteSupabase(failingClient)).rejects.toThrow(/Failed to fetch/i);
+    await expect(saveOperationToSiteSupabase(buildSampleOperation(), failingClient)).rejects.toThrow(
+      /permission denied/i
+    );
+    await expect(deleteBoutiqueFromSiteSupabase('btq-1', failingClient)).rejects.toThrow(/NetworkError/i);
+  });
+});
+
