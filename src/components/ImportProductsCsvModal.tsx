@@ -893,7 +893,7 @@ export const ImportProductsCsvModal: React.FC<ImportProductsCsvModalProps> = ({
                   onClick={() => downloadProductsCsvTemplate()}
                   className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  <span className="material-symbols-outlined text-base text-cyan-700">download</span>
+                  <span className="material-symbols-outlined text-base text-[#8A6304]">download</span>
                   <span>Télécharger un modèle CSV</span>
                 </button>
               </div>
@@ -912,8 +912,8 @@ export const ImportProductsCsvModal: React.FC<ImportProductsCsvModalProps> = ({
                 }}
                 className={`rounded-xl border-2 border-dashed p-4 text-center transition-colors ${
                   isDragOver
-                    ? 'border-cyan-500 bg-cyan-50/70'
-                    : 'border-slate-300 bg-white hover:border-slate-400'
+                    ? 'border-[#C59B27] bg-[#FBF7EC]'
+                    : 'border-slate-300 bg-white hover:border-[#D4AF37]/60'
                 }`}
               >
                 <input
@@ -928,7 +928,7 @@ export const ImportProductsCsvModal: React.FC<ImportProductsCsvModalProps> = ({
                   id="csv-products-file-input"
                 />
                 <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
-                  <span className="material-symbols-outlined text-3xl text-cyan-700">csv</span>
+                  <span className="material-symbols-outlined text-3xl text-[#9A6F07]">csv</span>
                   <div className="text-left">
                     <p className="text-xs font-bold text-slate-900">
                       {selectedFileName

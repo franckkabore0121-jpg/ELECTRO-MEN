@@ -1261,9 +1261,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       <span
         className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border shrink-0 whitespace-nowrap ${
           badge.label === 'Mobile + Site web'
-            ? 'bg-[#0284C7] text-white border-[#0369A1]'
+            ? 'bg-[#121317] text-[#EBC867] border-[#D4AF37]/60'
             : badge.label === 'Site web'
-            ? 'bg-sky-50 text-[#0284C7] border-sky-200'
+            ? 'bg-[#FBF7EC] text-[#7A5403] border-[#E5D29A]'
             : 'bg-slate-100 text-slate-700 border-slate-200'
         }`}
         title={`Publié sur : ${badge.label}`}
@@ -1299,7 +1299,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <label className="text-xs text-slate-900 font-bold flex items-center gap-1.5">
-            <span className="material-symbols-outlined text-[#0284C7] text-base">hub</span>
+            <span className="material-symbols-outlined text-[#8A6304] text-base">hub</span>
             <span>Destination de publication *</span>
           </label>
           <p className="text-[11px] text-slate-500 mt-0.5">{subtitle}</p>
@@ -1321,7 +1321,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         <label
           className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-colors ${
             mobile
-              ? 'bg-sky-50/75 border-[#0EA5E9] ring-1 ring-[#0EA5E9]/20 text-slate-900'
+              ? 'bg-[#FBF7EC] border-[#C59B27] ring-1 ring-[#D4AF37]/25 text-slate-900'
               : 'bg-slate-50/70 border-slate-200 text-slate-700 hover:border-slate-300'
           }`}
         >
@@ -1329,7 +1329,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             type="checkbox"
             checked={mobile}
             onChange={(e) => onChangeMobile(e.target.checked)}
-            className="mt-0.5 rounded accent-[#0284C7] text-[#0284C7] focus:ring-0"
+            className="mt-0.5 rounded accent-[#9E7308] text-[#8A6304] focus:ring-0"
           />
           <div className="min-w-0">
             <span className="block text-xs font-bold text-slate-900">
@@ -1344,7 +1344,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         <label
           className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-colors ${
             website
-              ? 'bg-sky-50/75 border-[#0EA5E9] ring-1 ring-[#0EA5E9]/20 text-slate-900'
+              ? 'bg-[#FBF7EC] border-[#C59B27] ring-1 ring-[#D4AF37]/25 text-slate-900'
               : 'bg-slate-50/70 border-slate-200 text-slate-700 hover:border-slate-300'
           }`}
         >
@@ -1352,12 +1352,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             type="checkbox"
             checked={website}
             onChange={(e) => onChangeWebsite(e.target.checked)}
-            className="mt-0.5 rounded accent-[#0284C7] text-[#0284C7] focus:ring-0"
+            className="mt-0.5 rounded accent-[#9E7308] text-[#8A6304] focus:ring-0"
           />
           <div className="min-w-0">
             <span
               className={`block text-xs font-bold ${
-                website ? 'text-[#0369A1]' : 'text-slate-900'
+                website ? 'text-[#7A5403]' : 'text-slate-900'
               }`}
             >
               Site officiel (base secondaire siteSupabase)
@@ -2546,14 +2546,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     return (
       <div className="mt-2 space-y-1.5">
         {videoUploadState.isUploading && (
-          <div className="p-2.5 rounded-lg bg-sky-50 border border-sky-200 space-y-1.5">
-            <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-sky-900">
+          <div className="p-2.5 rounded-xl bg-[#FBF7EC] border border-[#E5D29A] space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-[#6E4D02]">
               <span className="truncate">{videoUploadState.message}</span>
               <span className="font-mono tabular-nums shrink-0">{videoUploadState.progress}%</span>
             </div>
-            <div className="w-full h-2 rounded-full bg-sky-100 overflow-hidden">
+            <div className="w-full h-2 rounded-full bg-[#EFE2BA] overflow-hidden">
               <div
-                className="h-full bg-[#0ea5e9] transition-all duration-150"
+                className="h-full bg-gradient-to-r from-[#D4AF37] via-[#B8860B] to-[#8E6705] transition-all duration-150"
                 style={{ width: `${videoUploadState.progress}%` }}
               />
             </div>
@@ -3439,14 +3439,20 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         {/* =========================================================================
             DESKTOP SIDEBAR NAVIGATION
             ========================================================================= */}
-        <aside className="hidden lg:flex lg:w-64 shrink-0 sticky top-20 flex-col bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-hidden">
-          <div className="px-4 py-3.5 border-b border-slate-100 flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-sky-50 border border-sky-200 flex items-center justify-center shrink-0">
-              <span className="material-symbols-outlined text-[#0284C7] text-xl">admin_panel_settings</span>
+        <aside className="hidden lg:flex lg:w-64 shrink-0 sticky top-20 flex-col bg-white border border-[#E6DEC8] rounded-2xl shadow-[0_1px_4px_rgba(17,18,21,0.05)] overflow-hidden">
+          <div className="px-4 py-3.5 bg-[#121317] border-b border-[#D4AF37]/35 flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl border border-[#D4AF37]/70 bg-black p-0.5 flex items-center justify-center shrink-0 shadow-[0_2px_10px_rgba(212,175,55,0.2)]">
+              <img
+                src="/assets/aistudio/Image_1_397aca35.jpeg"
+                alt="Logo officiel ELECTRO-MEN"
+                className="w-full h-full object-cover rounded-lg"
+              />
             </div>
             <div className="min-w-0">
-              <p className="text-xs font-bold text-slate-900 truncate">Console /adp012</p>
-              <p className="text-[11px] text-slate-500 truncate">{currentAdminName} • BF</p>
+              <p className="font-syne text-xs font-extrabold tracking-tight text-white uppercase truncate">
+                ELECTRO<span className="text-[#E6C25A]">-MEN</span>
+              </p>
+              <p className="text-[11px] text-stone-300 truncate">{currentAdminName} · /adp012</p>
             </div>
           </div>
 
@@ -3456,7 +3462,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               if (sectionTabs.length === 0) return null;
               return (
                 <div key={section.id} className="space-y-1">
-                  <p className="px-2.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  <p className="px-2.5 text-[10px] font-bold uppercase tracking-wider text-stone-400">
                     {section.title}
                   </p>
                   {sectionTabs.map((tab) => {
@@ -3469,14 +3475,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         onClick={() => setActiveTab(tab.id)}
                         className={`w-full px-2.5 py-2 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 transition-colors cursor-pointer text-left ${
                           isActive
-                            ? 'bg-sky-50 text-[#0284C7] border border-sky-200/80 font-bold'
-                            : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 border border-transparent'
+                            ? 'bg-[#FBF7EC] text-[#7A5403] border border-[#D4AF37]/55 font-bold shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]'
+                            : 'text-slate-600 hover:bg-[#FAF6EA]/70 hover:text-slate-900 border border-transparent'
                         }`}
                       >
                         <span className="flex items-center gap-2 min-w-0">
                           <span
                             className={`material-symbols-outlined text-[18px] shrink-0 ${
-                              isActive ? 'text-[#0284C7]' : 'text-slate-400'
+                              isActive ? 'text-[#A6790A]' : 'text-stone-400'
                             }`}
                           >
                             {tab.icon}
@@ -3493,8 +3499,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                           <span
                             className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums shrink-0 ${
                               tab.id === 'archives'
-                                ? 'bg-slate-100 text-slate-600'
-                                : 'bg-sky-100 text-[#0369A1]'
+                                ? 'bg-stone-100 text-stone-600'
+                                : 'bg-[#F5E8C3] text-[#7A5403] border border-[#D4AF37]/30'
                             }`}
                           >
                             {badgeCount}
@@ -3508,7 +3514,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             })}
           </nav>
 
-          <div className="p-3 border-t border-slate-100 bg-slate-50/70 space-y-2">
+          <div className="p-3 border-t border-[#ECE6D6] bg-[#FAF7EF] space-y-2">
             <div className="flex items-center justify-between text-[11px]">
               <span className="text-slate-500 font-medium">Base site web</span>
               <span
@@ -3532,13 +3538,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             ========================================================================= */}
         <div className="flex-1 min-w-0 w-full space-y-5">
           {/* Top Command Bar */}
-          <header className="p-4 sm:px-5 sm:py-4 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-3">
+          <header className="p-4 sm:px-5 sm:py-4 rounded-2xl bg-white border border-[#E6DEC8] border-t-2 border-t-[#C89B2B] shadow-[0_1px_3px_rgba(17,18,21,0.04)] space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 font-medium">
                   <span>Administration</span>
-                  <span className="text-slate-300">/</span>
-                  <span className="text-[#0284C7] font-semibold">{activeTabMeta?.label || 'Tableau de Bord'}</span>
+                  <span className="text-[#C89B2B]">/</span>
+                  <span className="text-[#8A6304] font-semibold">{activeTabMeta?.label || 'Tableau de Bord'}</span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2.5">
                   <h1 className="font-syne text-lg sm:text-xl font-bold tracking-tight text-slate-900">
@@ -3547,8 +3553,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <span
                     className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide border whitespace-nowrap ${
                       isPrincipal
-                        ? 'bg-sky-50 text-[#0284C7] border-sky-200'
-                        : 'bg-slate-100 text-slate-700 border-slate-200'
+                        ? 'bg-[#14161B] text-[#EBC867] border-[#D4AF37]/50'
+                        : 'bg-[#FBF7EC] text-[#7D5903] border-[#E5D29A]'
                     }`}
                   >
                     {isPrincipal
@@ -3589,11 +3595,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors border whitespace-nowrap shrink-0 ${
                       isMaintenanceMode
                         ? 'bg-amber-500 hover:bg-amber-600 text-white border-amber-600'
-                        : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
+                        : 'bg-white hover:bg-[#FAF6EA] text-slate-700 border-[#E2DAC4]'
                     }`}
                     title="Mettre le site en veille / maintenance"
                   >
-                    <span className="material-symbols-outlined text-sm">
+                    <span className="material-symbols-outlined text-sm text-[#9A6F07]">
                       {isMaintenanceMode ? 'build_circle' : 'offline_bolt'}
                     </span>
                     <span>{isMaintenanceMode ? 'Site en Maintenance' : 'Mettre en Veille'}</span>
@@ -3603,7 +3609,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 <button
                   type="button"
                   onClick={onExitAdmin}
-                  className="px-3.5 py-1.5 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                  className="admin-gold-cta px-3.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap shrink-0"
                 >
                   <span className="material-symbols-outlined text-sm">visibility</span>
                   <span>Vue Publique</span>
@@ -3612,7 +3618,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             </div>
 
             {/* Mobile Horizontal Navigation Strip */}
-            <div className="lg:hidden pt-3 border-t border-slate-100 flex items-center gap-1.5 overflow-x-auto no-scrollbar text-xs">
+            <div className="lg:hidden pt-3 border-t border-[#ECE6D6] flex items-center gap-1.5 overflow-x-auto no-scrollbar text-xs">
               {allowedAdminTabs.map((tab) => {
                 const isActive = activeTab === tab.id;
                 const badgeCount = getTabPendingCount(tab.id);
@@ -3623,8 +3629,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     onClick={() => setActiveTab(tab.id)}
                     className={`px-3 py-1.5 rounded-lg font-semibold flex items-center gap-1.5 shrink-0 whitespace-nowrap transition-colors cursor-pointer border ${
                       isActive
-                        ? 'bg-[#0284C7] text-white border-[#0284C7]'
-                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                        ? 'admin-gold-cta'
+                        : 'bg-[#FAF7EF] text-slate-700 border-[#E6DEC8] hover:bg-[#F3ECD6]'
                     }`}
                   >
                     <span className="material-symbols-outlined text-sm">{tab.icon}</span>
@@ -3632,7 +3638,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     {badgeCount > 0 && (
                       <span
                         className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums ${
-                          isActive ? 'bg-white/20 text-white' : 'bg-sky-100 text-[#0369A1]'
+                          isActive ? 'bg-white/20 text-white' : 'bg-[#F5E8C3] text-[#7A5403]'
                         }`}
                       >
                         {badgeCount}
@@ -3651,10 +3657,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         <div className="space-y-5 animate-fadeIn">
           {/* Fast KPI Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
-            <div className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-2xs flex flex-col justify-between gap-2">
+            <div className="p-4 rounded-2xl bg-white border border-[#E6DEC8] hover:border-[#C59B27] transition-colors shadow-[0_1px_2px_rgba(17,18,21,0.04)] flex flex-col justify-between gap-2">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] text-slate-500 font-semibold">Catalogue Produits</span>
-                <span className="w-8 h-8 rounded-lg bg-sky-50 text-[#0284C7] flex items-center justify-center">
+                <span className="w-8 h-8 rounded-lg bg-[#FBF7EC] border border-[#E8D59C] text-[#9A6F07] flex items-center justify-center">
                   <span className="material-symbols-outlined text-base">inventory_2</span>
                 </span>
               </div>
@@ -3666,10 +3672,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               </span>
             </div>
 
-            <div className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-2xs flex flex-col justify-between gap-2">
+            <div className="p-4 rounded-2xl bg-white border border-[#E6DEC8] hover:border-[#C59B27] transition-colors shadow-[0_1px_2px_rgba(17,18,21,0.04)] flex flex-col justify-between gap-2">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] text-slate-500 font-semibold">Programmes Formations</span>
-                <span className="w-8 h-8 rounded-lg bg-sky-50 text-[#0284C7] flex items-center justify-center">
+                <span className="w-8 h-8 rounded-lg bg-[#FBF7EC] border border-[#E8D59C] text-[#9A6F07] flex items-center justify-center">
                   <span className="material-symbols-outlined text-base">school</span>
                 </span>
               </div>
@@ -3681,10 +3687,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               </span>
             </div>
 
-            <div className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-2xs flex flex-col justify-between gap-2">
+            <div className="p-4 rounded-2xl bg-white border border-[#E6DEC8] hover:border-[#C59B27] transition-colors shadow-[0_1px_2px_rgba(17,18,21,0.04)] flex flex-col justify-between gap-2">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] text-slate-500 font-semibold">Actionnariat Partenaire</span>
-                <span className="w-8 h-8 rounded-lg bg-sky-50 text-[#0284C7] flex items-center justify-center">
+                <span className="w-8 h-8 rounded-lg bg-[#FBF7EC] border border-[#E8D59C] text-[#9A6F07] flex items-center justify-center">
                   <span className="material-symbols-outlined text-base">verified_user</span>
                 </span>
               </div>
@@ -3700,7 +3706,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveTab('realtime')}
-                className="p-4 rounded-2xl bg-white border border-slate-200/90 hover:border-[#0EA5E9] shadow-2xs text-left cursor-pointer transition-colors flex flex-col justify-between gap-2 group"
+                className="p-4 rounded-2xl bg-white border border-[#E6DEC8] hover:border-[#C59B27] shadow-[0_1px_2px_rgba(17,18,21,0.04)] text-left cursor-pointer transition-colors flex flex-col justify-between gap-2 group"
               >
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] text-slate-500 font-semibold">Activité en Direct</span>
@@ -3715,15 +3721,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     connecté{presenceBreakdown.total > 1 ? 's' : ''}
                   </span>
                 </div>
-                <span className="text-[11px] text-[#0284C7] font-semibold group-hover:underline">
+                <span className="text-[11px] text-[#8A6304] font-semibold group-hover:underline">
                   Ouvrir la console temps réel →
                 </span>
               </button>
             ) : (
-              <div className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-2xs text-left flex flex-col justify-between gap-2">
+              <div className="p-4 rounded-2xl bg-white border border-[#E6DEC8] shadow-[0_1px_2px_rgba(17,18,21,0.04)] text-left flex flex-col justify-between gap-2">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] text-slate-500 font-semibold">Profil Administrateur</span>
-                  <span className="w-8 h-8 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center">
+                  <span className="w-8 h-8 rounded-lg bg-[#FBF7EC] border border-[#E8D59C] text-[#9A6F07] flex items-center justify-center">
                     <span className="material-symbols-outlined text-base">verified</span>
                   </span>
                 </div>
@@ -3739,10 +3745,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
           {/* Pending Operational Queue Summary */}
           {(pendingFundRequestsCount > 0 || pendingSubscriptionsCount > 0 || pendingEnrollmentsCount > 0 || pendingCustomOrdersCount > 0) && (
-            <div className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-3">
+            <div className="p-4 rounded-2xl bg-white border border-[#E6DEC8] shadow-[0_1px_2px_rgba(17,18,21,0.04)] space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="font-syne text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <span className="material-symbols-outlined text-[#0284C7] text-lg">notifications_active</span>
+                  <span className="material-symbols-outlined text-[#9A6F07] text-lg">notifications_active</span>
                   <span>Éléments en attente de validation</span>
                 </h2>
                 <span className="text-[11px] text-slate-500 font-medium">Accès direct en 1 clic</span>
@@ -3752,52 +3758,52 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <button
                     type="button"
                     onClick={() => setActiveTab('funds')}
-                    className="p-3 rounded-xl bg-sky-50/70 hover:bg-sky-50 border border-sky-200 text-left flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                    className="p-3 rounded-xl bg-[#FBF7EC]/80 hover:bg-[#F5EBD0] border border-[#E5D29A] text-left flex items-center justify-between gap-2 cursor-pointer transition-colors"
                   >
                     <div>
                       <span className="block font-bold text-slate-900">Dépôts &amp; Retraits</span>
                       <span className="text-[11px] text-slate-600 tabular-nums">{pendingFundRequestsCount} demande(s)</span>
                     </div>
-                    <span className="material-symbols-outlined text-[#0284C7] text-lg">arrow_forward</span>
+                    <span className="material-symbols-outlined text-[#9A6F07] text-lg">arrow_forward</span>
                   </button>
                 )}
                 {pendingSubscriptionsCount > 0 && hasPerm('manage_subscriptions') && (
                   <button
                     type="button"
                     onClick={() => setActiveTab('subscriptions')}
-                    className="p-3 rounded-xl bg-sky-50/70 hover:bg-sky-50 border border-sky-200 text-left flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                    className="p-3 rounded-xl bg-[#FBF7EC]/80 hover:bg-[#F5EBD0] border border-[#E5D29A] text-left flex items-center justify-between gap-2 cursor-pointer transition-colors"
                   >
                     <div>
                       <span className="block font-bold text-slate-900">Souscriptions parts</span>
                       <span className="text-[11px] text-slate-600 tabular-nums">{pendingSubscriptionsCount} dossier(s)</span>
                     </div>
-                    <span className="material-symbols-outlined text-[#0284C7] text-lg">arrow_forward</span>
+                    <span className="material-symbols-outlined text-[#9A6F07] text-lg">arrow_forward</span>
                   </button>
                 )}
                 {pendingEnrollmentsCount > 0 && hasPerm('manage_courses') && (
                   <button
                     type="button"
                     onClick={() => setActiveTab('academy')}
-                    className="p-3 rounded-xl bg-sky-50/70 hover:bg-sky-50 border border-sky-200 text-left flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                    className="p-3 rounded-xl bg-[#FBF7EC]/80 hover:bg-[#F5EBD0] border border-[#E5D29A] text-left flex items-center justify-between gap-2 cursor-pointer transition-colors"
                   >
                     <div>
                       <span className="block font-bold text-slate-900">Inscriptions cours</span>
                       <span className="text-[11px] text-slate-600 tabular-nums">{pendingEnrollmentsCount} paiement(s)</span>
                     </div>
-                    <span className="material-symbols-outlined text-[#0284C7] text-lg">arrow_forward</span>
+                    <span className="material-symbols-outlined text-[#9A6F07] text-lg">arrow_forward</span>
                   </button>
                 )}
                 {pendingCustomOrdersCount > 0 && (hasPerm('manage_content') || hasPerm('manage_investors')) && (
                   <button
                     type="button"
                     onClick={() => setActiveTab('investors')}
-                    className="p-3 rounded-xl bg-sky-50/70 hover:bg-sky-50 border border-sky-200 text-left flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                    className="p-3 rounded-xl bg-[#FBF7EC]/80 hover:bg-[#F5EBD0] border border-[#E5D29A] text-left flex items-center justify-between gap-2 cursor-pointer transition-colors"
                   >
                     <div>
                       <span className="block font-bold text-slate-900">Commandes sur devis</span>
                       <span className="text-[11px] text-slate-600 tabular-nums">{pendingCustomOrdersCount} demande(s)</span>
                     </div>
-                    <span className="material-symbols-outlined text-[#0284C7] text-lg">arrow_forward</span>
+                    <span className="material-symbols-outlined text-[#9A6F07] text-lg">arrow_forward</span>
                   </button>
                 )}
               </div>
@@ -3805,9 +3811,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           )}
 
           {/* Quick Shortcuts */}
-          <div className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-3">
+          <div className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E6DEC8] shadow-[0_1px_2px_rgba(17,18,21,0.04)] space-y-3">
             <h3 className="font-syne text-sm font-bold text-slate-900 flex items-center gap-2">
-              <span className="material-symbols-outlined text-[#0284C7] text-lg">rocket_launch</span>
+              <span className="material-symbols-outlined text-[#9A6F07] text-lg">rocket_launch</span>
               <span>Actions Rapides de Gestion</span>
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
@@ -3819,10 +3825,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     setIsAddProdOpen(true);
                     setNewProdDomain('informatique');
                   }}
-                  className="p-3.5 rounded-xl bg-slate-50/80 hover:bg-sky-50/70 border border-slate-200 hover:border-sky-300 text-left font-bold text-slate-800 flex items-center justify-between cursor-pointer transition-colors"
+                  className="p-3.5 rounded-xl bg-[#FAF7EF] hover:bg-[#FBF7EC] border border-[#E6DEC8] hover:border-[#C59B27] text-left font-bold text-slate-800 flex items-center justify-between cursor-pointer transition-colors"
                 >
                   <span>+ Ajouter Matériel Informatique</span>
-                  <span className="material-symbols-outlined text-base text-[#0284C7]">laptop_mac</span>
+                  <span className="material-symbols-outlined text-base text-[#9A6F07]">laptop_mac</span>
                 </button>
               )}
 
@@ -3846,10 +3852,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   onClick={() => {
                     setActiveTab('investors');
                   }}
-                  className="p-3.5 rounded-xl bg-slate-50/80 hover:bg-sky-50/70 border border-slate-200 hover:border-sky-300 text-left font-bold text-slate-800 flex items-center justify-between cursor-pointer transition-colors"
+                  className="p-3.5 rounded-xl bg-[#FAF7EF] hover:bg-[#FBF7EC] border border-[#E6DEC8] hover:border-[#C59B27] text-left font-bold text-slate-800 flex items-center justify-between cursor-pointer transition-colors"
                 >
                   <span className="tabular-nums">Modérer la Messagerie ({investorMessages.length})</span>
-                  <span className="material-symbols-outlined text-base text-[#0284C7]">forum</span>
+                  <span className="material-symbols-outlined text-base text-[#9A6F07]">forum</span>
                 </button>
               )}
             </div>
@@ -3992,9 +3998,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       }
                     });
                   }}
-                  className="p-3.5 rounded-xl bg-slate-50/70 hover:bg-sky-50/70 border border-slate-200 hover:border-sky-300 text-slate-800 flex flex-col justify-between gap-2 transition-colors cursor-pointer text-left"
+                  className="p-3.5 rounded-xl bg-[#FAF7EF] hover:bg-[#FBF7EC] border border-[#E6DEC8] hover:border-[#C59B27] text-slate-800 flex flex-col justify-between gap-2 transition-colors cursor-pointer text-left"
                 >
-                  <div className="flex items-center gap-1.5 font-bold text-[#0284C7]">
+                  <div className="flex items-center gap-1.5 font-bold text-[#8A6304]">
                     <span className="material-symbols-outlined text-base">account_balance</span>
                     <span>Purger les Portefeuilles</span>
                   </div>
@@ -4034,7 +4040,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       {activeTab === 'realtime' && (
         <div className="space-y-4 animate-fadeIn">
           {/* Header */}
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-4 rounded-2xl bg-white border border-slate-200/90 shadow-2xs">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-4 rounded-2xl bg-white border border-[#E6DEC8] shadow-[0_1px_2px_rgba(17,18,21,0.04)]">
             <div>
               <div className="flex items-center gap-2 mb-1">
                 <span className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold uppercase">
@@ -4062,10 +4068,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       if (data?.breakdown) setPresenceBreakdown(data.breakdown);
                     });
                 }}
-                className="px-3.5 py-2 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-[#0284C7] text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                className="px-3.5 py-2 rounded-xl bg-[#FBF7EC] hover:bg-[#F5E8C3] border border-[#E5D29A] text-[#7D5903] text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
                 title="Actualiser instantanément la liste des sessions"
               >
-                <span className="material-symbols-outlined text-sm">refresh</span>
+                <span className="material-symbols-outlined text-sm text-[#9A6F07]">refresh</span>
                 <span>Rafraîchir</span>
               </button>
             </div>
@@ -4073,31 +4079,31 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
           {/* Breakdown KPI Cards */}
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-            <div className="p-3.5 rounded-2xl bg-white border border-slate-200/90 shadow-2xs">
+            <div className="p-3.5 rounded-2xl bg-white border border-[#E6DEC8] shadow-[0_1px_2px_rgba(17,18,21,0.04)]">
               <span className="text-[11px] text-slate-500 font-semibold block">Total Connectés</span>
               <div className="text-2xl font-bold text-emerald-600 mt-1 tabular-nums">{presenceBreakdown.total}</div>
               <span className="text-[10px] text-slate-400">Sessions ouvertes</span>
             </div>
 
-            <div className="p-3.5 rounded-2xl bg-white border border-slate-200/90 shadow-2xs">
+            <div className="p-3.5 rounded-2xl bg-white border border-[#E6DEC8] shadow-[0_1px_2px_rgba(17,18,21,0.04)]">
               <span className="text-[11px] text-slate-500 font-semibold block">Investisseurs</span>
-              <div className="text-2xl font-bold text-[#0284C7] mt-1 tabular-nums">{presenceBreakdown.investors}</div>
+              <div className="text-2xl font-bold text-[#8A6304] mt-1 tabular-nums">{presenceBreakdown.investors}</div>
               <span className="text-[10px] text-slate-500 font-medium">Comptes partenaires</span>
             </div>
 
-            <div className="p-3.5 rounded-2xl bg-white border border-slate-200/90 shadow-2xs">
+            <div className="p-3.5 rounded-2xl bg-white border border-[#E6DEC8] shadow-[0_1px_2px_rgba(17,18,21,0.04)]">
               <span className="text-[11px] text-slate-500 font-semibold block">Clients Connectés</span>
               <div className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">{presenceBreakdown.clients}</div>
               <span className="text-[10px] text-slate-500 font-medium">Acheteurs boutiques</span>
             </div>
 
-            <div className="p-3.5 rounded-2xl bg-white border border-slate-200/90 shadow-2xs">
+            <div className="p-3.5 rounded-2xl bg-white border border-[#E6DEC8] shadow-[0_1px_2px_rgba(17,18,21,0.04)]">
               <span className="text-[11px] text-slate-500 font-semibold block">Visiteurs Publics</span>
               <div className="text-2xl font-bold text-slate-700 mt-1 tabular-nums">{presenceBreakdown.visitors}</div>
               <span className="text-[10px] text-slate-400">Non authentifiés</span>
             </div>
 
-            <div className="p-3.5 rounded-2xl bg-white border border-slate-200/90 shadow-2xs">
+            <div className="p-3.5 rounded-2xl bg-white border border-[#E6DEC8] shadow-[0_1px_2px_rgba(17,18,21,0.04)]">
               <span className="text-[11px] text-slate-500 font-semibold block">Administrateurs</span>
               <div className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">{presenceBreakdown.admins}</div>
               <span className="text-[10px] text-slate-500 font-medium">Console de gestion</span>
@@ -4105,10 +4111,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           </div>
 
           {/* Active Sessions Table */}
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
-            <div className="p-3.5 bg-slate-50/70 border-b border-slate-200 flex items-center justify-between">
+          <div className="bg-white rounded-2xl border border-[#E6DEC8] shadow-[0_1px_2px_rgba(17,18,21,0.04)] overflow-hidden">
+            <div className="p-3.5 bg-[#FAF7EF] border-b border-[#ECE6D6] flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-[#0284C7] text-lg">radar</span>
+                <span className="material-symbols-outlined text-[#9A6F07] text-lg">radar</span>
                 <span className="font-syne text-xs font-bold text-slate-800 tabular-nums">
                   Sessions Utilisateurs en Ligne ({liveUsers.length})
                 </span>
@@ -4120,7 +4126,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
             {liveUsers.length === 0 ? (
               <div className="p-10 text-center space-y-2">
-                <div className="w-12 h-12 rounded-2xl bg-sky-50 text-[#0284C7] flex items-center justify-center mx-auto">
+                <div className="w-12 h-12 rounded-2xl bg-[#FBF7EC] border border-[#E5D29A] text-[#9A6F07] flex items-center justify-center mx-auto">
                   <span className="material-symbols-outlined text-2xl">sensors_off</span>
                 </div>
                 <h4 className="font-syne text-xs font-bold text-slate-800">Aucun utilisateur connecté pour le moment</h4>
@@ -4130,7 +4136,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               </div>
             ) : (
               <div className="divide-y divide-slate-100 overflow-x-auto">
-                <div className="grid grid-cols-12 gap-2 p-2.5 bg-slate-50 text-[10px] font-bold text-slate-500 uppercase tracking-wider min-w-[700px]">
+                <div className="grid grid-cols-12 gap-2 p-2.5 bg-[#FAF7EF] text-[10px] font-bold text-slate-500 uppercase tracking-wider min-w-[700px]">
                   <div className="col-span-3">Utilisateur / Session</div>
                   <div className="col-span-2">Rôle</div>
                   <div className="col-span-2">Page Consultée</div>
@@ -4142,11 +4148,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 {liveUsers.map((session) => {
                   const roleBadgeClass =
                     session.userRole === 'admin'
-                      ? 'bg-sky-50 text-[#0284C7] border border-sky-200'
+                      ? 'bg-[#14161B] text-[#EBC867] border border-[#D4AF37]/45'
                       : session.userRole === 'investor'
                       ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                       : session.userRole === 'client'
-                      ? 'bg-slate-100 text-slate-800 border border-slate-200'
+                      ? 'bg-[#FBF7EC] text-[#7D5903] border border-[#E5D29A]'
                       : 'bg-slate-50 text-slate-600 border border-slate-200';
 
                   const roleLabel =
@@ -4161,11 +4167,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   return (
                     <div
                       key={session.sessionId}
-                      className="grid grid-cols-12 gap-2 p-3 items-center hover:bg-slate-50/80 transition-colors text-xs text-slate-800 min-w-[700px]"
+                      className="grid grid-cols-12 gap-2 p-3 items-center hover:bg-[#FAF7EF]/70 transition-colors text-xs text-slate-800 min-w-[700px]"
                     >
                       {/* Utilisateur */}
                       <div className="col-span-3 flex items-center gap-2">
-                        <div className="w-8 h-8 rounded-full bg-sky-50 border border-sky-200 flex items-center justify-center font-bold text-[#0284C7] text-xs shrink-0">
+                        <div className="w-8 h-8 rounded-full bg-[#FBF7EC] border border-[#E5D29A] flex items-center justify-center font-bold text-[#8A6304] text-xs shrink-0">
                           {session.userName ? session.userName.charAt(0).toUpperCase() : 'U'}
                         </div>
                         <div className="truncate">
@@ -4257,7 +4263,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   onClick={() => setIsAddGroupModalOpen(true)}
                   className="py-2 px-3 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-semibold text-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
                 >
-                  <span className="material-symbols-outlined text-sm text-[#0284C7]">category</span>
+                  <span className="material-symbols-outlined text-sm text-[#8A6304]">category</span>
                   <span>+ Nouveau Groupe / Famille</span>
                 </button>
 
@@ -4290,7 +4296,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     }
                     setIsAddProdOpen(nextOpen);
                   }}
-                  className="py-2 px-3.5 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white font-semibold text-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                  className="py-2 px-3.5 rounded-xl admin-gold-cta text-white font-semibold text-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
                 >
                   <span className="material-symbols-outlined text-sm">
                     {isAddProdOpen ? 'close' : 'add'}
@@ -4305,16 +4311,16 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           {isAddProdOpen && hasPerm('manage_products') && (
             <form
               onSubmit={handleSaveProduct}
-              className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-4 text-xs text-slate-800"
+              className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E6DEC8] shadow-2xs space-y-4 text-xs text-slate-800"
             >
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <h3 className="font-syne text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <span className="material-symbols-outlined text-lg text-[#0284C7]">
+                  <span className="material-symbols-outlined text-lg text-[#8A6304]">
                     {editingProductId ? 'edit_note' : 'add_box'}
                   </span>
                   <span>{editingProductId ? 'Modifier le Produit' : 'Ajouter un Produit au Catalogue'}</span>
                 </h3>
-                <span className="px-2.5 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-[11px] text-[#0284C7] font-semibold">
+                <span className="px-2.5 py-0.5 rounded-full bg-[#FBF7EC] border border-[#E5D29A] text-[11px] text-[#8A6304] font-semibold">
                   Rayon : {newProdDomain.toUpperCase()}
                 </span>
               </div>
@@ -4330,7 +4336,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       setNewProdDomain(nextDomain);
                       handleProductNameChange(newProdName, nextDomain, true);
                     }}
-                    className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-slate-900 outline-none focus:border-[#0284C7] font-semibold"
+                    className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-slate-900 outline-none focus:border-[#B8860B] font-semibold"
                   >
                     <option value="informatique">Équipements Informatiques</option>
                     <option value="electronique">Électronique Haute Précision</option>
@@ -4346,7 +4352,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     value={newProdName}
                     onChange={(e) => handleProductNameChange(e.target.value)}
                     placeholder="Ex: Dell Latitude 5420 i7 16GB"
-                    className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-slate-900 outline-none focus:border-[#0284C7]"
+                    className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-slate-900 outline-none focus:border-[#B8860B]"
                   />
                 </div>
 
@@ -4357,7 +4363,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     value={newProdBrand}
                     onChange={(e) => setNewProdBrand(e.target.value)}
                     placeholder="Ex: Dell, Cisco, Schneider, ESPRESSIF..."
-                    className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-slate-900 outline-none focus:border-[#0284C7]"
+                    className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-slate-900 outline-none focus:border-[#B8860B]"
                   />
                 </div>
               </div>
@@ -4376,7 +4382,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       const found = currentGroups.find((g) => g.id === e.target.value);
                       if (found) setNewProdCategoryAutoDetected(found.label);
                     }}
-                    className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-slate-900 outline-none focus:border-[#0284C7] font-semibold"
+                    className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-slate-900 outline-none focus:border-[#B8860B] font-semibold"
                   >
                     {(domainGroups[newProdDomain as 'electronique' | 'electrotechnique' | 'informatique'] || []).map((grp) => (
                       <option key={grp.id} value={grp.id}>
@@ -4393,7 +4399,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     value={newProdRef}
                     onChange={(e) => setNewProdRef(e.target.value)}
                     placeholder="Ex: DELL-LAT-5420"
-                    className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-slate-900 outline-none focus:border-[#0284C7] font-mono"
+                    className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-slate-900 outline-none focus:border-[#B8860B] font-mono"
                   />
                 </div>
 
@@ -4406,7 +4412,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       min={0}
                       value={newProdPrice}
                       onChange={(e) => setNewProdPrice(Number(e.target.value))}
-                      className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-slate-900 outline-none focus:border-[#0284C7] font-bold font-mono tabular-nums"
+                      className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-slate-900 outline-none focus:border-[#B8860B] font-bold font-mono tabular-nums"
                     />
                   </div>
                   <div>
@@ -4419,7 +4425,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       value={newProdOldPrice}
                       onChange={(e) => setNewProdOldPrice(e.target.value === '' ? '' : Number(e.target.value))}
                       placeholder="Ex: 180000"
-                      className="w-full bg-white border border-slate-200 rounded-xl p-2.5 outline-none focus:border-[#0284C7] line-through text-slate-500 font-mono tabular-nums"
+                      className="w-full bg-white border border-slate-200 rounded-xl p-2.5 outline-none focus:border-[#B8860B] line-through text-slate-500 font-mono tabular-nums"
                     />
                   </div>
                 </div>
@@ -4428,7 +4434,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 <div className="col-span-1 sm:col-span-3 p-3.5 rounded-xl bg-slate-50/70 border border-slate-200 space-y-3">
                   <div>
                     <label className="text-xs text-slate-900 font-bold flex items-center gap-1.5 mb-1">
-                      <span className="material-symbols-outlined text-[#0284C7] text-sm">inventory_2</span>
+                      <span className="material-symbols-outlined text-[#8A6304] text-sm">inventory_2</span>
                       <span>État de Disponibilité du Produit *</span>
                     </label>
                     <p className="text-[11px] text-slate-500">
@@ -4524,7 +4530,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             min={0}
                             value={newProdStock}
                             onChange={(e) => setNewProdStock(Number(e.target.value))}
-                            className="w-full bg-white border border-slate-200 rounded-xl p-2 text-slate-900 outline-none focus:border-[#0284C7] font-bold text-center tabular-nums"
+                            className="w-full bg-white border border-slate-200 rounded-xl p-2 text-slate-900 outline-none focus:border-[#B8860B] font-bold text-center tabular-nums"
                           />
                         </div>
                       </div>
@@ -4586,7 +4592,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     value={newProdDesc}
                     onChange={(e) => setNewProdDesc(e.target.value)}
                     placeholder="Description technique et commerciale..."
-                    className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-slate-900 outline-none focus:border-[#0284C7]"
+                    className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-slate-900 outline-none focus:border-[#B8860B]"
                   />
                 </div>
 
@@ -4599,7 +4605,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     value={newProdSpecs}
                     onChange={(e) => setNewProdSpecs(e.target.value)}
                     placeholder="Ex: Intel Core i7 11e Gén, 16GB DDR4, 512GB SSD NVMe..."
-                    className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-slate-900 outline-none focus:border-[#0284C7]"
+                    className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-slate-900 outline-none focus:border-[#B8860B]"
                   />
                 </div>
               </div>
@@ -4608,7 +4614,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               <div className="p-3.5 rounded-xl bg-slate-50/70 border border-slate-200 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[11px] font-bold text-slate-900 flex items-center gap-1.5">
-                    <span className="material-symbols-outlined text-[#0284C7] text-sm">photo_camera</span>
+                    <span className="material-symbols-outlined text-[#8A6304] text-sm">photo_camera</span>
                     <span>Image Produit (URL Externe Légère ou Upload WebP &lt; 80 Ko)</span>
                   </span>
                   {newProdHasRealPhoto && newProdImage ? (
@@ -4638,13 +4644,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       setNewProdHasRealPhoto(Boolean(val.trim()));
                     }}
                     placeholder="https://cdn.exemple.com/produit.webp ou laissez vide pour importer un fichier..."
-                    className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs text-slate-900 outline-none focus:border-[#0284C7]"
+                    className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs text-slate-900 outline-none focus:border-[#B8860B]"
                   />
                 </div>
 
                 <div className="flex flex-col sm:flex-row items-center gap-3">
                   <label className="w-full sm:w-auto px-3 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-800 font-semibold cursor-pointer border border-slate-200 text-center flex items-center justify-center gap-1.5">
-                    <span className="material-symbols-outlined text-sm text-[#0284C7]">upload</span>
+                    <span className="material-symbols-outlined text-sm text-[#8A6304]">upload</span>
                     <span>Importer &amp; Compresser (WebP &lt; 80 Ko)</span>
                     <input type="file" accept="image/*" className="hidden" onChange={handlePhotoFileUpload} />
                   </label>
@@ -4691,13 +4697,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       value={newProdVideoUrl}
                       onChange={(e) => setNewProdVideoUrl(e.target.value)}
                       placeholder="https://... (MP4 Supabase ou lien YouTube)"
-                      className="flex-1 bg-white border border-slate-200 rounded-xl p-2 text-slate-900 outline-none focus:border-[#0284C7]"
+                      className="flex-1 bg-white border border-slate-200 rounded-xl p-2 text-slate-900 outline-none focus:border-[#B8860B]"
                     />
                     <label
                       className="px-2.5 py-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 font-semibold cursor-pointer shrink-0 inline-flex items-center gap-1"
                       title="Importer une vidéo (.mp4, .webm, .mov, max 50 Mo)"
                     >
-                      <span className="material-symbols-outlined text-sm text-[#0284C7]">video_file</span>
+                      <span className="material-symbols-outlined text-sm text-[#8A6304]">video_file</span>
                       <span className="text-[11px] hidden sm:inline">MP4/WebM</span>
                       <input
                         type="file"
@@ -4719,7 +4725,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       type="checkbox"
                       checked={newProdIsDraft}
                       onChange={(e) => setNewProdIsDraft(e.target.checked)}
-                      className="rounded accent-[#0284C7] focus:ring-0"
+                      className="rounded accent-[#9E7308] focus:ring-0"
                     />
                     <span>Conserver comme Brouillon (non visible du public)</span>
                   </label>
@@ -4734,15 +4740,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     <span>Diffuser une notification WhatsApp aux utilisateurs</span>
                   </label>
 
-                  <label className="flex items-center gap-2 text-slate-800 font-semibold cursor-pointer bg-sky-50/70 p-2 rounded-xl border border-sky-200">
+                  <label className="flex items-center gap-2 text-slate-800 font-semibold cursor-pointer bg-[#FBF7EC]/90 p-2 rounded-xl border border-[#E5D29A]">
                     <input
                       type="checkbox"
                       checked={newProdIsFeaturedOnHome}
                       onChange={(e) => setNewProdIsFeaturedOnHome(e.target.checked)}
-                      className="rounded accent-[#0284C7] focus:ring-0"
+                      className="rounded accent-[#9E7308] focus:ring-0"
                     />
                     <span className="flex items-center gap-1.5">
-                      <span className="material-symbols-outlined text-sm text-[#0284C7]">star</span>
+                      <span className="material-symbols-outlined text-sm text-[#8A6304]">star</span>
                       <span>Produit Premium (Filtre Premium sur l&apos;Accueil)</span>
                     </span>
                   </label>
@@ -4765,10 +4771,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       type="checkbox"
                       checked={newProdIsNew}
                       onChange={(e) => setNewProdIsNew(e.target.checked)}
-                      className="rounded accent-[#0284C7] focus:ring-0"
+                      className="rounded accent-[#9E7308] focus:ring-0"
                     />
                     <span className="flex items-center gap-1.5">
-                      <span className="material-symbols-outlined text-sm text-[#0284C7]">new_releases</span>
+                      <span className="material-symbols-outlined text-sm text-[#8A6304]">new_releases</span>
                       <span>Produit Nouveauté (Filtre Nouveautés sur l&apos;Accueil)</span>
                     </span>
                   </label>
@@ -4848,7 +4854,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] font-semibold text-white cursor-pointer transition-colors"
+                  className="px-4 py-2 rounded-xl admin-gold-cta font-semibold text-white cursor-pointer transition-colors"
                 >
                   {editingProductId ? 'Enregistrer les Modifications' : 'Publier le Produit'}
                 </button>
@@ -4874,15 +4880,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           )}
 
           {imageOptimizationFeedback && (
-            <div className="mb-3 rounded-xl bg-sky-50 border border-sky-200 px-3.5 py-2.5 text-xs text-sky-950 font-semibold flex items-center justify-between gap-2">
+            <div className="mb-3 rounded-xl bg-[#FBF7EC] border border-[#E5D29A] px-3.5 py-2.5 text-xs text-[#6E4D02] font-semibold flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-base text-[#0284C7]">compress</span>
+                <span className="material-symbols-outlined text-base text-[#8A6304]">compress</span>
                 <span>{imageOptimizationFeedback}</span>
               </div>
               <button
                 type="button"
                 onClick={() => setImageOptimizationFeedback(null)}
-                className="text-[#0284C7] hover:text-sky-950 cursor-pointer"
+                className="text-[#8A6304] hover:text-[#5C3D02] cursor-pointer"
                 aria-label="Fermer la notification d'optimisation d'images"
               >
                 <span className="material-symbols-outlined text-sm">close</span>
@@ -4891,7 +4897,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           )}
 
           {/* Table des Produits du Catalogue */}
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
+          <div className="bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs overflow-hidden">
             <div className="p-3.5 bg-slate-50/70 border-b border-slate-200 space-y-3 text-xs">
               <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
                 <div className="flex flex-wrap items-center gap-2">
@@ -4904,7 +4910,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       onClick={() => setProductDomainFilter('all')}
                       className={`px-2 py-0.5 rounded-md font-semibold cursor-pointer border ${
                         productDomainFilter === 'all'
-                          ? 'bg-[#0284C7] text-white border-[#0284C7]'
+                          ? 'admin-gold-cta'
                           : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
                       }`}
                     >
@@ -4915,7 +4921,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       onClick={() => setProductDomainFilter('informatique')}
                       className={`px-2 py-0.5 rounded-md font-semibold cursor-pointer border ${
                         productDomainFilter === 'informatique'
-                          ? 'bg-[#0284C7] text-white border-[#0284C7]'
+                          ? 'admin-gold-cta'
                           : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
                       }`}
                     >
@@ -4926,7 +4932,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       onClick={() => setProductDomainFilter('electronique')}
                       className={`px-2 py-0.5 rounded-md font-semibold cursor-pointer border ${
                         productDomainFilter === 'electronique'
-                          ? 'bg-[#0284C7] text-white border-[#0284C7]'
+                          ? 'admin-gold-cta'
                           : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
                       }`}
                     >
@@ -4937,7 +4943,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       onClick={() => setProductDomainFilter('electrotechnique')}
                       className={`px-2 py-0.5 rounded-md font-semibold cursor-pointer border ${
                         productDomainFilter === 'electrotechnique'
-                          ? 'bg-[#0284C7] text-white border-[#0284C7]'
+                          ? 'admin-gold-cta'
                           : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
                       }`}
                     >
@@ -4956,7 +4962,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       title="Recharger les dernières données produits depuis PostgreSQL"
                     >
                       <span
-                        className={`material-symbols-outlined text-sm text-[#0284C7] ${
+                        className={`material-symbols-outlined text-sm text-[#8A6304] ${
                           isLoadingProducts ? 'animate-spin' : ''
                         }`}
                       >
@@ -4987,7 +4993,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       }
                     }}
                     disabled={isExportingCatalogPdf || filteredCatalogProducts.length === 0}
-                    className="px-3 py-1.5 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] disabled:opacity-50 text-white font-semibold text-[11px] flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                    className="px-3 py-1.5 rounded-lg admin-gold-cta disabled:opacity-50 text-white font-semibold text-[11px] flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
                     title="Télécharger le catalogue produits actif en document PDF officiel ELECTRO-MEN"
                   >
                     <span className={`material-symbols-outlined text-sm ${isExportingCatalogPdf ? 'animate-spin' : ''}`}>
@@ -5014,7 +5020,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 disabled:opacity-50 text-slate-700 font-semibold text-[11px] flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
                     title="Exporter les produits en fichier CSV UTF-8 avec BOM (séparateur ;)"
                   >
-                    <span className="material-symbols-outlined text-sm text-[#0284C7]">csv</span>
+                    <span className="material-symbols-outlined text-sm text-[#8A6304]">csv</span>
                     <span>Exporter CSV</span>
                   </button>
                   {hasPerm('manage_products') && (
@@ -5025,7 +5031,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 disabled:opacity-50 text-slate-700 font-semibold text-[11px] flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
                       title="Compresser toutes les images Base64 existantes en WebP léger (< 75 Ko)"
                     >
-                      <span className={`material-symbols-outlined text-sm text-[#0284C7] ${isOptimizingImages ? 'animate-spin' : ''}`}>
+                      <span className={`material-symbols-outlined text-sm text-[#8A6304] ${isOptimizingImages ? 'animate-spin' : ''}`}>
                         {isOptimizingImages ? 'sync' : 'compress'}
                       </span>
                       <span>{isOptimizingImages ? 'Optimisation...' : 'Optimiser images'}</span>
@@ -5038,14 +5044,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 font-semibold text-[11px] flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
                       title="Importer des produits : CSV, ajout unitaire ou import multiple"
                     >
-                      <span className="material-symbols-outlined text-sm text-[#0284C7]">upload_file</span>
+                      <span className="material-symbols-outlined text-sm text-[#8A6304]">upload_file</span>
                       <span>Importer</span>
                     </button>
                   )}
                   <button
                     type="button"
                     onClick={() => setIsExportProductsOpen(true)}
-                    className="px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-[#0284C7] font-semibold text-[11px] flex items-center gap-1 cursor-pointer transition-colors border border-sky-200 whitespace-nowrap shrink-0"
+                    className="px-2.5 py-1.5 rounded-lg bg-[#FBF7EC] hover:bg-[#EFE0B4] text-[#8A6304] font-semibold text-[11px] flex items-center gap-1 cursor-pointer transition-colors border border-[#E5D29A] whitespace-nowrap shrink-0"
                     title="Exporter les produits du catalogue pour envoyer à un client"
                   >
                     <span className="material-symbols-outlined text-sm">ios_share</span>
@@ -5065,7 +5071,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     value={productSearchQuery}
                     onChange={(e) => setProductSearchQuery(e.target.value)}
                     placeholder="Rechercher par nom, référence, marque, catégorie..."
-                    className="w-full pl-9 pr-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#0284C7]"
+                    className="w-full pl-9 pr-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#B8860B]"
                   />
                 </div>
 
@@ -5076,7 +5082,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     onClick={() => setProductStockFilter('all')}
                     className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                       productStockFilter === 'all'
-                        ? 'bg-[#0284C7] text-white'
+                        ? 'admin-gold-cta'
                         : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
                     }`}
                   >
@@ -5123,8 +5129,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     onClick={() => setProductStockFilter('featured' as any)}
                     className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors flex items-center gap-1 whitespace-nowrap shrink-0 ${
                       productStockFilter === ('featured' as any)
-                        ? 'bg-[#0284C7] text-white'
-                        : 'bg-sky-50 text-[#0284C7] border border-sky-200 hover:bg-sky-100'
+                        ? 'admin-gold-cta'
+                        : 'bg-[#FBF7EC] text-[#8A6304] border border-[#E5D29A] hover:bg-[#EFE0B4]'
                     }`}
                   >
                     <span className="material-symbols-outlined text-[13px]">star</span>
@@ -5172,7 +5178,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         setProductDomainFilter('all');
                         setProductStockFilter('all');
                       }}
-                      className="px-3 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-[#0284C7] text-xs font-semibold cursor-pointer"
+                      className="px-3 py-1.5 rounded-lg bg-[#FBF7EC] hover:bg-[#EFE0B4] text-[#8A6304] text-xs font-semibold cursor-pointer"
                     >
                       Réinitialiser les filtres
                     </button>
@@ -5207,15 +5213,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                 {prod.brand}
                               </span>
                             )}
-                            <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-sky-50 text-[#0284C7] border border-sky-200">
+                            <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-[#FBF7EC] text-[#8A6304] border border-[#E5D29A]">
                               {prod.domain || 'Électro'}
                             </span>
                             <span
                               className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border whitespace-nowrap ${
                                 publicationBadge.label === 'Mobile + Site web'
-                                  ? 'bg-[#0284C7] text-white border-[#0369A1]'
+                                  ? 'bg-[#121317] text-[#EBC867] border-[#D4AF37]/60'
                                   : publicationBadge.label === 'Site web'
-                                  ? 'bg-sky-50 text-[#0284C7] border-sky-200'
+                                  ? 'bg-[#FBF7EC] text-[#7A5403] border-[#E5D29A]'
                                   : 'bg-slate-100 text-slate-700 border-slate-200'
                               }`}
                               title={`Publié sur : ${publicationBadge.label}`}
@@ -5257,7 +5263,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                           <div className="text-[11px] text-slate-500 mt-1 flex flex-wrap items-center gap-2">
                             <span className="font-mono text-slate-700 font-semibold">{prod.ref}</span>
                             <span>•</span>
-                            <span className="font-bold text-[#0284C7] tabular-nums">
+                            <span className="font-bold text-[#8A6304] tabular-nums">
                               {prod.price.toLocaleString('fr-FR')} FCFA
                             </span>
                             <span>•</span>
@@ -5329,7 +5335,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                 title={prod.isFeaturedOnHome ? "Retirer de la vitrine d'accueil" : "Mettre en avant sur la page d'accueil"}
                                 className={`px-2.5 py-1 rounded-lg font-semibold text-[11px] flex items-center gap-1 cursor-pointer transition-colors border ${
                                   prod.isFeaturedOnHome
-                                    ? 'bg-sky-50 text-[#0284C7] border-sky-200 font-bold'
+                                    ? 'bg-[#FBF7EC] text-[#7A5403] border-[#E5D29A] font-bold'
                                     : 'bg-white hover:bg-slate-50 text-slate-600 border-slate-200'
                                 }`}
                               >
@@ -5370,7 +5376,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                               <button
                                 type="button"
                                 onClick={() => handleEditProduct(prod)}
-                                className="px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-[#0284C7] font-semibold text-[11px] flex items-center gap-1 cursor-pointer"
+                                className="px-2.5 py-1 rounded-lg bg-[#FBF7EC] hover:bg-[#EFE0B4] border border-[#E5D29A] text-[#8A6304] font-semibold text-[11px] flex items-center gap-1 cursor-pointer"
                               >
                                 <span className="material-symbols-outlined text-xs">edit</span>
                                 <span>Modifier</span>
@@ -5405,7 +5411,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           ========================================================================= */}
       {activeTab === 'academy' && (
         <div className="space-y-5 animate-fadeIn">
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+          <div className="bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
             <div>
               <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">
                 Gestion des Formations &amp; Inscriptions
@@ -5426,7 +5432,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     setIsAddCourseOpen(true);
                   }
                 }}
-                className="py-2 px-3.5 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white font-semibold text-xs flex items-center gap-1.5 cursor-pointer shadow-2xs whitespace-nowrap shrink-0 transition-colors"
+                className="py-2 px-3.5 rounded-xl admin-gold-cta text-white font-semibold text-xs flex items-center gap-1.5 cursor-pointer shadow-2xs whitespace-nowrap shrink-0 transition-colors"
               >
                 <span className="material-symbols-outlined text-sm">
                   {isAddCourseOpen ? 'close' : 'add'}
@@ -5437,7 +5443,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           </div>
 
           {/* Barre de recherche & filtres domaine formations */}
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-3.5 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+          <div className="bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs p-3.5 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
             <div className="relative flex-1 min-w-0">
               <span className="material-symbols-outlined pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-base text-slate-400">
                 search
@@ -5447,7 +5453,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 value={courseSearchQuery}
                 onChange={(e) => setCourseSearchQuery(e.target.value)}
                 placeholder="Rechercher une formation par titre, description ou durée..."
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-8 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-[#0EA5E9] outline-none transition-colors"
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-8 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-[#B8860B] outline-none transition-colors"
               />
               {courseSearchQuery && (
                 <button
@@ -5479,7 +5485,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     onClick={() => setCourseDomainFilter(dom.id)}
                     className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer whitespace-nowrap transition-colors tabular-nums ${
                       active
-                        ? 'bg-[#0284C7] text-white shadow-2xs'
+                        ? 'admin-gold-cta shadow-2xs'
                         : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                     }`}
                   >
@@ -5494,10 +5500,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           {hasPerm('manage_courses') && isAddCourseOpen && (
             <form
               onSubmit={handleSaveCourse}
-              className="p-4 sm:p-5 rounded-2xl bg-white border border-sky-200 space-y-4 text-xs text-slate-800 shadow-xs"
+              className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E5D29A] space-y-4 text-xs text-slate-800 shadow-xs"
             >
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2 border-b border-slate-100 pb-2.5">
-                <span className="w-7 h-7 rounded-lg bg-sky-50 border border-sky-200 text-[#0284C7] flex items-center justify-center">
+                <span className="w-7 h-7 rounded-lg bg-[#FBF7EC] border border-[#E5D29A] text-[#8A6304] flex items-center justify-center">
                   <span className="material-symbols-outlined text-base">school</span>
                 </span>
                 <span>{editingCourseId ? 'Modifier la Formation' : 'Nouvelle Formation'}</span>
@@ -5509,7 +5515,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <select
                     value={newCourseDomain}
                     onChange={(e) => setNewCourseDomain(e.target.value as any)}
-                    className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-cyan-500 font-bold"
+                    className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-[#B8860B] font-bold"
                   >
                     <option value="informatique">Informatique</option>
                     <option value="electronique">Électronique</option>
@@ -5525,7 +5531,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     value={newCourseTitle}
                     onChange={(e) => setNewCourseTitle(e.target.value)}
                     placeholder="Titre de la formation"
-                    className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-cyan-500 font-semibold"
+                    className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-[#B8860B] font-semibold"
                   />
                 </div>
 
@@ -5534,7 +5540,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <select
                     value={newCourseStatus}
                     onChange={(e) => setNewCourseStatus(e.target.value === 'draft' ? 'draft' : 'published')}
-                    className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-cyan-500 font-semibold"
+                    className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-[#B8860B] font-semibold"
                   >
                     <option value="published">Publiée</option>
                     <option value="draft">Brouillon</option>
@@ -5550,7 +5556,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     value={newCourseDuration}
                     onChange={(e) => setNewCourseDuration(e.target.value)}
                     placeholder="Durée (optionnel)"
-                    className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-cyan-500"
+                    className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-[#B8860B]"
                   />
                 </div>
 
@@ -5566,7 +5572,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       setNewCourseCoursesCount(raw === '' ? '' : Math.max(1, Number(raw) || 1));
                     }}
                     placeholder="Nombre de cours"
-                    className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-cyan-500 font-bold tabular-nums"
+                    className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-[#B8860B] font-bold tabular-nums"
                   />
                 </div>
 
@@ -5596,7 +5602,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         setNewCoursePrice(raw === '' ? '' : Math.max(0, Number(raw)));
                       }}
                       placeholder="Prix en FCFA"
-                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-cyan-500 font-bold tabular-nums"
+                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-[#B8860B] font-bold tabular-nums"
                     />
                   </div>
                 )}
@@ -5727,7 +5733,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     value={newCourseAccessUrl}
                     onChange={(e) => setNewCourseAccessUrl(e.target.value)}
                     placeholder="https://... (Google Drive, Notion, YouTube privé, plateforme cours)"
-                    className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-cyan-500 font-mono text-[11px]"
+                    className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-[#B8860B] font-mono text-[11px]"
                   />
                   <p className="text-[10px] text-slate-500">
                     Ce lien reste masqué publiquement et ne s’affiche pour l’apprenant qu’après confirmation de son paiement.
@@ -5742,7 +5748,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   value={newCourseDesc}
                   onChange={(e) => setNewCourseDesc(e.target.value)}
                   placeholder="Résumé bref de la formation..."
-                  className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-cyan-500"
+                  className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-[#B8860B]"
                 />
               </div>
 
@@ -5767,7 +5773,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     type="checkbox"
                     checked={notifyCourseOnPublish}
                     onChange={(e) => setNotifyCourseOnPublish(e.target.checked)}
-                    className="rounded text-[#0284C7] focus:ring-0"
+                    className="rounded text-[#8A6304] focus:ring-0"
                   />
                   <span>Notifier à la publication</span>
                 </label>
@@ -5787,7 +5793,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <button
                     type="submit"
                     disabled={isSavingCourse || (videoUploadState.isUploading && videoUploadState.target === 'course')}
-                    className="px-4 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] disabled:opacity-60 text-white font-semibold cursor-pointer shadow-2xs"
+                    className="px-4 py-2 rounded-xl admin-gold-cta disabled:opacity-60 text-white font-semibold cursor-pointer shadow-2xs"
                   >
                     {videoUploadState.isUploading && videoUploadState.target === 'course'
                       ? 'Envoi vidéo en cours…'
@@ -5823,7 +5829,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   : 'Informatique';
 
               return (
-                <div key={domainKey} className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-3">
+                <div key={domainKey} className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E6DEC8] shadow-2xs space-y-3">
                   <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
                     <h3 className="text-sm font-bold text-slate-900">{domainTitle}</h3>
                     <span className="text-[11px] text-slate-500 font-semibold tabular-nums">{domainCourses.length} formation(s)</span>
@@ -5889,7 +5895,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                   <span
                                     className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
                                       hasLink
-                                        ? 'bg-sky-100 text-sky-800'
+                                        ? 'bg-[#F5E8C3] text-[#7A5403]'
                                         : 'bg-red-50 text-red-700'
                                     }`}
                                   >
@@ -5971,7 +5977,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           {/* =================================================================
               VALIDATION DES PAIEMENTS & INSCRIPTIONS FORMATIONS
               ================================================================= */}
-          <div className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-4">
+          <div className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E6DEC8] shadow-2xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
               <div>
                 <h3 className="text-sm sm:text-base font-bold text-slate-900">
@@ -5995,7 +6001,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       onClick={() => setCourseEnrollFilter(statusFilter)}
                       className={`px-2.5 py-1.5 rounded-lg font-semibold cursor-pointer tabular-nums whitespace-nowrap transition-colors ${
                         courseEnrollFilter === statusFilter
-                          ? 'bg-[#0284C7] text-white shadow-2xs'
+                          ? 'admin-gold-cta shadow-2xs'
                           : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                       }`}
                     >
@@ -6201,7 +6207,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           ========================================================================= */}
       {activeTab === 'content' && (
         <div className="space-y-5 animate-fadeIn">
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-4 sm:p-5">
+          <div className="bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs p-4 sm:p-5">
             <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">
               Boutiques, Vidéos &amp; Campagnes
             </h2>
@@ -6219,7 +6225,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           {uploadStatus.message && (
             <div className={`p-3 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
               uploadStatus.isUploading
-                ? 'bg-sky-50 border-sky-200 text-[#0369A1]'
+                ? 'bg-[#FBF7EC] border-[#E5D29A] text-[#7A5403]'
                 : 'bg-emerald-50 border-emerald-200 text-emerald-900'
             }`}>
               <span className="material-symbols-outlined text-sm">
@@ -6231,10 +6237,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
             {/* 1. Boutiques Officielles (Multi-destination : Mobile / Site officiel / Les deux) */}
-            <div className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-3.5">
+            <div className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E6DEC8] shadow-2xs space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
                 <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <span className="w-7 h-7 rounded-lg bg-sky-50 border border-sky-200 text-[#0284C7] flex items-center justify-center shrink-0">
+                  <span className="w-7 h-7 rounded-lg bg-[#FBF7EC] border border-[#E5D29A] text-[#8A6304] flex items-center justify-center shrink-0">
                     <span className="material-symbols-outlined text-base">storefront</span>
                   </span>
                   <span className="tabular-nums">Gestion des Boutiques ({marketplaceBoutiques.length})</span>
@@ -6261,7 +6267,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       }
                       setIsBoutiqueFormOpen(nextOpen);
                     }}
-                    className="px-3 py-1.5 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white font-semibold text-xs flex items-center gap-1 cursor-pointer shadow-2xs whitespace-nowrap transition-colors"
+                    className="px-3 py-1.5 rounded-xl admin-gold-cta text-white font-semibold text-xs flex items-center gap-1 cursor-pointer shadow-2xs whitespace-nowrap transition-colors"
                   >
                     <span className="material-symbols-outlined text-sm">
                       {isBoutiqueFormOpen ? 'close' : 'add'}
@@ -6284,7 +6290,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   value={boutiqueSearchQuery}
                   onChange={(e) => setBoutiqueSearchQuery(e.target.value)}
                   placeholder="Filtrer les boutiques par nom, pays, ville ou activité..."
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-8 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-[#0EA5E9] outline-none transition-colors"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-8 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-[#B8860B] outline-none transition-colors"
                 />
                 {boutiqueSearchQuery && (
                   <button
@@ -6383,7 +6389,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       setIsSavingBoutique(false);
                     }
                   }}
-                  className="p-3.5 rounded-xl bg-slate-50/70 border border-sky-200 space-y-2.5 text-xs"
+                  className="p-3.5 rounded-xl bg-slate-50/70 border border-[#E5D29A] space-y-2.5 text-xs"
                 >
                   <div className="font-bold text-slate-900">
                     {editingBoutiqueId ? 'Modifier la Boutique' : 'Nouvelle Boutique'}
@@ -6398,7 +6404,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         value={boutiqueNameInput}
                         onChange={(e) => setBoutiqueNameInput(e.target.value)}
                         placeholder="Ex: Électronique & IoT"
-                        className="w-full bg-white border border-slate-300 rounded-lg p-1.5 text-slate-900 font-semibold outline-none focus:border-[#0EA5E9]"
+                        className="w-full bg-white border border-slate-300 rounded-lg p-1.5 text-slate-900 font-semibold outline-none focus:border-[#B8860B]"
                       />
                     </div>
                     <div>
@@ -6410,7 +6416,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             e.target.value as 'electronique' | 'electrotechnique' | 'informatique'
                           )
                         }
-                        className="w-full bg-white border border-slate-300 rounded-lg p-1.5 text-slate-900 font-semibold outline-none focus:border-[#0EA5E9]"
+                        className="w-full bg-white border border-slate-300 rounded-lg p-1.5 text-slate-900 font-semibold outline-none focus:border-[#B8860B]"
                       >
                         <option value="electronique">Électronique</option>
                         <option value="electrotechnique">Électrotechnique</option>
@@ -6427,7 +6433,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         value={boutiqueLocationInput}
                         onChange={(e) => setBoutiqueLocationInput(e.target.value)}
                         placeholder="Ouagadougou"
-                        className="w-full bg-white border border-slate-300 rounded-lg p-1.5 text-slate-900 outline-none focus:border-[#0EA5E9]"
+                        className="w-full bg-white border border-slate-300 rounded-lg p-1.5 text-slate-900 outline-none focus:border-[#B8860B]"
                       />
                     </div>
                     <div>
@@ -6437,7 +6443,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         value={boutiquePhoneInput}
                         onChange={(e) => setBoutiquePhoneInput(e.target.value)}
                         placeholder="+226 ..."
-                        className="w-full bg-white border border-slate-300 rounded-lg p-1.5 text-slate-900 outline-none tabular-nums focus:border-[#0EA5E9]"
+                        className="w-full bg-white border border-slate-300 rounded-lg p-1.5 text-slate-900 outline-none tabular-nums focus:border-[#B8860B]"
                       />
                     </div>
                     <div>
@@ -6447,7 +6453,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         onChange={(e) =>
                           setBoutiqueStatusInput(e.target.value === 'Inactif' ? 'Inactif' : 'Actif')
                         }
-                        className="w-full bg-white border border-slate-300 rounded-lg p-1.5 text-slate-900 font-semibold outline-none focus:border-[#0EA5E9]"
+                        className="w-full bg-white border border-slate-300 rounded-lg p-1.5 text-slate-900 font-semibold outline-none focus:border-[#B8860B]"
                       >
                         <option value="Actif">Actif</option>
                         <option value="Inactif">Inactif</option>
@@ -6462,7 +6468,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       value={boutiqueActivitiesInput}
                       onChange={(e) => setBoutiqueActivitiesInput(e.target.value)}
                       placeholder="Composants, IoT, Prototypage & Capteurs"
-                      className="w-full bg-white border border-slate-300 rounded-lg p-1.5 text-slate-900 outline-none focus:border-[#0EA5E9]"
+                      className="w-full bg-white border border-slate-300 rounded-lg p-1.5 text-slate-900 outline-none focus:border-[#B8860B]"
                     />
                   </div>
 
@@ -6497,7 +6503,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     <button
                       type="submit"
                       disabled={isSavingBoutique}
-                      className="px-3.5 py-1.5 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white font-semibold cursor-pointer shadow-2xs disabled:opacity-60"
+                      className="px-3.5 py-1.5 rounded-lg admin-gold-cta text-white font-semibold cursor-pointer shadow-2xs disabled:opacity-60"
                     >
                       {isSavingBoutique
                         ? 'Enregistrement…'
@@ -6702,9 +6708,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             </div>
 
             {/* 2. Formations Promotional Video */}
-            <div className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-3.5">
+            <div className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E6DEC8] shadow-2xs space-y-3.5">
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2 border-b border-slate-100 pb-2.5">
-                <span className="w-7 h-7 rounded-lg bg-sky-50 border border-sky-200 text-[#0284C7] flex items-center justify-center shrink-0">
+                <span className="w-7 h-7 rounded-lg bg-[#FBF7EC] border border-[#E5D29A] text-[#8A6304] flex items-center justify-center shrink-0">
                   <span className="material-symbols-outlined text-base">video_library</span>
                 </span>
                 <span>Vidéo Promo Page Formations</span>
@@ -6720,7 +6726,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     value={formationsVideoInput}
                     onChange={(e) => setFormationsVideoInput(e.target.value)}
                     placeholder="https://... (MP4 Supabase ou lien YouTube)"
-                    className="flex-1 bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs text-slate-900 outline-none focus:bg-white focus:border-[#0EA5E9]"
+                    className="flex-1 bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs text-slate-900 outline-none focus:bg-white focus:border-[#B8860B]"
                   />
                   <label className="px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 font-bold cursor-pointer shrink-0 inline-flex items-center gap-1.5" title="Importer une vidéo (.mp4, .webm, .mov, max 50 Mo)">
                     <span className="material-symbols-outlined text-sm">video_file</span>
@@ -6737,7 +6743,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 <button
                   type="submit"
                   disabled={videoUploadState.isUploading && videoUploadState.target === 'formations'}
-                  className="w-full py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] disabled:opacity-60 text-xs font-semibold text-white cursor-pointer transition-colors"
+                  className="w-full py-2 rounded-xl admin-gold-cta disabled:opacity-60 text-xs font-semibold text-white cursor-pointer transition-colors"
                 >
                   Enregistrer le lien vidéo Formations
                 </button>
@@ -6778,7 +6784,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       )}
                       {!isYouTube && (
                         <div className="absolute top-2 right-2 z-20 px-2 py-0.5 rounded bg-slate-950/75 text-[10px] font-mono text-white flex items-center gap-1 pointer-events-none">
-                          <span className={`w-1.5 h-1.5 rounded-full ${isFormationsPlaying ? 'bg-emerald-400 animate-pulse' : 'bg-sky-400'}`}></span>
+                          <span className={`w-1.5 h-1.5 rounded-full ${isFormationsPlaying ? 'bg-emerald-400 animate-pulse' : 'bg-[#D4AF37]'}`}></span>
                           <span>{isFormationsPlaying ? 'Aperçu Actif' : 'Pause'}</span>
                         </div>
                       )}
@@ -6786,7 +6792,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
                     {!isYouTube && (
                       <div className="p-3 rounded-xl bg-slate-900 text-white space-y-2.5">
-                        <div className="flex items-center justify-between text-xs font-bold text-sky-400">
+                        <div className="flex items-center justify-between text-xs font-bold text-[#EBC867]">
                           <span className="flex items-center gap-1.5">
                             <span className="material-symbols-outlined text-sm">tune</span>
                             <span>Contrôle Direct Administrateur (Formations)</span>
@@ -6798,7 +6804,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                           <button
                             type="button"
                             onClick={toggleFormationsPlay}
-                            className="px-3 py-1.5 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white font-semibold text-xs flex items-center gap-1 cursor-pointer transition-colors"
+                            className="px-3 py-1.5 rounded-lg admin-gold-cta text-white font-semibold text-xs flex items-center gap-1 cursor-pointer transition-colors"
                           >
                             <span className="material-symbols-outlined text-base">
                               {isFormationsPlaying ? 'pause' : 'play_arrow'}
@@ -6830,9 +6836,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                               step="0.05"
                               value={isFormationsMuted ? 0 : formationsVolume}
                               onChange={(e) => handleFormationsVolumeChange(parseFloat(e.target.value))}
-                              className="flex-1 accent-sky-400 cursor-pointer h-1.5 bg-slate-700 rounded-lg"
+                              className="flex-1 accent-[#D4AF37] cursor-pointer h-1.5 bg-slate-700 rounded-lg"
                             />
-                            <span className="text-[10px] font-mono text-sky-300 w-8 text-right tabular-nums">
+                            <span className="text-[10px] font-mono text-[#F2D27A] w-8 text-right tabular-nums">
                               {isFormationsMuted ? '0%' : `${Math.round(formationsVolume * 100)}%`}
                             </span>
                           </div>
@@ -6852,7 +6858,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           ========================================================================= */}
       {activeTab === 'investors' && (
         <div className="space-y-5 animate-fadeIn">
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+          <div className="bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
             <div>
               <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">
                 Investisseurs &amp; Messagerie Partenaire
@@ -6883,15 +6889,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
           {/* Diffusion Officielle E-mail : Annonces, Conditions Générales & Clauses */}
           {(hasPerm('manage_content') || hasPerm('manage_operations')) && onPublishInvestorAnnouncement && (
-            <div className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-3">
+            <div className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E6DEC8] shadow-2xs space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <span className="w-7 h-7 rounded-lg bg-sky-50 border border-sky-200 text-[#0284C7] flex items-center justify-center shrink-0">
+                  <span className="w-7 h-7 rounded-lg bg-[#FBF7EC] border border-[#E5D29A] text-[#8A6304] flex items-center justify-center shrink-0">
                     <span className="material-symbols-outlined text-base">mark_email_read</span>
                   </span>
                   <span>Diffusion Officielle : Annonces, Conditions Générales &amp; Clauses (E-mail + Espace)</span>
                 </h3>
-                <span className="text-[11px] font-semibold text-[#0369A1] bg-sky-50 border border-sky-200 rounded-md px-2.5 py-0.5">
+                <span className="text-[11px] font-semibold text-[#7A5403] bg-[#FBF7EC] border border-[#E5D29A] rounded-md px-2.5 py-0.5">
                   Envoi automatique Brevo aux investisseurs inscrits
                 </span>
               </div>
@@ -6922,7 +6928,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     }
                     disabled={isPublishingAnnouncement}
                     aria-label="Type de publication"
-                    className="bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-2 text-xs text-slate-900 font-semibold outline-none focus:border-[#0EA5E9] disabled:opacity-60"
+                    className="bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-2 text-xs text-slate-900 font-semibold outline-none focus:border-[#B8860B] disabled:opacity-60"
                   >
                     <option value="annonce">Annonce importante</option>
                     <option value="conditions_generales">Modification des Conditions Générales</option>
@@ -6937,7 +6943,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     onChange={(e) => setAnnouncementTitle(e.target.value)}
                     disabled={isPublishingAnnouncement}
                     placeholder="Objet officiel (ex. Mise à jour des clauses T2)"
-                    className="bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 outline-none focus:border-[#0EA5E9] disabled:opacity-60"
+                    className="bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 outline-none focus:border-[#B8860B] disabled:opacity-60"
                   />
                 </div>
                 <textarea
@@ -6949,7 +6955,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   onChange={(e) => setAnnouncementMessage(e.target.value)}
                   disabled={isPublishingAnnouncement}
                   placeholder="Rédigez le contenu complet de l’annonce ou des conditions à notifier par e-mail à tous les investisseurs inscrits..."
-                  className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2.5 text-xs text-slate-900 outline-none focus:border-[#0EA5E9] disabled:opacity-60"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2.5 text-xs text-slate-900 outline-none focus:border-[#B8860B] disabled:opacity-60"
                 />
                 <div className="flex justify-end">
                   <button
@@ -6959,7 +6965,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       announcementTitle.trim().length < 2 ||
                       announcementMessage.trim().length < 5
                     }
-                    className="px-4 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white font-semibold text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                    className="px-4 py-2 rounded-xl admin-gold-cta text-white font-semibold text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                   >
                     <span className="material-symbols-outlined text-sm">mail</span>
                     <span>{isPublishingAnnouncement ? 'Diffusion…' : 'Publier & Notifier par E-mail'}</span>
@@ -7128,17 +7134,17 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             };
             const statusClasses: Record<CustomOrderRecord['status'], string> = {
               nouvelle: 'bg-amber-100 text-amber-900 border-amber-300',
-              en_cours: 'bg-cyan-100 text-cyan-900 border-cyan-300',
+              en_cours: 'bg-[#FBF7EC] text-[#7A5403] border-[#E5D29A]',
               traitee: 'bg-emerald-100 text-emerald-900 border-emerald-300',
               annulee: 'bg-red-100 text-red-900 border-red-300'
             };
 
             return (
-              <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-4 sm:p-5 space-y-3">
+              <div className="bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs p-4 sm:p-5 space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
                   <div>
                     <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                      <span className="w-7 h-7 rounded-lg bg-sky-50 border border-sky-200 text-[#0284C7] flex items-center justify-center shrink-0">
+                      <span className="w-7 h-7 rounded-lg bg-[#FBF7EC] border border-[#E5D29A] text-[#8A6304] flex items-center justify-center shrink-0">
                         <span className="material-symbols-outlined text-base">edit_note</span>
                       </span>
                       <span className="tabular-nums">Commandes Personnalisées par Écrit ({customOrders.length})</span>
@@ -7155,7 +7161,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         onClick={() => setCustomOrderFilter(statusKey)}
                         className={`px-2.5 py-1.5 rounded-lg font-semibold cursor-pointer transition-colors whitespace-nowrap ${
                           customOrderFilter === statusKey
-                            ? 'bg-[#0284C7] text-white shadow-2xs'
+                            ? 'admin-gold-cta shadow-2xs'
                             : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                         }`}
                       >
@@ -7189,7 +7195,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                 <span className="font-mono font-bold text-[11px] text-slate-700">
                                   {order.reference}
                                 </span>
-                                <span className="px-2 py-0.5 rounded bg-cyan-100 text-cyan-900 text-[10px] font-bold">
+                                <span className="px-2 py-0.5 rounded bg-[#F5E8C3] text-[#7A5403] text-[10px] font-bold">
                                   {domainLabels[order.domain]}
                                 </span>
                                 <span className="px-2 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px] font-semibold">
@@ -7280,7 +7286,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           })()}
 
           {hasPerm('manage_investors') && onCreateInvestor && (
-            <form onSubmit={handleCreateInvestor} className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-3">
+            <form onSubmit={handleCreateInvestor} className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E6DEC8] shadow-2xs space-y-3">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">Créer ou activer un compte investisseur</h3>
                 <p className="text-[11px] text-slate-500 mt-0.5">Un dossier existant est activé avec son email d’origine sans remplacer son historique. Un nouveau dossier reprend les champs de l’inscription publique; le mot de passe est haché côté serveur.</p>
@@ -7291,7 +7297,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   onClick={() => setInvestorProvisioningMode('existing')}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
                     investorProvisioningMode === 'existing'
-                      ? 'bg-[#0284C7] text-white shadow-2xs'
+                      ? 'admin-gold-cta shadow-2xs'
                       : 'text-slate-700 hover:text-slate-950'
                   }`}
                 >
@@ -7302,7 +7308,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   onClick={() => setInvestorProvisioningMode('new')}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
                     investorProvisioningMode === 'new'
-                      ? 'bg-[#0284C7] text-white shadow-2xs'
+                      ? 'admin-gold-cta shadow-2xs'
                       : 'text-slate-700 hover:text-slate-950'
                   }`}
                 >
@@ -7312,12 +7318,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {investorProvisioningMode === 'new' && (
                   <>
-                    <input required type="text" maxLength={60} value={newInvestor.firstName} onChange={(event) => setNewInvestor({ ...newInvestor, firstName: event.target.value })} placeholder="Prénom" className="rounded-lg border border-slate-300 p-2 text-xs focus:border-[#0EA5E9] outline-none" />
-                    <input required type="text" maxLength={60} value={newInvestor.lastName} onChange={(event) => setNewInvestor({ ...newInvestor, lastName: event.target.value })} placeholder="Nom" className="rounded-lg border border-slate-300 p-2 text-xs focus:border-[#0EA5E9] outline-none" />
-                    <input required type="tel" value={newInvestor.phone} onChange={(event) => setNewInvestor({ ...newInvestor, phone: event.target.value })} placeholder="Téléphone" className="rounded-lg border border-slate-300 p-2 text-xs focus:border-[#0EA5E9] outline-none tabular-nums" />
+                    <input required type="text" maxLength={60} value={newInvestor.firstName} onChange={(event) => setNewInvestor({ ...newInvestor, firstName: event.target.value })} placeholder="Prénom" className="rounded-lg border border-slate-300 p-2 text-xs focus:border-[#B8860B] outline-none" />
+                    <input required type="text" maxLength={60} value={newInvestor.lastName} onChange={(event) => setNewInvestor({ ...newInvestor, lastName: event.target.value })} placeholder="Nom" className="rounded-lg border border-slate-300 p-2 text-xs focus:border-[#B8860B] outline-none" />
+                    <input required type="tel" value={newInvestor.phone} onChange={(event) => setNewInvestor({ ...newInvestor, phone: event.target.value })} placeholder="Téléphone" className="rounded-lg border border-slate-300 p-2 text-xs focus:border-[#B8860B] outline-none tabular-nums" />
                   </>
                 )}
-                <input required type="email" autoComplete="email" value={newInvestor.email} onChange={(event) => setNewInvestor({ ...newInvestor, email: event.target.value })} placeholder={investorProvisioningMode === 'existing' ? 'Adresse e-mail déjà enregistrée' : 'Adresse e-mail'} className="rounded-lg border border-slate-300 p-2 text-xs focus:border-[#0EA5E9] outline-none" />
+                <input required type="email" autoComplete="email" value={newInvestor.email} onChange={(event) => setNewInvestor({ ...newInvestor, email: event.target.value })} placeholder={investorProvisioningMode === 'existing' ? 'Adresse e-mail déjà enregistrée' : 'Adresse e-mail'} className="rounded-lg border border-slate-300 p-2 text-xs focus:border-[#B8860B] outline-none" />
                 <div>
                   <div className="flex items-center gap-1.5">
                     <div className="relative flex-1">
@@ -7354,7 +7360,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         setNewInvestorPasswordError(null);
                         setShowNewInvestorPassword(true);
                       }}
-                      className="px-2.5 py-2 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-[#0369A1] font-semibold text-[11px] shrink-0 cursor-pointer"
+                      className="px-2.5 py-2 rounded-lg bg-[#FBF7EC] hover:bg-[#EFE0B4] border border-[#E5D29A] text-[#7A5403] font-semibold text-[11px] shrink-0 cursor-pointer"
                       title="Générer un mot de passe fort"
                     >
                       Générer
@@ -7437,7 +7443,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         const sumAmount = nextList.reduce((acc, a) => acc + Math.max(0, Number(a.amount) || 0), 0);
                         setNewInvestor((prev) => ({ ...prev, sharesCount: String(sumShares), totalInvested: String(sumAmount) }));
                       }}
-                      className="px-2.5 py-1 rounded-lg bg-cyan-100 hover:bg-cyan-200 text-cyan-900 font-bold text-[11px] cursor-pointer"
+                      className="px-2.5 py-1 rounded-lg bg-[#F5E8C3] hover:bg-[#EFE0B4] text-[#7A5403] font-bold text-[11px] cursor-pointer"
                     >
                       + Ajouter une ligne boutique/opération
                     </button>
@@ -7575,14 +7581,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               )}
               {investorCreateError && <p role="alert" className="text-xs font-semibold text-red-700">{investorCreateError}</p>}
               {investorCreateMessage && <p role="status" className="text-xs font-semibold text-emerald-700">{investorCreateMessage}</p>}
-              <button type="submit" disabled={isCreatingInvestor} className="rounded-xl bg-[#0284C7] hover:bg-[#0369A1] px-4 py-2 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer transition-colors">
+              <button type="submit" disabled={isCreatingInvestor} className="rounded-xl admin-gold-cta px-4 py-2 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer transition-colors">
                 {isCreatingInvestor ? 'Enregistrement…' : investorProvisioningMode === 'new' ? 'Créer le compte' : 'Activer l’accès'}
               </button>
             </form>
           )}
 
           {/* Registered Investors List */}
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
+          <div className="bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs overflow-hidden">
             <div className="p-3.5 bg-slate-50/80 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs font-bold text-slate-800">
               <span className="tabular-nums">Investisseurs Enregistrés &amp; Portefeuilles ({registeredInvestors.length})</span>
               <div className="flex flex-wrap items-center gap-2.5">
@@ -7595,7 +7601,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     value={investorSearchQuery}
                     onChange={(e) => setInvestorSearchQuery(e.target.value)}
                     placeholder="Rechercher nom, e-mail, téléphone..."
-                    className="w-full bg-white border border-slate-200 rounded-lg pl-8 pr-7 py-1.5 text-xs font-normal text-slate-900 placeholder:text-slate-400 focus:border-[#0EA5E9] outline-none"
+                    className="w-full bg-white border border-slate-200 rounded-lg pl-8 pr-7 py-1.5 text-xs font-normal text-slate-900 placeholder:text-slate-400 focus:border-[#B8860B] outline-none"
                   />
                   {investorSearchQuery && (
                     <button
@@ -7667,7 +7673,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-bold text-slate-900 text-xs">{inv.name}</span>
                         <span className="text-[10px] font-mono text-slate-500">{inv.id}</span>
-                        <span className="text-[10px] text-[#0369A1] font-bold bg-sky-50 border border-sky-200 px-1.5 py-0.5 rounded tabular-nums">
+                        <span className="text-[10px] text-[#7A5403] font-bold bg-[#FBF7EC] border border-[#E5D29A] px-1.5 py-0.5 rounded tabular-nums">
                           {inv.sharesCount} actions
                         </span>
                         <span
@@ -7696,7 +7702,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         <span
                           className={`text-[9px] font-bold px-2 py-0.5 rounded-full border ${
                             inv.hasPasswordConfigured
-                              ? 'bg-cyan-50 text-cyan-800 border-cyan-200'
+                              ? 'bg-[#FBF7EC] text-[#7A5403] border-[#E5D29A]'
                               : 'bg-amber-50 text-amber-800 border-amber-200'
                           }`}
                         >
@@ -7706,7 +7712,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       <div className="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                         <span>{inv.email} • {inv.phone}</span>
                         {inv.hasPasswordConfigured ? (
-                          <span className="text-cyan-800 font-medium">
+                          <span className="text-[#7A5403] font-medium">
                             ({inv.passwordAlgorithm || 'scrypt'}{inv.passwordUpdatedAt ? ` · maj ${inv.passwordUpdatedAt}` : ''})
                           </span>
                         ) : (
@@ -7724,7 +7730,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             onClick={() =>
                               setRevealedTempPasswordKeys((prev) => ({ ...prev, [emailKey]: !prev[emailKey] }))
                             }
-                            className="font-bold text-cyan-800 hover:underline cursor-pointer"
+                            className="font-bold text-[#7A5403] hover:underline cursor-pointer"
                           >
                             {isTempRevealed ? 'Masquer' : 'Afficher'}
                           </button>
@@ -7742,7 +7748,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     <button
                       type="button"
                       onClick={() => void handleToggleInvestorDetails(inv.id)}
-                      className="px-2 py-1 rounded bg-cyan-50 hover:bg-cyan-100 text-cyan-800 font-bold text-[10px] cursor-pointer"
+                      className="px-2 py-1 rounded bg-[#FBF7EC] hover:bg-[#F5E8C3] text-[#7A5403] font-bold text-[10px] cursor-pointer"
                     >
                       {expandedInvestorId === inv.id ? 'Fermer le dossier' : 'Dossier complet'}
                     </button>
@@ -7891,7 +7897,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                       <button
                                         type="button"
                                         onClick={() => handleCopyText(effectiveDossierPassword, `dossier_pwd_${inv.id}`)}
-                                        className="px-2.5 py-1 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white font-semibold text-[11px] cursor-pointer"
+                                        className="px-2.5 py-1 rounded-lg admin-gold-cta text-white font-semibold text-[11px] cursor-pointer"
                                       >
                                         {copiedKey === `dossier_pwd_${inv.id}` ? 'Copié !' : 'Copier'}
                                       </button>
@@ -7955,7 +7961,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                           type="button"
                                           disabled={investorManagementLoading}
                                           onClick={() => void handleInstantGenerateInvestorPassword()}
-                                          className="px-2.5 py-2 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-[#0369A1] font-semibold text-[11px] shrink-0 cursor-pointer disabled:opacity-50"
+                                          className="px-2.5 py-2 rounded-lg bg-[#FBF7EC] hover:bg-[#EFE0B4] border border-[#E5D29A] text-[#7A5403] font-semibold text-[11px] shrink-0 cursor-pointer disabled:opacity-50"
                                           title="Générer et enregistrer immédiatement ce mot de passe en base"
                                         >
                                           Générer &amp; Activer
@@ -7964,7 +7970,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                       <button
                                         type="submit"
                                         disabled={investorManagementLoading}
-                                        className="rounded-lg bg-[#0284C7] hover:bg-[#0369A1] px-3 py-2 text-[11px] font-semibold text-white disabled:opacity-50 cursor-pointer"
+                                        className="rounded-lg admin-gold-cta px-3 py-2 text-[11px] font-semibold text-white disabled:opacity-50 cursor-pointer"
                                       >
                                         Enregistrer le mot de passe
                                       </button>
@@ -7982,13 +7988,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                           })()}
 
                           {Array.isArray(investorDetail.investor.shareAllocations) && investorDetail.investor.shareAllocations.length > 0 && (
-                            <section className="rounded-xl border border-sky-200 bg-sky-50/50 p-3 space-y-1.5 text-[11px]">
+                            <section className="rounded-xl border border-[#E5D29A] bg-[#FBF7EC]/75 p-3 space-y-1.5 text-[11px]">
                               <h4 className="font-bold text-slate-900">Répartition par Boutique &amp; Opération</h4>
                               <div className="flex flex-wrap gap-2">
                                 {investorDetail.investor.shareAllocations.map((alloc) => (
-                                  <span key={alloc.id} className="px-2.5 py-1 rounded-lg bg-white border border-sky-200 text-slate-800 font-medium tabular-nums">
+                                  <span key={alloc.id} className="px-2.5 py-1 rounded-lg bg-white border border-[#E5D29A] text-slate-800 font-medium tabular-nums">
                                     <strong>{alloc.sector}</strong> · {alloc.operationTitle || alloc.operationId} :{' '}
-                                    <strong className="text-[#0284C7]">{alloc.shares} parts</strong> ({(alloc.amount || 0).toLocaleString('fr-FR')} FCFA)
+                                    <strong className="text-[#8A6304]">{alloc.shares} parts</strong> ({(alloc.amount || 0).toLocaleString('fr-FR')} FCFA)
                                   </span>
                                 ))}
                               </div>
@@ -8049,7 +8055,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                       setAllocationsTouched(true);
                                       setInvestorEdit({ ...investorEdit, shareAllocations: nextList, sharesCount: sumShares });
                                     }}
-                                    className="px-2 py-1 rounded bg-cyan-100 hover:bg-cyan-200 text-cyan-900 font-bold text-[10px] cursor-pointer"
+                                    className="px-2 py-1 rounded bg-[#F5E8C3] hover:bg-[#EFE0B4] text-[#7A5403] font-bold text-[10px] cursor-pointer"
                                   >
                                     + Ajouter une ligne
                                   </button>
@@ -8181,7 +8187,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
                               {investorEditError && <p role="alert" className="text-xs font-semibold text-red-700">{investorEditError}</p>}
                               {investorEditMessage && <p role="status" className="text-xs font-semibold text-emerald-700">{investorEditMessage}</p>}
-                              <button type="submit" disabled={investorManagementLoading} className="rounded-lg bg-cyan-700 px-3 py-2 text-[10px] font-bold text-white disabled:opacity-50">
+                              <button type="submit" disabled={investorManagementLoading} className="rounded-lg admin-gold-cta px-3 py-2 text-[10px] font-bold text-white disabled:opacity-50">
                                 Enregistrer les modifications
                               </button>
                             </form>
@@ -8204,7 +8210,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                       <td className="p-2">{(subscription.totalAmount || 0).toLocaleString('fr-FR')} FCFA</td>
                                       <td className="p-2">{subscription.status}{subscription.paymentMethod ? ` · ${subscription.paymentMethod}` : ''}</td>
                                       <td className="p-2">Demandée : {subscription.requestedAt}{subscription.approvedAt ? ` · Validée : ${subscription.approvedAt}` : ''}{subscription.paidAt ? ` · Payée : ${subscription.paidAt}` : ''}</td>
-                                      {hasPerm('manage_subscriptions') && onUpdateInvestorSubscription && <td className="p-2"><button type="button" onClick={() => { setEditingInvestorSubscription(subscription); setSubscriptionEditError(null); setSubscriptionEditMessage(null); }} className="rounded bg-cyan-50 px-2 py-1 font-bold text-cyan-800">Modifier</button></td>}
+                                      {hasPerm('manage_subscriptions') && onUpdateInvestorSubscription && <td className="p-2"><button type="button" onClick={() => { setEditingInvestorSubscription(subscription); setSubscriptionEditError(null); setSubscriptionEditMessage(null); }} className="rounded bg-[#FBF7EC] hover:bg-[#F5E8C3] border border-[#E5D29A] px-2 py-1 font-bold text-[#7A5403] cursor-pointer transition-colors">Modifier</button></td>}
                                     </tr>
                                   ))}</tbody>
                                 </table>
@@ -8232,7 +8238,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                 </div>
                                 {subscriptionEditError && <p role="alert" className="text-xs font-semibold text-red-700">{subscriptionEditError}</p>}
                                 <div className="flex gap-2">
-                                  <button type="submit" disabled={investorManagementLoading} className="rounded bg-cyan-700 px-3 py-2 text-[10px] font-bold text-white disabled:opacity-50">Enregistrer l’historique</button>
+                                  <button type="submit" disabled={investorManagementLoading} className="rounded admin-gold-cta px-3 py-2 text-[10px] font-bold text-white disabled:opacity-50">Enregistrer l’historique</button>
                                   <button type="button" onClick={() => setEditingInvestorSubscription(null)} className="rounded bg-slate-200 px-3 py-2 text-[10px] font-bold text-slate-800">Annuler</button>
                                 </div>
                               </form>
@@ -8256,7 +8262,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           ========================================================================= */}
       {activeTab === 'subscriptions' && (
         <div className="space-y-5 animate-fadeIn">
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+          <div className="bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
             <div>
               <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">
                 Projets d&apos;Investissement &amp; Souscriptions de Parts
@@ -8289,7 +8295,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <button
                     type="button"
                     onClick={() => setIsAddProjectOpen(!isAddProjectOpen)}
-                    className="py-2 px-3.5 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white font-semibold text-xs flex items-center gap-1.5 cursor-pointer shadow-2xs whitespace-nowrap transition-colors"
+                    className="py-2 px-3.5 rounded-xl admin-gold-cta text-white font-semibold text-xs flex items-center gap-1.5 cursor-pointer shadow-2xs whitespace-nowrap transition-colors"
                   >
                     <span className="material-symbols-outlined text-sm">{isAddProjectOpen ? 'close' : 'add_circle'}</span>
                     <span>{isAddProjectOpen ? 'Fermer le Formulaire' : 'Nouvelle Opération de Financement'}</span>
@@ -8314,11 +8320,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           {hasPerm('manage_operations') && isAddProjectOpen && (
             <form
               onSubmit={handleCreateAndPublishOperation}
-              className="p-4 sm:p-5 rounded-2xl bg-white border border-sky-200 shadow-xs space-y-4 text-xs animate-fadeIn"
+              className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E5D29A] shadow-xs space-y-4 text-xs animate-fadeIn"
             >
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <div className="flex items-center gap-2.5">
-                  <span className="w-8 h-8 rounded-lg bg-sky-50 border border-sky-200 text-[#0284C7] flex items-center justify-center shrink-0">
+                  <span className="w-8 h-8 rounded-lg bg-[#FBF7EC] border border-[#E5D29A] text-[#8A6304] flex items-center justify-center shrink-0">
                     <span className="material-symbols-outlined text-lg">campaign</span>
                   </span>
                   <div>
@@ -8463,10 +8469,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               <div className="p-3.5 bg-slate-50/70 rounded-xl border border-slate-200 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="text-[11px] font-bold text-slate-900 uppercase flex items-center gap-1.5">
-                    <span className="material-symbols-outlined text-sm text-[#0284C7]">gavel</span>
+                    <span className="material-symbols-outlined text-sm text-[#8A6304]">gavel</span>
                     <span>Clause du contrat d&apos;investissement *</span>
                   </label>
-                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-sky-50 border border-sky-200 text-[#0369A1]">
+                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-[#FBF7EC] border border-[#E5D29A] text-[#7A5403]">
                     Obligatoire avant publication
                   </span>
                 </div>
@@ -8481,11 +8487,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     if (newProjClauseError) setNewProjClauseError(null);
                   }}
                   placeholder="Ex : Article 1 - Objet du financement... Article 2 - Modalités de répartition des bénéfices... Article 3 - Engagements et durée..."
-                  className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-xs text-slate-900 outline-none focus:border-[#0EA5E9]"
+                  className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-xs text-slate-900 outline-none focus:border-[#B8860B]"
                 />
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <label className="px-3 py-1.5 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 text-[#0369A1] text-[11px] font-semibold cursor-pointer inline-flex items-center gap-1.5">
+                    <label className="px-3 py-1.5 rounded-lg border border-[#E5D29A] bg-[#FBF7EC] hover:bg-[#EFE0B4] text-[#7A5403] text-[11px] font-semibold cursor-pointer inline-flex items-center gap-1.5">
                       <span className="material-symbols-outlined text-sm">upload_file</span>
                       <span>
                         {newProjClauseUploading
@@ -8549,7 +8555,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               {/* Paramètres de l'Offre de Parts Associée */}
               <div className="p-3.5 bg-slate-50/70 rounded-xl border border-slate-200 space-y-2.5">
                 <span className="text-[11px] font-bold text-slate-900 uppercase flex items-center gap-1.5">
-                  <span className="material-symbols-outlined text-sm text-[#0284C7]">tune</span>
+                  <span className="material-symbols-outlined text-sm text-[#8A6304]">tune</span>
                   <span>Tarification et quota de parts</span>
                 </span>
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
@@ -8560,7 +8566,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       value={newProjOfferTitle}
                       onChange={(e) => setNewProjOfferTitle(e.target.value)}
                       placeholder="Ex: Parts Ordinaires Standard"
-                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-xs font-semibold text-slate-900 outline-none focus:border-[#0EA5E9]"
+                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-xs font-semibold text-slate-900 outline-none focus:border-[#B8860B]"
                     />
                   </div>
                   <div>
@@ -8573,7 +8579,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         required
                         value={newProjSharePrice}
                         onChange={(e) => setNewProjSharePrice(Number(e.target.value))}
-                        className="w-full bg-white border border-slate-300 rounded-lg p-2 text-xs font-mono font-bold text-[#0369A1] tabular-nums outline-none focus:border-[#0EA5E9]"
+                        className="w-full bg-white border border-slate-300 rounded-lg p-2 text-xs font-mono font-bold text-[#7A5403] tabular-nums outline-none focus:border-[#B8860B]"
                       />
                       <span className="ml-2 font-mono text-xs text-slate-600 font-bold">FCFA</span>
                     </div>
@@ -8587,7 +8593,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       required
                       value={newProjAvailableShares || ''}
                       onChange={(e) => setNewProjAvailableShares(Number(e.target.value))}
-                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-xs font-mono font-bold text-slate-900 tabular-nums outline-none focus:border-[#0EA5E9]"
+                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-xs font-mono font-bold text-slate-900 tabular-nums outline-none focus:border-[#B8860B]"
                     />
                   </div>
                   <div>
@@ -8645,7 +8651,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <button
                     type="submit"
                     disabled={isSavingProject}
-                    className="flex-1 sm:flex-none px-5 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] font-semibold text-xs text-white shadow-2xs cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-60"
+                    className="flex-1 sm:flex-none px-5 py-2 rounded-xl admin-gold-cta font-semibold text-xs text-white shadow-2xs cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-60"
                   >
                     <span className="material-symbols-outlined text-sm">publish</span>
                     <span>
@@ -8662,10 +8668,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           )}
 
           {/* SECTION 1: PROJETS D'INVESTISSEMENT & GESTION DE PUBLICATION */}
-          <div className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-4">
+          <div className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E6DEC8] shadow-2xs space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <span className="w-7 h-7 rounded-lg bg-sky-50 border border-sky-200 text-[#0284C7] flex items-center justify-center shrink-0">
+                <span className="w-7 h-7 rounded-lg bg-[#FBF7EC] border border-[#E5D29A] text-[#8A6304] flex items-center justify-center shrink-0">
                   <span className="material-symbols-outlined text-base">campaign</span>
                 </span>
                 <span className="tabular-nums">Opérations de Financement Actives ({projects.length})</span>
@@ -8675,7 +8681,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <button
                     type="button"
                     onClick={() => setIsAddProjectOpen(!isAddProjectOpen)}
-                    className="px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-[#0369A1] font-semibold text-[11px] flex items-center gap-1 cursor-pointer"
+                    className="px-2.5 py-1.5 rounded-lg bg-[#FBF7EC] hover:bg-[#EFE0B4] border border-[#E5D29A] text-[#7A5403] font-semibold text-[11px] flex items-center gap-1 cursor-pointer"
                   >
                     <span className="material-symbols-outlined text-xs">add</span>
                     <span>Saisir &amp; Publier</span>
@@ -8696,7 +8702,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     value={projectSearchQuery}
                     onChange={(e) => setProjectSearchQuery(e.target.value)}
                     placeholder="Rechercher une opération par titre, référence ou secteur..."
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-8 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-[#0EA5E9] outline-none"
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-8 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-[#B8860B] outline-none"
                   />
                   {projectSearchQuery && (
                     <button
@@ -8717,7 +8723,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       onClick={() => setProjectStatusFilter(stFilter)}
                       className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer whitespace-nowrap transition-colors ${
                         projectStatusFilter === stFilter
-                          ? 'bg-[#0284C7] text-white shadow-2xs'
+                          ? 'admin-gold-cta shadow-2xs'
                           : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                       }`}
                     >
@@ -8730,7 +8736,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
             {projects.length === 0 ? (
               <div className="p-8 sm:p-12 text-center bg-slate-50 border border-dashed border-slate-300 rounded-2xl space-y-3">
-                <div className="w-12 h-12 rounded-2xl bg-sky-50 border border-sky-200 text-[#0284C7] flex items-center justify-center mx-auto">
+                <div className="w-12 h-12 rounded-2xl bg-[#FBF7EC] border border-[#E5D29A] text-[#8A6304] flex items-center justify-center mx-auto">
                   <span className="material-symbols-outlined text-3xl">campaign</span>
                 </div>
                 <h4 className="text-sm font-bold text-slate-800">
@@ -8743,7 +8749,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <button
                     type="button"
                     onClick={() => setIsAddProjectOpen(true)}
-                    className="px-4 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white font-semibold text-xs cursor-pointer shadow-2xs"
+                    className="px-4 py-2 rounded-xl admin-gold-cta text-white font-semibold text-xs cursor-pointer shadow-2xs"
                   >
                     + Saisir et Publier la Première Opération
                   </button>
@@ -8770,7 +8776,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         setProjectSearchQuery('');
                         setProjectStatusFilter('all');
                       }}
-                      className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-[#0284C7] font-semibold cursor-pointer"
+                      className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-[#8A6304] font-semibold cursor-pointer"
                     >
                       Réinitialiser les filtres
                     </button>
@@ -8791,7 +8797,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     <div>
                       <div className="flex items-center justify-between gap-1 flex-wrap mb-1">
                         <div className="flex items-center gap-1 flex-wrap">
-                          <span className="text-[10px] font-bold text-cyan-800 bg-cyan-100 px-1.5 py-0.2 rounded">
+                          <span className="text-[10px] font-bold text-[#7A5403] bg-[#F5E8C3] px-1.5 py-0.2 rounded">
                             {proj.category}
                           </span>
                           {renderPublicationBadge(proj)}
@@ -8970,7 +8976,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                               />
                             </label>
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <label className="px-2 py-1 rounded border border-sky-200 bg-sky-50 hover:bg-sky-100 text-[#0369A1] text-[10px] font-semibold cursor-pointer inline-flex items-center gap-1">
+                              <label className="px-2 py-1 rounded border border-[#E5D29A] bg-[#FBF7EC] hover:bg-[#EFE0B4] text-[#7A5403] text-[10px] font-semibold cursor-pointer inline-flex items-center gap-1">
                                 <span className="material-symbols-outlined text-xs">upload_file</span>
                                 <span>{editingOperation.uploadingPdf ? 'Import...' : editingOperation.contractClausePdfUrl ? 'Remplacer PDF' : 'Joindre PDF'}</span>
                                 <input
@@ -9027,7 +9033,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                               )}
                             </div>
 
-                            <div className="p-2.5 rounded-lg bg-white border border-sky-200 space-y-1.5">
+                            <div className="p-2.5 rounded-lg bg-white border border-[#E5D29A] space-y-1.5">
                               <span className="text-[10px] font-bold text-slate-800 block">
                                 Destination de publication *
                               </span>
@@ -9040,7 +9046,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                       prev ? { ...prev, publishMobile: event.target.checked, error: null } : prev
                                     )
                                   }
-                                  className="rounded text-[#0284C7] focus:ring-0"
+                                  className="rounded text-[#8A6304] focus:ring-0"
                                 />
                                 <span>Application mobile</span>
                               </label>
@@ -9053,7 +9059,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                       prev ? { ...prev, publishWebsite: event.target.checked, error: null } : prev
                                     )
                                   }
-                                  className="rounded text-[#0284C7] focus:ring-0"
+                                  className="rounded text-[#8A6304] focus:ring-0"
                                 />
                                 <span>Site officiel (siteSupabase)</span>
                               </label>
@@ -9068,7 +9074,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                               <button
                                 type="submit"
                                 disabled={editingOperation.uploadingPdf || editingOperation.saving}
-                                className="rounded-lg bg-[#0284C7] hover:bg-[#0369A1] px-2 py-1.5 text-[10px] font-semibold text-white cursor-pointer disabled:opacity-50"
+                                className="rounded-lg admin-gold-cta px-2 py-1.5 text-[10px] font-semibold text-white cursor-pointer disabled:opacity-50"
                               >
                                 {editingOperation.saving ? 'Enregistrement…' : 'Enregistrer'}
                               </button>
@@ -9099,7 +9105,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                 error: null
                               });
                             }}
-                            className="w-full rounded-lg border border-sky-200 bg-sky-50 px-2 py-1.5 text-[10px] font-semibold text-[#0369A1] hover:bg-sky-100 cursor-pointer"
+                            className="w-full rounded-lg border border-[#E5D29A] bg-[#FBF7EC] px-2 py-1.5 text-[10px] font-semibold text-[#7A5403] hover:bg-[#EFE0B4] cursor-pointer"
                           >
                             Modifier offre &amp; clause
                           </button>
@@ -9148,7 +9154,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                               }}
                               className={`py-1 rounded font-semibold cursor-pointer transition-colors ${
                                 currentStatus === st
-                                  ? 'bg-[#0284C7] text-white'
+                                  ? 'admin-gold-cta'
                                   : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
                               }`}
                             >
@@ -9335,7 +9341,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                 setProcessingSubIds((prev) => ({ ...prev, [sub.id]: false }));
                               }
                             }}
-                            className="px-2.5 py-1 rounded bg-[#0284C7] hover:bg-[#0369A1] text-white font-semibold text-[11px] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                            className="px-2.5 py-1 rounded admin-gold-cta text-white font-semibold text-[11px] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                             title="Confirmer la réception effective des fonds et valider officiellement"
                           >
                             {processingSubIds[sub.id] ? 'Validation…' : 'Valider le Paiement Reçu'}
@@ -9387,7 +9393,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           </div>
 
           {/* SECTION 3: HISTORIQUE DES PARTAGES DE BÉNÉFICES */}
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
+          <div className="bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs overflow-hidden">
             <div className="p-3.5 bg-slate-50/80 border-b border-slate-200 flex items-center justify-between text-xs font-bold text-slate-800">
               <span className="flex items-center gap-1.5 tabular-nums">
                 <span className="material-symbols-outlined text-emerald-700 text-sm">receipt_long</span>
@@ -9412,7 +9418,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     <div>
                       <div className="flex items-center gap-2">
                         <span className="font-bold text-slate-900 text-xs">{dist.reference}</span>
-                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 text-[#0369A1]">
+                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#FBF7EC] border border-[#E5D29A] text-[#7A5403]">
                           {dist.sector}
                         </span>
                         <span className="text-[10px] font-mono text-slate-500">{dist.period}</span>
@@ -9482,11 +9488,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           </div>
 
           {/* SECTION 4: ACTIVITÉS & RÉALISATIONS DES INVESTISSEURS */}
-          <div className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-4">
+          <div className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E6DEC8] shadow-2xs space-y-4">
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
               <div>
                 <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <span className="w-7 h-7 rounded-lg bg-sky-50 border border-sky-200 text-[#0284C7] flex items-center justify-center shrink-0">
+                  <span className="w-7 h-7 rounded-lg bg-[#FBF7EC] border border-[#E5D29A] text-[#8A6304] flex items-center justify-center shrink-0">
                     <span className="material-symbols-outlined text-base">verified</span>
                   </span>
                   <span className="tabular-nums">Activités de l&apos;Entreprise &amp; Photos de Réussite ({investorActivities.length})</span>
@@ -9499,7 +9505,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsAddActivityOpen(!isAddActivityOpen)}
-                  className="px-3.5 py-1.5 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white font-semibold text-xs flex items-center gap-1 cursor-pointer shadow-2xs whitespace-nowrap transition-colors"
+                  className="px-3.5 py-1.5 rounded-xl admin-gold-cta text-white font-semibold text-xs flex items-center gap-1 cursor-pointer shadow-2xs whitespace-nowrap transition-colors"
                 >
                   <span className="material-symbols-outlined text-sm">{isAddActivityOpen ? 'close' : 'add'}</span>
                   <span>{isAddActivityOpen ? 'Fermer' : 'Nouvelle Activité'}</span>
@@ -9568,7 +9574,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     setIsSavingActivity(false);
                   }
                 }}
-                className="p-4 rounded-xl bg-slate-50/70 border border-sky-200 space-y-3 text-xs"
+                className="p-4 rounded-xl bg-slate-50/70 border border-[#E5D29A] space-y-3 text-xs"
               >
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
@@ -9579,7 +9585,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       value={newActivityTitle}
                       onChange={(e) => setNewActivityTitle(e.target.value)}
                       placeholder="Ex: Arrivée de la nouvelle ligne CMS"
-                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 font-semibold outline-none focus:border-[#0EA5E9]"
+                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 font-semibold outline-none focus:border-[#B8860B]"
                     />
                   </div>
                   <div>
@@ -9589,7 +9595,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       value={newActivitySector}
                       onChange={(e) => setNewActivitySector(e.target.value)}
                       placeholder="Ex: Électronique & IoT"
-                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-[#0EA5E9]"
+                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-[#B8860B]"
                     />
                   </div>
                   <div>
@@ -9599,7 +9605,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       value={newActivityBadge}
                       onChange={(e) => setNewActivityBadge(e.target.value)}
                       placeholder="Ex: Production Active"
-                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-[#0EA5E9]"
+                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-[#B8860B]"
                     />
                   </div>
                 </div>
@@ -9612,7 +9618,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       value={newActivityImage}
                       onChange={(e) => setNewActivityImage(e.target.value)}
                       placeholder="https://..."
-                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none font-mono focus:border-[#0EA5E9]"
+                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none font-mono focus:border-[#B8860B]"
                     />
                   </div>
                   <div>
@@ -9622,7 +9628,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       value={newActivityDate}
                       onChange={(e) => setNewActivityDate(e.target.value)}
                       placeholder="Ex: Octobre 2026"
-                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-[#0EA5E9]"
+                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-[#B8860B]"
                     />
                   </div>
                 </div>
@@ -9635,7 +9641,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     value={newActivityDesc}
                     onChange={(e) => setNewActivityDesc(e.target.value)}
                     placeholder="Description de l'activité, bilan opérationnel..."
-                    className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-[#0EA5E9]"
+                    className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-[#B8860B]"
                   />
                 </div>
 
@@ -9669,7 +9675,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <button
                     type="submit"
                     disabled={isSavingActivity}
-                    className="px-4 py-1.5 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] font-semibold text-white cursor-pointer shadow-2xs disabled:opacity-60"
+                    className="px-4 py-1.5 rounded-lg admin-gold-cta font-semibold text-white cursor-pointer shadow-2xs disabled:opacity-60"
                   >
                     {isSavingActivity ? 'Enregistrement…' : "Publier l'Activité"}
                   </button>
@@ -9691,7 +9697,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         <span className="font-bold text-slate-900 text-xs">{act.title}</span>
                         {renderPublicationBadge(act)}
                         {act.badge && (
-                          <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 text-[#0369A1]">
+                          <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#FBF7EC] border border-[#E5D29A] text-[#7A5403]">
                             {act.badge}
                           </span>
                         )}
@@ -9754,11 +9760,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           </div>
 
           {/* SECTION 5: DOCUMENTS JURIDIQUES & FINANCIERS INVESTISSEURS */}
-          <div className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-4">
+          <div className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E6DEC8] shadow-2xs space-y-4">
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
               <div>
                 <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <span className="w-7 h-7 rounded-lg bg-sky-50 border border-sky-200 text-[#0284C7] flex items-center justify-center shrink-0">
+                  <span className="w-7 h-7 rounded-lg bg-[#FBF7EC] border border-[#E5D29A] text-[#8A6304] flex items-center justify-center shrink-0">
                     <span className="material-symbols-outlined text-base">description</span>
                   </span>
                   <span className="tabular-nums">Documents &amp; Statuts Investisseurs ({investorDocuments.length})</span>
@@ -9771,7 +9777,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsAddDocOpen(!isAddDocOpen)}
-                  className="px-3.5 py-1.5 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white font-semibold text-xs flex items-center gap-1 cursor-pointer shadow-2xs whitespace-nowrap transition-colors"
+                  className="px-3.5 py-1.5 rounded-xl admin-gold-cta text-white font-semibold text-xs flex items-center gap-1 cursor-pointer shadow-2xs whitespace-nowrap transition-colors"
                 >
                   <span className="material-symbols-outlined text-sm">{isAddDocOpen ? 'close' : 'add'}</span>
                   <span>{isAddDocOpen ? 'Fermer' : 'Nouveau Document'}</span>
@@ -9839,7 +9845,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     setIsSavingDoc(false);
                   }
                 }}
-                className="p-4 rounded-xl bg-slate-50/70 border border-sky-200 space-y-3 text-xs"
+                className="p-4 rounded-xl bg-slate-50/70 border border-[#E5D29A] space-y-3 text-xs"
               >
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="sm:col-span-2">
@@ -9850,7 +9856,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       value={newDocTitle}
                       onChange={(e) => setNewDocTitle(e.target.value)}
                       placeholder="Ex: Statuts Notariés RCCM ELECTRO-MEN SAS"
-                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 font-semibold outline-none focus:border-[#0EA5E9]"
+                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 font-semibold outline-none focus:border-[#B8860B]"
                     />
                   </div>
                   <div>
@@ -9860,7 +9866,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       value={newDocFormat}
                       onChange={(e) => setNewDocFormat(e.target.value)}
                       placeholder="Ex: PDF Juridique (Certifié)"
-                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-[#0EA5E9]"
+                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-[#B8860B]"
                     />
                   </div>
                 </div>
@@ -9873,7 +9879,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       value={newDocSize}
                       onChange={(e) => setNewDocSize(e.target.value)}
                       placeholder="Ex: 2.4 Mo"
-                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-[#0EA5E9]"
+                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-[#B8860B]"
                     />
                   </div>
                   <div>
@@ -9883,7 +9889,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       value={newDocUrl}
                       onChange={(e) => setNewDocUrl(e.target.value)}
                       placeholder="https://... ou /assets/..."
-                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none font-mono focus:border-[#0EA5E9]"
+                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none font-mono focus:border-[#B8860B]"
                     />
                   </div>
                 </div>
@@ -9918,7 +9924,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <button
                     type="submit"
                     disabled={isSavingDoc}
-                    className="px-4 py-1.5 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] font-semibold text-white cursor-pointer shadow-2xs disabled:opacity-60"
+                    className="px-4 py-1.5 rounded-lg admin-gold-cta font-semibold text-white cursor-pointer shadow-2xs disabled:opacity-60"
                   >
                     {isSavingDoc ? 'Enregistrement…' : 'Enregistrer le Document'}
                   </button>
@@ -9936,7 +9942,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 investorDocuments.map((doc) => (
                   <div key={doc.id} className="p-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 hover:bg-slate-50 transition-colors">
                     <div className="flex items-center gap-3">
-                      <div className="w-9 h-9 rounded-xl bg-sky-50 border border-sky-200 text-[#0284C7] flex items-center justify-center shrink-0">
+                      <div className="w-9 h-9 rounded-xl bg-[#FBF7EC] border border-[#E5D29A] text-[#8A6304] flex items-center justify-center shrink-0">
                         <span className="material-symbols-outlined text-lg">picture_as_pdf</span>
                       </div>
                       <div>
@@ -10008,7 +10014,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             {/* Header */}
             <div className="px-5 py-4 bg-white border-b border-slate-200 flex items-center justify-between shrink-0">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-sky-50 border border-sky-200 text-[#0284C7] flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-xl bg-[#FBF7EC] border border-[#E5D29A] text-[#8A6304] flex items-center justify-center shrink-0">
                   <span className="material-symbols-outlined text-xl">account_balance_wallet</span>
                 </div>
                 <div>
@@ -10109,8 +10115,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   className="p-5 space-y-4 text-xs text-slate-800 overflow-y-auto"
                 >
                   {/* Notice de Saisie Directe */}
-                  <div className="p-3.5 rounded-xl bg-sky-50/70 text-slate-800 border border-sky-200 space-y-1">
-                    <div className="flex items-center gap-1.5 text-[#0369A1] font-bold text-[11px] uppercase tracking-wide">
+                  <div className="p-3.5 rounded-xl bg-[#FBF7EC]/90 text-slate-800 border border-[#E5D29A] space-y-1">
+                    <div className="flex items-center gap-1.5 text-[#7A5403] font-bold text-[11px] uppercase tracking-wide">
                       <span className="material-symbols-outlined text-sm">verified_user</span>
                       <span>Ciblage Boutique &amp; Opération</span>
                     </div>
@@ -10237,7 +10243,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         value={distCompanyAmount}
                         onChange={(e) => setDistCompanyAmount(Math.max(0, Number(e.target.value)))}
                         placeholder="Ex: 30000"
-                        className="w-full bg-cyan-50/50 border-2 border-cyan-400 rounded-xl p-2.5 text-sm font-mono font-bold text-cyan-950 outline-none focus:border-cyan-600 focus:bg-white"
+                        className="w-full bg-[#FBF7EC] border-2 border-[#D4AF37] rounded-xl p-2.5 text-sm font-mono font-bold text-[#6E4D02] outline-none focus:border-[#9A6F07] focus:bg-white"
                       />
                       <span className="text-[10px] text-slate-500 block mt-0.5">
                         Trésorerie &amp; gestion interne (optionnel)
@@ -10249,10 +10255,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5 tabular-nums">
                     <div className="flex items-center justify-between border-b border-slate-200 pb-2">
                       <span className="font-bold text-slate-900 text-xs flex items-center gap-1.5">
-                        <span className="material-symbols-outlined text-[#0284C7] text-sm">payments</span>
+                        <span className="material-symbols-outlined text-[#8A6304] text-sm">payments</span>
                         Récapitulatif des Dividendes
                       </span>
-                      <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-sky-50 border border-sky-200 text-[#0369A1] font-bold">
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-[#FBF7EC] border border-[#E5D29A] text-[#7A5403] font-bold">
                         Total Opération : {totalOperationAmount.toLocaleString('fr-FR')} FCFA
                       </span>
                     </div>
@@ -10270,8 +10276,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         </div>
                       </div>
 
-                      <div className="p-2.5 rounded-xl bg-white border border-sky-200">
-                        <div className="text-[10px] text-[#0369A1] font-bold uppercase tracking-wider">
+                      <div className="p-2.5 rounded-xl bg-white border border-[#E5D29A]">
+                        <div className="text-[10px] text-[#7A5403] font-bold uppercase tracking-wider">
                           ELECTRO-MEN
                         </div>
                         <div className="font-mono text-base font-extrabold text-slate-900 mt-0.5">
@@ -10288,7 +10294,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       <div>
                         <div className="text-[11px] font-bold text-slate-800 flex items-center gap-1.5">
                           <span>Dividende unitaire par associé éligible</span>
-                          <span className="px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 text-[#0369A1] font-bold text-[10px]">
+                          <span className="px-1.5 py-0.5 rounded bg-[#FBF7EC] border border-[#E5D29A] text-[#7A5403] font-bold text-[10px]">
                             Égalité stricte
                           </span>
                         </div>
@@ -10417,13 +10423,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       {activeTab === 'funds' && (
         <div className="space-y-5 animate-fadeIn">
           {/* Header */}
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-4 sm:p-5 flex flex-col xl:flex-row items-start xl:items-center justify-between gap-4">
+          <div className="bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs p-4 sm:p-5 flex flex-col xl:flex-row items-start xl:items-center justify-between gap-4">
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="font-syne text-base sm:text-lg font-bold text-slate-900 tracking-tight">
                   Gestion des Dépôts et Retraits
                 </h2>
-                <span className="px-2.5 py-0.5 rounded-md bg-sky-50 text-[#0369A1] border border-sky-200 text-[10px] font-bold uppercase tracking-wide">
+                <span className="px-2.5 py-0.5 rounded-md bg-[#FBF7EC] text-[#7A5403] border border-[#E5D29A] text-[10px] font-bold uppercase tracking-wide">
                   Trésorerie &amp; Règlements
                 </span>
               </div>
@@ -10438,7 +10444,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 <span className="w-2 h-2 rounded-full bg-amber-500"></span>
                 <span>{fundRequests.filter((r) => r.status === 'En attente').length} En attente</span>
               </div>
-              <div className="px-3 py-1.5 rounded-xl bg-sky-50 border border-sky-200 text-[#0369A1] font-bold flex items-center gap-1.5 whitespace-nowrap">
+              <div className="px-3 py-1.5 rounded-xl bg-[#FBF7EC] border border-[#E5D29A] text-[#7A5403] font-bold flex items-center gap-1.5 whitespace-nowrap">
                 <span>{fundRequests.filter((r) => r.status === 'En cours de traitement').length} En traitement</span>
               </div>
               <div className="px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold flex items-center gap-1.5 whitespace-nowrap">
@@ -10451,7 +10457,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           </div>
 
           {/* Search & Filters Bar */}
-          <div className="p-3.5 bg-white rounded-2xl border border-slate-200/90 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs">
+          <div className="p-3.5 bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs">
             <div className="relative flex-1 min-w-[220px]">
               <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-base pointer-events-none">
                 search
@@ -10461,7 +10467,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 value={fundSearchQuery}
                 onChange={(e) => setFundSearchQuery(e.target.value)}
                 placeholder="Rechercher par référence, nom d'investisseur, téléphone ou email..."
-                className="w-full bg-slate-50 border border-slate-200 focus:border-[#0EA5E9] focus:bg-white rounded-xl py-2 pl-9 pr-3 text-xs text-slate-900 outline-none transition-colors"
+                className="w-full bg-slate-50 border border-slate-200 focus:border-[#B8860B] focus:bg-white rounded-xl py-2 pl-9 pr-3 text-xs text-slate-900 outline-none transition-colors"
               />
             </div>
 
@@ -10482,7 +10488,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     onClick={() => setFundFilterStatus(st.id as any)}
                     className={`px-2.5 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                       fundFilterStatus === st.id
-                        ? 'bg-[#0284C7] text-white shadow-2xs'
+                        ? 'admin-gold-cta shadow-2xs'
                         : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                     }`}
                   >
@@ -10505,7 +10511,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     onClick={() => setFundFilterType(tp.id as any)}
                     className={`px-2.5 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                       fundFilterType === tp.id
-                        ? 'bg-[#0284C7] text-white shadow-2xs'
+                        ? 'admin-gold-cta shadow-2xs'
                         : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                     }`}
                   >
@@ -10517,7 +10523,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           </div>
 
           {/* Requests List */}
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
+          <div className="bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs overflow-hidden">
             {(() => {
               const cleanFundSearch = fundSearchQuery.trim().toLowerCase();
               const filtered = fundRequests.filter((r) => {
@@ -10580,7 +10586,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                               className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider border ${
                                 req.type === 'depot'
                                   ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                  : 'bg-sky-50 text-[#0369A1] border-sky-200'
+                                  : 'bg-[#FBF7EC] text-[#7A5403] border-[#E5D29A]'
                               }`}
                             >
                               {req.type === 'depot' ? 'DÉPÔT' : 'RETRAIT'}
@@ -10599,8 +10605,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             )}
 
                             {req.status === 'En cours de traitement' && (
-                              <span className="px-2.5 py-0.5 rounded-full bg-sky-50 text-[#0369A1] border border-sky-200 text-[10px] font-bold flex items-center gap-1.5">
-                                <span className="w-1.5 h-1.5 rounded-full bg-[#0284C7]"></span>
+                              <span className="px-2.5 py-0.5 rounded-full bg-[#FBF7EC] text-[#7A5403] border border-[#E5D29A] text-[10px] font-bold flex items-center gap-1.5">
+                                <span className="w-1.5 h-1.5 rounded-full bg-[#B8860B]"></span>
                                 <span>En cours de traitement</span>
                               </span>
                             )}
@@ -10650,7 +10656,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             <span>•</span>
                             <span>
                               Ligne WhatsApp ciblée :{' '}
-                              <span className="text-[#0369A1] font-semibold tabular-nums">{req.adminWhatsApp}</span>
+                              <span className="text-[#7A5403] font-semibold tabular-nums">{req.adminWhatsApp}</span>
                             </span>
                           </div>
 
@@ -10691,7 +10697,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             </span>
                             <div
                               className={`font-syne text-xl sm:text-2xl font-black tabular-nums ${
-                                req.type === 'depot' ? 'text-emerald-700' : 'text-[#0369A1]'
+                                req.type === 'depot' ? 'text-emerald-700' : 'text-[#7A5403]'
                               }`}
                             >
                               {req.amount.toLocaleString('fr-FR')}{' '}
@@ -10727,7 +10733,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                     setProcessingFundIds((prev) => ({ ...prev, [req.id]: false }));
                                   }
                                 }}
-                                className="px-2.5 py-1.5 rounded-xl bg-cyan-100 hover:bg-cyan-200 text-cyan-900 text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                                className="px-2.5 py-1.5 rounded-xl bg-[#F5E8C3] hover:bg-[#EFE0B4] text-[#7A5403] text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                                 title="Passer en cours de traitement"
                               >
                                 <span className="material-symbols-outlined text-sm">pending_actions</span>
@@ -10940,7 +10946,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           ========================================================================= */}
       {activeTab === 'roles' && (
         <div className="space-y-4 animate-fadeIn">
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div>
               <h2 className="font-syne text-base sm:text-lg font-bold text-slate-900 tracking-tight">
                 Rôles Administrateurs &amp; Sécurité des Accès
@@ -10949,7 +10955,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 Déléguez les accès aux administrateurs secondaires et gérez la sécurité du compte principal.
               </p>
             </div>
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-sky-50 border border-sky-200 text-xs font-semibold text-[#0369A1] tabular-nums whitespace-nowrap shrink-0">
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#FBF7EC] border border-[#E5D29A] text-xs font-semibold text-[#7A5403] tabular-nums whitespace-nowrap shrink-0">
               <span>{adminUsers.filter((u) => u.role === 'admin_principal').length} principal</span>
               <span aria-hidden="true">·</span>
               <span>{adminUsers.filter((u) => u.role === 'admin_secondaire').length} secondaire(s)</span>
@@ -11036,7 +11042,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left bg-white hover:bg-slate-50 transition-colors cursor-pointer"
               >
                 <div className="flex items-center gap-3 min-w-0">
-                  <span className="w-8 h-8 rounded-lg bg-sky-50 border border-sky-200 text-[#0284C7] flex items-center justify-center shrink-0">
+                  <span className="w-8 h-8 rounded-lg bg-[#FBF7EC] border border-[#E5D29A] text-[#8A6304] flex items-center justify-center shrink-0">
                     <span className="material-symbols-outlined text-lg">person_add</span>
                   </span>
                   <div className="min-w-0">
@@ -11101,7 +11107,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             if (secondaryAdminFormError) setSecondaryAdminFormError(null);
                           }}
                           placeholder="collaborateur@electromen.bf"
-                          className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 outline-none focus:border-[#0EA5E9]"
+                          className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 outline-none focus:border-[#B8860B]"
                         />
                       </div>
 
@@ -11117,7 +11123,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                           value={secondaryAdminNameInput}
                           onChange={(e) => setSecondaryAdminNameInput(e.target.value)}
                           placeholder="Déduit de l'email si vide"
-                          className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 outline-none focus:border-[#0EA5E9]"
+                          className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 outline-none focus:border-[#B8860B]"
                         />
                       </div>
 
@@ -11133,7 +11139,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                           value={secondaryAdminPhoneInput}
                           onChange={(e) => setSecondaryAdminPhoneInput(e.target.value)}
                           placeholder="+226 70 00 00 00"
-                          className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 outline-none focus:border-[#0EA5E9] tabular-nums"
+                          className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 outline-none focus:border-[#B8860B] tabular-nums"
                         />
                       </div>
                     </div>
@@ -11198,7 +11204,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                       key={perm.id}
                                       className={`flex items-start gap-2.5 p-2 rounded-lg border text-[11px] cursor-pointer transition-colors ${
                                         checked
-                                          ? 'bg-sky-50/70 border-sky-300 text-slate-900'
+                                          ? 'bg-[#FBF7EC]/90 border-[#D4AF37]/70 text-slate-900'
                                           : 'bg-slate-50/60 border-transparent hover:border-slate-200 text-slate-600'
                                       }`}
                                     >
@@ -11213,7 +11219,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                               : [...prev, perm.id]
                                           )
                                         }
-                                        className="mt-0.5 rounded text-[#0284C7] focus:ring-0"
+                                        className="mt-0.5 rounded text-[#8A6304] focus:ring-0"
                                       />
                                       <div className="min-w-0">
                                         <span className="font-semibold text-slate-900 block leading-tight">
@@ -11250,7 +11256,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         <button
                           type="submit"
                           disabled={!isAddSecondaryAdminOpen || isCreatingSecondaryAdmin}
-                          className="px-4 py-2 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] font-bold text-xs text-white cursor-pointer whitespace-nowrap shadow-2xs transition-colors"
+                          className="px-4 py-2 rounded-lg admin-gold-cta font-bold text-xs text-white cursor-pointer whitespace-nowrap shadow-2xs transition-colors"
                         >
                           {isCreatingSecondaryAdmin ? 'Création en cours…' : 'Nommer administrateur'}
                         </button>
@@ -11305,7 +11311,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             <span
                               className={`text-[11px] font-semibold tabular-nums ${
                                 u.role === 'admin_principal'
-                                  ? 'text-[#0369A1]'
+                                  ? 'text-[#7A5403]'
                                   : savedPerms.length > 0
                                   ? 'text-slate-700'
                                   : 'text-slate-500'
@@ -11349,7 +11355,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                 }
                                 className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer whitespace-nowrap transition-colors inline-flex items-center gap-1 ${
                                   isPermPanelOpen || isDirty
-                                    ? 'bg-[#0284C7] border-[#0284C7] text-white'
+                                    ? 'admin-gold-cta'
                                     : 'bg-slate-50 border-slate-200 hover:bg-slate-100 text-slate-800'
                                 }`}
                               >
@@ -11446,7 +11452,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                   key={perm.id}
                                   className={`flex items-start gap-2 p-2 rounded-lg border text-[11px] cursor-pointer transition-colors ${
                                     checked
-                                      ? 'bg-white border-sky-300 text-slate-900'
+                                      ? 'bg-white border-[#D4AF37]/70 text-slate-900'
                                       : 'bg-slate-100/60 border-slate-200 text-slate-500'
                                   }`}
                                 >
@@ -11460,7 +11466,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                         : [...draftPerms, perm.id];
                                       setAdminPermDrafts((prev) => ({ ...prev, [u.id]: next }));
                                     }}
-                                    className="mt-0.5 rounded text-[#0284C7] focus:ring-0"
+                                    className="mt-0.5 rounded text-[#8A6304] focus:ring-0"
                                   />
                                   <div className="min-w-0">
                                     <span className="font-semibold block leading-tight">{perm.label}</span>
@@ -11501,7 +11507,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   value={masterPasswordInput}
                   onChange={(event) => setMasterPasswordInput(event.target.value)}
                   placeholder="Nouveau code (8 caractères min.)"
-                  className="rounded-lg border border-slate-300 p-2 text-xs outline-none focus:border-[#0EA5E9]"
+                  className="rounded-lg border border-slate-300 p-2 text-xs outline-none focus:border-[#B8860B]"
                 />
                 <input
                   type="password"
@@ -11512,7 +11518,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   value={masterPasswordConfirm}
                   onChange={(event) => setMasterPasswordConfirm(event.target.value)}
                   placeholder="Confirmer le nouveau code"
-                  className="rounded-lg border border-slate-300 p-2 text-xs outline-none focus:border-[#0EA5E9]"
+                  className="rounded-lg border border-slate-300 p-2 text-xs outline-none focus:border-[#B8860B]"
                 />
                 <button type="submit" disabled={isSavingMasterPassword} className="rounded-xl bg-red-700 hover:bg-red-800 px-4 py-2 text-xs font-bold text-white cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 transition-colors">
                   {isSavingMasterPassword ? 'Enregistrement…' : 'Mettre à jour le code'}
@@ -11527,14 +11533,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="font-syne text-sm font-bold text-slate-900 flex items-center gap-1.5">
-                    <span className="material-symbols-outlined text-[#0284C7] text-base">link</span>
+                    <span className="material-symbols-outlined text-[#8A6304] text-base">link</span>
                     <span>Modifier l'URL d'Administration</span>
                   </h3>
                   <div className="flex items-center gap-2 tabular-nums">
                     <span className="text-[10px] bg-slate-100 text-slate-700 border border-slate-200 font-bold px-2 py-0.5 rounded font-mono">
                       v{adminUrlVersion}
                     </span>
-                    <span className="text-[10px] bg-sky-50 text-[#0369A1] border border-sky-200 font-bold px-2 py-0.5 rounded font-mono">
+                    <span className="text-[10px] bg-[#FBF7EC] text-[#7A5403] border border-[#E5D29A] font-bold px-2 py-0.5 rounded font-mono">
                       {adminCustomUrl}
                     </span>
                   </div>
@@ -11563,12 +11569,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         if (urlError) setUrlError(null);
                       }}
                       placeholder="Ex : /espace-gestion-2026"
-                      className="flex-1 bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs font-mono font-bold text-slate-900 outline-none focus:border-[#0EA5E9] focus:bg-white disabled:opacity-60"
+                      className="flex-1 bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs font-mono font-bold text-slate-900 outline-none focus:border-[#B8860B] focus:bg-white disabled:opacity-60"
                     />
                     <button
                       type="submit"
                       disabled={isSavingAdminUrl}
-                      className="px-4 py-2 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] font-bold text-xs text-white cursor-pointer shrink-0 disabled:opacity-50 shadow-2xs transition-colors"
+                      className="px-4 py-2 rounded-lg admin-gold-cta font-bold text-xs text-white cursor-pointer shrink-0 disabled:opacity-50 shadow-2xs transition-colors"
                     >
                       {isSavingAdminUrl ? 'Enregistrement…' : "Enregistrer l'URL"}
                     </button>
@@ -11582,7 +11588,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="font-syne text-sm font-bold text-slate-900 flex items-center gap-1.5">
-                    <span className="material-symbols-outlined text-[#0284C7] text-base">public</span>
+                    <span className="material-symbols-outlined text-[#8A6304] text-base">public</span>
                     <span>Nom de Domaine Officiel (Base URL / HTTPS)</span>
                   </h3>
                   <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold">
@@ -11604,11 +11610,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       value={siteBaseUrlInput}
                       onChange={(e) => setSiteBaseUrlInput(e.target.value)}
                       placeholder="https://electromen.bf"
-                      className="flex-1 bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs font-mono font-bold text-slate-900 outline-none focus:border-[#0EA5E9] focus:bg-white"
+                      className="flex-1 bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs font-mono font-bold text-slate-900 outline-none focus:border-[#B8860B] focus:bg-white"
                     />
                     <button
                       type="submit"
-                      className="px-4 py-2 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] font-bold text-xs text-white cursor-pointer shrink-0 shadow-2xs transition-colors"
+                      className="px-4 py-2 rounded-lg admin-gold-cta font-bold text-xs text-white cursor-pointer shrink-0 shadow-2xs transition-colors"
                     >
                       Enregistrer le Domaine
                     </button>
@@ -11657,11 +11663,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
         return (
           <section className="space-y-4 animate-fadeIn">
-            <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-4 sm:p-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs p-4 sm:p-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <div className="flex items-center gap-2">
                   <h2 className="font-syne text-base sm:text-lg font-bold text-slate-900 tracking-tight">Corbeille / Archives</h2>
-                  <span className="rounded-md bg-sky-50 border border-sky-200 px-2.5 py-0.5 text-[11px] font-bold text-[#0369A1] tabular-nums">
+                  <span className="rounded-md bg-[#FBF7EC] border border-[#E5D29A] px-2.5 py-0.5 text-[11px] font-bold text-[#7A5403] tabular-nums">
                     {archives.length} élément{archives.length > 1 ? 's' : ''}
                   </span>
                 </div>
@@ -11692,7 +11698,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             </div>
 
             {archives.length > 0 && (
-              <div className="bg-white p-3 rounded-2xl border border-slate-200/90 shadow-2xs flex flex-col gap-2 sm:flex-row sm:items-center">
+              <div className="bg-white p-3 rounded-2xl border border-[#E6DEC8] shadow-2xs flex flex-col gap-2 sm:flex-row sm:items-center">
                 <div className="relative flex-1">
                   <span className="material-symbols-outlined pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-base text-slate-400">
                     search
@@ -11702,14 +11708,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     value={archiveSearch}
                     onChange={(e) => setArchiveSearch(e.target.value)}
                     placeholder="Rechercher dans la corbeille (nom, type, référence)..."
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-xs text-slate-800 placeholder:text-slate-400 focus:border-[#0EA5E9] focus:bg-white focus:outline-none transition-colors"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-xs text-slate-800 placeholder:text-slate-400 focus:border-[#B8860B] focus:bg-white focus:outline-none transition-colors"
                   />
                 </div>
                 <select
                   aria-label="Filtrer par type d’élément"
                   value={archiveTypeFilter}
                   onChange={(e) => setArchiveTypeFilter(e.target.value)}
-                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 focus:border-[#0EA5E9] focus:bg-white focus:outline-none tabular-nums"
+                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 focus:border-[#B8860B] focus:bg-white focus:outline-none tabular-nums"
                 >
                   <option value="all">Tous les types ({archives.length})</option>
                   {availableTypes.map((type) => (
@@ -11915,7 +11921,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
         return (
         <div className="space-y-4 animate-fadeIn">
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-4 sm:p-5 flex flex-col xl:flex-row items-start xl:items-center justify-between gap-3">
+          <div className="bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs p-4 sm:p-5 flex flex-col xl:flex-row items-start xl:items-center justify-between gap-3">
             <div>
               <h2 className="font-syne text-base sm:text-lg font-bold text-slate-900 tracking-tight">
                 Journal d'Audit &amp; Traçabilité
@@ -11929,7 +11935,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 type="button"
                 disabled={isExportingAuditPdf || filteredAuditLogs.length === 0}
                 onClick={() => void handleExportAuditPdf()}
-                className="py-2 px-3.5 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors shadow-2xs whitespace-nowrap"
+                className="py-2 px-3.5 rounded-xl admin-gold-cta disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors shadow-2xs whitespace-nowrap"
                 title="Générer et télécharger le journal d'audit officiel au format PDF"
               >
                 <span className={`material-symbols-outlined text-sm ${isExportingAuditPdf ? 'animate-spin' : ''}`}>
@@ -11996,7 +12002,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           )}
 
           {/* Filtres rapides du journal d'audit */}
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 bg-white p-3 rounded-2xl border border-slate-200/90 shadow-2xs">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 bg-white p-3 rounded-2xl border border-[#E6DEC8] shadow-2xs">
             <div className="relative flex-1">
               <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-base pointer-events-none">
                 search
@@ -12006,7 +12012,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 value={auditSearchQuery}
                 onChange={(e) => setAuditSearchQuery(e.target.value)}
                 placeholder="Filtrer par auteur, type d'action, élément ou détail..."
-                className="w-full bg-slate-50 border border-slate-200 focus:border-[#0EA5E9] focus:bg-white rounded-xl py-2 pl-9 pr-3 text-xs text-slate-900 outline-none transition-colors"
+                className="w-full bg-slate-50 border border-slate-200 focus:border-[#B8860B] focus:bg-white rounded-xl py-2 pl-9 pr-3 text-xs text-slate-900 outline-none transition-colors"
               />
             </div>
             <div className="flex items-center gap-1.5">
@@ -12017,7 +12023,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   onClick={() => setAuditStatusFilter(st)}
                   className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                     auditStatusFilter === st
-                      ? 'bg-[#0284C7] text-white shadow-2xs'
+                      ? 'admin-gold-cta shadow-2xs'
                       : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                   }`}
                 >
@@ -12027,7 +12033,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             </div>
           </div>
 
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
+          <div className="bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs overflow-hidden">
             {filteredAuditLogs.length === 0 ? (
               <div className="p-8 text-center text-slate-400 bg-white space-y-1">
                 <span className="material-symbols-outlined text-3xl text-slate-300">history</span>
@@ -12067,7 +12073,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         <button
                           type="button"
                           onClick={() => onRelaunchAuditAction(log.id)}
-                          className="px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-[#0369A1] font-bold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                          className="px-2.5 py-1 rounded-lg bg-[#FBF7EC] hover:bg-[#EFE0B4] border border-[#E5D29A] text-[#7A5403] font-bold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap"
                         >
                           <span className="material-symbols-outlined text-xs">publish</span>
                           <span>Relancer pour le Public</span>
@@ -12133,9 +12139,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             </div>
 
             <div>
-              <div className="text-[10px] text-[#0284C7] font-extrabold uppercase">{previewProduct.categoryLabel}</div>
+              <div className="text-[10px] text-[#8A6304] font-extrabold uppercase">{previewProduct.categoryLabel}</div>
               <h4 className="font-bold text-slate-900 text-sm">{previewProduct.name}</h4>
-              <div className="font-extrabold text-[#0284C7] text-base mt-1 tabular-nums">
+              <div className="font-extrabold text-[#8A6304] text-base mt-1 tabular-nums">
                 {previewProduct.price.toLocaleString('fr-FR')} FCFA
               </div>
               <p className="text-xs text-slate-600 mt-1">{previewProduct.description}</p>
@@ -12175,7 +12181,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     newPass: e.target.value
                   })
                 }
-                className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs font-mono font-bold text-slate-900 outline-none focus:border-[#0EA5E9]"
+                className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs font-mono font-bold text-slate-900 outline-none focus:border-[#B8860B]"
               />
               <div className="flex gap-2">
                 <button
@@ -12187,7 +12193,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 py-1.5 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white font-bold text-xs cursor-pointer shadow-2xs transition-colors"
+                  className="flex-1 py-1.5 rounded-lg admin-gold-cta text-white font-bold text-xs cursor-pointer shadow-2xs transition-colors"
                 >
                   Enregistrer
                 </button>
@@ -12252,7 +12258,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   ({deleteProductTargetModal.product.ref})
                 </p>
               </div>
-              <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-sky-50 text-[#0369A1] border border-sky-200 text-[10px] font-bold shrink-0">
+              <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#FBF7EC] text-[#7A5403] border border-[#E5D29A] text-[10px] font-bold shrink-0">
                 {getProductPublicationBadge(deleteProductTargetModal.product).label}
               </span>
             </div>
@@ -12273,7 +12279,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       error: null
                     }))
                   }
-                  className="mt-0.5 rounded text-[#0284C7] focus:ring-0"
+                  className="mt-0.5 rounded text-[#8A6304] focus:ring-0"
                 />
                 <span className="text-xs font-bold text-slate-900">
                   Application mobile (base principale Supabase)
@@ -12291,7 +12297,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       error: null
                     }))
                   }
-                  className="mt-0.5 rounded text-[#0284C7] focus:ring-0"
+                  className="mt-0.5 rounded text-[#8A6304] focus:ring-0"
                 />
                 <span className="text-xs font-bold text-slate-900">
                   Site officiel (base secondaire siteSupabase)
@@ -12412,7 +12418,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   {deleteEntityModal.itemMeta ? ` (${deleteEntityModal.itemMeta})` : ''}
                 </p>
               </div>
-              <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-sky-50 text-[#0369A1] border border-sky-200 text-[10px] font-bold shrink-0">
+              <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#FBF7EC] text-[#7A5403] border border-[#E5D29A] text-[10px] font-bold shrink-0">
                 {deleteEntityModal.badgeLabel}
               </span>
             </div>
@@ -12433,7 +12439,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       error: null
                     }))
                   }
-                  className="mt-0.5 rounded text-[#0284C7] focus:ring-0"
+                  className="mt-0.5 rounded text-[#8A6304] focus:ring-0"
                 />
                 <span className="text-xs font-bold text-slate-900">
                   Application mobile (base principale Supabase)
@@ -12451,7 +12457,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       error: null
                     }))
                   }
-                  className="mt-0.5 rounded text-[#0284C7] focus:ring-0"
+                  className="mt-0.5 rounded text-[#8A6304] focus:ring-0"
                 />
                 <span className="text-xs font-bold text-slate-900">
                   Site officiel (base secondaire siteSupabase)
@@ -12524,7 +12530,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           <div className="w-full max-w-lg bg-white rounded-2xl shadow-2xl p-5 space-y-4 border border-slate-200 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-100 pb-2">
               <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-[#0284C7] text-xl">category</span>
+                <span className="material-symbols-outlined text-[#8A6304] text-xl">category</span>
                 <h3 className="font-syne text-sm font-bold text-slate-900">
                   Gestion des Groupes &amp; Familles de Composants
                 </h3>
@@ -12550,7 +12556,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               <select
                 value={newGroupDomain}
                 onChange={(e) => setNewGroupDomain(e.target.value as any)}
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 text-xs text-slate-900 font-bold outline-none focus:border-[#0EA5E9]"
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 text-xs text-slate-900 font-bold outline-none focus:border-[#B8860B]"
               >
                 <option value="electronique">⚡ Boutique Électronique</option>
                 <option value="electrotechnique">🏭 Boutique Électrotechnique</option>
@@ -12664,7 +12670,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               className="space-y-3 text-xs pt-2 border-t border-slate-100"
             >
               <h4 className="font-bold text-slate-900 flex items-center gap-1">
-                <span className="material-symbols-outlined text-sm text-[#0284C7]">add_circle</span>
+                <span className="material-symbols-outlined text-sm text-[#8A6304]">add_circle</span>
                 <span>Ajouter un nouveau groupe dans ce rayon</span>
               </h4>
 
@@ -12675,11 +12681,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   value={newGroupLabel}
                   onChange={(e) => setNewGroupLabel(e.target.value)}
                   placeholder="Ex: Automates &amp; PLC Siemens, Modules LoRa..."
-                  className="flex-1 bg-slate-50 border border-slate-300 rounded-xl p-2.5 text-xs text-slate-900 outline-none focus:border-[#0EA5E9] focus:bg-white font-medium"
+                  className="flex-1 bg-slate-50 border border-slate-300 rounded-xl p-2.5 text-xs text-slate-900 outline-none focus:border-[#B8860B] focus:bg-white font-medium"
                 />
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] font-bold text-white text-xs cursor-pointer shadow-2xs shrink-0 flex items-center gap-1 transition-colors"
+                  className="px-4 py-2 rounded-xl admin-gold-cta font-bold text-white text-xs cursor-pointer shadow-2xs shrink-0 flex items-center gap-1 transition-colors"
                 >
                   <span className="material-symbols-outlined text-sm">add</span>
                   <span>Ajouter</span>
@@ -12823,7 +12829,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     <a
                       href="/api/admin/backup"
                       download="backup-electromen-securite.json"
-                      className="px-3 py-1.5 rounded-xl bg-cyan-700 hover:bg-cyan-800 text-white font-bold text-xs flex items-center gap-1 cursor-pointer shrink-0 transition-colors shadow-2xs"
+                      className="px-3 py-1.5 rounded-xl admin-gold-cta text-white font-bold text-xs flex items-center gap-1 cursor-pointer shrink-0 transition-colors shadow-2xs"
                     >
                       <span className="material-symbols-outlined text-sm">download</span>
                       <span>Télécharger JSON</span>

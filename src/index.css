@@ -190,10 +190,10 @@
   }
 }
 
-/* Scoped sky-blue Command Center shell refinements (/adp012 only) */
+/* Scoped ELECTRO-MEN Gold Command Center shell refinements (/adp012 only) */
 .admin-command-root button:focus-visible,
 .admin-command-root a:focus-visible {
-  outline: 2px solid #0284c7;
+  outline: 2px solid #9a6f07;
   outline-offset: 2px;
 }
 
@@ -201,6 +201,18 @@
 .admin-command-root select:focus-visible,
 .admin-command-root textarea:focus-visible {
   outline: none;
-  border-color: #0ea5e9;
-  box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.16);
+  border-color: #c59b27;
+  box-shadow: 0 0 0 3px rgba(212, 175, 55, 0.22);
+}
+
+.admin-gold-cta {
+  background: linear-gradient(180deg, #a6790a 0%, #875f03 100%);
+  color: #ffffff;
+  border: 1px solid rgba(212, 175, 55, 0.45);
+  box-shadow: 0 2px 8px rgba(135, 95, 3, 0.22), inset 0 1px 0 rgba(255, 240, 185, 0.28);
+}
+
+.admin-gold-cta:hover:not(:disabled) {
+  background: linear-gradient(180deg, #946b07 0%, #735002 100%);
+  box-shadow: 0 4px 12px rgba(135, 95, 3, 0.3), inset 0 1px 0 rgba(255, 240, 185, 0.35);
 }

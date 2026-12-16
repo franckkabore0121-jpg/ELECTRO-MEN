@@ -4574,13 +4574,13 @@ export default function App() {
     <div
       className={`${
         currentTab === 'admin'
-          ? 'bg-[#F8FAFC]'
+          ? 'bg-[#FAF8F3]'
           : currentTab === 'bourse' && !currentProfile
             ? 'bg-[#faf9f5]'
             : 'bg-white'
       } text-slate-900 min-h-screen font-jakarta ${
         currentTab === 'admin'
-          ? 'selection:bg-[#0EA5E9] selection:text-white'
+          ? 'selection:bg-[#D4AF37] selection:text-[#111317]'
           : 'selection:bg-[#d4af37] selection:text-slate-950'
       } relative pb-24`}
     >
