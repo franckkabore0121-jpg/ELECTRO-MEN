@@ -141,8 +141,15 @@ function assertSiteClient(client: SupabaseClient | null): SupabaseClient {
 export function mergeAdminEntitiesByDestination<
   T extends { id: string } & PublicationDestinationFlags
 >(mobileItems: T[], websiteItems: T[], siteConfigured: boolean): T[] {
+  const safeMobileItems = (Array.isArray(mobileItems) ? mobileItems : []).filter(
+    (item): item is T => Boolean(item && typeof item === 'object' && typeof item.id === 'string')
+  );
+  const safeWebsiteItems = (Array.isArray(websiteItems) ? websiteItems : []).filter(
+    (item): item is T => Boolean(item && typeof item === 'object' && typeof item.id === 'string')
+  );
+
   if (!siteConfigured) {
-    return mobileItems.map((item) => ({
+    return safeMobileItems.map((item) => ({
       ...item,
       publishedOnMobile: item.publishedOnMobile !== false,
       publishedOnWebsite: Boolean(item.publishedOnWebsite)
@@ -150,14 +157,14 @@ export function mergeAdminEntitiesByDestination<
   }
 
   const websiteById = new Map<string, T>();
-  for (const webItem of websiteItems) {
+  for (const webItem of safeWebsiteItems) {
     websiteById.set(webItem.id, webItem);
   }
 
   const seenIds = new Set<string>();
   const merged: T[] = [];
 
-  for (const mobItem of mobileItems) {
+  for (const mobItem of safeMobileItems) {
     seenIds.add(mobItem.id);
     merged.push({
       ...mobItem,
@@ -166,7 +173,7 @@ export function mergeAdminEntitiesByDestination<
     });
   }
 
-  for (const webItem of websiteItems) {
+  for (const webItem of safeWebsiteItems) {
     if (seenIds.has(webItem.id)) continue;
     merged.push({
       ...webItem,
@@ -378,7 +385,11 @@ export function mergeAdminCatalogProducts(
   websiteProducts: Product[],
   siteConfigured: boolean
 ): Product[] {
-  return mergeAdminEntitiesByDestination(mobileProducts, websiteProducts, siteConfigured);
+  return mergeAdminEntitiesByDestination(
+    Array.isArray(mobileProducts) ? mobileProducts : [],
+    Array.isArray(websiteProducts) ? websiteProducts : [],
+    siteConfigured
+  );
 }
 
 /* ============================================================================

@@ -15,6 +15,7 @@ import {
 } from './components/ScreenBourseIR.tsx';
 import { ScreenProfil } from './components/ScreenProfil.tsx';
 import { AdminPage, AdminRole, AuditAction } from './components/AdminPage.tsx';
+import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { AdminPermission, resolveAdminPermissions } from './data/adminPermissions.ts';
 import { CreateAccountModal } from './components/CreateAccountModal.tsx';
 import { NotificationCenterModal } from './components/NotificationCenterModal.tsx';
@@ -200,7 +201,18 @@ export default function App() {
   const [currentProfile, setCurrentProfile] = useState<InvestorProfile | null>(() => {
     try {
       const saved = localStorage.getItem('electromen_current_profile');
-      if (saved) return JSON.parse(saved);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (
+          parsed &&
+          typeof parsed === 'object' &&
+          !Array.isArray(parsed) &&
+          typeof parsed.email === 'string' &&
+          typeof parsed.name === 'string'
+        ) {
+          return parsed as InvestorProfile;
+        }
+      }
     } catch {
       // fallback
     }
@@ -492,29 +504,49 @@ export default function App() {
         if (!catalogMountedRef.current) return;
 
         if (data && Array.isArray(data.products)) {
-          const normalizedList = data.products.map(normalizeClientProduct);
+          const validRawProducts = data.products.filter(
+            (item: unknown): item is Product =>
+              Boolean(item && typeof item === 'object' && !Array.isArray(item) && typeof (item as Product).id === 'string')
+          );
+          const normalizedList = validRawProducts.map(normalizeClientProduct);
           setProducts(normalizedList);
           saveOfflineProducts(normalizedList);
           setProductsLoadError(null);
           applyServerGroups(data.groups);
 
           if (Array.isArray(data.operations)) {
-            setProjects(data.operations);
-            saveOfflineProjects(data.operations);
+            const validOps = data.operations.filter(
+              (op: unknown): op is InvestmentProject =>
+                Boolean(op && typeof op === 'object' && !Array.isArray(op) && typeof (op as InvestmentProject).id === 'string')
+            );
+            setProjects(validOps);
+            saveOfflineProjects(validOps);
           }
           if (Array.isArray(data.courses)) {
-            setCourses(data.courses);
-            saveOfflineCourses(data.courses);
+            const validCourses = data.courses.filter(
+              (course: unknown): course is Course =>
+                Boolean(course && typeof course === 'object' && !Array.isArray(course) && typeof (course as Course).id === 'string')
+            );
+            setCourses(validCourses);
+            saveOfflineCourses(validCourses);
           }
           if (Array.isArray(data.activities)) {
-            setInvestorActivities(data.activities);
-            saveOfflineActivities(data.activities);
+            const validActivities = data.activities.filter(
+              (act: unknown): act is InvestorActivity =>
+                Boolean(act && typeof act === 'object' && !Array.isArray(act) && typeof (act as InvestorActivity).id === 'string')
+            );
+            setInvestorActivities(validActivities);
+            saveOfflineActivities(validActivities);
           }
           if (Array.isArray(data.documents)) {
-            setInvestorDocuments(data.documents);
-            saveOfflineDocuments(data.documents);
+            const validDocuments = data.documents.filter(
+              (doc: unknown): doc is InvestorDocument =>
+                Boolean(doc && typeof doc === 'object' && !Array.isArray(doc) && typeof (doc as InvestorDocument).id === 'string')
+            );
+            setInvestorDocuments(validDocuments);
+            saveOfflineDocuments(validDocuments);
           }
-          if (data.config) {
+          if (data.config && typeof data.config === 'object') {
             applyBootstrapConfig(data.config);
           }
           markCatalogCacheUpdated();
@@ -4898,140 +4930,145 @@ export default function App() {
 
         {/* PAGE ADMINISTRATEUR DANS UN FICHIER DISTINCT : ADMINPAGE */}
         {currentTab === 'admin' && currentAdminRole && (
-          <AdminPage
-            currentAdminRole={currentAdminRole}
-            currentAdminName={currentAdminName}
-            currentAdminPermissions={currentAdminPermissions}
-            adminCustomUrl={adminCustomUrl}
-            adminUrlVersion={adminUrlVersion}
-            onChangeAdminCustomUrl={async (newUrl) => {
-              const response = await fetch('/api/admin/change-url', {
-                method: 'POST',
-                credentials: 'same-origin',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ newUrl })
-              });
-              const result = await response.json();
-              if (!response.ok || !result.success) {
-                throw new Error(result.error || "La mise à jour de l'URL a échoué.");
-              }
-              const nextUrl = result.customAdminUrl || newUrl;
-              setAdminCustomUrl(nextUrl);
-              if (typeof result.adminUrlVersion === 'number') {
-                setAdminUrlVersion(result.adminUrlVersion);
-              }
-              setRetiredRouteBlocked(false);
-              window.history.replaceState(null, '', nextUrl);
-            }}
-            onChangeAdminMasterPassword={async (newPassword) => {
-              const response = await fetch('/api/admin/change-master-password', {
-                method: 'POST',
-                credentials: 'same-origin',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ newPassword })
-              });
-              const result = await response.json();
-              if (!response.ok || !result.success) throw new Error(result.error || 'La mise à jour du code maître a échoué.');
-            }}
-            siteBaseUrl={siteBaseUrl}
-            onChangeSiteBaseUrl={(newBaseUrl) => {
-              setSiteBaseUrl(newBaseUrl);
-            }}
-            heroVideoUrl={heroVideoUrl}
-            onChangeHeroVideoUrl={setHeroVideoUrl}
-            formationsVideoUrl={formationsVideoUrl}
-            onChangeFormationsVideoUrl={setFormationsVideoUrl}
-            products={adminCatalogProducts}
-            siteSupabaseConfigured={siteSupabaseConfigured}
-            isLoadingProducts={isLoadingProducts}
-            onRefreshProducts={handleManualCatalogRefresh}
-            onUpdateProduct={handleAdminUpdateProduct}
-            onAddProduct={handleAdminAddProduct}
-            onDeleteProduct={handleAdminDeleteProduct}
-            onImportProducts={handleAdminImportProducts}
-            onOptimizeImages={handleAdminOptimizeImages}
-            courses={adminCourses}
-            onUpdateCourse={handleAdminUpdateCourse}
-            onAddCourse={handleAdminAddCourse}
-            onDeleteCourse={handleAdminDeleteCourse}
-            courseEnrollments={adminCourseEnrollments}
-            onConfirmCourseEnrollment={handleAdminConfirmCourseEnrollment}
-            onRejectCourseEnrollment={handleAdminRejectCourseEnrollment}
-            onDeleteCourseEnrollment={handleAdminDeleteCourseEnrollment}
-            subscriptions={subscriptions}
-            onApproveSubscription={handleAdminApproveSubscription}
-            onForceValidateSubscription={handleAdminForceValidateSubscription}
-            onRejectSubscription={handleAdminRejectSubscription}
-            projects={adminProjects}
-            onUpdateProject={handleAdminUpdateProject}
-            onAddProject={handleAdminAddProject}
-            registeredInvestors={registeredInvestors}
-            onUpdateInvestorStatus={handleAdminUpdateInvestorStatus}
-            walletsByEmail={walletsByEmail}
-            onAdjustWallet={handleAdminAdjustWallet}
-            transactions={transactions}
-            emails={emails}
-            customOrders={customOrders}
-            onUpdateCustomOrderStatus={handleUpdateCustomOrderStatus}
-            onDeleteCustomOrder={handleDeleteCustomOrder}
-            appNotifications={appNotifications}
-            onAddNotification={handleAddNotification}
-            isInvestorChatOpen={isInvestorChatOpen}
-            onToggleInvestorChat={handleToggleInvestorChat}
-            investorMessages={investorMessages}
-            onSendAdminMessage={handleSendAdminMessage}
-            onPublishInvestorAnnouncement={handlePublishInvestorAnnouncement}
-            auditLogs={auditLogs}
-            onAddAuditLog={handleAddAuditLog}
-            onRevertAuditAction={handleRevertAuditAction}
-            onRelaunchAuditAction={handleRelaunchAuditAction}
-            isMaintenanceMode={isMaintenanceMode}
-            onToggleMaintenanceMode={handleToggleMaintenanceMode}
-            isInvestmentsOpen={isInvestmentsOpen}
-            onToggleInvestmentsOpen={handleToggleInvestmentsOpen}
-            onDistributeProfits={handleDistributeProfits}
-            customGroups={customGroups}
-            onAddCustomGroup={handleAddCustomGroup}
-            domainGroups={domainGroups}
-            onAddGroup={handleAdminAddGroup}
-            onDeleteGroup={handleAdminDeleteGroup}
-            onDeleteAuditLog={handleAdminDeleteAuditLog}
-            onClearAuditLogs={handleAdminClearAuditLogs}
-            onTotalReset={handleAdminTotalReset}
-            investorActivities={adminInvestorActivities}
-            onAddInvestorActivity={handleAdminAddActivity}
-            onDeleteInvestorActivity={handleAdminDeleteActivity}
-            investorDocuments={adminInvestorDocuments}
-            onAddInvestorDocument={handleAdminAddDocument}
-            onDeleteInvestorDocument={handleAdminDeleteDocument}
-            fundRequests={fundRequests}
-            onConfirmFundRequest={handleConfirmFundRequest}
-            onRejectFundRequest={handleRejectFundRequest}
-            onSetFundRequestProcessing={handleSetFundRequestProcessing}
-            profitDistributions={profitDistributions}
-            onDeleteInvestor={handleAdminDeleteInvestor}
-            onCreateInvestor={handleAdminCreateInvestor}
-            onUpdateInvestor={handleAdminUpdateInvestor}
-            onResetInvestorPassword={handleAdminResetInvestorPassword}
-            onUpdateInvestorSubscription={handleAdminUpdateInvestorSubscription}
-            onDeleteSubscription={handleAdminDeleteSubscription}
-            onDeleteFundRequest={handleAdminDeleteFundRequest}
-            onDeleteProject={handleAdminDeleteProject}
-            onDeleteProfitDistribution={handleAdminDeleteProfitDistribution}
-            onDeleteInvestorMessage={handleAdminDeleteInvestorMessage}
-            onClearInvestorMessages={handleAdminClearInvestorMessages}
-            onPurgeTestData={handleAdminPurgeTestData}
-            marketplaceBoutiques={adminBoutiques}
-            onSaveBoutique={handleAdminSaveBoutique}
-            onDeleteBoutique={handleAdminDeleteBoutique}
-            onUpdateBoutiqueFlag={handleUpdateBoutiqueFlag}
-            onUpdateBoutiqueLogo={handleUpdateBoutiqueLogo}
-            onArchiveRestored={() => {
-              invalidateCatalogCache();
-              setAdminArchiveRefreshNonce((n) => n + 1);
-            }}
-            onExitAdmin={handleAdminLogout}
-          />
+          <ErrorBoundary
+            scope="admin"
+            onReset={() => setAdminArchiveRefreshNonce((n) => n + 1)}
+          >
+            <AdminPage
+              currentAdminRole={currentAdminRole}
+              currentAdminName={currentAdminName}
+              currentAdminPermissions={currentAdminPermissions}
+              adminCustomUrl={adminCustomUrl}
+              adminUrlVersion={adminUrlVersion}
+              onChangeAdminCustomUrl={async (newUrl) => {
+                const response = await fetch('/api/admin/change-url', {
+                  method: 'POST',
+                  credentials: 'same-origin',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ newUrl })
+                });
+                const result = await response.json();
+                if (!response.ok || !result.success) {
+                  throw new Error(result.error || "La mise à jour de l'URL a échoué.");
+                }
+                const nextUrl = result.customAdminUrl || newUrl;
+                setAdminCustomUrl(nextUrl);
+                if (typeof result.adminUrlVersion === 'number') {
+                  setAdminUrlVersion(result.adminUrlVersion);
+                }
+                setRetiredRouteBlocked(false);
+                window.history.replaceState(null, '', nextUrl);
+              }}
+              onChangeAdminMasterPassword={async (newPassword) => {
+                const response = await fetch('/api/admin/change-master-password', {
+                  method: 'POST',
+                  credentials: 'same-origin',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ newPassword })
+                });
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.error || 'La mise à jour du code maître a échoué.');
+              }}
+              siteBaseUrl={siteBaseUrl}
+              onChangeSiteBaseUrl={(newBaseUrl) => {
+                setSiteBaseUrl(newBaseUrl);
+              }}
+              heroVideoUrl={heroVideoUrl}
+              onChangeHeroVideoUrl={setHeroVideoUrl}
+              formationsVideoUrl={formationsVideoUrl}
+              onChangeFormationsVideoUrl={setFormationsVideoUrl}
+              products={adminCatalogProducts}
+              siteSupabaseConfigured={siteSupabaseConfigured}
+              isLoadingProducts={isLoadingProducts}
+              onRefreshProducts={handleManualCatalogRefresh}
+              onUpdateProduct={handleAdminUpdateProduct}
+              onAddProduct={handleAdminAddProduct}
+              onDeleteProduct={handleAdminDeleteProduct}
+              onImportProducts={handleAdminImportProducts}
+              onOptimizeImages={handleAdminOptimizeImages}
+              courses={adminCourses}
+              onUpdateCourse={handleAdminUpdateCourse}
+              onAddCourse={handleAdminAddCourse}
+              onDeleteCourse={handleAdminDeleteCourse}
+              courseEnrollments={adminCourseEnrollments}
+              onConfirmCourseEnrollment={handleAdminConfirmCourseEnrollment}
+              onRejectCourseEnrollment={handleAdminRejectCourseEnrollment}
+              onDeleteCourseEnrollment={handleAdminDeleteCourseEnrollment}
+              subscriptions={subscriptions}
+              onApproveSubscription={handleAdminApproveSubscription}
+              onForceValidateSubscription={handleAdminForceValidateSubscription}
+              onRejectSubscription={handleAdminRejectSubscription}
+              projects={adminProjects}
+              onUpdateProject={handleAdminUpdateProject}
+              onAddProject={handleAdminAddProject}
+              registeredInvestors={registeredInvestors}
+              onUpdateInvestorStatus={handleAdminUpdateInvestorStatus}
+              walletsByEmail={walletsByEmail}
+              onAdjustWallet={handleAdminAdjustWallet}
+              transactions={transactions}
+              emails={emails}
+              customOrders={customOrders}
+              onUpdateCustomOrderStatus={handleUpdateCustomOrderStatus}
+              onDeleteCustomOrder={handleDeleteCustomOrder}
+              appNotifications={appNotifications}
+              onAddNotification={handleAddNotification}
+              isInvestorChatOpen={isInvestorChatOpen}
+              onToggleInvestorChat={handleToggleInvestorChat}
+              investorMessages={investorMessages}
+              onSendAdminMessage={handleSendAdminMessage}
+              onPublishInvestorAnnouncement={handlePublishInvestorAnnouncement}
+              auditLogs={auditLogs}
+              onAddAuditLog={handleAddAuditLog}
+              onRevertAuditAction={handleRevertAuditAction}
+              onRelaunchAuditAction={handleRelaunchAuditAction}
+              isMaintenanceMode={isMaintenanceMode}
+              onToggleMaintenanceMode={handleToggleMaintenanceMode}
+              isInvestmentsOpen={isInvestmentsOpen}
+              onToggleInvestmentsOpen={handleToggleInvestmentsOpen}
+              onDistributeProfits={handleDistributeProfits}
+              customGroups={customGroups}
+              onAddCustomGroup={handleAddCustomGroup}
+              domainGroups={domainGroups}
+              onAddGroup={handleAdminAddGroup}
+              onDeleteGroup={handleAdminDeleteGroup}
+              onDeleteAuditLog={handleAdminDeleteAuditLog}
+              onClearAuditLogs={handleAdminClearAuditLogs}
+              onTotalReset={handleAdminTotalReset}
+              investorActivities={adminInvestorActivities}
+              onAddInvestorActivity={handleAdminAddActivity}
+              onDeleteInvestorActivity={handleAdminDeleteActivity}
+              investorDocuments={adminInvestorDocuments}
+              onAddInvestorDocument={handleAdminAddDocument}
+              onDeleteInvestorDocument={handleAdminDeleteDocument}
+              fundRequests={fundRequests}
+              onConfirmFundRequest={handleConfirmFundRequest}
+              onRejectFundRequest={handleRejectFundRequest}
+              onSetFundRequestProcessing={handleSetFundRequestProcessing}
+              profitDistributions={profitDistributions}
+              onDeleteInvestor={handleAdminDeleteInvestor}
+              onCreateInvestor={handleAdminCreateInvestor}
+              onUpdateInvestor={handleAdminUpdateInvestor}
+              onResetInvestorPassword={handleAdminResetInvestorPassword}
+              onUpdateInvestorSubscription={handleAdminUpdateInvestorSubscription}
+              onDeleteSubscription={handleAdminDeleteSubscription}
+              onDeleteFundRequest={handleAdminDeleteFundRequest}
+              onDeleteProject={handleAdminDeleteProject}
+              onDeleteProfitDistribution={handleAdminDeleteProfitDistribution}
+              onDeleteInvestorMessage={handleAdminDeleteInvestorMessage}
+              onClearInvestorMessages={handleAdminClearInvestorMessages}
+              onPurgeTestData={handleAdminPurgeTestData}
+              marketplaceBoutiques={adminBoutiques}
+              onSaveBoutique={handleAdminSaveBoutique}
+              onDeleteBoutique={handleAdminDeleteBoutique}
+              onUpdateBoutiqueFlag={handleUpdateBoutiqueFlag}
+              onUpdateBoutiqueLogo={handleUpdateBoutiqueLogo}
+              onArchiveRestored={() => {
+                invalidateCatalogCache();
+                setAdminArchiveRefreshNonce((n) => n + 1);
+              }}
+              onExitAdmin={handleAdminLogout}
+            />
+          </ErrorBoundary>
         )}
 
         {/* FOOTER PUBLIC ENTIÈREMENT DÉNUÉ DE TOUT INDICE ADMINISTRATEUR */}

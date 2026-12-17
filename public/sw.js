@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'electromen-pwa-v5';
+const CACHE_VERSION = 'electromen-pwa-v6';
 const APP_SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const MEDIA_CACHE = `${CACHE_VERSION}-media`;
@@ -20,6 +20,8 @@ async function trimCacheEntries(cacheName, maxEntries) {
 }
 
 const APP_SHELL_URLS = [
+  '/',
+  '/index.html',
   '/manifest.json',
   '/icon.svg',
   '/pwa-192x192.png',
@@ -101,13 +103,13 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Navigation requests (App Shell SPA): strict Network-First with cache: 'no-store'
-  // Never serve stale admin HTML or stale CSS/JS references after a Vercel deploy.
+  // Navigation requests (App Shell SPA): Network-First using fetch(request) directly
+  // (constructing `new Request(request, { cache })` on navigate requests throws TypeError in browsers).
   if (request.mode === 'navigate' && isSameOrigin) {
     event.respondWith(
       (async () => {
         try {
-          const networkResponse = await fetch(new Request(request, { cache: 'no-store' }));
+          const networkResponse = await fetch(request);
           if (networkResponse && networkResponse.ok && networkResponse.headers.get('X-Admin-Route') !== 'active') {
             const shellCache = await caches.open(APP_SHELL_CACHE);
             shellCache.put('/index.html', networkResponse.clone()).catch(() => {});
@@ -193,7 +195,7 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       (async () => {
         try {
-          const networkResponse = await fetch(new Request(request, { cache: 'no-cache' }));
+          const networkResponse = await fetch(url.href, { cache: 'no-cache', credentials: 'same-origin' });
           if (networkResponse && networkResponse.ok) {
             const shellCache = await caches.open(APP_SHELL_CACHE);
             shellCache.put(request, networkResponse.clone()).catch(() => {});

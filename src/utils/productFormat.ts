@@ -53,17 +53,34 @@ export function resolveProductImageUrl(
 }
 
 export function normalizeClientProduct(product: Product): Product {
-  const cleanName = formatProductTitle(product.name);
-  const cleanCategoryLabel = typeof product.categoryLabel === 'string' ? product.categoryLabel.trim() : '';
-  const cleanSubGroupLabel = typeof product.subGroupLabel === 'string' ? product.subGroupLabel.trim() : undefined;
-  const hasReal = hasProductRealImage(product);
-  const cleanImage = hasReal ? (product.image || '').trim() : '';
-  const numericPrice = Number(product.price);
-  const numericOldPrice = product.oldPrice !== undefined && product.oldPrice !== null ? Number(product.oldPrice) : undefined;
+  const safeProduct: Partial<Product> =
+    product && typeof product === 'object' ? product : {};
+  const cleanName = formatProductTitle(safeProduct.name);
+  const cleanCategoryLabel =
+    typeof safeProduct.categoryLabel === 'string' ? safeProduct.categoryLabel.trim() : '';
+  const cleanSubGroupLabel =
+    typeof safeProduct.subGroupLabel === 'string' ? safeProduct.subGroupLabel.trim() : undefined;
+  const hasReal = hasProductRealImage({
+    image: typeof safeProduct.image === 'string' ? safeProduct.image : '',
+    hasRealPhoto: safeProduct.hasRealPhoto
+  });
+  const cleanImage = hasReal && typeof safeProduct.image === 'string' ? safeProduct.image.trim() : '';
+  const numericPrice = Number(safeProduct.price);
+  const numericOldPrice =
+    safeProduct.oldPrice !== undefined && safeProduct.oldPrice !== null
+      ? Number(safeProduct.oldPrice)
+      : undefined;
 
   return {
-    ...product,
-    name: cleanName || (typeof product.name === 'string' ? product.name.trim() : ''),
+    ...(safeProduct as Product),
+    id: typeof safeProduct.id === 'string' ? safeProduct.id : '',
+    ref: typeof safeProduct.ref === 'string' ? safeProduct.ref : '',
+    domain: safeProduct.domain || 'electronique',
+    category: typeof safeProduct.category === 'string' ? safeProduct.category : 'electronique',
+    description: typeof safeProduct.description === 'string' ? safeProduct.description : '',
+    stock: Number.isFinite(Number(safeProduct.stock)) ? Number(safeProduct.stock) : 0,
+    inStock: Boolean(safeProduct.inStock),
+    name: cleanName || (typeof safeProduct.name === 'string' ? safeProduct.name.trim() : ''),
     categoryLabel: cleanCategoryLabel,
     ...(cleanSubGroupLabel ? { subGroupLabel: cleanSubGroupLabel } : {}),
     price: Number.isFinite(numericPrice) && numericPrice >= 0 ? numericPrice : 0,

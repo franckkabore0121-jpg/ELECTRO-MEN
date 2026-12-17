@@ -291,7 +291,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   onChangeHeroVideoUrl,
   formationsVideoUrl = '/assets/videos/electromen-hero.mp4',
   onChangeFormationsVideoUrl,
-  products,
+  products = [],
   siteSupabaseConfigured,
   isLoadingProducts = false,
   onRefreshProducts,
@@ -300,7 +300,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   onDeleteProduct,
   onImportProducts,
   onOptimizeImages,
-  courses,
+  courses = [],
   onUpdateCourse,
   onAddCourse,
   onDeleteCourse,
@@ -308,7 +308,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   onConfirmCourseEnrollment,
   onRejectCourseEnrollment,
   onDeleteCourseEnrollment,
-  subscriptions,
+  subscriptions = [],
   onApproveSubscription,
   onForceValidateSubscription,
   onRejectSubscription,
@@ -318,12 +318,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   onAddProject,
   isInvestmentsOpen = true,
   onToggleInvestmentsOpen,
-  registeredInvestors,
+  registeredInvestors = [],
   onUpdateInvestorStatus,
-  walletsByEmail,
+  walletsByEmail = {},
   onAdjustWallet,
   transactions = [],
-  auditLogs,
+  auditLogs = [],
   onAddAuditLog,
   onRevertAuditAction,
   onRelaunchAuditAction,
@@ -340,7 +340,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   isMaintenanceMode = false,
   onToggleMaintenanceMode,
   onDistributeProfits,
-  customGroups,
+  customGroups = {},
   onAddCustomGroup,
   fundRequests = [],
   onConfirmFundRequest,
@@ -4378,13 +4378,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     value={newProdSubGroup}
                     onChange={(e) => {
                       setNewProdSubGroup(e.target.value);
-                      const currentGroups = domainGroups[newProdDomain as 'electronique' | 'electrotechnique' | 'informatique'] || [];
+                      const currentGroups = domainGroups?.[newProdDomain as 'electronique' | 'electrotechnique' | 'informatique'] || [];
                       const found = currentGroups.find((g) => g.id === e.target.value);
                       if (found) setNewProdCategoryAutoDetected(found.label);
                     }}
                     className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-slate-900 outline-none focus:border-[#B8860B] font-semibold"
                   >
-                    {(domainGroups[newProdDomain as 'electronique' | 'electrotechnique' | 'informatique'] || []).map((grp) => (
+                    {(domainGroups?.[newProdDomain as 'electronique' | 'electrotechnique' | 'informatique'] || []).map((grp) => (
                       <option key={grp.id} value={grp.id}>
                         {grp.label}
                       </option>
@@ -5264,7 +5264,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             <span className="font-mono text-slate-700 font-semibold">{prod.ref}</span>
                             <span>•</span>
                             <span className="font-bold text-[#8A6304] tabular-nums">
-                              {prod.price.toLocaleString('fr-FR')} FCFA
+                              {Number(prod.price || 0).toLocaleString('fr-FR')} FCFA
                             </span>
                             <span>•</span>
                             <span className="text-slate-600 font-medium">Rayon : {prod.categoryLabel}</span>
@@ -5889,7 +5889,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                     </span>
                                   ) : hasPrice ? (
                                     <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold tabular-nums">
-                                      {c.price!.toLocaleString('fr-FR')} FCFA
+                                      {Number(c.price || 0).toLocaleString('fr-FR')} FCFA
                                     </span>
                                   ) : null}
                                   <span
@@ -6066,7 +6066,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             <span className="font-semibold text-slate-800">{enr.courseTitle}</span>
                             <span>·</span>
                             <span className="font-bold text-slate-900 tabular-nums">
-                              {enr.amount === 0 ? 'Gratuit' : `${enr.amount.toLocaleString('fr-FR')} FCFA`}
+                              {Number(enr.amount || 0) === 0 ? 'Gratuit' : `${Number(enr.amount || 0).toLocaleString('fr-FR')} FCFA`}
                             </span>
                             <span>·</span>
                             <span>{enr.paymentMethod}</span>
@@ -8824,15 +8824,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       <div className="mt-2 p-2 bg-white rounded-lg border border-slate-200 space-y-1">
                         <div className="flex justify-between text-[11px] text-slate-600 tabular-nums">
                           <span>Objectif total :</span>
-                          <strong className="text-slate-900">{proj.targetAmount.toLocaleString('fr-FR')} FCFA</strong>
+                          <strong className="text-slate-900">{Number(proj.targetAmount || 0).toLocaleString('fr-FR')} FCFA</strong>
                         </div>
                         <div className="flex justify-between text-[11px] text-emerald-700 font-bold tabular-nums">
                           <span>Total collecté :</span>
-                          <span>{proj.collectedAmount.toLocaleString('fr-FR')} FCFA ({percent}%)</span>
+                          <span>{Number(proj.collectedAmount || 0).toLocaleString('fr-FR')} FCFA ({percent}%)</span>
                         </div>
                         <div className="flex justify-between text-[10px] text-slate-400 tabular-nums">
                           <span>Restant à collecter :</span>
-                          <span>{Math.max(0, proj.targetAmount - proj.collectedAmount).toLocaleString('fr-FR')} FCFA</span>
+                          <span>{Math.max(0, Number(proj.targetAmount || 0) - Number(proj.collectedAmount || 0)).toLocaleString('fr-FR')} FCFA</span>
                         </div>
                         <div className="flex justify-between text-[10px] text-slate-600 tabular-nums">
                           <span>Prix / part :</span>
@@ -9286,7 +9286,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         </span>
                       </div>
                       <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-                        {sub.shares} actions • Total : {sub.totalAmount.toLocaleString('fr-FR')} FCFA • {sub.investorEmail} • {sub.investorPhone}
+                        {sub.shares} actions • Total : {Number(sub.totalAmount || 0).toLocaleString('fr-FR')} FCFA • {sub.investorEmail} • {sub.investorPhone}
                       </div>
                     </div>
 
@@ -9430,19 +9430,19 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         <span>
                           Associés :{' '}
                           <strong className="text-emerald-700">
-                            {dist.investorsShareTotal.toLocaleString('fr-FR')} FCFA
+                            {Number(dist.investorsShareTotal || 0).toLocaleString('fr-FR')} FCFA
                           </strong>
                         </span>
                         <span>•</span>
                         <span>
                           ELECTRO-MEN :{' '}
-                          <strong>{dist.companyShare.toLocaleString('fr-FR')} FCFA</strong>
+                          <strong>{Number(dist.companyShare || 0).toLocaleString('fr-FR')} FCFA</strong>
                         </span>
                         <span>•</span>
                         <span>
                           Unité ({dist.eligibleCount} associés) :{' '}
                           <strong className="text-emerald-800">
-                            {dist.individualAmount.toLocaleString('fr-FR')} FCFA/personne
+                            {Number(dist.individualAmount || 0).toLocaleString('fr-FR')} FCFA/personne
                           </strong>
                         </span>
                       </div>
@@ -10564,10 +10564,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               return (
                 <div className="divide-y divide-slate-100">
                   {filtered.map((req) => {
-                    const cleanPhone = req.investorPhone.replace(/\D/g, '');
+                    const cleanPhone = (req.investorPhone || '').replace(/\D/g, '');
                     const whatsAppMsg = `Bonjour ${req.investorName}, concernant votre demande ${req.reference} de ${
                       req.type === 'depot' ? 'DÉPÔT' : 'RETRAIT'
-                    } d'un montant de ${req.amount.toLocaleString(
+                    } d'un montant de ${Number(req.amount || 0).toLocaleString(
                       'fr-FR'
                     )} FCFA sur ELECTRO-MEN. Je suis ${currentAdminName}.`;
                     const whatsAppUrl = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(
@@ -10700,7 +10700,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                 req.type === 'depot' ? 'text-emerald-700' : 'text-[#7A5403]'
                               }`}
                             >
-                              {req.amount.toLocaleString('fr-FR')}{' '}
+                              {Number(req.amount || 0).toLocaleString('fr-FR')}{' '}
                               <span className="text-xs font-bold text-slate-600">FCFA</span>
                             </div>
                           </div>
@@ -10752,7 +10752,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                     if (processingFundIds[req.id]) return;
                                     if (
                                       confirm(
-                                        `Confirmez-vous que vous avez RÉELLEMENT reçu les fonds ou effectué le virement pour la demande ${req.reference} de ${req.amount.toLocaleString(
+                                        `Confirmez-vous que vous avez RÉELLEMENT reçu les fonds ou effectué le virement pour la demande ${req.reference} de ${Number(req.amount || 0).toLocaleString(
                                           'fr-FR'
                                         )} FCFA pour ${req.investorName} ?\n\nCette action va modifier immédiatement le solde du portefeuille investisseur.`
                                       )
@@ -10868,7 +10868,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     Refuser la Demande {rejectingFundReq.reference}
                   </h3>
                   <span className="text-[11px] text-slate-500 tabular-nums">
-                    {rejectingFundReq.investorName} • {rejectingFundReq.amount.toLocaleString('fr-FR')} FCFA
+                    {rejectingFundReq.investorName} • {Number(rejectingFundReq.amount || 0).toLocaleString('fr-FR')} FCFA
                   </span>
                 </div>
               </div>
@@ -12142,7 +12142,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               <div className="text-[10px] text-[#8A6304] font-extrabold uppercase">{previewProduct.categoryLabel}</div>
               <h4 className="font-bold text-slate-900 text-sm">{previewProduct.name}</h4>
               <div className="font-extrabold text-[#8A6304] text-base mt-1 tabular-nums">
-                {previewProduct.price.toLocaleString('fr-FR')} FCFA
+                {Number(previewProduct.price || 0).toLocaleString('fr-FR')} FCFA
               </div>
               <p className="text-xs text-slate-600 mt-1">{previewProduct.description}</p>
             </div>
@@ -12567,17 +12567,17 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             {/* Liste des groupes existants dans ce rayon avec bouton supprimer */}
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs font-bold text-slate-800">
-                <span className="tabular-nums">Groupes existants dans ce rayon ({(domainGroups[newGroupDomain] || []).length})</span>
+                <span className="tabular-nums">Groupes existants dans ce rayon ({(domainGroups?.[newGroupDomain] || []).length})</span>
                 <span className="text-[10px] text-slate-400">Suppression immédiate</span>
               </div>
 
               <div className="max-h-48 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100 bg-slate-50/50">
-                {(domainGroups[newGroupDomain] || []).length === 0 ? (
+                {(domainGroups?.[newGroupDomain] || []).length === 0 ? (
                   <div className="p-4 text-center text-xs text-slate-400 italic">
                     Aucun groupe enregistré pour ce rayon.
                   </div>
                 ) : (
-                  (domainGroups[newGroupDomain] || []).map((grp) => (
+                  (domainGroups?.[newGroupDomain] || []).map((grp) => (
                     <div
                       key={grp.id}
                       className="p-2.5 px-3 flex items-center justify-between gap-2 hover:bg-white transition-colors text-xs"

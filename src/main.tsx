@@ -1,11 +1,19 @@
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
+import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
 import { initPWAListeners } from './utils/pwa.ts';
 
 initPWAListeners();
 
-createRoot(document.getElementById('root')!).render(<App />);
+const rootElement = document.getElementById('root');
+if (rootElement) {
+  createRoot(rootElement).render(
+    <ErrorBoundary scope="app">
+      <App />
+    </ErrorBoundary>
+  );
+}
 
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   let hasReloadedForSwUpdate = false;
@@ -14,6 +22,13 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadActiveController || hasReloadedForSwUpdate) return;
     hasReloadedForSwUpdate = true;
+    try {
+      const lastReload = Number(sessionStorage.getItem('electromen_sw_reload_ts') || '0');
+      if (Date.now() - lastReload < 15000) return;
+      sessionStorage.setItem('electromen_sw_reload_ts', String(Date.now()));
+    } catch {
+      // Ignore sessionStorage restrictions
+    }
     window.location.reload();
   });
 
