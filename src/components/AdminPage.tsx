@@ -2873,7 +2873,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       setPublishToWebsite(false);
       setPublishTargetError(null);
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Erreur lors de la sauvegarde du produit.');
+      const msg = err instanceof Error ? err.message : 'Erreur lors de la sauvegarde du produit.';
+      setPublishTargetError(msg);
     }
   };
 

@@ -2764,8 +2764,7 @@ export default function App() {
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || data.success === false) {
-          alert(data.error || 'Suppression du produit refusée par le serveur.');
-          return false;
+          throw new Error(data.error || 'Suppression du produit refusée par le serveur.');
         }
         setProducts((prev) => {
           const next = prev.filter((p) => p.id !== id);
@@ -2774,9 +2773,11 @@ export default function App() {
         });
         setSelectedProduct((prev) => (prev?.id === id ? null : prev));
         invalidateCatalogCache();
-      } catch {
-        alert('Erreur réseau lors de la suppression du produit.');
-        return false;
+      } catch (err) {
+        if (err instanceof Error && err.message) {
+          throw err;
+        }
+        throw new Error('Erreur réseau lors de la suppression du produit.');
       }
     }
 
@@ -2785,8 +2786,9 @@ export default function App() {
         await deleteProductFromSiteSupabase(id);
         setSiteProducts((prev) => prev.filter((p) => p.id !== id));
       } catch (err) {
-        alert(err instanceof Error ? err.message : 'Erreur lors de la suppression sur siteSupabase.');
-        return false;
+        throw err instanceof Error
+          ? err
+          : new Error('Erreur lors de la suppression sur siteSupabase.');
       }
     }
 

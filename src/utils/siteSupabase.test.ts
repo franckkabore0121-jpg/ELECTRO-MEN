@@ -450,5 +450,71 @@ describe('siteSupabase secondary client and destination helpers', () => {
     expect(callCount).toBe(2);
     expect(savedAfterRetry.id).toBe('p-nodoc-1');
   });
+
+  it('surfaces real Supabase error code/message/details on delete 42501 without mislabeling as network error', async () => {
+    const rlsClient = {
+      from: vi.fn().mockReturnValue({
+        delete: vi.fn().mockReturnValue({
+          eq: vi.fn().mockResolvedValue({
+            error: {
+              code: '42501',
+              message: 'permission denied for table products',
+              details: 'RLS policy forbids anon delete',
+              hint: null
+            }
+          })
+        })
+      })
+    } as unknown as SupabaseClient;
+
+    try {
+      await deleteProductFromSiteSupabase('prod-rls-1', rlsClient);
+      expect.fail('Expected deleteProductFromSiteSupabase to throw');
+    } catch (err) {
+      expect(err).toBeInstanceOf(Error);
+      const msg = (err as Error).message;
+      expect(msg).toContain('permission denied for table products');
+      expect(msg).toContain('code: 42501');
+      expect(msg).toContain('RLS policy forbids anon delete');
+      expect(msg).not.toContain('Erreur réseau');
+    }
+  });
+
+  it('never intercepts category PGRST204 with a fake missing-column diagnosis and provides a valid domain fallback when category is empty', async () => {
+    const emptyCategoryPayload = toSiteSupabaseProductPayload(
+      buildSampleProduct({ category: '', domain: 'electrotechnique' })
+    );
+    expect(emptyCategoryPayload.category).toBe('electrotechnique');
+
+    const schemaCacheClient = {
+      from: vi.fn().mockReturnValue({
+        upsert: vi.fn().mockReturnValue({
+          select: vi.fn().mockReturnValue({
+            maybeSingle: vi.fn().mockResolvedValue({
+              data: null,
+              error: {
+                code: 'PGRST204',
+                message: "Could not find the 'category' column of 'products' in the schema cache",
+                details: 'schema cache outdated',
+                hint: null
+              }
+            })
+          })
+        })
+      })
+    } as unknown as SupabaseClient;
+
+    try {
+      await saveProductToSiteSupabase(buildSampleProduct({ id: 'prod-cat-1' }), schemaCacheClient);
+      expect.fail('Expected saveProductToSiteSupabase to throw');
+    } catch (err) {
+      const msg = (err as Error).message;
+      expect(msg).toContain("Could not find the 'category' column of 'products' in the schema cache");
+      expect(msg).toContain('code: PGRST204');
+      expect(msg).toContain('schema cache outdated');
+      expect(msg).not.toContain('est absente de la table products');
+      expect(msg).not.toContain('Erreur réseau');
+    }
+  });
 });
 

@@ -48,6 +48,27 @@ function isValidHttpUrl(rawUrl: string): boolean {
   }
 }
 
+function isOpaqueSupabaseApiKey(key: string): boolean {
+  return key.startsWith('sb_publishable_') || key.startsWith('sb_secret_');
+}
+
+function createSiteSupabaseFetch(apiKey: string): typeof fetch | undefined {
+  if (!isOpaqueSupabaseApiKey(apiKey)) {
+    return undefined;
+  }
+  return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const headers = new Headers(init?.headers);
+    if (!headers.has('apikey')) {
+      headers.set('apikey', apiKey);
+    }
+    const authHeader = headers.get('authorization');
+    if (authHeader && authHeader.trim() === `Bearer ${apiKey}`) {
+      headers.delete('authorization');
+    }
+    return fetch(input, { ...init, headers });
+  };
+}
+
 export function createSiteSupabaseClient(
   rawUrl?: string,
   rawAnonKey?: string
@@ -59,12 +80,15 @@ export function createSiteSupabaseClient(
     return null;
   }
 
+  const customFetch = createSiteSupabaseFetch(anonKey);
+
   return createClient(url, anonKey, {
     auth: {
       autoRefreshToken: false,
       detectSessionInUrl: false,
       persistSession: false
-    }
+    },
+    ...(customFetch ? { global: { fetch: customFetch } } : {})
   });
 }
 
@@ -119,14 +143,84 @@ export const getProductPublicationBadge = (
   product: Pick<Product, 'publishedOnMobile' | 'publishedOnWebsite'>
 ) => getPublicationBadge(product);
 
-function formatSiteSupabaseError(context: string, err: unknown): Error {
-  const detail =
-    err instanceof Error
-      ? err.message
-      : typeof err === 'object' && err !== null && 'message' in err
-      ? String((err as { message?: unknown }).message)
-      : 'Erreur réseau ou serveur inconnue';
-  return new Error(`${context} : ${detail}`);
+export class SiteSupabaseError extends Error {
+  readonly code?: string;
+  readonly details?: string;
+  readonly hint?: string;
+  readonly isNetworkError: boolean;
+
+  constructor(
+    message: string,
+    options: {
+      code?: string;
+      details?: string;
+      hint?: string;
+      isNetworkError?: boolean;
+    } = {}
+  ) {
+    super(message);
+    this.name = 'SiteSupabaseError';
+    this.code = options.code;
+    this.details = options.details;
+    this.hint = options.hint;
+    this.isNetworkError = Boolean(options.isNetworkError);
+  }
+}
+
+function readOptionalErrorString(obj: Record<string, unknown>, key: string): string | undefined {
+  const val = obj[key];
+  if (typeof val !== 'string') return undefined;
+  const trimmed = val.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+function formatSiteSupabaseError(context: string, err: unknown): SiteSupabaseError {
+  if (err instanceof SiteSupabaseError) {
+    return err;
+  }
+
+  if (err instanceof Error) {
+    const looksLikeNetwork =
+      err instanceof TypeError ||
+      /failed to fetch|networkerror|load failed|network request failed|fetch failed/i.test(err.message);
+    return new SiteSupabaseError(`${context} : ${err.message || 'Erreur inconnue'}`, {
+      isNetworkError: looksLikeNetwork
+    });
+  }
+
+  if (typeof err === 'object' && err !== null) {
+    const errObj = err as Record<string, unknown>;
+    const message = readOptionalErrorString(errObj, 'message') || 'Erreur Supabase inconnue';
+    const code = readOptionalErrorString(errObj, 'code');
+    const details = readOptionalErrorString(errObj, 'details');
+    const hint = readOptionalErrorString(errObj, 'hint');
+
+    const extraParts: string[] = [];
+    if (code) extraParts.push(`code: ${code}`);
+    if (details) extraParts.push(`détails: ${details}`);
+    if (hint) extraParts.push(`indice: ${hint}`);
+
+    let formatted = extraParts.length > 0
+      ? `${context} : ${message} (${extraParts.join(' | ')})`
+      : `${context} : ${message}`;
+
+    if (code === '42501' || /permission denied/i.test(message)) {
+      formatted += ' — Vérifiez les politiques RLS et droits GRANT sur siteSupabase.';
+    } else if (code === 'PGRST204' || /schema cache/i.test(message)) {
+      formatted += " — Rechargez le cache schéma PostgREST sur siteSupabase (NOTIFY pgrst, 'reload schema';).";
+    }
+
+    return new SiteSupabaseError(formatted, {
+      code,
+      details,
+      hint,
+      isNetworkError: false
+    });
+  }
+
+  return new SiteSupabaseError(`${context} : Erreur réseau ou serveur inconnue`, {
+    isNetworkError: true
+  });
 }
 
 function assertSiteClient(client: SupabaseClient | null): SupabaseClient {
@@ -199,7 +293,7 @@ export function toSiteSupabaseProductPayload(product: Product): Record<string, u
     brand: normalized.brand ?? null,
     badge: normalized.badge ?? null,
     badgeStyle: normalized.badgeStyle ?? null,
-    category: normalized.category,
+    category: normalized.category || normalized.domain || 'electronique',
     categoryLabel: normalized.categoryLabel,
     domain: normalized.domain,
     subGroup: normalized.subGroup ?? null,
@@ -381,9 +475,26 @@ export async function fetchProductsFromSiteSupabase(
       .map(normalizeSiteSupabaseProductRow)
       .filter((item): item is Product => Boolean(item));
   } catch (err) {
+    if (err instanceof SiteSupabaseError) throw err;
     throw formatSiteSupabaseError('Erreur réseau lecture produits sur siteSupabase', err);
   }
 }
+
+const OPTIONAL_NULLABLE_PRODUCT_COLUMNS = new Set<string>([
+  'brand',
+  'badge',
+  'badgeStyle',
+  'subGroup',
+  'subGroupLabel',
+  'oldPrice',
+  'images',
+  'videoUrl',
+  'youtubeUrl',
+  'datasheetUrl',
+  'pdfUrl',
+  'homeOrder',
+  'flashSaleDiscountPercent'
+]);
 
 function extractMissingPostgrestColumnName(error: unknown): string | null {
   if (!error || typeof error !== 'object') return null;
@@ -430,21 +541,21 @@ export async function saveProductToSiteSupabase(
 
       lastError = error;
       const missingColumn = extractMissingPostgrestColumnName(error);
-      if (missingColumn && Object.prototype.hasOwnProperty.call(workingPayload, missingColumn)) {
-        if (isEmptyOptionalValue(workingPayload[missingColumn])) {
-          delete workingPayload[missingColumn];
-          continue;
-        }
-        throw new Error(
-          `La colonne « ${missingColumn} » est absente de la table products sur siteSupabase. Ajoutez-la via ALTER TABLE public.products ADD COLUMN IF NOT EXISTS "${missingColumn}" text; avant d’enregistrer ce champ.`
-        );
+      if (
+        missingColumn &&
+        OPTIONAL_NULLABLE_PRODUCT_COLUMNS.has(missingColumn) &&
+        Object.prototype.hasOwnProperty.call(workingPayload, missingColumn) &&
+        isEmptyOptionalValue(workingPayload[missingColumn])
+      ) {
+        delete workingPayload[missingColumn];
+        continue;
       }
       break;
     }
 
     throw formatSiteSupabaseError('Erreur enregistrement produit sur le site officiel (siteSupabase)', lastError);
   } catch (err) {
-    if (err instanceof Error && err.message.startsWith('La colonne «')) {
+    if (err instanceof SiteSupabaseError) {
       throw err;
     }
     throw formatSiteSupabaseError('Erreur réseau lors de l’enregistrement produit sur siteSupabase', err);
@@ -462,6 +573,9 @@ export async function deleteProductFromSiteSupabase(
       throw formatSiteSupabaseError('Erreur suppression produit sur le site officiel (siteSupabase)', error);
     }
   } catch (err) {
+    if (err instanceof SiteSupabaseError) {
+      throw err;
+    }
     throw formatSiteSupabaseError('Erreur réseau lors de la suppression produit sur siteSupabase', err);
   }
 }
@@ -573,6 +687,7 @@ export async function fetchBoutiquesFromSiteSupabase(
       .map(normalizeSiteSupabaseBoutiqueRow)
       .filter((item): item is MarketplaceBoutique => Boolean(item));
   } catch (err) {
+    if (err instanceof SiteSupabaseError) throw err;
     throw formatSiteSupabaseError('Erreur réseau lecture boutiques sur siteSupabase', err);
   }
 }
@@ -600,6 +715,7 @@ export async function saveBoutiqueToSiteSupabase(
       publishedOnWebsite: true
     };
   } catch (err) {
+    if (err instanceof SiteSupabaseError) throw err;
     throw formatSiteSupabaseError('Erreur réseau lors de l’enregistrement boutique sur siteSupabase', err);
   }
 }
@@ -615,6 +731,7 @@ export async function deleteBoutiqueFromSiteSupabase(
       throw formatSiteSupabaseError('Erreur suppression boutique sur le site officiel (siteSupabase)', error);
     }
   } catch (err) {
+    if (err instanceof SiteSupabaseError) throw err;
     throw formatSiteSupabaseError('Erreur réseau lors de la suppression boutique sur siteSupabase', err);
   }
 }
@@ -730,6 +847,7 @@ export async function fetchCoursesFromSiteSupabase(
       .map(normalizeSiteSupabaseCourseRow)
       .filter((item): item is Course => Boolean(item));
   } catch (err) {
+    if (err instanceof SiteSupabaseError) throw err;
     throw formatSiteSupabaseError('Erreur réseau lecture formations sur siteSupabase', err);
   }
 }
@@ -757,6 +875,7 @@ export async function saveCourseToSiteSupabase(
       publishedOnWebsite: true
     };
   } catch (err) {
+    if (err instanceof SiteSupabaseError) throw err;
     throw formatSiteSupabaseError('Erreur réseau lors de l’enregistrement formation sur siteSupabase', err);
   }
 }
@@ -772,6 +891,7 @@ export async function deleteCourseFromSiteSupabase(
       throw formatSiteSupabaseError('Erreur suppression formation sur le site officiel (siteSupabase)', error);
     }
   } catch (err) {
+    if (err instanceof SiteSupabaseError) throw err;
     throw formatSiteSupabaseError('Erreur réseau lors de la suppression formation sur siteSupabase', err);
   }
 }
@@ -940,6 +1060,7 @@ export async function fetchOperationsFromSiteSupabase(
       .map(normalizeSiteSupabaseOperationRow)
       .filter((item): item is InvestmentProject => Boolean(item));
   } catch (err) {
+    if (err instanceof SiteSupabaseError) throw err;
     throw formatSiteSupabaseError('Erreur réseau lecture opérations sur siteSupabase', err);
   }
 }
@@ -970,6 +1091,7 @@ export async function saveOperationToSiteSupabase(
       publishedOnWebsite: true
     };
   } catch (err) {
+    if (err instanceof SiteSupabaseError) throw err;
     throw formatSiteSupabaseError(
       'Erreur réseau lors de l’enregistrement de l’opération sur siteSupabase',
       err
@@ -994,6 +1116,7 @@ export async function deleteOperationFromSiteSupabase(
       );
     }
   } catch (err) {
+    if (err instanceof SiteSupabaseError) throw err;
     throw formatSiteSupabaseError(
       'Erreur réseau lors de la suppression de l’opération sur siteSupabase',
       err
@@ -1054,6 +1177,7 @@ export async function fetchActivitiesFromSiteSupabase(
       .map(normalizeSiteSupabaseActivityRow)
       .filter((item): item is InvestorActivity => Boolean(item));
   } catch (err) {
+    if (err instanceof SiteSupabaseError) throw err;
     throw formatSiteSupabaseError('Erreur réseau lecture activités investisseurs sur siteSupabase', err);
   }
 }
@@ -1084,6 +1208,7 @@ export async function saveActivityToSiteSupabase(
       publishedOnWebsite: true
     };
   } catch (err) {
+    if (err instanceof SiteSupabaseError) throw err;
     throw formatSiteSupabaseError(
       'Erreur réseau lors de l’enregistrement activité investisseur sur siteSupabase',
       err
@@ -1108,6 +1233,7 @@ export async function deleteActivityFromSiteSupabase(
       );
     }
   } catch (err) {
+    if (err instanceof SiteSupabaseError) throw err;
     throw formatSiteSupabaseError(
       'Erreur réseau lors de la suppression activité investisseur sur siteSupabase',
       err
@@ -1164,6 +1290,7 @@ export async function fetchDocumentsFromSiteSupabase(
       .map(normalizeSiteSupabaseDocumentRow)
       .filter((item): item is InvestorDocument => Boolean(item));
   } catch (err) {
+    if (err instanceof SiteSupabaseError) throw err;
     throw formatSiteSupabaseError('Erreur réseau lecture documents investisseurs sur siteSupabase', err);
   }
 }
@@ -1194,6 +1321,7 @@ export async function saveDocumentToSiteSupabase(
       publishedOnWebsite: true
     };
   } catch (err) {
+    if (err instanceof SiteSupabaseError) throw err;
     throw formatSiteSupabaseError(
       'Erreur réseau lors de l’enregistrement document investisseur sur siteSupabase',
       err
@@ -1218,6 +1346,7 @@ export async function deleteDocumentFromSiteSupabase(
       );
     }
   } catch (err) {
+    if (err instanceof SiteSupabaseError) throw err;
     throw formatSiteSupabaseError(
       'Erreur réseau lors de la suppression document investisseur sur siteSupabase',
       err
