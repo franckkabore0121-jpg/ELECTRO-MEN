@@ -4477,18 +4477,85 @@ function normalizeProductRecord(raw: unknown): Record<string, unknown> | null {
   const effectiveImage = isOversizedInline ? '' : rawImage;
   const hasRealPhoto = effectiveImage.length > 0 && item.hasRealPhoto !== false && item.hasRealPhoto !== 'false';
 
-  return {
+  const cleanSpecsList = Array.isArray(item.specs)
+    ? item.specs.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0).map((entry) => entry.trim())
+    : Array.isArray(item.details)
+    ? item.details.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0).map((entry) => entry.trim())
+    : [];
+
+  const rawDatasheet =
+    typeof item.datasheetUrl === 'string' && item.datasheetUrl.trim()
+      ? validateSafeUrlOrPath(item.datasheetUrl, 2048)
+      : typeof item.pdfUrl === 'string' && item.pdfUrl.trim()
+      ? validateSafeUrlOrPath(item.pdfUrl, 2048)
+      : '';
+  const cleanDatasheetUrl = rawDatasheet && rawDatasheet.length > 0 ? rawDatasheet : undefined;
+
+  const rawVideoUrl =
+    typeof item.videoUrl === 'string' && item.videoUrl.trim()
+      ? validateSafeUrlOrPath(item.videoUrl, 2048)
+      : '';
+  const cleanVideoUrl = rawVideoUrl && rawVideoUrl.length > 0 ? rawVideoUrl : undefined;
+
+  const rawYoutubeUrl =
+    typeof item.youtubeUrl === 'string' && item.youtubeUrl.trim()
+      ? validateSafeUrlOrPath(item.youtubeUrl, 2048)
+      : '';
+  const cleanYoutubeUrl = rawYoutubeUrl && rawYoutubeUrl.length > 0 ? rawYoutubeUrl : undefined;
+
+  const cleanBrand = typeof item.brand === 'string' && item.brand.trim() ? item.brand.trim() : undefined;
+  const cleanBadge = typeof item.badge === 'string' && item.badge.trim() ? item.badge.trim() : undefined;
+  const cleanBadgeStyle =
+    item.badgeStyle === 'gold' || item.badgeStyle === 'neutral' || item.badgeStyle === 'cyan'
+      ? item.badgeStyle
+      : undefined;
+  const cleanSubGroup = typeof item.subGroup === 'string' && item.subGroup.trim() ? item.subGroup.trim() : undefined;
+  const cleanSubGroupLabel =
+    typeof item.subGroupLabel === 'string' && item.subGroupLabel.trim() ? item.subGroupLabel.trim() : undefined;
+
+  const normalized: Record<string, unknown> = {
     ...item,
     ...(cleanName ? { name: cleanName } : {}),
     domain,
     image: hasRealPhoto ? effectiveImage : '',
     hasRealPhoto,
+    description: typeof item.description === 'string' ? item.description.trim() : '',
+    specs: cleanSpecsList,
+    details: cleanSpecsList,
     price: Number.isFinite(parsedPrice) && parsedPrice >= 0 ? parsedPrice : 0,
-    ...(parsedOldPrice !== undefined && Number.isFinite(parsedOldPrice) && parsedOldPrice > 0 ? { oldPrice: parsedOldPrice } : {}),
     stock: Number.isFinite(parsedStock) && parsedStock >= 0 ? parsedStock : 0,
     isDraft,
     isPublished
   };
+
+  if (parsedOldPrice !== undefined && Number.isFinite(parsedOldPrice) && parsedOldPrice > 0) {
+    normalized.oldPrice = parsedOldPrice;
+  } else {
+    delete normalized.oldPrice;
+  }
+  if (cleanBrand) normalized.brand = cleanBrand;
+  else delete normalized.brand;
+  if (cleanBadge) normalized.badge = cleanBadge;
+  else delete normalized.badge;
+  if (cleanBadgeStyle) normalized.badgeStyle = cleanBadgeStyle;
+  else delete normalized.badgeStyle;
+  if (cleanSubGroup) normalized.subGroup = cleanSubGroup;
+  else delete normalized.subGroup;
+  if (cleanSubGroupLabel) normalized.subGroupLabel = cleanSubGroupLabel;
+  else delete normalized.subGroupLabel;
+  if (cleanVideoUrl) normalized.videoUrl = cleanVideoUrl;
+  else delete normalized.videoUrl;
+  if (cleanYoutubeUrl) normalized.youtubeUrl = cleanYoutubeUrl;
+  else delete normalized.youtubeUrl;
+  if (cleanDatasheetUrl) {
+    normalized.datasheetUrl = cleanDatasheetUrl;
+    normalized.pdfUrl = cleanDatasheetUrl;
+  } else {
+    delete normalized.datasheetUrl;
+    delete normalized.pdfUrl;
+  }
+
+  return normalized;
 }
 
 app.get('/api/catalog-bootstrap', publicCatalogRateLimiter, asyncRoute(async (req: Request, res: Response) => {
@@ -4614,6 +4681,16 @@ app.post('/api/admin/products', asyncRoute(async (req: Request, res: Response) =
   if (cleanDescription === null || validatedImage === null) {
     return res.status(400).json({ success: false, error: 'Description ou URL image produit invalide (image max 80 Ko recommandée).' });
   }
+  const validatedVideo = prod.videoUrl !== undefined ? validateSafeUrlOrPath(prod.videoUrl, 2048) : undefined;
+  const validatedYoutube = prod.youtubeUrl !== undefined ? validateSafeUrlOrPath(prod.youtubeUrl, 2048) : undefined;
+  const validatedDatasheet = prod.datasheetUrl !== undefined
+    ? validateSafeUrlOrPath(prod.datasheetUrl, 2048)
+    : prod.pdfUrl !== undefined
+    ? validateSafeUrlOrPath(prod.pdfUrl, 2048)
+    : undefined;
+  if (validatedVideo === null || validatedYoutube === null || validatedDatasheet === null) {
+    return res.status(400).json({ success: false, error: 'URL vidéo ou fiche technique invalide.' });
+  }
   const cleanImage = validatedImage !== undefined
     ? await offloadDataImageIfCloudConfigured(validatedImage)
     : undefined;
@@ -4633,6 +4710,9 @@ app.post('/api/admin/products', asyncRoute(async (req: Request, res: Response) =
     name: cleanName,
     ...(cleanDescription !== undefined ? { description: cleanDescription } : {}),
     ...(cleanImage !== undefined ? { image: cleanImage } : {}),
+    ...(validatedVideo !== undefined ? { videoUrl: validatedVideo } : {}),
+    ...(validatedYoutube !== undefined ? { youtubeUrl: validatedYoutube } : {}),
+    ...(validatedDatasheet !== undefined ? { datasheetUrl: validatedDatasheet, pdfUrl: validatedDatasheet } : {}),
     ...(cleanPrice !== undefined && cleanPrice !== null ? { price: cleanPrice } : {}),
     ...(cleanStock !== undefined && cleanStock !== null ? { stock: cleanStock } : {}),
     id: (typeof prod.id === 'string' && validateSafeId(prod.id)) || `prod-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
@@ -4747,6 +4827,13 @@ app.post('/api/admin/products/bulk-csv', uploadAndImportRateLimiter, asyncRoute(
     const validatedVideo = raw.videoUrl !== undefined && raw.videoUrl !== '' ? validateSafeUrlOrPath(raw.videoUrl, 2048) : '';
     const cleanVideo = validatedVideo ?? '';
 
+    const rawDatasheetInput = raw.datasheetUrl ?? raw.pdfUrl;
+    const validatedDatasheet =
+      rawDatasheetInput !== undefined && rawDatasheetInput !== null && rawDatasheetInput !== ''
+        ? validateSafeUrlOrPath(rawDatasheetInput, 2048)
+        : '';
+    const cleanDatasheet = validatedDatasheet ?? '';
+
     const cleanBrand = sanitizePlainText(raw.brand, { maxLength: 120 }) || undefined;
     const cleanRefInput = sanitizePlainText(raw.ref, { maxLength: 60 }) || '';
     const cleanDomain =
@@ -4813,7 +4900,8 @@ app.post('/api/admin/products/bulk-csv', uploadAndImportRateLimiter, asyncRoute(
       details: cleanDetails,
       hasRealPhoto: Boolean(cleanImage),
       image: cleanImage,
-      ...(cleanVideo ? { videoUrl: cleanVideo } : {}),
+      ...(cleanVideo ? { videoUrl: cleanVideo } : { videoUrl: null }),
+      ...(cleanDatasheet ? { datasheetUrl: cleanDatasheet, pdfUrl: cleanDatasheet } : { datasheetUrl: null, pdfUrl: null }),
       isPublished,
       isDraft,
       isPromo: Boolean(raw.isPromo || (cleanOldPrice !== undefined && cleanOldPrice !== null && cleanOldPrice > cleanPrice)),
@@ -4912,6 +5000,16 @@ app.put('/api/admin/products/:id', asyncRoute(async (req: Request, res: Response
   if (validatedImage === null) {
     return res.status(400).json({ success: false, error: 'URL d’image invalide ou image trop volumineuse (compressez à moins de 80 Ko).' });
   }
+  const validatedVideo = updateData.videoUrl !== undefined ? validateSafeUrlOrPath(updateData.videoUrl, 2048) : undefined;
+  const validatedYoutube = updateData.youtubeUrl !== undefined ? validateSafeUrlOrPath(updateData.youtubeUrl, 2048) : undefined;
+  const validatedDatasheet = updateData.datasheetUrl !== undefined
+    ? validateSafeUrlOrPath(updateData.datasheetUrl, 2048)
+    : updateData.pdfUrl !== undefined
+    ? validateSafeUrlOrPath(updateData.pdfUrl, 2048)
+    : undefined;
+  if (validatedVideo === null || validatedYoutube === null || validatedDatasheet === null) {
+    return res.status(400).json({ success: false, error: 'URL vidéo ou fiche technique invalide.' });
+  }
   const cleanImage = validatedImage !== undefined
     ? await offloadDataImageIfCloudConfigured(validatedImage)
     : undefined;
@@ -4926,6 +5024,9 @@ app.put('/api/admin/products/:id', asyncRoute(async (req: Request, res: Response
     ...(cleanPrice !== undefined && cleanPrice !== null ? { price: cleanPrice } : {}),
     ...(cleanStock !== undefined && cleanStock !== null ? { stock: cleanStock } : {}),
     ...(cleanImage !== undefined && cleanImage !== null ? { image: cleanImage } : {}),
+    ...(validatedVideo !== undefined ? { videoUrl: validatedVideo || null } : {}),
+    ...(validatedYoutube !== undefined ? { youtubeUrl: validatedYoutube || null } : {}),
+    ...(validatedDatasheet !== undefined ? { datasheetUrl: validatedDatasheet || null, pdfUrl: validatedDatasheet || null } : {}),
     updatedAt: nowIso
   };
 

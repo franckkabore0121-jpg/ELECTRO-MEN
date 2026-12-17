@@ -1,7 +1,12 @@
 import React, { useState } from 'react';
 import { Product, WHATSAPP_CONTACTS, getProductStockStatus } from '../data/mockData.ts';
 import { openBoutiqueWhatsAppBuy, getBoutiqueContact } from '../utils/whatsapp.ts';
-import { formatProductTitle, resolveProductImageUrl } from '../utils/productFormat.ts';
+import {
+  collectRealProductSpecs,
+  formatProductTitle,
+  resolveProductDatasheetUrl,
+  resolveProductImageUrl
+} from '../utils/productFormat.ts';
 import { extractYouTubeVideoId, isYouTubeShortsUrl } from '../utils/youtube.ts';
 import { ProductImage } from './ProductImage.tsx';
 import { YouTubeCleanPlayer } from './YouTubeCleanPlayer.tsx';
@@ -10,7 +15,7 @@ interface ProductDetailModalProps {
   product: Product | null;
   onClose: () => void;
   onAddToCart: (product: Product, quantity: number) => void;
-  onOpenPdf: () => void;
+  onOpenPdf?: () => void;
   onOpenVideo?: (videoUrl: string) => void;
 }
 
@@ -18,7 +23,6 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   product,
   onClose,
   onAddToCart,
-  onOpenPdf,
   onOpenVideo
 }) => {
   const [quantity, setQuantity] = useState(1);
@@ -145,17 +149,19 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
         <div className="p-5 overflow-y-auto no-scrollbar space-y-4">
           {/* Image / Video Showcase */}
           <div className="relative bg-slate-50 p-4 rounded-2xl border border-slate-200 flex items-center justify-center min-h-[200px] overflow-hidden">
-            <span
-              className={`absolute top-2 left-2 px-2.5 py-0.5 rounded-full text-[10px] font-bold z-10 ${
-                product.badgeStyle === 'gold'
-                  ? 'bg-amber-500 text-slate-950 font-extrabold'
-                  : product.badgeStyle === 'cyan'
-                  ? 'bg-[#F5E8C3] text-[#7A5403] border border-[#D4AF37]/60'
-                  : 'bg-slate-200 text-slate-800'
-              }`}
-            >
-              {product.badge}
-            </span>
+            {normalizedProduct.badge && (
+              <span
+                className={`absolute top-2 left-2 px-2.5 py-0.5 rounded-full text-[10px] font-bold z-10 ${
+                  normalizedProduct.badgeStyle === 'gold'
+                    ? 'bg-amber-500 text-slate-950 font-extrabold'
+                    : normalizedProduct.badgeStyle === 'cyan'
+                    ? 'bg-[#F5E8C3] text-[#7A5403] border border-[#D4AF37]/60'
+                    : 'bg-slate-200 text-slate-800'
+                }`}
+              >
+                {normalizedProduct.badge}
+              </span>
+            )}
 
             {/* Bouton Partager direct à proximité de l'image */}
             <div className="absolute top-2 right-2 flex items-center gap-1 z-20">
@@ -222,8 +228,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   alt={displayTitle}
                   loading="eager"
                   className="max-h-48 max-w-full object-contain"
-                  fallbackLabel={hasReal ? 'ELECTRO-MEN' : 'Image à ajouter'}
-                  fallbackSubLabel="Photographie réelle du produit en attente d'import par l'administrateur"
+                  fallbackLabel={hasReal ? 'ELECTRO-MEN' : 'Image non renseignée'}
                 />
               </div>
             )}
@@ -278,7 +283,9 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
             )}
 
             <h2 className="text-lg font-bold text-slate-900 leading-snug">{displayTitle}</h2>
-            <p className="text-xs text-slate-600 leading-relaxed font-normal">{product.description}</p>
+            {normalizedProduct.description && (
+              <p className="text-xs text-slate-600 leading-relaxed font-normal">{normalizedProduct.description}</p>
+            )}
           </div>
 
           {/* Price */}
@@ -321,36 +328,61 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
             </div>
           </div>
 
-          {/* Technical Specifications */}
-          {Array.isArray(product.details) && product.details.length > 0 && (
-            <div className="space-y-2">
-              <h4 className="text-xs text-slate-800 font-bold uppercase tracking-wider">
-                Caractéristiques Techniques
-              </h4>
-              <ul className="space-y-1.5 text-xs text-slate-600">
-                {product.details.map((detail, i) => (
-                  <li key={i} className="flex items-start gap-2">
-                    <span className="material-symbols-outlined text-[#9A6F07] text-sm mt-0.5">
-                      check
-                    </span>
-                    <span>{detail}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
+          {/* Technical Specifications (only if entered by admin) */}
+          {(() => {
+            const realSpecs = collectRealProductSpecs(normalizedProduct);
+            if (realSpecs.length === 0) return null;
+            return (
+              <div className="space-y-2">
+                <h4 className="text-xs text-slate-800 font-bold uppercase tracking-wider">
+                  Caractéristiques Techniques
+                </h4>
+                <ul className="space-y-1.5 text-xs text-slate-600">
+                  {realSpecs.map((detail, i) => {
+                    const colonIdx = detail.indexOf(':');
+                    const hasKeyVal = colonIdx > 0 && colonIdx < detail.length - 1;
+                    const specKey = hasKeyVal ? detail.slice(0, colonIdx).trim() : '';
+                    const specVal = hasKeyVal ? detail.slice(colonIdx + 1).trim() : detail;
+                    return (
+                      <li key={i} className="flex items-start gap-2">
+                        <span className="material-symbols-outlined text-[#9A6F07] text-sm mt-0.5 shrink-0">
+                          check
+                        </span>
+                        <span>
+                          {hasKeyVal ? (
+                            <>
+                              <strong className="text-slate-800">{specKey} :</strong> {specVal}
+                            </>
+                          ) : (
+                            detail
+                          )}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            );
+          })()}
 
-          {/* Datasheet shortcut */}
-          <div className="pt-2 border-t border-slate-100 flex justify-between items-center text-xs">
-            <button
-              onClick={onOpenPdf}
-              className="text-[#8A6304] hover:underline flex items-center gap-1 text-xs font-semibold cursor-pointer"
-            >
-              <span className="material-symbols-outlined text-sm">picture_as_pdf</span>
-              <span>Consulter la fiche technique</span>
-            </button>
-            <span className="text-[11px] text-slate-500">Garantie constructeur</span>
-          </div>
+          {/* Real Datasheet PDF link (strictly hidden if no real datasheet URL is provided) */}
+          {(() => {
+            const realDatasheetUrl = resolveProductDatasheetUrl(normalizedProduct);
+            if (!realDatasheetUrl) return null;
+            return (
+              <div className="pt-2 border-t border-slate-100 flex flex-wrap justify-between items-center gap-2 text-xs">
+                <a
+                  href={realDatasheetUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[#8A6304] hover:underline inline-flex items-center gap-1.5 text-xs font-semibold"
+                >
+                  <span className="material-symbols-outlined text-sm">picture_as_pdf</span>
+                  <span>Consulter / Télécharger la fiche technique (PDF)</span>
+                </a>
+              </div>
+            );
+          })()}
         </div>
 
         {/* Footer CTAs */}

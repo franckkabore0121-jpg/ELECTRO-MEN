@@ -14,7 +14,13 @@ import {
 } from '../utils/csvProducts.ts';
 import { useOnlineStatus } from '../utils/pwa.ts';
 import { compressImageDataUrl } from '../utils/imageCompression.ts';
-import { formatProductTitle } from '../utils/productFormat.ts';
+import {
+  formatProductTitle,
+  ProductSpecRow,
+  serializeProductSpecRows
+} from '../utils/productFormat.ts';
+import { uploadProductDatasheetPdf } from '../utils/pdfUpload.ts';
+import { sanitizeSafeNavigationUrl } from '../utils/validation.ts';
 import {
   compressAndUploadProductImage,
   deriveProductNameFromFilename,
@@ -97,7 +103,7 @@ function createEmptyBatchRow(
     subGroup: groups[0]?.id || 'general',
     price: '',
     oldPrice: '',
-    stock: '1',
+    stock: '',
     stockStatus: 'in_stock',
     description: '',
     specs: '',
@@ -124,6 +130,8 @@ function buildNormalizedProductFromFields(
     stockStatus: ProductStockStatus;
     description?: string;
     specsText?: string;
+    specsList?: string[];
+    datasheetUrl?: string;
     imageUrl?: string;
     videoUrl?: string;
     isPublished: boolean;
@@ -148,17 +156,17 @@ function buildNormalizedProductFromFields(
     effectiveStock = 0;
   }
 
-  const parsedSpecs = (fields.specsText || '')
-    .split(/\s*\|\s*|,\s*|\r?\n/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-  const specs =
-    parsedSpecs.length > 0
-      ? parsedSpecs
-      : ['Conforme normes industrielles', 'Garantie officielle ELECTRO-MEN'];
+  const parsedSpecs = Array.isArray(fields.specsList)
+    ? fields.specsList.map((s) => s.trim()).filter(Boolean)
+    : (fields.specsText || '')
+        .split(/\s*\|\s*|,\s*|\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+  const specs = parsedSpecs;
 
   const nowStamp = Date.now();
   const cleanImage = (fields.imageUrl || '').trim();
+  const cleanDatasheetUrl = sanitizeSafeNavigationUrl(fields.datasheetUrl) || undefined;
   const cleanName = formatProductTitle(fields.name) || fields.name.trim();
   const effectiveRef =
     fields.ref?.trim() || `ELM-${String(nowStamp).slice(-5)}-${String(fields.index + 1).padStart(2, '0')}`;
@@ -178,12 +186,13 @@ function buildNormalizedProductFromFields(
     stock: effectiveStock,
     stockStatus: effectiveStockStatus,
     inStock: effectiveStockStatus === 'in_stock' && effectiveStock > 0,
-    description: fields.description?.trim() || 'Produit haute précision certifié ELECTRO-MEN.',
+    description: (fields.description || '').trim(),
     specs,
     details: specs,
     image: cleanImage,
     hasRealPhoto: Boolean(cleanImage),
     videoUrl: fields.videoUrl?.trim() || undefined,
+    ...(cleanDatasheetUrl ? { datasheetUrl: cleanDatasheetUrl, pdfUrl: cleanDatasheetUrl } : {}),
     isPublished: fields.isPublished,
     isDraft: !fields.isPublished,
     isPromo: Boolean(fields.isPromo || (fields.oldPrice && fields.oldPrice > fields.price)),
@@ -229,10 +238,13 @@ export const ImportProductsCsvModal: React.FC<ImportProductsCsvModalProps> = ({
   );
   const [singlePrice, setSinglePrice] = useState<string>('');
   const [singleOldPrice, setSingleOldPrice] = useState<string>('');
-  const [singleStock, setSingleStock] = useState<string>('5');
+  const [singleStock, setSingleStock] = useState<string>('');
   const [singleStockStatus, setSingleStockStatus] = useState<ProductStockStatus>('in_stock');
   const [singleDescription, setSingleDescription] = useState<string>('');
-  const [singleSpecs, setSingleSpecs] = useState<string>('');
+  const [singleSpecRows, setSingleSpecRows] = useState<ProductSpecRow[]>([]);
+  const [singleDatasheetUrl, setSingleDatasheetUrl] = useState<string>('');
+  const [singlePdfUploading, setSinglePdfUploading] = useState<boolean>(false);
+  const [singlePdfStatus, setSinglePdfStatus] = useState<string>('');
   const [singleImageUrl, setSingleImageUrl] = useState<string>('');
   const [singleImageStatus, setSingleImageStatus] = useState<string>('');
   const [singleImageUploading, setSingleImageUploading] = useState<boolean>(false);
@@ -314,10 +326,13 @@ export const ImportProductsCsvModal: React.FC<ImportProductsCsvModalProps> = ({
     setSingleSubGroup(getGroupsForDomain('electronique', domainGroups)[0]?.id || 'general');
     setSinglePrice('');
     setSingleOldPrice('');
-    setSingleStock('5');
+    setSingleStock('');
     setSingleStockStatus('in_stock');
     setSingleDescription('');
-    setSingleSpecs('');
+    setSingleSpecRows([]);
+    setSingleDatasheetUrl('');
+    setSinglePdfUploading(false);
+    setSinglePdfStatus('');
     setSingleImageUrl('');
     setSingleImageStatus('');
     setSingleImageUploading(false);
@@ -485,9 +500,28 @@ export const ImportProductsCsvModal: React.FC<ImportProductsCsvModalProps> = ({
     }
   };
 
+  const handleSinglePdfUpload = async (file: File) => {
+    setImportError(null);
+    setSinglePdfUploading(true);
+    setSinglePdfStatus(`Envoi du PDF « ${file.name} »…`);
+    try {
+      const uploaded = await uploadProductDatasheetPdf(file, (_pct, stageLabel) =>
+        setSinglePdfStatus(stageLabel)
+      );
+      setSingleDatasheetUrl(uploaded.publicUrl);
+      setSinglePdfStatus(`Fiche PDF « ${file.name} » prête.`);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Échec du téléversement du PDF.';
+      setSinglePdfStatus('');
+      setImportError(msg);
+    } finally {
+      setSinglePdfUploading(false);
+    }
+  };
+
   const handleConfirmSingle = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (isImporting || singleImageUploading) return;
+    if (isImporting || singleImageUploading || singlePdfUploading) return;
     if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
       setImportError("Connexion Internet requise pour enregistrer le produit.");
       return;
@@ -516,6 +550,13 @@ export const ImportProductsCsvModal: React.FC<ImportProductsCsvModalProps> = ({
       return;
     }
 
+    const rawDatasheet = singleDatasheetUrl.trim();
+    const safeDatasheet = rawDatasheet ? sanitizeSafeNavigationUrl(rawDatasheet) : null;
+    if (rawDatasheet && !safeDatasheet) {
+      setImportError('URL de fiche technique PDF invalide.');
+      return;
+    }
+
     const parsedStock = singleStock.trim() !== '' ? Number(singleStock) : 0;
     if (!Number.isFinite(parsedStock) || parsedStock < 0) {
       setImportError('Quantité en stock invalide.');
@@ -538,7 +579,8 @@ export const ImportProductsCsvModal: React.FC<ImportProductsCsvModalProps> = ({
           stock: parsedStock,
           stockStatus: singleStockStatus,
           description: singleDescription,
-          specsText: singleSpecs,
+          specsList: serializeProductSpecRows(singleSpecRows),
+          datasheetUrl: safeDatasheet || undefined,
           imageUrl: singleImageCheck.normalized,
           isPublished: singlePublished,
           isPromo: singlePromo,
@@ -1421,30 +1463,120 @@ export const ImportProductsCsvModal: React.FC<ImportProductsCsvModalProps> = ({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-3">
                     <div>
                       <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                        Description
+                        Description (optionnelle)
                       </label>
                       <textarea
                         rows={2}
                         value={singleDescription}
                         onChange={(e) => setSingleDescription(e.target.value)}
-                        placeholder="Description claire du produit..."
+                        placeholder="Description réelle du produit (laisser vide si non renseignée)..."
                         className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs text-slate-900 outline-none focus:border-slate-900"
                       />
                     </div>
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                        Caractéristiques (séparées par , ou |)
+
+                    <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-slate-800">
+                          Caractéristiques techniques (Clé / Valeur)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSingleSpecRows((prev) => [...prev, { key: '', value: '' }])
+                          }
+                          className="px-2 py-1 rounded bg-white border border-slate-300 hover:bg-slate-100 text-[11px] font-bold text-slate-800 cursor-pointer"
+                        >
+                          + Ajouter une ligne
+                        </button>
+                      </div>
+                      {singleSpecRows.length === 0 ? (
+                        <p className="text-[11px] text-slate-500">
+                          Aucune caractéristique saisie (aucune valeur inventée).
+                        </p>
+                      ) : (
+                        <div className="space-y-1.5">
+                          {singleSpecRows.map((row, idx) => (
+                            <div key={idx} className="flex flex-col sm:flex-row gap-1.5">
+                              <input
+                                type="text"
+                                value={row.key}
+                                onChange={(e) => {
+                                  const nextKey = e.target.value;
+                                  setSingleSpecRows((prev) =>
+                                    prev.map((item, rIdx) => (rIdx === idx ? { ...item, key: nextKey } : item))
+                                  );
+                                }}
+                                placeholder="Critère (ex: Tension)"
+                                className="sm:w-2/5 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-900 outline-none"
+                              />
+                              <input
+                                type="text"
+                                value={row.value}
+                                onChange={(e) => {
+                                  const nextVal = e.target.value;
+                                  setSingleSpecRows((prev) =>
+                                    prev.map((item, rIdx) => (rIdx === idx ? { ...item, value: nextVal } : item))
+                                  );
+                                }}
+                                placeholder="Valeur (ex: 220V AC)"
+                                className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-900 outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setSingleSpecRows((prev) => prev.filter((_, rIdx) => rIdx !== idx))
+                                }
+                                className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-rose-600 hover:bg-rose-50 text-xs cursor-pointer"
+                                title="Supprimer"
+                              >
+                                <span className="material-symbols-outlined text-sm">delete</span>
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
+                      <label className="block text-[11px] font-bold text-slate-800">
+                        Fiche technique PDF (URL ou fichier réel — optionnel)
                       </label>
-                      <textarea
-                        rows={2}
-                        value={singleSpecs}
-                        onChange={(e) => setSingleSpecs(e.target.value)}
-                        placeholder="Ex: 230V, Protection IP65, Garantie 1 an"
-                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs text-slate-900 outline-none focus:border-slate-900"
-                      />
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          type="text"
+                          value={singleDatasheetUrl}
+                          onChange={(e) => {
+                            setSingleDatasheetUrl(e.target.value);
+                            setSinglePdfStatus('');
+                          }}
+                          placeholder="https://.../fiche-technique.pdf"
+                          className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-900 outline-none focus:border-slate-900"
+                        />
+                        <label
+                          className={`px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer shrink-0 ${
+                            singlePdfUploading ? 'opacity-60 pointer-events-none' : ''
+                          }`}
+                        >
+                          <span className="material-symbols-outlined text-sm">picture_as_pdf</span>
+                          <span>{singlePdfUploading ? 'Envoi…' : 'Importer PDF'}</span>
+                          <input
+                            type="file"
+                            accept=".pdf,application/pdf"
+                            className="hidden"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (f) void handleSinglePdfUpload(f);
+                              e.target.value = '';
+                            }}
+                          />
+                        </label>
+                      </div>
+                      {singlePdfStatus && (
+                        <p className="text-[11px] font-semibold text-emerald-700">{singlePdfStatus}</p>
+                      )}
                     </div>
                   </div>
 

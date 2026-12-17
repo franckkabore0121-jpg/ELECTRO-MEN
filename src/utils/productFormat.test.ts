@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { Product } from '../data/mockData.ts';
 import {
+  collectRealProductSpecs,
   formatProductTitle,
   hasProductRealImage,
   normalizeClientProduct,
+  parseProductSpecsToRows,
+  resolveProductDatasheetUrl,
   resolveProductImageUrl,
+  serializeProductSpecRows,
   withNoCacheParam
 } from './productFormat.ts';
 
@@ -68,11 +72,17 @@ describe('productFormat', () => {
     expect(resolveProductImageUrl(dataUri)).toBe('data:image/png;base64,AAAA');
   });
 
-  it('normalizes client product fields identically for mobile and desktop', () => {
+  it('normalizes client product fields cleanly without inventing missing values', () => {
     const normalized = normalizeClientProduct(
       makeProduct({
         name: '  Disjoncteur   40A . ',
         categoryLabel: '  Protection  ',
+        brand: '   ',
+        badge: '  ',
+        description: '   ',
+        specs: ['  ', 'Courant nominal : 40 A'],
+        details: ['Courant nominal : 40 A', ''],
+        datasheetUrl: 'javascript:alert(1)',
         price: 12500,
         oldPrice: 0,
         image: '',
@@ -82,10 +92,51 @@ describe('productFormat', () => {
 
     expect(normalized.name).toBe('Disjoncteur 40A');
     expect(normalized.categoryLabel).toBe('Protection');
+    expect(normalized.brand).toBeUndefined();
+    expect(normalized.badge).toBeUndefined();
+    expect(normalized.description).toBe('');
+    expect(normalized.specs).toEqual(['Courant nominal : 40 A']);
+    expect(normalized.details).toEqual(['Courant nominal : 40 A']);
+    expect(normalized.datasheetUrl).toBeUndefined();
+    expect(normalized.pdfUrl).toBeUndefined();
     expect(normalized.price).toBe(12500);
     expect(normalized.oldPrice).toBeUndefined();
     expect(normalized.hasRealPhoto).toBe(false);
     expect(normalized.image).toBe('');
+  });
+
+  it('parses, deduplicates, and serializes structured key-value specifications without fabricated defaults', () => {
+    const rows = parseProductSpecsToRows(
+      ['Tension : 24V DC', 'Puissance : 120W', '  '],
+      ['tension : 24V DC', 'IP65']
+    );
+    expect(rows).toEqual([
+      { key: 'Tension', value: '24V DC' },
+      { key: 'Puissance', value: '120W' },
+      { key: '', value: 'IP65' }
+    ]);
+
+    expect(
+      serializeProductSpecRows([
+        { key: 'Tension', value: '24V DC' },
+        { key: '', value: '' },
+        { key: 'tension', value: '24V DC' },
+        { key: '', value: 'Norme CE' }
+      ])
+    ).toEqual(['Tension : 24V DC', 'Norme CE']);
+
+    expect(collectRealProductSpecs(makeProduct({ specs: [], details: [] }))).toEqual([]);
+  });
+
+  it('resolves only valid http/https or local upload datasheet URLs', () => {
+    expect(
+      resolveProductDatasheetUrl({ datasheetUrl: 'https://cdn.example.com/fiche.pdf' })
+    ).toBe('https://cdn.example.com/fiche.pdf');
+    expect(
+      resolveProductDatasheetUrl({ datasheetUrl: '', pdfUrl: '/uploads/fiche-reelle.pdf' })
+    ).toBe('/uploads/fiche-reelle.pdf');
+    expect(resolveProductDatasheetUrl({ datasheetUrl: 'javascript:alert(1)' })).toBeNull();
+    expect(resolveProductDatasheetUrl({ datasheetUrl: '' })).toBeNull();
   });
 
   it('replaces or appends _t cache-busting query param safely', () => {

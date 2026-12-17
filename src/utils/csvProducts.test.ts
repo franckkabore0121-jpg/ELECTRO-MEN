@@ -26,6 +26,7 @@ describe('csvProducts utility', () => {
     hasRealPhoto: true,
     description: 'Mesure température;\nHygrométrie "haute précision"',
     specs: ['3.3V - 5V', 'Précision ±0.5°C'],
+    datasheetUrl: 'https://exemple.bf/dht22-datasheet.pdf',
     stock: 18,
     stockStatus: 'in_stock',
     inStock: true,
@@ -56,6 +57,7 @@ describe('csvProducts utility', () => {
     expect(imported.domain).toBe('electronique');
     expect(imported.stock).toBe(18);
     expect(imported.image).toBe('https://exemple.bf/dht22.jpg');
+    expect(imported.datasheetUrl).toBe('https://exemple.bf/dht22-datasheet.pdf');
     expect(imported.isPromo).toBe(true);
   });
 
@@ -234,5 +236,23 @@ describe('csvProducts utility', () => {
       expect(prod.image).toBe('');
       expect(prod.hasRealPhoto).toBe(false);
     }
+  });
+
+  it('leaves optional description, specs, stock, and datasheetUrl empty when absent in CSV (zero invented data)', () => {
+    const minimalCsv = [
+      'nom;prix;boutique',
+      'Connecteur XT60;1200;electronique'
+    ].join('\n');
+
+    const result = parseAndValidateProductsCsv(minimalCsv);
+    expect(result.fileError).toBeUndefined();
+    expect(result.validCount).toBe(1);
+    const prod = result.validProducts[0];
+    expect(prod.description).toBe('');
+    expect(prod.specs).toEqual([]);
+    expect(prod.details).toEqual([]);
+    expect(prod.stock).toBe(0);
+    expect(prod.datasheetUrl).toBeUndefined();
+    expect(prod.pdfUrl).toBeUndefined();
   });
 });

@@ -35,7 +35,15 @@ import { ImportProductsCsvModal } from './ImportProductsCsvModal.tsx';
 import { CustomOrderRecord } from './CustomOrderModal.tsx';
 import { exportProductCatalogPdf, triggerPdfDownload } from '../utils/brandPdf.ts';
 import { exportProductsToCsv } from '../utils/csvProducts.ts';
-import { formatProductTitle, NO_CACHE_FETCH_INIT, withNoCacheParam } from '../utils/productFormat.ts';
+import {
+  formatProductTitle,
+  NO_CACHE_FETCH_INIT,
+  parseProductSpecsToRows,
+  ProductSpecRow,
+  resolveProductDatasheetUrl,
+  serializeProductSpecRows,
+  withNoCacheParam
+} from '../utils/productFormat.ts';
 import { ProductImage } from './ProductImage.tsx';
 import { useOnlineStatus } from '../utils/pwa.ts';
 import {
@@ -53,6 +61,7 @@ import {
   validateExternalVideoUrl,
   validateVideoFile
 } from '../utils/videoUpload.ts';
+import { uploadProductDatasheetPdf } from '../utils/pdfUpload.ts';
 import {
   ADMIN_PERMISSION_DEFINITIONS,
   ALL_ADMIN_PERMISSIONS,
@@ -62,6 +71,7 @@ import {
 import {
   INVESTOR_PASSWORD_ERROR,
   INVESTOR_PASSWORD_HINT,
+  sanitizeSafeNavigationUrl,
   validateStrongPassword
 } from '../utils/validation.ts';
 import { extractYouTubeVideoId, isYouTubeShortsUrl, normalizeYouTubeUrlIfNeeded } from '../utils/youtube.ts';
@@ -686,9 +696,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [newProdDomain, setNewProdDomain] = useState<'electronique' | 'electrotechnique' | 'informatique'>('informatique');
   const [newProdSubGroup, setNewProdSubGroup] = useState<string>('ordinateurs');
   const [newProdCategoryAutoDetected, setNewProdCategoryAutoDetected] = useState<string | null>('Ordinateurs & Postes de Travail');
-  const [newProdPrice, setNewProdPrice] = useState(150000);
+  const [newProdPrice, setNewProdPrice] = useState<number | ''>('');
   const [newProdOldPrice, setNewProdOldPrice] = useState<number | ''>('');
-  const [newProdStock, setNewProdStock] = useState(5);
+  const [newProdStock, setNewProdStock] = useState<number | ''>('');
   const [newProdStockStatus, setNewProdStockStatus] = useState<ProductStockStatus>('in_stock');
   const [productStockFilter, setProductStockFilter] = useState<'all' | 'in_stock' | 'out_of_stock' | 'on_order'>('all');
   const [productDomainFilter, setProductDomainFilter] = useState<'all' | 'informatique' | 'electronique' | 'electrotechnique'>('all');
@@ -717,7 +727,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       .some((field) => String(field).toLowerCase().includes(q));
   });
   const [newProdDesc, setNewProdDesc] = useState('');
-  const [newProdSpecs, setNewProdSpecs] = useState('');
+  const [newProdSpecRows, setNewProdSpecRows] = useState<ProductSpecRow[]>([]);
+  const [newProdDatasheetUrl, setNewProdDatasheetUrl] = useState('');
+  const [datasheetUploadState, setDatasheetUploadState] = useState<{
+    isUploading: boolean;
+    progress: number;
+    message: string;
+    error: string | null;
+  }>({ isUploading: false, progress: 0, message: '', error: null });
   const [newProdImage, setNewProdImage] = useState('');
   const [newProdHasRealPhoto, setNewProdHasRealPhoto] = useState(false);
   const [newProdVideoUrl, setNewProdVideoUrl] = useState('');
@@ -2589,6 +2606,61 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     }
   };
 
+  // Handle PDF File Upload for Product Datasheet
+  const handleProductDatasheetPdfUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+      setDatasheetUploadState({
+        isUploading: false,
+        progress: 0,
+        message: '',
+        error: 'Mode hors ligne : le téléversement du PDF nécessite une connexion Internet.'
+      });
+      return;
+    }
+
+    setDatasheetUploadState({
+      isUploading: true,
+      progress: 5,
+      message: `Envoi de « ${file.name} »…`,
+      error: null
+    });
+
+    try {
+      const result = await uploadProductDatasheetPdf(file, (percent, stageLabel) => {
+        setDatasheetUploadState({
+          isUploading: true,
+          progress: percent,
+          message: stageLabel,
+          error: null
+        });
+      });
+      setNewProdDatasheetUrl(result.publicUrl);
+      setDatasheetUploadState({
+        isUploading: false,
+        progress: 100,
+        message:
+          result.storage === 'supabase'
+            ? `Fiche PDF « ${file.name} » hébergée sur Supabase Storage.`
+            : `Fiche PDF « ${file.name} » enregistrée.`,
+        error: null
+      });
+    } catch (error) {
+      setDatasheetUploadState({
+        isUploading: false,
+        progress: 0,
+        message: '',
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Échec du téléversement du fichier PDF.'
+      });
+    }
+  };
+
   // Handle Product Create or Update
   const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -2601,6 +2673,24 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       return;
     }
     if (!newProdName.trim()) return;
+    if (
+      newProdPrice === '' ||
+      !Number.isFinite(Number(newProdPrice)) ||
+      Number(newProdPrice) < 0
+    ) {
+      alert('Veuillez renseigner un prix de vente réel valide (en FCFA).');
+      return;
+    }
+
+    const rawDatasheetInput = newProdDatasheetUrl.trim();
+    const cleanDatasheetUrl = rawDatasheetInput
+      ? sanitizeSafeNavigationUrl(rawDatasheetInput)
+      : null;
+    if (rawDatasheetInput && !cleanDatasheetUrl) {
+      alert('URL de fiche technique invalide. Utilisez un lien https://... ou importez un fichier PDF.');
+      return;
+    }
+
     if (!publishToMobile && !publishToWebsite) {
       setPublishTargetError(
         'Veuillez sélectionner au moins une destination de publication (Application mobile et/ou Site officiel).'
@@ -2655,13 +2745,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       }
     }
 
-    const techSpecs = newProdSpecs
-      ? newProdSpecs.split(',').map((s) => s.trim()).filter(Boolean)
-      : ['Conforme normes industrielles', 'Garantie officielle ELECTRO-MEN'];
+    const techSpecs = serializeProductSpecRows(newProdSpecRows);
 
     // Availability state logic
     let effectiveStockStatus = newProdStockStatus;
-    let effectiveStock = Number(newProdStock) || 0;
+    let effectiveStock = newProdStock === '' ? 0 : Math.max(0, Number(newProdStock) || 0);
     if (effectiveStockStatus === 'in_stock' && effectiveStock <= 0) {
       effectiveStockStatus = 'out_of_stock';
     } else if (effectiveStockStatus === 'out_of_stock') {
@@ -2695,13 +2783,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       stock: effectiveStock,
       stockStatus: effectiveStockStatus,
       inStock: effectiveStockStatus === 'in_stock' && effectiveStock > 0,
-      description: newProdDesc.trim() || `Produit haute précision certifié ELECTRO-MEN.`,
+      description: newProdDesc.trim(),
       details: techSpecs,
       specs: techSpecs,
       // Strict photo policy: only use real photo if provided, else mark hasRealPhoto: false
       image: newProdHasRealPhoto ? finalProductImage : undefined,
       hasRealPhoto: Boolean(newProdHasRealPhoto && finalProductImage),
       videoUrl: newProdVideoUrl.trim() || undefined,
+      datasheetUrl: cleanDatasheetUrl || undefined,
+      pdfUrl: cleanDatasheetUrl || undefined,
       isPublished: !newProdIsDraft,
       isDraft: newProdIsDraft,
       isFeaturedOnHome: newProdIsFeaturedOnHome,
@@ -2763,12 +2853,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       setNewProdName('');
       setNewProdBrand('');
       setNewProdRef('');
-      setNewProdPrice(150000);
+      setNewProdPrice('');
       setNewProdOldPrice('');
-      setNewProdStock(5);
+      setNewProdStock('');
       setNewProdStockStatus('in_stock');
       setNewProdDesc('');
-      setNewProdSpecs('');
+      setNewProdSpecRows([]);
+      setNewProdDatasheetUrl('');
+      setDatasheetUploadState({ isUploading: false, progress: 0, message: '', error: null });
       setNewProdImage('');
       setNewProdHasRealPhoto(false);
       setNewProdVideoUrl('');
@@ -2796,7 +2888,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       ...prod,
       stockStatus: newStatus,
       inStock: newStatus === 'in_stock' && (prod.stock > 0),
-      stock: newStatus === 'out_of_stock' ? 0 : prod.stock > 0 ? prod.stock : 5
+      stock: newStatus === 'out_of_stock' ? 0 : prod.stock
     };
     onUpdateProduct(updatedProd, getProductPublicationDestinations(prod));
     onAddAuditLog({
@@ -2824,10 +2916,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     setNewProdCategoryAutoDetected(prod.categoryLabel || '');
     setNewProdPrice(prod.price);
     setNewProdOldPrice(prod.oldPrice !== undefined ? prod.oldPrice : '');
-    setNewProdStock(prod.stock || 0);
+    setNewProdStock(prod.stock ?? 0);
     setNewProdStockStatus(getProductStockStatus(prod));
-    setNewProdDesc(prod.description);
-    setNewProdSpecs(prod.specs ? prod.specs.join(', ') : '');
+    setNewProdDesc(prod.description || '');
+    setNewProdSpecRows(parseProductSpecsToRows(prod.specs, prod.details));
+    setNewProdDatasheetUrl(prod.datasheetUrl || prod.pdfUrl || '');
+    setDatasheetUploadState({ isUploading: false, progress: 0, message: '', error: null });
     setNewProdImage(prod.image || '');
     setNewProdHasRealPhoto(Boolean(prod.hasRealPhoto));
     setNewProdVideoUrl(prod.videoUrl || '');
@@ -4304,12 +4398,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       setNewProdName('');
                       setNewProdBrand('');
                       setNewProdRef('');
-                      setNewProdPrice(150000);
+                      setNewProdPrice('');
                       setNewProdOldPrice('');
-                      setNewProdStock(5);
+                      setNewProdStock('');
                       setNewProdStockStatus('in_stock');
                       setNewProdDesc('');
-                      setNewProdSpecs('');
+                      setNewProdSpecRows([]);
+                      setNewProdDatasheetUrl('');
+                      setDatasheetUploadState({ isUploading: false, progress: 0, message: '', error: null });
                       setNewProdImage('');
                       setNewProdHasRealPhoto(false);
                       setNewProdVideoUrl('');
@@ -4439,7 +4535,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       required
                       min={0}
                       value={newProdPrice}
-                      onChange={(e) => setNewProdPrice(Number(e.target.value))}
+                      onChange={(e) => setNewProdPrice(e.target.value === '' ? '' : Number(e.target.value))}
+                      placeholder="Ex: 150000"
                       className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-slate-900 outline-none focus:border-[#B8860B] font-bold font-mono tabular-nums"
                     />
                   </div>
@@ -4476,7 +4573,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       type="button"
                       onClick={() => {
                         setNewProdStockStatus('in_stock');
-                        if (newProdStock <= 0) setNewProdStock(5);
                       }}
                       className={`p-3 rounded-xl border text-left flex flex-col justify-between transition-colors cursor-pointer ${
                         newProdStockStatus === 'in_stock'
@@ -4557,17 +4653,18 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             required
                             min={0}
                             value={newProdStock}
-                            onChange={(e) => setNewProdStock(Number(e.target.value))}
+                            onChange={(e) => setNewProdStock(e.target.value === '' ? '' : Number(e.target.value))}
+                            placeholder="0"
                             className="w-full bg-white border border-slate-200 rounded-xl p-2 text-slate-900 outline-none focus:border-[#B8860B] font-bold text-center tabular-nums"
                           />
                         </div>
                       </div>
 
-                      {newProdStock <= 0 && (
+                      {(Number(newProdStock) || 0) <= 0 && (
                         <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs">
                           <div className="flex items-center gap-1.5 text-rose-800 font-semibold">
                             <span className="material-symbols-outlined text-sm">warning</span>
-                            <span>Quantité épuisée (0) : ce produit ne peut plus être livré immédiatement.</span>
+                            <span>Quantité épuisée (0) : saisissez la quantité réelle ou passez en Rupture de Stock.</span>
                           </div>
                           <button
                             type="button"
@@ -4591,7 +4688,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         type="button"
                         onClick={() => {
                           setNewProdStockStatus('in_stock');
-                          setNewProdStock(5);
                         }}
                         className="text-rose-700 font-bold underline hover:text-rose-900 ml-2 shrink-0 cursor-pointer"
                       >
@@ -4611,30 +4707,91 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 </div>
               </div>
 
-              {/* 3. Description & Spécifications */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* 3. Description (Optionnelle) & Caractéristiques Techniques Clé / Valeur */}
+              <div className="space-y-3">
                 <div>
-                  <label className="text-[11px] text-slate-700 font-semibold block mb-1">Description Détaillée</label>
+                  <label className="text-[11px] text-slate-700 font-semibold block mb-1">
+                    Description Détaillée <span className="text-slate-400 font-normal">(Optionnelle — aucun texte inventé si vide)</span>
+                  </label>
                   <textarea
                     rows={2}
                     value={newProdDesc}
                     onChange={(e) => setNewProdDesc(e.target.value)}
-                    placeholder="Description technique et commerciale..."
+                    placeholder="Description technique et commerciale réelle du produit..."
                     className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-slate-900 outline-none focus:border-[#B8860B]"
                   />
                 </div>
 
-                <div>
-                  <label className="text-[11px] text-slate-700 font-semibold block mb-1">
-                    Spécifications Techniques (séparées par des virgules)
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={newProdSpecs}
-                    onChange={(e) => setNewProdSpecs(e.target.value)}
-                    placeholder="Ex: Intel Core i7 11e Gén, 16GB DDR4, 512GB SSD NVMe..."
-                    className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-slate-900 outline-none focus:border-[#B8860B]"
-                  />
+                <div className="p-3.5 rounded-xl bg-slate-50/70 border border-slate-200 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="text-[11px] font-bold text-slate-900 flex items-center gap-1.5">
+                        <span className="material-symbols-outlined text-[#8A6304] text-sm">tune</span>
+                        <span>Caractéristiques Techniques Réelles (Clé / Valeur)</span>
+                      </span>
+                      <p className="text-[10px] text-slate-500">
+                        Ajoutez uniquement les spécifications réelles de ce produit (laisser vide si non renseigné).
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setNewProdSpecRows((prev) => [...prev, { key: '', value: '' }])
+                      }
+                      className="px-2.5 py-1.5 rounded-lg bg-[#FBF7EC] hover:bg-[#EFE0B4] border border-[#E5D29A] text-[#8A6304] font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer transition-colors"
+                    >
+                      <span className="material-symbols-outlined text-sm">add</span>
+                      <span>Ajouter une caractéristique</span>
+                    </button>
+                  </div>
+
+                  {newProdSpecRows.length === 0 ? (
+                    <div className="p-2.5 rounded-lg bg-white border border-dashed border-slate-200 text-[11px] text-slate-500 text-center">
+                      Aucune caractéristique saisie. Aucune donnée ne sera générée automatiquement.
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {newProdSpecRows.map((row, idx) => (
+                        <div key={idx} className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                          <input
+                            type="text"
+                            value={row.key}
+                            onChange={(e) => {
+                              const nextKey = e.target.value;
+                              setNewProdSpecRows((prev) =>
+                                prev.map((item, rIdx) => (rIdx === idx ? { ...item, key: nextKey } : item))
+                              );
+                            }}
+                            placeholder="Critère (ex: Tension, Processeur, Puissance)"
+                            className="sm:w-2/5 bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-xs font-semibold text-slate-900 outline-none focus:border-[#B8860B]"
+                          />
+                          <input
+                            type="text"
+                            value={row.value}
+                            onChange={(e) => {
+                              const nextVal = e.target.value;
+                              setNewProdSpecRows((prev) =>
+                                prev.map((item, rIdx) => (rIdx === idx ? { ...item, value: nextVal } : item))
+                              );
+                            }}
+                            placeholder="Valeur réelle (ex: 220V AC, Core i7, 5 kW)"
+                            className="flex-1 bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-[#B8860B]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setNewProdSpecRows((prev) => prev.filter((_, rIdx) => rIdx !== idx))
+                            }
+                            title="Supprimer cette caractéristique"
+                            aria-label="Supprimer cette caractéristique"
+                            className="px-2.5 py-2 rounded-lg bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-200 text-rose-600 inline-flex items-center justify-center cursor-pointer shrink-0"
+                          >
+                            <span className="material-symbols-outlined text-sm">delete</span>
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -4713,7 +4870,109 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 </div>
               </div>
 
-              {/* 5. Vidéo Démo Produit & Options de publication */}
+              {/* 5. Fiche Technique Officielle (URL ou fichier PDF réel) */}
+              <div className="p-3.5 rounded-xl bg-slate-50/70 border border-slate-200 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-slate-900 flex items-center gap-1.5">
+                    <span className="material-symbols-outlined text-[#8A6304] text-sm">picture_as_pdf</span>
+                    <span>Fiche Technique Officielle (URL ou PDF réel — Optionnel)</span>
+                  </span>
+                  {sanitizeSafeNavigationUrl(newProdDatasheetUrl) ? (
+                    <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold">
+                      ✓ Fiche technique liée
+                    </span>
+                  ) : (
+                    <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-600 text-[10px] font-semibold">
+                      Aucune fiche jointe (masquée côté client)
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={newProdDatasheetUrl}
+                    onChange={(e) => {
+                      setNewProdDatasheetUrl(e.target.value);
+                      setDatasheetUploadState({ isUploading: false, progress: 0, message: '', error: null });
+                    }}
+                    placeholder="https://.../fiche-technique.pdf (ou importez un fichier .pdf ci-contre)"
+                    className="flex-1 bg-white border border-slate-200 rounded-xl p-2 text-xs text-slate-900 outline-none focus:border-[#B8860B]"
+                  />
+                  <label
+                    className={`px-3 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 font-semibold cursor-pointer shrink-0 inline-flex items-center justify-center gap-1.5 ${
+                      datasheetUploadState.isUploading ? 'opacity-60 pointer-events-none' : ''
+                    }`}
+                    title="Importer une fiche technique PDF (.pdf, max 25 Mo)"
+                  >
+                    <span className="material-symbols-outlined text-sm text-[#8A6304]">upload_file</span>
+                    <span>{datasheetUploadState.isUploading ? 'Envoi PDF…' : 'Importer un PDF'}</span>
+                    <input
+                      type="file"
+                      accept=".pdf,application/pdf"
+                      className="hidden"
+                      onChange={handleProductDatasheetPdfUpload}
+                    />
+                  </label>
+                </div>
+
+                {(datasheetUploadState.isUploading || datasheetUploadState.message || datasheetUploadState.error) && (
+                  <div className="space-y-1.5">
+                    {datasheetUploadState.isUploading && (
+                      <div className="p-2 rounded-lg bg-[#FBF7EC] border border-[#E5D29A] space-y-1">
+                        <div className="flex items-center justify-between text-[11px] font-semibold text-[#6E4D02]">
+                          <span className="truncate">{datasheetUploadState.message}</span>
+                          <span className="font-mono tabular-nums">{datasheetUploadState.progress}%</span>
+                        </div>
+                        <div className="w-full h-1.5 rounded-full bg-[#EFE2BA] overflow-hidden">
+                          <div
+                            className="h-full bg-gradient-to-r from-[#D4AF37] via-[#B8860B] to-[#8E6705] transition-all duration-150"
+                            style={{ width: `${datasheetUploadState.progress}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
+                    {!datasheetUploadState.isUploading && datasheetUploadState.message && !datasheetUploadState.error && (
+                      <p className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5">
+                        <span className="material-symbols-outlined text-sm shrink-0">check_circle</span>
+                        <span>{datasheetUploadState.message}</span>
+                      </p>
+                    )}
+                    {datasheetUploadState.error && (
+                      <p role="alert" className="text-[11px] font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5">
+                        <span className="material-symbols-outlined text-sm shrink-0">error</span>
+                        <span>{datasheetUploadState.error}</span>
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {sanitizeSafeNavigationUrl(newProdDatasheetUrl) && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <a
+                      href={sanitizeSafeNavigationUrl(newProdDatasheetUrl) || '#'}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[11px] font-semibold text-[#8A6304] hover:underline inline-flex items-center gap-1"
+                    >
+                      <span className="material-symbols-outlined text-sm">open_in_new</span>
+                      <span>Vérifier / ouvrir la fiche technique</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewProdDatasheetUrl('');
+                        setDatasheetUploadState({ isUploading: false, progress: 0, message: '', error: null });
+                      }}
+                      className="text-[11px] font-semibold text-rose-600 hover:underline cursor-pointer"
+                    >
+                      Retirer la fiche technique
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* 6. Vidéo Démo Produit & Options de publication */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-[11px] text-slate-700 font-semibold block mb-1">
@@ -4822,7 +5081,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 </div>
               </div>
 
-              {/* 6. Destination de publication */}
+              {/* 7. Destination de publication */}
               {renderDestinationSelector({
                 mobile: publishToMobile,
                 website: publishToWebsite,
@@ -4855,23 +5114,29 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    const previewSpecs = serializeProductSpecRows(newProdSpecRows);
+                    const previewDatasheet = sanitizeSafeNavigationUrl(newProdDatasheetUrl) || undefined;
+                    const numericStock = newProdStock === '' ? 0 : Math.max(0, Number(newProdStock) || 0);
                     setPreviewProduct({
                       id: editingProductId || 'preview-temp',
-                      name: formatProductTitle(newProdName) || 'Nom Produit Aperçu',
-                      brand: newProdBrand || undefined,
-                      ref: newProdRef || 'REF-PREVIEW',
+                      name: formatProductTitle(newProdName) || 'Produit sans nom',
+                      brand: newProdBrand.trim() || undefined,
+                      ref: newProdRef.trim() || '—',
                       domain: newProdDomain,
                       category: 'informatique',
-                      categoryLabel: newProdCategoryAutoDetected || 'Catégorie',
-                      price: newProdPrice,
-                      stock: newProdStockStatus === 'out_of_stock' ? 0 : newProdStock,
+                      categoryLabel: newProdCategoryAutoDetected || '',
+                      price: Number(newProdPrice) || 0,
+                      stock: newProdStockStatus === 'out_of_stock' ? 0 : numericStock,
                       stockStatus: newProdStockStatus,
-                      inStock: newProdStockStatus === 'in_stock' && newProdStock > 0,
-                      description: newProdDesc || 'Description du produit',
-                      specs: newProdSpecs ? newProdSpecs.split(',').map((s) => s.trim()) : [],
+                      inStock: newProdStockStatus === 'in_stock' && numericStock > 0,
+                      description: newProdDesc.trim(),
+                      specs: previewSpecs,
+                      details: previewSpecs,
                       hasRealPhoto: newProdHasRealPhoto,
                       image: newProdHasRealPhoto ? newProdImage : undefined,
-                      videoUrl: newProdVideoUrl || undefined
+                      videoUrl: newProdVideoUrl.trim() || undefined,
+                      datasheetUrl: previewDatasheet,
+                      pdfUrl: previewDatasheet
                     });
                   }}
                   className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold cursor-pointer flex items-center gap-1.5"
@@ -4882,7 +5147,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl admin-gold-cta font-semibold text-white cursor-pointer transition-colors"
+                  disabled={datasheetUploadState.isUploading}
+                  className="px-4 py-2 rounded-xl admin-gold-cta font-semibold text-white cursor-pointer transition-colors disabled:opacity-50"
                 >
                   {editingProductId ? 'Enregistrer les Modifications' : 'Publier le Produit'}
                 </button>
@@ -5296,6 +5562,20 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             </span>
                             <span>•</span>
                             <span className="text-slate-600 font-medium">Rayon : {prod.categoryLabel}</span>
+                            {resolveProductDatasheetUrl(prod) && (
+                              <>
+                                <span>•</span>
+                                <a
+                                  href={resolveProductDatasheetUrl(prod) || '#'}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-0.5 text-[10px] font-bold text-[#8A6304] hover:underline"
+                                >
+                                  <span className="material-symbols-outlined text-[12px]">picture_as_pdf</span>
+                                  <span>Fiche PDF</span>
+                                </a>
+                              </>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -12181,17 +12461,41 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 product={previewProduct}
                 alt={formatProductTitle(previewProduct.name)}
                 className="w-full h-full object-contain"
-                fallbackSubLabel="Photo réelle à importer par l'admin"
               />
             </div>
 
-            <div>
-              <div className="text-[10px] text-[#8A6304] font-extrabold uppercase">{previewProduct.categoryLabel}</div>
+            <div className="space-y-1.5">
+              {previewProduct.categoryLabel && (
+                <div className="text-[10px] text-[#8A6304] font-extrabold uppercase">{previewProduct.categoryLabel}</div>
+              )}
               <h4 className="font-bold text-slate-900 text-sm">{previewProduct.name}</h4>
-              <div className="font-extrabold text-[#8A6304] text-base mt-1 tabular-nums">
+              <div className="font-extrabold text-[#8A6304] text-base tabular-nums">
                 {Number(previewProduct.price || 0).toLocaleString('fr-FR')} FCFA
               </div>
-              <p className="text-xs text-slate-600 mt-1">{previewProduct.description}</p>
+              {previewProduct.description && previewProduct.description.trim() && (
+                <p className="text-xs text-slate-600">{previewProduct.description}</p>
+              )}
+              {Array.isArray(previewProduct.specs) && previewProduct.specs.length > 0 && (
+                <ul className="pt-1 space-y-0.5 text-[11px] text-slate-600">
+                  {previewProduct.specs.map((spec, sIdx) => (
+                    <li key={sIdx} className="flex items-start gap-1">
+                      <span className="text-[#8A6304] font-bold">•</span>
+                      <span>{spec}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {resolveProductDatasheetUrl(previewProduct) && (
+                <a
+                  href={resolveProductDatasheetUrl(previewProduct) || '#'}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#8A6304] hover:underline pt-1"
+                >
+                  <span className="material-symbols-outlined text-sm">picture_as_pdf</span>
+                  <span>Fiche technique PDF</span>
+                </a>
+              )}
             </div>
 
             <button

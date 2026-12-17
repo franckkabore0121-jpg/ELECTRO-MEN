@@ -27,12 +27,14 @@ import {
   getPublicationBadge,
   mergeAdminCatalogProducts,
   mergeAdminEntitiesByDestination,
+  normalizeSiteSupabaseProductRow,
   saveActivityToSiteSupabase,
   saveBoutiqueToSiteSupabase,
   saveCourseToSiteSupabase,
   saveDocumentToSiteSupabase,
   saveOperationToSiteSupabase,
-  saveProductToSiteSupabase
+  saveProductToSiteSupabase,
+  toSiteSupabaseProductPayload
 } from './siteSupabase.ts';
 
 function buildSampleProduct(overrides: Partial<Product> = {}): Product {
@@ -400,6 +402,53 @@ describe('siteSupabase secondary client and destination helpers', () => {
       /permission denied/i
     );
     await expect(deleteBoutiqueFromSiteSupabase('btq-1', failingClient)).rejects.toThrow(/NetworkError/i);
+  });
+
+  it('includes real datasheetUrl/pdfUrl in siteSupabase payloads without inventing missing fields and retries safely if empty optional column is missing', async () => {
+    const withDatasheet = buildSampleProduct({
+      id: 'p-doc-1',
+      datasheetUrl: 'https://cdn.example.com/onduleur-5kva.pdf',
+      description: '',
+      specs: []
+    });
+    const payload = toSiteSupabaseProductPayload(withDatasheet);
+    expect(payload.datasheetUrl).toBe('https://cdn.example.com/onduleur-5kva.pdf');
+    expect(payload.pdfUrl).toBe('https://cdn.example.com/onduleur-5kva.pdf');
+    expect(payload.description).toBe('');
+    expect(payload.specs).toEqual([]);
+
+    const row = normalizeSiteSupabaseProductRow({
+      ...payload,
+      description: '',
+      specs: []
+    });
+    expect(row?.datasheetUrl).toBe('https://cdn.example.com/onduleur-5kva.pdf');
+    expect(row?.description).toBe('');
+    expect(row?.specs).toEqual([]);
+
+    // Retry succeeds when an optional empty column (e.g. homeOrder = null) is absent on remote schema
+    let callCount = 0;
+    const retryFromMock = vi.fn().mockImplementation(() => ({
+      upsert: vi.fn().mockImplementation((submitted: Record<string, unknown>) => ({
+        select: vi.fn().mockReturnValue({
+          maybeSingle: vi.fn().mockImplementation(async () => {
+            callCount += 1;
+            if (callCount === 1 && 'homeOrder' in submitted) {
+              return {
+                data: null,
+                error: { code: 'PGRST204', message: "Could not find the 'homeOrder' column of 'products' in the schema cache" }
+              };
+            }
+            return { data: submitted, error: null };
+          })
+        })
+      }))
+    }));
+    const retryClient = { from: retryFromMock } as unknown as SupabaseClient;
+    const withoutDatasheet = buildSampleProduct({ id: 'p-nodoc-1', datasheetUrl: undefined });
+    const savedAfterRetry = await saveProductToSiteSupabase(withoutDatasheet, retryClient);
+    expect(callCount).toBe(2);
+    expect(savedAfterRetry.id).toBe('p-nodoc-1');
   });
 });
 

@@ -651,7 +651,7 @@ function buildProductFullDetails(product: Product): string {
   if (cleanSpecs.length > 0) {
     parts.push(`Specs : ${cleanSpecs.map((s) => `- ${s}`).join(' | ')}`);
   }
-  return parts.join('\n') || 'Fiche technique disponible sur demande en boutique.';
+  return parts.join('\n') || '—';
 }
 
 function extractProductWarranty(product: Product): string {
@@ -663,7 +663,7 @@ function extractProductWarranty(product: Product): string {
   if (match) {
     return sanitizePdfText(match).slice(0, 60);
   }
-  return 'Garantie atelier ELECTRO-MEN';
+  return '—';
 }
 
 export function generateProductCatalogPdfBytes(
@@ -711,7 +711,7 @@ export function generateProductCatalogPdfBytes(
       width: 78,
       getValue: (p) => {
         const brand = sanitizePdfText(p.brand);
-        return brand || 'ELECTRO-MEN / Standard';
+        return brand || '—';
       }
     },
     {

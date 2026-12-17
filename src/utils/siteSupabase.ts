@@ -197,6 +197,8 @@ export function toSiteSupabaseProductPayload(product: Product): Record<string, u
     ref: normalized.ref,
     name: normalized.name,
     brand: normalized.brand ?? null,
+    badge: normalized.badge ?? null,
+    badgeStyle: normalized.badgeStyle ?? null,
     category: normalized.category,
     categoryLabel: normalized.categoryLabel,
     domain: normalized.domain,
@@ -205,6 +207,7 @@ export function toSiteSupabaseProductPayload(product: Product): Record<string, u
     price: normalized.price,
     oldPrice: normalized.oldPrice ?? null,
     image: normalized.image || '',
+    images: Array.isArray(normalized.images) ? normalized.images : [],
     hasRealPhoto: Boolean(normalized.hasRealPhoto),
     description: normalized.description || '',
     details: Array.isArray(normalized.details) ? normalized.details : normalized.specs || [],
@@ -213,14 +216,26 @@ export function toSiteSupabaseProductPayload(product: Product): Record<string, u
     inStock: Boolean(normalized.inStock),
     stockStatus: normalized.stockStatus || (normalized.stock > 0 ? 'in_stock' : 'out_of_stock'),
     videoUrl: normalized.videoUrl ?? null,
+    youtubeUrl: normalized.youtubeUrl ?? null,
+    datasheetUrl: normalized.datasheetUrl ?? null,
+    pdfUrl: normalized.pdfUrl ?? null,
     isPublished: normalized.isPublished !== false && !normalized.isDraft,
     isDraft: Boolean(normalized.isDraft),
     isFeaturedOnHome: Boolean(normalized.isFeaturedOnHome),
+    homeOrder:
+      typeof normalized.homeOrder === 'number' && Number.isFinite(normalized.homeOrder)
+        ? normalized.homeOrder
+        : null,
     isPremium: Boolean(normalized.isPremium ?? normalized.isFeaturedOnHome),
     isPromo: Boolean(normalized.isPromo),
     isNew: Boolean(normalized.isNew ?? normalized.isNewArrival),
     isNewArrival: Boolean(normalized.isNewArrival ?? normalized.isNew),
     isFlashSale: Boolean(normalized.isFlashSale),
+    flashSaleDiscountPercent:
+      typeof normalized.flashSaleDiscountPercent === 'number' &&
+      Number.isFinite(normalized.flashSaleDiscountPercent)
+        ? normalized.flashSaleDiscountPercent
+        : null,
     createdAt: normalized.createdAt || nowIso,
     updatedAt: nowIso
   };
@@ -262,13 +277,28 @@ export function normalizeSiteSupabaseProductRow(raw: unknown): Product | null {
   const specsRaw = source.specs ?? source.details;
   const specs = Array.isArray(specsRaw)
     ? specsRaw.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
+    : [];
+
+  const imagesRaw = Array.isArray(source.images)
+    ? source.images.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
     : undefined;
+
+  const datasheetUrlRaw = source.datasheetUrl ?? source.datasheet_url;
+  const pdfUrlRaw = source.pdfUrl ?? source.pdf_url;
+  const youtubeUrlRaw = source.youtubeUrl ?? source.youtube_url;
+  const badgeStyleRaw = source.badgeStyle ?? source.badge_style;
+  const homeOrderRaw = source.homeOrder ?? source.home_order;
+  const flashDiscountRaw = source.flashSaleDiscountPercent ?? source.flash_sale_discount_percent;
 
   const product: Product = {
     id,
     ref: typeof source.ref === 'string' && source.ref.trim() ? source.ref.trim() : id.toUpperCase(),
     name,
     ...(typeof source.brand === 'string' && source.brand.trim() ? { brand: source.brand.trim() } : {}),
+    ...(typeof source.badge === 'string' && source.badge.trim() ? { badge: source.badge.trim() } : {}),
+    ...(badgeStyleRaw === 'gold' || badgeStyleRaw === 'neutral' || badgeStyleRaw === 'cyan'
+      ? { badgeStyle: badgeStyleRaw }
+      : {}),
     category: typeof source.category === 'string' && source.category.trim() ? source.category.trim() : domain,
     categoryLabel:
       typeof (source.categoryLabel ?? source.category_label) === 'string'
@@ -286,13 +316,15 @@ export function normalizeSiteSupabaseProductRow(raw: unknown): Product | null {
     price: Number.isFinite(Number(source.price)) && Number(source.price) >= 0 ? Number(source.price) : 0,
     ...(oldPrice !== undefined ? { oldPrice } : {}),
     image: typeof source.image === 'string' ? source.image : '',
+    ...(imagesRaw && imagesRaw.length > 0 ? { images: imagesRaw } : {}),
     hasRealPhoto: Boolean(
       (source.hasRealPhoto ?? source.has_real_photo) !== false &&
         typeof source.image === 'string' &&
         source.image.trim()
     ),
     description: typeof source.description === 'string' ? source.description : '',
-    ...(specs ? { specs, details: specs } : {}),
+    specs,
+    details: specs,
     stock,
     stockStatus,
     inStock: Boolean((source.inStock ?? source.in_stock) ?? (stockStatus === 'in_stock' && stock > 0)),
@@ -300,14 +332,29 @@ export function normalizeSiteSupabaseProductRow(raw: unknown): Product | null {
     String(source.videoUrl ?? source.video_url).trim()
       ? { videoUrl: String(source.videoUrl ?? source.video_url).trim() }
       : {}),
+    ...(typeof youtubeUrlRaw === 'string' && youtubeUrlRaw.trim()
+      ? { youtubeUrl: youtubeUrlRaw.trim() }
+      : {}),
+    ...(typeof datasheetUrlRaw === 'string' && datasheetUrlRaw.trim()
+      ? { datasheetUrl: datasheetUrlRaw.trim() }
+      : {}),
+    ...(typeof pdfUrlRaw === 'string' && pdfUrlRaw.trim()
+      ? { pdfUrl: pdfUrlRaw.trim() }
+      : {}),
     isPublished: (source.isPublished ?? source.is_published) !== false && !(source.isDraft ?? source.is_draft),
     isDraft: Boolean(source.isDraft ?? source.is_draft),
     isFeaturedOnHome: Boolean(source.isFeaturedOnHome ?? source.is_featured_on_home),
+    ...(homeOrderRaw !== null && homeOrderRaw !== undefined && Number.isFinite(Number(homeOrderRaw))
+      ? { homeOrder: Number(homeOrderRaw) }
+      : {}),
     isPremium: Boolean(source.isPremium ?? source.is_premium ?? source.isFeaturedOnHome ?? source.is_featured_on_home),
     isPromo: Boolean(source.isPromo ?? source.is_promo),
     isNew: Boolean(source.isNew ?? source.is_new ?? source.isNewArrival ?? source.is_new_arrival),
     isNewArrival: Boolean(source.isNewArrival ?? source.is_new_arrival ?? source.isNew ?? source.is_new),
     isFlashSale: Boolean(source.isFlashSale ?? source.is_flash_sale),
+    ...(flashDiscountRaw !== null && flashDiscountRaw !== undefined && Number.isFinite(Number(flashDiscountRaw))
+      ? { flashSaleDiscountPercent: Number(flashDiscountRaw) }
+      : {}),
     createdAt: typeof (source.createdAt ?? source.created_at) === 'string'
       ? String(source.createdAt ?? source.created_at)
       : undefined,
@@ -338,29 +385,68 @@ export async function fetchProductsFromSiteSupabase(
   }
 }
 
+function extractMissingPostgrestColumnName(error: unknown): string | null {
+  if (!error || typeof error !== 'object') return null;
+  const errObj = error as { code?: unknown; message?: unknown; details?: unknown };
+  const msg = `${typeof errObj.message === 'string' ? errObj.message : ''} ${
+    typeof errObj.details === 'string' ? errObj.details : ''
+  }`;
+  const matchPostgrest = msg.match(/Could not find the '([A-Za-z0-9_]+)' column/i);
+  if (matchPostgrest?.[1]) return matchPostgrest[1];
+  const matchPg = msg.match(/column "([A-Za-z0-9_]+)" of relation "products" does not exist/i);
+  if (matchPg?.[1]) return matchPg[1];
+  return null;
+}
+
+function isEmptyOptionalValue(val: unknown): boolean {
+  if (val === null || val === undefined || val === '') return true;
+  if (Array.isArray(val) && val.length === 0) return true;
+  return false;
+}
+
 export async function saveProductToSiteSupabase(
   product: Product,
   client: SupabaseClient | null = siteSupabase
 ): Promise<Product> {
   const resolvedClient = assertSiteClient(client);
-  const payload = toSiteSupabaseProductPayload(product);
-  try {
-    const { data, error } = await resolvedClient
-      .from('products')
-      .upsert(payload, { onConflict: 'id' })
-      .select()
-      .maybeSingle();
+  const workingPayload: Record<string, unknown> = { ...toSiteSupabaseProductPayload(product) };
 
-    if (error) {
-      throw formatSiteSupabaseError('Erreur enregistrement produit sur le site officiel (siteSupabase)', error);
+  try {
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      const { data, error } = await resolvedClient
+        .from('products')
+        .upsert(workingPayload, { onConflict: 'id' })
+        .select()
+        .maybeSingle();
+
+      if (!error) {
+        const normalized = normalizeSiteSupabaseProductRow(data ?? workingPayload);
+        return {
+          ...(normalized ?? normalizeClientProduct(product)),
+          publishedOnWebsite: true
+        };
+      }
+
+      lastError = error;
+      const missingColumn = extractMissingPostgrestColumnName(error);
+      if (missingColumn && Object.prototype.hasOwnProperty.call(workingPayload, missingColumn)) {
+        if (isEmptyOptionalValue(workingPayload[missingColumn])) {
+          delete workingPayload[missingColumn];
+          continue;
+        }
+        throw new Error(
+          `La colonne « ${missingColumn} » est absente de la table products sur siteSupabase. Ajoutez-la via ALTER TABLE public.products ADD COLUMN IF NOT EXISTS "${missingColumn}" text; avant d’enregistrer ce champ.`
+        );
+      }
+      break;
     }
 
-    const normalized = normalizeSiteSupabaseProductRow(data ?? payload);
-    return {
-      ...(normalized ?? normalizeClientProduct(product)),
-      publishedOnWebsite: true
-    };
+    throw formatSiteSupabaseError('Erreur enregistrement produit sur le site officiel (siteSupabase)', lastError);
   } catch (err) {
+    if (err instanceof Error && err.message.startsWith('La colonne «')) {
+      throw err;
+    }
     throw formatSiteSupabaseError('Erreur réseau lors de l’enregistrement produit sur siteSupabase', err);
   }
 }

@@ -120,6 +120,7 @@ import {
   canTriggerWithCooldown,
   fetchJsonDeduplicated
 } from './utils/requestGuard.ts';
+import { sanitizeSafeNavigationUrl } from './utils/validation.ts';
 
 const DEFAULT_PROFILE: InvestorProfile = {
   id: '#EM-INV-4541',
@@ -1808,7 +1809,7 @@ export default function App() {
     });
     setIsVideoOpen(true);
   };
-  const [isPdfOpen, setIsPdfOpen] = useState(false);
+  const [activePdfModal, setActivePdfModal] = useState<{ url: string; title?: string } | null>(null);
   const [isCertOpen, setIsCertOpen] = useState(false);
   const [isContractOpen, setIsContractOpen] = useState(false);
   const [isWalletOpen, setIsWalletOpen] = useState(false);
@@ -2577,6 +2578,19 @@ export default function App() {
           ? prev.map((p) => (p.id === cleanUpdated.id ? cleanUpdated : p))
           : [cleanUpdated, ...prev];
       });
+      const putPayload = {
+        ...cleanUpdated,
+        brand: cleanUpdated.brand ?? null,
+        badge: cleanUpdated.badge ?? null,
+        badgeStyle: cleanUpdated.badgeStyle ?? null,
+        oldPrice: cleanUpdated.oldPrice ?? null,
+        subGroup: cleanUpdated.subGroup ?? null,
+        subGroupLabel: cleanUpdated.subGroupLabel ?? null,
+        videoUrl: cleanUpdated.videoUrl ?? null,
+        youtubeUrl: cleanUpdated.youtubeUrl ?? null,
+        datasheetUrl: cleanUpdated.datasheetUrl ?? null,
+        pdfUrl: cleanUpdated.pdfUrl ?? null
+      };
       try {
         const res = await fetch(withNoCacheParam(`/api/admin/products/${encodeURIComponent(cleanUpdated.id)}`), {
           method: 'PUT',
@@ -2585,7 +2599,7 @@ export default function App() {
             ...NO_CACHE_FETCH_INIT.headers,
             'Content-Type': 'application/json'
           },
-          body: JSON.stringify(cleanUpdated)
+          body: JSON.stringify(putPayload)
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.success) {
@@ -4934,7 +4948,6 @@ export default function App() {
                 setIsWalletOpen(true);
               }}
               onOpenCertificate={() => setIsCertOpen(true)}
-              onOpenPdf={() => setIsPdfOpen(true)}
               onOpenVideo={() => setIsVideoOpen(true)}
               onGoTab={(tab) => setCurrentTab(tab)}
               investmentsOpen={areInvestmentsAvailable}
@@ -5172,7 +5185,15 @@ export default function App() {
       <VideoPlayerModal
         isOpen={isVideoOpen}
         onClose={() => setIsVideoOpen(false)}
-        onOpenPdf={() => setIsPdfOpen(true)}
+        onOpenPdf={(pdfUrl) => {
+          const safe = sanitizeSafeNavigationUrl(pdfUrl);
+          if (safe) {
+            setActivePdfModal({
+              url: safe,
+              title: activeVideoModal.courseTitle || 'Support de Cours (PDF)'
+            });
+          }
+        }}
         videoUrl={activeVideoModal.videoUrl}
         courseTitle={activeVideoModal.courseTitle}
         moduleTitle={activeVideoModal.moduleTitle}
@@ -5181,7 +5202,12 @@ export default function App() {
         pdfUrl={activeVideoModal.pdfUrl}
       />
 
-      <DatasheetModal isOpen={isPdfOpen} onClose={() => setIsPdfOpen(false)} />
+      <DatasheetModal
+        isOpen={Boolean(activePdfModal)}
+        onClose={() => setActivePdfModal(null)}
+        pdfUrl={activePdfModal?.url}
+        title={activePdfModal?.title}
+      />
 
       <CertificateModal
         isOpen={isCertOpen}
@@ -5209,10 +5235,6 @@ export default function App() {
         product={selectedProduct}
         onClose={() => setSelectedProduct(null)}
         onAddToCart={handleAddToCart}
-        onOpenPdf={() => {
-          setSelectedProduct(null);
-          setIsPdfOpen(true);
-        }}
       />
 
       {/* Investor Cash Wallet: Deposit & Withdrawal (Strictly Personal) */}

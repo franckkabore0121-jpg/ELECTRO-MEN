@@ -1,4 +1,5 @@
 import { Product } from '../data/mockData.ts';
+import { sanitizeSafeNavigationUrl } from './validation.ts';
 
 export const NO_CACHE_FETCH_HEADERS: Record<string, string> = {
   'Cache-Control': 'no-cache, no-store, must-revalidate',
@@ -11,6 +12,102 @@ export const NO_CACHE_FETCH_INIT: RequestInit = {
   credentials: 'same-origin',
   headers: NO_CACHE_FETCH_HEADERS
 };
+
+export interface ProductSpecRow {
+  key: string;
+  value: string;
+}
+
+export function parseProductSpecsToRows(
+  specs?: unknown,
+  details?: unknown
+): ProductSpecRow[] {
+  const combined: string[] = [];
+  const seen = new Set<string>();
+
+  const pushEntries = (source: unknown) => {
+    if (!Array.isArray(source)) return;
+    for (const entry of source) {
+      const clean = typeof entry === 'string' ? entry.trim() : '';
+      if (!clean) continue;
+      const lower = clean.toLowerCase();
+      if (seen.has(lower)) continue;
+      seen.add(lower);
+      combined.push(clean);
+    }
+  };
+
+  pushEntries(specs);
+  pushEntries(details);
+
+  return combined.map((line) => {
+    const colonIdx = line.indexOf(':');
+    if (colonIdx > 0) {
+      const key = line.slice(0, colonIdx).trim();
+      const value = line.slice(colonIdx + 1).trim();
+      if (key && value) {
+        return { key, value };
+      }
+      if (key && !value) {
+        return { key: '', value: key };
+      }
+    }
+    return { key: '', value: line };
+  });
+}
+
+export function serializeProductSpecRows(rows: ProductSpecRow[]): string[] {
+  const result: string[] = [];
+  const seen = new Set<string>();
+
+  for (const row of rows) {
+    const cleanKey = (row.key || '').trim();
+    const cleanValue = (row.value || '').trim();
+    if (!cleanKey && !cleanValue) continue;
+    const formatted =
+      cleanKey && cleanValue
+        ? `${cleanKey} : ${cleanValue}`
+        : cleanValue || cleanKey;
+    const lower = formatted.toLowerCase();
+    if (seen.has(lower)) continue;
+    seen.add(lower);
+    result.push(formatted);
+  }
+
+  return result;
+}
+
+export function collectRealProductSpecs(
+  product?: Pick<Product, 'specs' | 'details'> | null
+): string[] {
+  if (!product) return [];
+  const combined: string[] = [];
+  const seen = new Set<string>();
+  const sources = [product.details, product.specs];
+  for (const list of sources) {
+    if (!Array.isArray(list)) continue;
+    for (const entry of list) {
+      const clean = typeof entry === 'string' ? entry.trim() : '';
+      if (!clean) continue;
+      const lower = clean.toLowerCase();
+      if (seen.has(lower)) continue;
+      seen.add(lower);
+      combined.push(clean);
+    }
+  }
+  return combined;
+}
+
+export function resolveProductDatasheetUrl(
+  product?: Pick<Product, 'datasheetUrl' | 'pdfUrl'> | null
+): string | null {
+  if (!product) return null;
+  return (
+    sanitizeSafeNavigationUrl(product.datasheetUrl) ||
+    sanitizeSafeNavigationUrl(product.pdfUrl) ||
+    null
+  );
+}
 
 export function withNoCacheParam(url: string, timestamp: number = Date.now()): string {
   const [base, hash] = url.split('#');
@@ -56,15 +153,43 @@ export function normalizeClientProduct(product: Product): Product {
   const safeProduct: Partial<Product> =
     product && typeof product === 'object' ? product : {};
   const cleanName = formatProductTitle(safeProduct.name);
+  const cleanBrand =
+    typeof safeProduct.brand === 'string' && safeProduct.brand.trim()
+      ? safeProduct.brand.trim()
+      : undefined;
+  const cleanBadge =
+    typeof safeProduct.badge === 'string' && safeProduct.badge.trim()
+      ? safeProduct.badge.trim()
+      : undefined;
   const cleanCategoryLabel =
     typeof safeProduct.categoryLabel === 'string' ? safeProduct.categoryLabel.trim() : '';
   const cleanSubGroupLabel =
-    typeof safeProduct.subGroupLabel === 'string' ? safeProduct.subGroupLabel.trim() : undefined;
+    typeof safeProduct.subGroupLabel === 'string' && safeProduct.subGroupLabel.trim()
+      ? safeProduct.subGroupLabel.trim()
+      : undefined;
+  const cleanDescription =
+    typeof safeProduct.description === 'string' ? safeProduct.description.trim() : '';
   const hasReal = hasProductRealImage({
     image: typeof safeProduct.image === 'string' ? safeProduct.image : '',
     hasRealPhoto: safeProduct.hasRealPhoto
   });
   const cleanImage = hasReal && typeof safeProduct.image === 'string' ? safeProduct.image.trim() : '';
+  const cleanVideoUrl =
+    typeof safeProduct.videoUrl === 'string' && safeProduct.videoUrl.trim()
+      ? safeProduct.videoUrl.trim()
+      : undefined;
+  const cleanYoutubeUrl =
+    typeof safeProduct.youtubeUrl === 'string' && safeProduct.youtubeUrl.trim()
+      ? safeProduct.youtubeUrl.trim()
+      : undefined;
+  const cleanDatasheetUrl = resolveProductDatasheetUrl({
+    datasheetUrl: safeProduct.datasheetUrl,
+    pdfUrl: safeProduct.pdfUrl
+  }) || undefined;
+  const cleanSpecs = collectRealProductSpecs({
+    specs: safeProduct.specs,
+    details: safeProduct.details
+  });
   const numericPrice = Number(safeProduct.price);
   const numericOldPrice =
     safeProduct.oldPrice !== undefined && safeProduct.oldPrice !== null
@@ -75,9 +200,13 @@ export function normalizeClientProduct(product: Product): Product {
     ...(safeProduct as Product),
     id: typeof safeProduct.id === 'string' ? safeProduct.id : '',
     ref: typeof safeProduct.ref === 'string' ? safeProduct.ref : '',
+    brand: cleanBrand,
+    badge: cleanBadge,
     domain: safeProduct.domain || 'electronique',
     category: typeof safeProduct.category === 'string' ? safeProduct.category : 'electronique',
-    description: typeof safeProduct.description === 'string' ? safeProduct.description : '',
+    description: cleanDescription,
+    specs: cleanSpecs,
+    details: cleanSpecs,
     stock: Number.isFinite(Number(safeProduct.stock)) ? Number(safeProduct.stock) : 0,
     inStock: Boolean(safeProduct.inStock),
     name: cleanName || (typeof safeProduct.name === 'string' ? safeProduct.name.trim() : ''),
@@ -88,6 +217,10 @@ export function normalizeClientProduct(product: Product): Product {
       ? { oldPrice: numericOldPrice }
       : { oldPrice: undefined }),
     hasRealPhoto: hasReal,
-    image: cleanImage
+    image: cleanImage,
+    videoUrl: cleanVideoUrl,
+    youtubeUrl: cleanYoutubeUrl,
+    datasheetUrl: cleanDatasheetUrl,
+    pdfUrl: cleanDatasheetUrl
   };
 }

@@ -23,6 +23,7 @@ export const PRODUCT_CSV_HEADERS = [
   'statut_stock',
   'image_url',
   'video_url',
+  'fiche_technique_url',
   'caracteristiques',
   'publie',
   'promo',
@@ -97,6 +98,7 @@ export function buildProductsCsvContent(productsToExport: Product[]): string {
       stockStatus,
       product.image || '',
       product.videoUrl || product.youtubeUrl || '',
+      product.datasheetUrl || product.pdfUrl || '',
       formatCharacteristics(product),
       formatBooleanOuiNon(isPublished),
       formatBooleanOuiNon(Boolean(product.isPromo || (typeof product.oldPrice === 'number' && product.oldPrice > product.price))),
@@ -139,7 +141,8 @@ export function buildProductsCsvTemplateContent(): string {
     'in_stock',
     'https://exemple.electromen.bf/images/esp32-s3.jpg',
     '',
-    'Wi-Fi 2.4 GHz | Bluetooth 5 LE | USB-C natif',
+    '',
+    'Wi-Fi : 2.4 GHz | Bluetooth : 5 LE | Connecteur : USB-C natif',
     'oui',
     'oui',
     'oui',
@@ -466,6 +469,16 @@ const HEADER_ALIAS_MAP: Record<string, ProductCsvHeader> = {
   youtube: 'video_url',
   url_video: 'video_url',
   video_link: 'video_url',
+
+  fiche_technique_url: 'fiche_technique_url',
+  datasheet_url: 'fiche_technique_url',
+  datasheeturl: 'fiche_technique_url',
+  datasheet: 'fiche_technique_url',
+  pdf_url: 'fiche_technique_url',
+  pdfurl: 'fiche_technique_url',
+  url_fiche_technique: 'fiche_technique_url',
+  notice_url: 'fiche_technique_url',
+  document_url: 'fiche_technique_url',
 
   caracteristiques: 'caracteristiques',
   caracteristiques_techniques: 'caracteristiques',
@@ -906,6 +919,14 @@ function mapJsonRecordToCsvFields(obj: Record<string, unknown>): {
     statut_stock: stringifyJsonField(stockStatusValue),
     image_url: Array.isArray(imageValue) ? stringifyJsonField(imageValue[0]) : stringifyJsonField(imageValue),
     video_url: stringifyJsonField(videoValue),
+    fiche_technique_url: stringifyJsonField(
+      obj.datasheetUrl ??
+        obj.datasheet_url ??
+        obj.pdfUrl ??
+        obj.pdf_url ??
+        obj.ficheTechniqueUrl ??
+        obj.fiche_technique_url
+    ),
     caracteristiques: stringifyJsonField(specsValue),
     publie: stringifyJsonField(publishedValue),
     promo: stringifyJsonField(obj.isPromo ?? obj.is_promo ?? obj.promo),
@@ -1154,6 +1175,10 @@ export function parseAndValidateProductsCsv(
     const rawVideoUrl = (mapped.video_url || '').trim();
     const videoUrl = rawVideoUrl && isValidImageOrVideoUrl(rawVideoUrl, false) ? rawVideoUrl : '';
 
+    const rawDatasheetUrl = (mapped.fiche_technique_url || '').trim();
+    const datasheetUrl =
+      rawDatasheetUrl && isValidImageOrVideoUrl(rawDatasheetUrl, false) ? rawDatasheetUrl : '';
+
     const rawRef = (mapped.ref || '').trim();
     if (rawRef) {
       const refKey = rawRef.toLowerCase();
@@ -1216,17 +1241,13 @@ export function parseAndValidateProductsCsv(
       explicitStockStatus || (parsedStock > 0 ? 'in_stock' : 'out_of_stock');
     let effectiveStock = parsedStock;
     if (effectiveStockStatus === 'in_stock' && effectiveStock <= 0) {
-      effectiveStock = rawStock === '' ? 5 : 0;
-      if (effectiveStock <= 0) effectiveStockStatus = 'out_of_stock';
+      effectiveStock = 0;
+      effectiveStockStatus = 'out_of_stock';
     } else if (effectiveStockStatus === 'out_of_stock') {
       effectiveStock = 0;
     }
 
-    const parsedSpecs = extractSpecsList(mapped.caracteristiques || '');
-    const specs =
-      parsedSpecs.length > 0
-        ? parsedSpecs
-        : ['Conforme normes industrielles', 'Garantie officielle ELECTRO-MEN'];
+    const specs = extractSpecsList(mapped.caracteristiques || '');
 
     const isPublished = parseCsvBoolean(mapped.publie || '', true);
     const isPromo =
@@ -1262,12 +1283,13 @@ export function parseAndValidateProductsCsv(
       stock: effectiveStock,
       stockStatus: effectiveStockStatus,
       inStock: effectiveStockStatus === 'in_stock' && effectiveStock > 0,
-      description: (mapped.description || '').trim() || 'Produit haute précision certifié ELECTRO-MEN.',
+      description: (mapped.description || '').trim(),
       details: specs,
       specs,
       image: imageUrl || '',
       hasRealPhoto: Boolean(imageUrl),
       videoUrl: videoUrl || undefined,
+      ...(datasheetUrl ? { datasheetUrl, pdfUrl: datasheetUrl } : {}),
       isPublished,
       isDraft: !isPublished,
       isPromo,

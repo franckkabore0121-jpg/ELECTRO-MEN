@@ -546,7 +546,6 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
                         product={p}
                         alt={displayTitle}
                         className="max-h-full max-w-full object-contain group-hover:scale-105 transition-transform"
-                        fallbackSubLabel="Photo certifiée"
                       />
 
                       {/* Badges sur l'image */}
