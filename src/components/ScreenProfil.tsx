@@ -173,25 +173,30 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
     }
   };
 
+  const safeWallet = wallet || { balance: 0, sharesCount: 0, dividendsEarned: 0 };
+  const safeShareAllocations = Array.isArray(shareAllocations) ? shareAllocations : [];
+  const safeProjects = Array.isArray(projects) ? projects : [];
+  const safeProfitDistributions = Array.isArray(profitDistributions) ? profitDistributions : [];
+
   const effectiveInvested =
     typeof totalInvested === 'number' && Number.isFinite(totalInvested)
       ? totalInvested
-      : shareAllocations.reduce((sum, item) => sum + Number(item.amount || 0), 0);
+      : safeShareAllocations.reduce((sum, item) => sum + Number(item?.amount || 0), 0);
 
   const hasActiveInvestment =
     effectiveInvested > 0 ||
-    Number(wallet.sharesCount || 0) > 0 ||
-    shareAllocations.some((alloc) => Number(alloc.shares || 0) > 0 || Number(alloc.amount || 0) > 0);
-  const hasAvailableOffer = Boolean(investmentsOpen) && hasActiveAvailableInvestmentOffer(projects);
+    Number(safeWallet.sharesCount || 0) > 0 ||
+    safeShareAllocations.some((alloc) => Number(alloc?.shares || 0) > 0 || Number(alloc?.amount || 0) > 0);
+  const hasAvailableOffer = Boolean(investmentsOpen) && hasActiveAvailableInvestmentOffer(safeProjects);
 
   const realOwnershipPct = (() => {
     let allocatedTotalPool = 0;
     let allocatedShares = 0;
-    for (const alloc of shareAllocations) {
-      const matched = projects.find(
+    for (const alloc of safeShareAllocations) {
+      const matched = safeProjects.find(
         (p) =>
           (alloc.operationId && p.id === alloc.operationId) ||
-          (alloc.operationTitle && p.title.toLowerCase() === alloc.operationTitle.toLowerCase())
+          (alloc.operationTitle && (p.title || '').toLowerCase() === alloc.operationTitle.toLowerCase())
       );
       if (matched) {
         const pool = Math.max(Number(matched.availableShares || 0), Number(alloc.shares || 0));
@@ -204,9 +209,9 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
     if (allocatedTotalPool > 0 && allocatedShares > 0) {
       return Math.min(100, (allocatedShares / allocatedTotalPool) * 100);
     }
-    const fallbackPool = projects.reduce((sum, p) => sum + Math.max(0, Number(p.availableShares || 0)), 0);
-    if (fallbackPool > 0 && wallet.sharesCount > 0) {
-      return Math.min(100, (wallet.sharesCount / fallbackPool) * 100);
+    const fallbackPool = safeProjects.reduce((sum, p) => sum + Math.max(0, Number(p.availableShares || 0)), 0);
+    if (fallbackPool > 0 && Number(safeWallet.sharesCount || 0) > 0) {
+      return Math.min(100, (Number(safeWallet.sharesCount || 0) / fallbackPool) * 100);
     }
     return null;
   })();
@@ -243,9 +248,9 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
             <button
               type="button"
               onClick={() => onGoTab('bourse')}
-              className="w-full sm:w-auto px-6 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs uppercase tracking-wider cursor-pointer flex items-center justify-center gap-2"
+              className="w-full sm:w-auto px-6 py-3 rounded-xl btn-gold-secondary font-bold text-xs uppercase tracking-wider cursor-pointer flex items-center justify-center gap-2"
             >
-              <span className="material-symbols-outlined text-sm">trending_up</span>
+              <span className="material-symbols-outlined text-sm text-[#9A6F07]">trending_up</span>
               <span>Espace Investissements</span>
             </button>
           )}
@@ -262,9 +267,10 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
 
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 relative z-10">
           <div className="flex items-center gap-4">
-            <div className="w-14 h-14 rounded-full bg-amber-100 border-2 border-amber-500 flex items-center justify-center text-amber-800 shadow-sm shrink-0 font-syne font-extrabold text-lg">
-              {currentProfile.name
+            <div className="w-14 h-14 rounded-full bg-amber-100 border-2 border-[#D4AF37] flex items-center justify-center text-amber-800 shadow-sm shrink-0 font-syne font-extrabold text-lg">
+              {String(currentProfile.name || 'EM')
                 .split(' ')
+                .filter(Boolean)
                 .map((n) => n[0])
                 .join('')
                 .toUpperCase()
@@ -306,8 +312,8 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
               onClick={() => setActiveTab('overview')}
               className={`py-2 px-3.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
                 activeTab === 'overview'
-                  ? 'bg-amber-500 text-slate-950 shadow-sm'
-                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                  ? 'btn-gold-prestige shadow-sm'
+                  : 'btn-gold-secondary'
               }`}
             >
               <span className="material-symbols-outlined text-sm">dashboard</span>
@@ -319,8 +325,8 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
               onClick={() => setActiveTab('settings')}
               className={`py-2 px-3.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
                 activeTab === 'settings'
-                  ? 'bg-amber-500 text-slate-950 shadow-sm'
-                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                  ? 'btn-gold-prestige shadow-sm'
+                  : 'btn-gold-secondary'
               }`}
             >
               <span className="material-symbols-outlined text-sm">settings</span>
@@ -359,7 +365,7 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
                         onGoTab('bourse');
                       }
                     }}
-                    className="px-6 py-3 rounded-xl bg-[#b8860b] hover:bg-[#996515] text-white font-bold text-xs uppercase tracking-wider shadow-sm cursor-pointer inline-flex items-center gap-2 transition-colors active:scale-98"
+                    className="px-6 py-3 rounded-xl btn-gold-prestige font-bold text-xs uppercase tracking-wider shadow-sm cursor-pointer inline-flex items-center gap-2 active:scale-98"
                   >
                     <span className="material-symbols-outlined text-base">trending_up</span>
                     <span>Investir</span>
@@ -403,8 +409,8 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
                   </div>
 
                   <div className="flex items-baseline justify-between">
-                    <div className="font-syne text-[28px] sm:text-[34px] text-amber-700 font-extrabold tracking-tight">
-                      {wallet.balance.toLocaleString('fr-FR')} <span className="text-[16px] text-slate-600 font-bold">FCFA</span>
+                    <div className="font-syne text-[28px] sm:text-[34px] text-amber-700 font-extrabold tracking-tight tabular-nums">
+                      {Number(safeWallet.balance || 0).toLocaleString('fr-FR')} <span className="text-[16px] text-slate-600 font-bold">FCFA</span>
                     </div>
                   </div>
 
@@ -413,7 +419,7 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenWallet && onOpenWallet('depot')}
-                      className="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-sm active:scale-98"
+                      className="py-2.5 px-3 rounded-xl btn-gold-whatsapp font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-sm active:scale-98"
                     >
                       <span className="material-symbols-outlined text-base">add_circle</span>
                       <span>Déposer de l'argent</span>
@@ -422,9 +428,9 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenWallet && onOpenWallet('retrait')}
-                      className="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer active:scale-98"
+                      className="py-2.5 px-3 rounded-xl btn-gold-secondary font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-98"
                     >
-                      <span className="material-symbols-outlined text-base text-amber-600">arrow_circle_down</span>
+                      <span className="material-symbols-outlined text-base text-[#9A6F07]">arrow_circle_down</span>
                       <span>Retirer de l'argent</span>
                     </button>
                   </div>
@@ -432,49 +438,49 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
 
                 {/* Détails réels du Capital, Parts & Dividendes de CET investisseur */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-sm space-y-1">
+                  <div className="p-4 rounded-xl bg-white border border-[#E6DEC8] shadow-sm space-y-1">
                     <span className="text-[10px] text-slate-500 uppercase font-bold block">Montant Réel Investi</span>
-                    <div className="font-syne text-[18px] text-slate-900 font-extrabold">
-                      {effectiveInvested.toLocaleString('fr-FR')} <span className="text-[11px] text-slate-600 font-bold">FCFA</span>
+                    <div className="font-syne text-[18px] text-slate-900 font-extrabold tabular-nums">
+                      {Number(effectiveInvested || 0).toLocaleString('fr-FR')} <span className="text-[11px] text-slate-600 font-bold">FCFA</span>
                     </div>
                     <span className="text-[11px] text-amber-700 font-medium block">
                       Enregistré et synchronisé en base
                     </span>
                   </div>
 
-                  <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-sm space-y-1">
+                  <div className="p-4 rounded-xl bg-white border border-[#E6DEC8] shadow-sm space-y-1">
                     <span className="text-[10px] text-slate-500 uppercase font-bold block">Parts &amp; Part Projet</span>
-                    <div className="font-syne text-[18px] text-slate-900 font-extrabold">
-                      {wallet.sharesCount.toLocaleString('fr-FR')} <span className="text-[12px] font-bold text-slate-500">part{wallet.sharesCount > 1 ? 's' : ''}</span>
+                    <div className="font-syne text-[18px] text-slate-900 font-extrabold tabular-nums">
+                      {Number(safeWallet.sharesCount || 0).toLocaleString('fr-FR')} <span className="text-[12px] font-bold text-slate-500">part{Number(safeWallet.sharesCount || 0) > 1 ? 's' : ''}</span>
                     </div>
                     <span className="text-[11px] text-amber-800 font-semibold block">
                       {realOwnershipPct !== null
                         ? `Part réelle : ${realOwnershipPct.toFixed(2)}% du projet`
-                        : `${shareAllocations.length} allocation(s) active(s)`}
+                        : `${safeShareAllocations.length} allocation(s) active(s)`}
                     </span>
                   </div>
 
-                  <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-sm space-y-1">
+                  <div className="p-4 rounded-xl bg-white border border-[#E6DEC8] shadow-sm space-y-1">
                     <span className="text-[10px] text-slate-500 uppercase font-bold block">Mes Dividendes Cumulés</span>
-                    <div className="font-syne text-[18px] text-emerald-700 font-extrabold">
-                      {wallet.dividendsEarned.toLocaleString('fr-FR')} <span className="text-[11px] text-slate-600 font-bold">FCFA</span>
+                    <div className="font-syne text-[18px] text-emerald-700 font-extrabold tabular-nums">
+                      {Number(safeWallet.dividendsEarned || 0).toLocaleString('fr-FR')} <span className="text-[11px] text-slate-600 font-bold">FCFA</span>
                     </div>
                     <span className="text-[11px] text-slate-500 block">
-                      {effectiveInvested > 0 && wallet.dividendsEarned > 0
-                        ? `+${((wallet.dividendsEarned / effectiveInvested) * 100).toFixed(1)}% perçu sur capital`
+                      {effectiveInvested > 0 && Number(safeWallet.dividendsEarned || 0) > 0
+                        ? `+${((Number(safeWallet.dividendsEarned || 0) / effectiveInvested) * 100).toFixed(1)}% perçu sur capital`
                         : 'Versements réels validés'}
                     </span>
                   </div>
                 </div>
 
                 {/* Bouton Historique de Dépôts et Retraits */}
-                <div className="p-3.5 rounded-xl bg-white border border-slate-200 shadow-sm flex items-center justify-between">
+                <div className="p-3.5 rounded-xl bg-white border border-[#E6DEC8] shadow-sm flex flex-wrap items-center justify-between gap-2">
                   <button
                     type="button"
                     onClick={() => onOpenWallet && onOpenWallet('history')}
-                    className="text-[12px] text-slate-700 hover:text-amber-800 flex items-center gap-1.5 cursor-pointer font-bold"
+                    className="btn-gold-secondary py-2 px-3 rounded-xl text-[12px] flex items-center gap-1.5 cursor-pointer font-bold"
                   >
-                    <span className="material-symbols-outlined text-sm text-amber-700">receipt_long</span>
+                    <span className="material-symbols-outlined text-sm text-[#9A6F07]">receipt_long</span>
                     <span>Consulter Mon Historique de Dépôts &amp; Retraits</span>
                   </button>
                   <span className="text-[11px] text-slate-500 font-mono">Compte : {currentProfile.id}</span>
@@ -494,7 +500,7 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
                 </div>
 
                 <div className="space-y-2.5">
-                  {profitDistributions.length === 0 ? (
+                  {safeProfitDistributions.length === 0 ? (
                     <div className="p-6 text-center text-slate-400 bg-white rounded-2xl border border-dashed border-slate-200 space-y-1">
                       <span className="material-symbols-outlined text-2xl text-slate-300">account_balance</span>
                       <p className="text-xs">Aucun partage de bénéfice publié pour le moment.</p>
@@ -503,10 +509,10 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
                       </p>
                     </div>
                   ) : (
-                    profitDistributions.map((dist) => (
+                    safeProfitDistributions.map((dist) => (
                       <div
                         key={dist.id}
-                        className="p-4 rounded-xl bg-white border border-slate-200 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3"
+                        className="p-4 rounded-xl bg-white border border-[#E6DEC8] shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3"
                       >
                         <div className="space-y-1">
                           <div className="flex items-center gap-2">
@@ -526,8 +532,8 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
                           <span className="text-[10px] text-slate-500 uppercase font-bold block">
                             Votre Part Individuelle
                           </span>
-                          <div className="font-syne text-lg font-black text-emerald-700">
-                            +{dist.individualAmount.toLocaleString('fr-FR')} FCFA
+                          <div className="font-syne text-lg font-black text-emerald-700 tabular-nums">
+                            +{Number(dist.individualAmount || 0).toLocaleString('fr-FR')} FCFA
                           </div>
                           <span className="text-[10px] text-emerald-600 font-bold block">
                             ✓ Versé au solde
@@ -570,7 +576,7 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
               )}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold flex items-center gap-1 shrink-0 shadow-sm transition-colors"
+              className="px-3.5 py-2 rounded-xl btn-gold-whatsapp text-xs font-bold flex items-center gap-1 shrink-0 shadow-sm"
             >
               <span>WhatsApp VIP</span>
             </a>
@@ -630,13 +636,13 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
                 key={sub.id}
                 type="button"
                 onClick={() => setSettingsSection(sub.id as any)}
-                className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex items-center gap-2 ${
+                className={`p-3 rounded-xl text-left transition-all cursor-pointer flex items-center gap-2 ${
                   settingsSection === sub.id
-                    ? 'border-amber-500 bg-amber-50 text-amber-950 font-bold shadow-xs'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    ? 'btn-gold-prestige font-bold shadow-xs'
+                    : 'btn-gold-secondary text-slate-700'
                 }`}
               >
-                <span className="material-symbols-outlined text-base text-amber-700">{sub.icon}</span>
+                <span className={`material-symbols-outlined text-base ${settingsSection === sub.id ? 'text-white' : 'text-[#9A6F07]'}`}>{sub.icon}</span>
                 <span className="text-xs">{sub.label}</span>
               </button>
             ))}
@@ -801,7 +807,7 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
                   <button
                     type="submit"
                     disabled={securitySubmitting}
-                    className="py-2.5 px-5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs uppercase cursor-pointer shadow-sm active:scale-98"
+                    className="py-2.5 px-5 rounded-xl btn-gold-obsidian font-bold text-xs uppercase cursor-pointer shadow-sm active:scale-98"
                   >
                     {securitySubmitting ? 'Modification...' : 'Mettre à jour le mot de passe'}
                   </button>

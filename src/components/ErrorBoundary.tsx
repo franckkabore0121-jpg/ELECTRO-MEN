@@ -126,17 +126,17 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
               <button
                 type="button"
                 onClick={this.handleRetry}
-                className="px-4 py-2 rounded-xl bg-white hover:bg-[#FBF7EC] border border-[#E5D29A] text-[#7A5403] text-xs font-bold cursor-pointer transition-colors"
+                className="btn-gold-secondary px-4 py-2 rounded-xl text-xs font-bold cursor-pointer"
               >
                 Réessayer
               </button>
               <button
                 type="button"
                 onClick={() => void this.handleReload()}
-                className="px-4 py-2 rounded-xl bg-[#9A6F07] hover:bg-[#7A5403] text-white border border-[#D4AF37]/60 text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-sm transition-colors"
+                className="btn-gold-prestige px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
               >
                 <span className="material-symbols-outlined text-sm">refresh</span>
-                <span>Recharger l’application</span>
+                <span>Recharger</span>
               </button>
             </div>
           </div>

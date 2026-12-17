@@ -3439,7 +3439,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         {/* =========================================================================
             DESKTOP SIDEBAR NAVIGATION
             ========================================================================= */}
-        <aside className="hidden lg:flex lg:w-64 shrink-0 sticky top-20 flex-col bg-white border border-[#E6DEC8] rounded-2xl shadow-[0_1px_4px_rgba(17,18,21,0.05)] overflow-hidden">
+        <aside className="hidden lg:flex lg:w-64 shrink-0 sticky top-5 flex-col bg-white border border-[#E6DEC8] rounded-2xl shadow-[0_1px_4px_rgba(17,18,21,0.05)] overflow-hidden">
           <div className="px-4 py-3.5 bg-[#121317] border-b border-[#D4AF37]/35 flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl border border-[#D4AF37]/70 bg-black p-0.5 flex items-center justify-center shrink-0 shadow-[0_2px_10px_rgba(212,175,55,0.2)]">
               <img
@@ -3537,12 +3537,40 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             MAIN WORKSPACE COLUMN
             ========================================================================= */}
         <div className="flex-1 min-w-0 w-full space-y-5">
-          {/* Top Command Bar */}
-          <header className="p-4 sm:px-5 sm:py-4 rounded-2xl bg-white border border-[#E6DEC8] border-t-2 border-t-[#C89B2B] shadow-[0_1px_3px_rgba(17,18,21,0.04)] space-y-3">
+          {/* Top Command Bar (Strictly Administrative - No Cart or Public Search) */}
+          <header className="p-4 sm:px-5 sm:py-4 rounded-2xl bg-white border border-[#D4AF37]/45 border-t-2 border-t-[#C89B2B] shadow-[0_2px_10px_rgba(17,18,21,0.05)] space-y-3">
+            {/* Compact Mobile Admin Identity Strip */}
+            <div className="lg:hidden flex items-center justify-between gap-3 pb-3 border-b border-[#ECE6D6]">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl border border-[#D4AF37] bg-[#121317] p-0.5 shrink-0 shadow-[0_2px_8px_rgba(212,175,55,0.22)]">
+                  <img
+                    src="/assets/aistudio/Image_1_397aca35.jpeg"
+                    alt="Logo officiel ELECTRO-MEN"
+                    className="w-full h-full object-cover rounded-lg"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <p className="font-syne text-xs font-extrabold tracking-tight text-slate-900 uppercase truncate">
+                    ELECTRO<span className="text-[#B8860B]">-MEN</span> · Admin
+                  </p>
+                  <p className="text-[11px] text-slate-500 truncate">{currentAdminName} · /adp012</p>
+                </div>
+              </div>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${
+                  effectiveSiteSupabaseConfigured
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-[#FBF7EC] text-[#8A6304] border-[#E5D29A]'
+                }`}
+              >
+                {effectiveSiteSupabaseConfigured ? 'Site Sync ON' : 'Mobile'}
+              </span>
+            </div>
+
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 font-medium">
-                  <span>Administration</span>
+                  <span>Console d'Administration</span>
                   <span className="text-[#C89B2B]">/</span>
                   <span className="text-[#8A6304] font-semibold">{activeTabMeta?.label || 'Tableau de Bord'}</span>
                 </div>
@@ -3553,8 +3581,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <span
                     className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide border whitespace-nowrap ${
                       isPrincipal
-                        ? 'bg-[#14161B] text-[#EBC867] border-[#D4AF37]/50'
-                        : 'bg-[#FBF7EC] text-[#7D5903] border-[#E5D29A]'
+                        ? 'bg-[#14161B] text-[#EBC867] border-[#D4AF37]/60'
+                        : 'bg-[#FBF7EC] text-[#7D5903] border-[#D4AF37]/60'
                     }`}
                   >
                     {isPrincipal
@@ -3569,7 +3597,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <button
                     type="button"
                     onClick={() => setActiveTab('realtime')}
-                    className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 tabular-nums"
+                    className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-[#D4AF37]/75 text-emerald-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 tabular-nums shadow-[0_1px_4px_rgba(212,175,55,0.14)]"
                     title="Ouvrir la console temps réel"
                   >
                     <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
@@ -3592,14 +3620,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         if (onToggleMaintenanceMode) onToggleMaintenanceMode(nextState);
                       }
                     }}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors border whitespace-nowrap shrink-0 ${
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap shrink-0 ${
                       isMaintenanceMode
-                        ? 'bg-amber-500 hover:bg-amber-600 text-white border-amber-600'
-                        : 'bg-white hover:bg-[#FAF6EA] text-slate-700 border-[#E2DAC4]'
+                        ? 'btn-gold-prestige'
+                        : 'btn-gold-secondary'
                     }`}
                     title="Mettre le site en veille / maintenance"
                   >
-                    <span className="material-symbols-outlined text-sm text-[#9A6F07]">
+                    <span className={`material-symbols-outlined text-sm ${isMaintenanceMode ? 'text-white' : 'text-[#9A6F07]'}`}>
                       {isMaintenanceMode ? 'build_circle' : 'offline_bolt'}
                     </span>
                     <span>{isMaintenanceMode ? 'Site en Maintenance' : 'Mettre en Veille'}</span>
@@ -12109,6 +12137,25 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         </div>
         );
       })()}
+
+          {/* Barre de session strictement administrative */}
+          <footer className="mt-6 pt-4 border-t border-[#E6DEC8] flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px] text-slate-500">
+            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+              <span className="font-semibold text-slate-700">Console d'Administration ELECTRO-MEN</span>
+              <span className="text-[#C89B2B]">•</span>
+              <span>Session : {currentAdminName}</span>
+              <span className="text-[#C89B2B]">•</span>
+              <span className="font-mono text-[#8A6304]">/adp012</span>
+            </div>
+            <button
+              type="button"
+              onClick={onExitAdmin}
+              className="btn-gold-secondary px-3.5 py-1.5 rounded-xl text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-sm text-[#9A6F07]">logout</span>
+              <span>Quitter l'administration et revenir à l'accueil</span>
+            </button>
+          </footer>
         </div>
       </div>
 

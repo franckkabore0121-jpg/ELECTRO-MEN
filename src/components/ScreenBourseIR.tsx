@@ -1416,7 +1416,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                             setRegError(null);
                             setRegDuplicateEmail(false);
                           }}
-                          className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer transition-colors"
+                          className="px-3.5 py-2 rounded-lg btn-gold-obsidian text-xs font-semibold cursor-pointer"
                         >
                           Se connecter avec cet e-mail
                         </button>
@@ -1557,7 +1557,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                   <button
                     type="submit"
                     disabled={regLoading}
-                    className="w-full h-[46px] px-4 rounded-lg bg-[#b8860b] hover:bg-[#996515] text-white font-semibold text-[14px] border-0 shadow-xs cursor-pointer flex items-center justify-center gap-2 transition-colors active:scale-[0.99] focus-visible:outline-[#b8860b]"
+                    className="w-full h-[46px] px-4 rounded-lg btn-gold-prestige font-semibold text-[14px] shadow-xs cursor-pointer flex items-center justify-center gap-2 active:scale-[0.99]"
                   >
                     <UserPlus className="w-[17px] h-[17px] shrink-0" strokeWidth={1.75} aria-hidden="true" />
                     <span>{regLoading ? 'Création du compte...' : 'Créer mon compte'}</span>
@@ -1636,14 +1636,14 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                             setForgotError(null);
                             setForgotInfo(null);
                           }}
-                          className="sm:w-1/3 h-[46px] px-4 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-[14px] cursor-pointer transition-colors active:scale-[0.99]"
+                          className="sm:w-1/3 h-[46px] px-4 rounded-lg btn-gold-secondary font-semibold text-[14px] cursor-pointer active:scale-[0.99]"
                         >
                           Retour
                         </button>
                         <button
                           type="submit"
                           disabled={forgotLoading}
-                          className="flex-1 h-[46px] px-4 rounded-lg bg-[#b8860b] hover:bg-[#996515] text-white font-semibold text-[14px] border-0 shadow-xs cursor-pointer flex items-center justify-center gap-2 transition-colors active:scale-[0.99] focus-visible:outline-[#b8860b]"
+                          className="flex-1 h-[46px] px-4 rounded-lg btn-gold-prestige font-semibold text-[14px] shadow-xs cursor-pointer flex items-center justify-center gap-2 active:scale-[0.99]"
                         >
                           <Send className="w-[16px] h-[16px] shrink-0" strokeWidth={1.75} aria-hidden="true" />
                           <span>{forgotLoading ? 'Envoi en cours...' : 'Envoyer le code'}</span>
@@ -1726,7 +1726,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                       <button
                         type="submit"
                         disabled={forgotLoading || forgotOtp.length !== 6}
-                        className="w-full h-[46px] px-4 rounded-lg bg-[#b8860b] hover:bg-[#996515] text-white font-semibold text-[14px] border-0 shadow-xs cursor-pointer flex items-center justify-center gap-2 transition-colors active:scale-[0.99] focus-visible:outline-[#b8860b]"
+                        className="w-full h-[46px] px-4 rounded-lg btn-gold-prestige font-semibold text-[14px] shadow-xs cursor-pointer flex items-center justify-center gap-2 active:scale-[0.99]"
                       >
                         <ShieldCheck className="w-[17px] h-[17px] shrink-0" strokeWidth={1.75} aria-hidden="true" />
                         <span>{forgotLoading ? 'Vérification...' : 'Vérifier le code'}</span>
@@ -1788,14 +1788,14 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                             setForgotConfirmPassword('');
                             setForgotError(null);
                           }}
-                          className="sm:w-1/3 h-[46px] px-4 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-[14px] cursor-pointer transition-colors active:scale-[0.99]"
+                          className="sm:w-1/3 h-[46px] px-4 rounded-lg btn-gold-secondary font-semibold text-[14px] cursor-pointer active:scale-[0.99]"
                         >
                           Annuler
                         </button>
                         <button
                           type="submit"
                           disabled={forgotLoading}
-                          className="flex-1 h-[46px] px-4 rounded-lg bg-[#b8860b] hover:bg-[#996515] text-white font-semibold text-[14px] border-0 shadow-xs cursor-pointer flex items-center justify-center gap-2 transition-colors active:scale-[0.99] focus-visible:outline-[#b8860b]"
+                          className="flex-1 h-[46px] px-4 rounded-lg btn-gold-prestige font-semibold text-[14px] shadow-xs cursor-pointer flex items-center justify-center gap-2 active:scale-[0.99]"
                         >
                           <KeyRound className="w-[17px] h-[17px] shrink-0" strokeWidth={1.75} aria-hidden="true" />
                           <span>{forgotLoading ? 'Enregistrement...' : 'Enregistrer'}</span>
@@ -1877,7 +1877,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                   <button
                     type="submit"
                     disabled={loginLoading}
-                    className="w-full h-[46px] px-4 rounded-lg bg-[#b8860b] hover:bg-[#996515] text-white font-semibold text-[14px] border-0 shadow-xs cursor-pointer flex items-center justify-center gap-2 transition-colors active:scale-[0.99] focus-visible:outline-[#b8860b]"
+                    className="w-full h-[46px] px-4 rounded-lg btn-gold-prestige font-semibold text-[14px] shadow-xs cursor-pointer flex items-center justify-center gap-2 active:scale-[0.99]"
                   >
                     <LogIn className="w-[17px] h-[17px] shrink-0" strokeWidth={1.75} aria-hidden="true" />
                     <span>{loginLoading ? 'Connexion...' : 'Se connecter'}</span>
@@ -1920,9 +1920,9 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowAccountModal(true)}
-                  className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors"
+                  className="px-3 py-2 rounded-xl btn-gold-secondary text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-xs"
                 >
-                  <span className="material-symbols-outlined text-sm text-amber-600">badge</span>
+                  <span className="material-symbols-outlined text-sm text-[#9A6F07]">badge</span>
                   <span>Références du Compte</span>
                 </button>
 
@@ -1943,10 +1943,10 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
             <button
               type="button"
               onClick={() => setActiveSection('operations')}
-              className={`p-3.5 rounded-2xl border-2 transition-all flex flex-col items-center justify-center text-center gap-1.5 cursor-pointer ${
+              className={`p-3.5 rounded-2xl transition-all flex flex-col items-center justify-center text-center gap-1.5 cursor-pointer ${
                 activeSection === 'operations'
-                  ? 'bg-amber-500 text-slate-950 border-amber-600 shadow-md font-extrabold'
-                  : 'bg-white text-slate-700 border-slate-200 hover:border-amber-400 hover:bg-amber-50/40'
+                  ? 'btn-gold-prestige shadow-md font-extrabold'
+                  : 'btn-gold-secondary text-slate-700'
               }`}
             >
               <span className="material-symbols-outlined text-2xl">campaign</span>
@@ -1959,10 +1959,10 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
             <button
               type="button"
               onClick={() => setActiveSection('dashboard')}
-              className={`p-3.5 rounded-2xl border-2 transition-all flex flex-col items-center justify-center text-center gap-1.5 cursor-pointer ${
+              className={`p-3.5 rounded-2xl transition-all flex flex-col items-center justify-center text-center gap-1.5 cursor-pointer ${
                 activeSection === 'dashboard'
-                  ? 'bg-amber-500 text-slate-950 border-amber-600 shadow-md font-extrabold'
-                  : 'bg-white text-slate-700 border-slate-200 hover:border-amber-400 hover:bg-amber-50/40'
+                  ? 'btn-gold-prestige shadow-md font-extrabold'
+                  : 'btn-gold-secondary text-slate-700'
               }`}
             >
               <span className="material-symbols-outlined text-2xl">dashboard</span>
@@ -1975,10 +1975,10 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
             <button
               type="button"
               onClick={() => setActiveSection('activities')}
-              className={`p-3.5 rounded-2xl border-2 transition-all flex flex-col items-center justify-center text-center gap-1.5 cursor-pointer ${
+              className={`p-3.5 rounded-2xl transition-all flex flex-col items-center justify-center text-center gap-1.5 cursor-pointer ${
                 activeSection === 'activities'
-                  ? 'bg-amber-500 text-slate-950 border-amber-600 shadow-md font-extrabold'
-                  : 'bg-white text-slate-700 border-slate-200 hover:border-amber-400 hover:bg-amber-50/40'
+                  ? 'btn-gold-prestige shadow-md font-extrabold'
+                  : 'btn-gold-secondary text-slate-700'
               }`}
             >
               <span className="material-symbols-outlined text-2xl">workspace_premium</span>
@@ -1991,17 +1991,17 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
             <button
               type="button"
               onClick={() => setActiveSection('messages')}
-              className={`p-3.5 rounded-2xl border-2 transition-all flex flex-col items-center justify-center text-center gap-1.5 cursor-pointer relative ${
+              className={`p-3.5 rounded-2xl transition-all flex flex-col items-center justify-center text-center gap-1.5 cursor-pointer relative ${
                 activeSection === 'messages'
-                  ? 'bg-amber-500 text-slate-950 border-amber-600 shadow-md font-extrabold'
-                  : 'bg-white text-slate-700 border-slate-200 hover:border-amber-400 hover:bg-amber-50/40'
+                  ? 'btn-gold-prestige shadow-md font-extrabold'
+                  : 'btn-gold-secondary text-slate-700'
               }`}
             >
               <span className="material-symbols-outlined text-2xl">forum</span>
               <span className="font-syne text-xs uppercase tracking-wide">
                 Messagerie Investisseurs
               </span>
-              <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-amber-600 animate-ping"></span>
+              <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-[#D4AF37] animate-ping"></span>
             </button>
           </div>
 
@@ -2058,10 +2058,10 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                       <button
                         type="button"
                         onClick={() => setSelectedInvestmentBoutique('all')}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
                           selectedInvestmentBoutique === 'all'
-                            ? 'bg-slate-900 text-white border-slate-900'
-                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                            ? 'btn-gold-obsidian'
+                            : 'btn-gold-secondary'
                         }`}
                       >
                         Toutes ({operationsList.length})
@@ -2330,7 +2330,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                               <button
                                 type="button"
                                 onClick={() => openClauseStep(selectedOp.id, selectedOffer?.id || selectedOfferId)}
-                                className="px-5 py-2.5 rounded-xl bg-[#b8860b] hover:bg-[#996515] text-white font-bold text-xs uppercase tracking-wider flex items-center gap-2 shadow-sm cursor-pointer transition-colors active:scale-98"
+                                className="px-5 py-2.5 rounded-xl btn-gold-prestige font-bold text-xs uppercase tracking-wider flex items-center gap-2 shadow-sm cursor-pointer active:scale-98"
                               >
                                 <span>Investir</span>
                                 <span className="material-symbols-outlined text-base">arrow_forward</span>
@@ -2523,7 +2523,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                               <button
                                 type="submit"
                                 disabled={submittingSub || !canInvest || selectedShares > remainingShares}
-                                className="flex-1 py-3 px-4 rounded-xl bg-[#b8860b] hover:bg-[#996515] text-white font-bold text-xs flex items-center justify-center gap-2 shadow-sm cursor-pointer active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed"
+                                className="flex-1 py-3 px-4 rounded-xl btn-gold-prestige font-bold text-xs flex items-center justify-center gap-2 shadow-sm cursor-pointer active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed"
                               >
                                 <span className="material-symbols-outlined text-base">how_to_reg</span>
                                 <span>{submittingSub ? 'En attente...' : 'Investir / Soumettre la Demande'}</span>
@@ -2538,9 +2538,9 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                                   total: selectedShares * selectedSharePrice,
                                   id: activeInvestor?.id || ''
                                 })}
-                                className="py-3 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                                className="py-3 px-4 rounded-xl btn-gold-secondary font-bold text-xs flex items-center gap-1.5 cursor-pointer"
                               >
-                                <span className="material-symbols-outlined text-base text-amber-700">description</span>
+                                <span className="material-symbols-outlined text-base text-[#9A6F07]">description</span>
                                 <span>Contrat</span>
                               </button>
                             </div>
@@ -2602,7 +2602,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                       <button
                         type="button"
                         onClick={() => setActiveSection('operations')}
-                        className="px-6 py-3 rounded-xl bg-[#b8860b] hover:bg-[#996515] text-white font-bold text-xs uppercase tracking-wider shadow-sm cursor-pointer inline-flex items-center gap-2 transition-colors active:scale-98"
+                        className="px-6 py-3 rounded-xl btn-gold-prestige font-bold text-xs uppercase tracking-wider shadow-sm cursor-pointer inline-flex items-center gap-2 active:scale-98"
                       >
                         <span className="material-symbols-outlined text-base">trending_up</span>
                         <span>Investir</span>
@@ -2759,7 +2759,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenWallet('depot')}
-                      className="py-2 px-3.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-extrabold text-xs flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95"
+                      className="py-2 px-3.5 rounded-xl btn-gold-whatsapp font-extrabold text-xs flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95"
                     >
                       <span className="material-symbols-outlined text-sm">add_circle</span>
                       <span>Déposer de l'argent</span>
@@ -2768,7 +2768,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenWallet('retrait')}
-                      className="py-2 px-3.5 rounded-xl bg-[#b8860b] hover:bg-[#996515] text-white font-extrabold text-xs flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95"
+                      className="py-2 px-3.5 rounded-xl btn-gold-prestige font-extrabold text-xs flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95"
                     >
                       <span className="material-symbols-outlined text-sm">payments</span>
                       <span>Retirer de l'argent</span>
@@ -2777,7 +2777,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenWallet('history')}
-                      className="py-2 px-3 rounded-xl bg-slate-900 text-white hover:bg-slate-800 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                      className="py-2 px-3 rounded-xl btn-gold-obsidian font-bold text-xs flex items-center gap-1.5 cursor-pointer"
                     >
                       <span className="material-symbols-outlined text-sm text-amber-400">account_balance_wallet</span>
                       <span>Mon Portefeuille Cash</span>
@@ -2786,9 +2786,9 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                     <button
                       type="button"
                       onClick={onOpenEmailInbox}
-                      className="py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                      className="py-2 px-3 rounded-xl btn-gold-secondary font-bold text-xs flex items-center gap-1.5 cursor-pointer"
                     >
-                      <span className="material-symbols-outlined text-sm text-amber-700">mail</span>
+                      <span className="material-symbols-outlined text-sm text-[#9A6F07]">mail</span>
                       <span>Boîte de Réception des Mots de Passe</span>
                     </button>
                   </div>
@@ -2832,7 +2832,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                 </div>
                 {passwordChangeError && <p role="alert" className="text-xs font-semibold text-red-700">{passwordChangeError}</p>}
                 {passwordChangeMessage && <p role="status" className="text-xs font-semibold text-emerald-700">{passwordChangeMessage}</p>}
-                <button type="submit" disabled={isChangingPassword} className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer">
+                <button type="submit" disabled={isChangingPassword} className="btn-gold-obsidian rounded-xl px-4 py-2 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer">
                   {isChangingPassword ? 'Modification…' : 'Changer mon mot de passe'}
                 </button>
               </form>
@@ -3020,7 +3020,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                     <button
                       type="button"
                       onClick={() => setIsPdfRulesModalOpen(true)}
-                      className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center gap-2 cursor-pointer transition-colors shadow-sm"
+                      className="px-4 py-2 rounded-xl btn-gold-obsidian font-bold text-xs flex items-center gap-2 cursor-pointer shadow-sm"
                     >
                       <span className="material-symbols-outlined text-base text-amber-400">visibility</span>
                       <span>Lire le Document</span>
@@ -3323,7 +3323,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                     </div>
                     <div className="flex justify-between items-center py-1.5">
                       <span className="text-slate-500">Total Investi Validé :</span>
-                      <span className="font-extrabold text-slate-900">{activeInvestor.totalInvested.toLocaleString('fr-FR')} FCFA</span>
+                      <span className="font-extrabold text-slate-900 tabular-nums">{Number(activeInvestor?.totalInvested || 0).toLocaleString('fr-FR')} FCFA</span>
                     </div>
                   </>
                 ) : (
@@ -3342,15 +3342,15 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                     navigator.clipboard.writeText(text);
                     alert('Références copiées dans le presse-papier !');
                   }}
-                  className="flex-1 py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="flex-1 py-2.5 px-3 rounded-xl btn-gold-secondary font-bold flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  <span className="material-symbols-outlined text-sm">content_copy</span>
+                  <span className="material-symbols-outlined text-sm text-[#9A6F07]">content_copy</span>
                   <span>Copier les Références</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowAccountModal(false)}
-                  className="py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold cursor-pointer"
+                  className="py-2.5 px-4 rounded-xl btn-gold-obsidian font-bold cursor-pointer"
                 >
                   Fermer
                 </button>
@@ -3427,7 +3427,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
               <button
                 type="button"
                 onClick={() => setShowLegalModal(null)}
-                className="px-4 py-2 rounded-lg bg-[#b8860b] hover:bg-[#996515] text-white text-xs font-semibold cursor-pointer"
+                className="px-4 py-2 rounded-lg btn-gold-prestige text-xs font-semibold cursor-pointer"
               >
                 Fermer
               </button>
@@ -3588,7 +3588,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                   type="button"
                   disabled={clauseSubmitting}
                   onClick={() => setClauseModalTarget(null)}
-                  className="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer disabled:opacity-50"
+                  className="px-4 py-2.5 rounded-xl btn-gold-secondary text-xs font-bold cursor-pointer disabled:opacity-50"
                 >
                   Annuler
                 </button>
@@ -3596,7 +3596,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                   type="button"
                   disabled={!clauseCheckboxChecked || clauseSubmitting}
                   onClick={handleAcceptClauseAndContinue}
-                  className="px-5 py-2.5 rounded-xl bg-[#b8860b] hover:bg-[#996515] text-white text-xs font-bold flex items-center gap-2 shadow-sm cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+                  className="px-5 py-2.5 rounded-xl btn-gold-prestige text-xs font-bold flex items-center gap-2 shadow-sm cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   <span>{clauseSubmitting ? 'Validation...' : 'Accepter et continuer'}</span>
                   <span className="material-symbols-outlined text-sm">arrow_forward</span>

@@ -27,6 +27,8 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
   if (!product) return null;
 
+  const safePrice = Number(product.price || 0);
+  const safeOldPrice = typeof product.oldPrice === 'number' ? product.oldPrice : 0;
   const stockStatus = getProductStockStatus(product);
   const displayTitle = formatProductTitle(product.name);
   const resolvedImage = resolveProductImageUrl(product);
@@ -49,11 +51,11 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
     let text = '';
     if (stockStatus === 'on_order') {
-      text = `Bonjour ELECTRO-MEN, je souhaite passer commande sur approvisionnement pour : ${displayTitle} (Réf: ${product.ref}, Qté: ${quantity}) au prix de ${(product.price * quantity).toLocaleString('fr-FR')} FCFA. Merci de me confirmer le délai de disponibilité.`;
+      text = `Bonjour ELECTRO-MEN, je souhaite passer commande sur approvisionnement pour : ${displayTitle} (Réf: ${product.ref}, Qté: ${quantity}) au prix de ${(safePrice * quantity).toLocaleString('fr-FR')} FCFA. Merci de me confirmer le délai de disponibilité.`;
     } else if (stockStatus === 'out_of_stock') {
       text = `Bonjour ELECTRO-MEN, je souhaite être alerté du réapprovisionnement pour le composant en rupture : ${displayTitle} (Réf: ${product.ref}).`;
     } else {
-      text = `Bonjour ELECTRO-MEN, je souhaite commander : ${displayTitle} (Réf: ${product.ref}, Qté: ${quantity}) au prix de ${(product.price * quantity).toLocaleString('fr-FR')} FCFA.`;
+      text = `Bonjour ELECTRO-MEN, je souhaite commander : ${displayTitle} (Réf: ${product.ref}, Qté: ${quantity}) au prix de ${(safePrice * quantity).toLocaleString('fr-FR')} FCFA.`;
     }
 
     const cleanNumber = contact.number.replace('+', '').trim();
@@ -63,7 +65,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const handleShare = () => {
     const shareUrl = `${window.location.origin}${window.location.pathname}?prod=${encodeURIComponent(product.id)}`;
     const shareTitle = `ELECTRO-MEN | ${displayTitle}`;
-    const shareText = `Découvrez ${displayTitle} (Réf: ${product.ref}) sur ELECTRO-MEN au prix de ${product.price.toLocaleString('fr-FR')} FCFA.`;
+    const shareText = `Découvrez ${displayTitle} (Réf: ${product.ref}) sur ELECTRO-MEN au prix de ${safePrice.toLocaleString('fr-FR')} FCFA.`;
 
     if (navigator.share) {
       navigator
@@ -94,7 +96,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
   const handleShareWhatsApp = () => {
     const shareUrl = `${window.location.origin}${window.location.pathname}?prod=${encodeURIComponent(product.id)}`;
-    const msg = `Découvrez ce produit sur ELECTRO-MEN : ${displayTitle} (${product.price.toLocaleString('fr-FR')} FCFA) : ${shareUrl}`;
+    const msg = `Découvrez ce produit sur ELECTRO-MEN : ${displayTitle} (${safePrice.toLocaleString('fr-FR')} FCFA) : ${shareUrl}`;
     window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
   };
 
@@ -125,14 +127,14 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
             <button
               type="button"
               onClick={handleShare}
-              className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer transition-colors"
+              className="btn-gold-secondary p-1.5 rounded-lg text-[#8A6304] flex items-center justify-center cursor-pointer"
               title="Partager ce produit"
             >
               <span className="material-symbols-outlined text-lg">share</span>
             </button>
             <button
               onClick={onClose}
-              className="w-8 h-8 rounded-lg bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center cursor-pointer"
+              className="btn-gold-secondary w-8 h-8 rounded-lg text-slate-700 flex items-center justify-center cursor-pointer"
             >
               <span className="material-symbols-outlined text-lg">close</span>
             </button>
@@ -238,9 +240,9 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   setIsVideoPlaying(!isVideoPlaying);
                 }
               }}
-              className="w-full py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer shadow-xs active:scale-95 transition-transform"
+              className="btn-gold-obsidian w-full py-2 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer active:scale-95"
             >
-              <span className="material-symbols-outlined text-base text-amber-400">
+              <span className="material-symbols-outlined text-base text-[#E6C25A]">
                 {isVideoPlaying ? 'image' : 'play_circle'}
               </span>
               <span>{isVideoPlaying ? 'Afficher la photo' : 'Regarder la vidéo de démonstration'}</span>
@@ -280,39 +282,39 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
           </div>
 
           {/* Price */}
-          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
+          <div className="p-3.5 rounded-xl bg-[#FAF7EE] border border-[#E6DEC8] flex items-center justify-between">
             <div>
               <span className="text-[10px] text-slate-500 uppercase font-bold block">Prix unitaire TTC</span>
               <div className="flex items-baseline gap-2">
-                <span className="text-xl font-extrabold text-slate-900">
-                  {product.price.toLocaleString('fr-FR')} FCFA
+                <span className="text-xl font-extrabold text-slate-900 tabular-nums">
+                  {safePrice.toLocaleString('fr-FR')} FCFA
                 </span>
-                {product.oldPrice && (
-                  <span className="text-xs text-slate-400 line-through">
-                    {product.oldPrice.toLocaleString('fr-FR')} FCFA
+                {safeOldPrice > safePrice && (
+                  <span className="text-xs text-slate-400 line-through tabular-nums">
+                    {safeOldPrice.toLocaleString('fr-FR')} FCFA
                   </span>
                 )}
               </div>
             </div>
 
             {/* Quantity selector */}
-            <div className="flex items-center gap-2 bg-white border border-slate-200 px-2 py-1 rounded-xl shadow-2xs">
+            <div className="flex items-center gap-2 bg-white border border-[#D4AF37]/75 px-2 py-1 rounded-xl shadow-2xs">
               <button
                 type="button"
                 disabled={stockStatus === 'out_of_stock'}
                 onClick={() => setQuantity(Math.max(1, quantity - 1))}
-                className="w-7 h-7 text-slate-600 hover:text-slate-900 flex items-center justify-center font-bold disabled:opacity-30 cursor-pointer"
+                className="w-7 h-7 text-[#8A6304] hover:text-slate-950 flex items-center justify-center font-bold disabled:opacity-30 cursor-pointer"
               >
                 -
               </button>
-              <span className="font-bold text-xs text-slate-900 w-5 text-center">
+              <span className="font-bold text-xs text-slate-900 w-5 text-center tabular-nums">
                 {quantity}
               </span>
               <button
                 type="button"
                 disabled={stockStatus === 'out_of_stock'}
                 onClick={() => setQuantity(quantity + 1)}
-                className="w-7 h-7 text-slate-600 hover:text-slate-900 flex items-center justify-center font-bold disabled:opacity-30 cursor-pointer"
+                className="w-7 h-7 text-[#8A6304] hover:text-slate-950 flex items-center justify-center font-bold disabled:opacity-30 cursor-pointer"
               >
                 +
               </button>
@@ -320,7 +322,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
           </div>
 
           {/* Technical Specifications */}
-          {product.details && product.details.length > 0 && (
+          {Array.isArray(product.details) && product.details.length > 0 && (
             <div className="space-y-2">
               <h4 className="text-xs text-slate-800 font-bold uppercase tracking-wider">
                 Caractéristiques Techniques
@@ -359,19 +361,19 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 <button
                   type="button"
                   onClick={() => openBoutiqueWhatsAppBuy(normalizedProduct, quantity)}
-                  className="flex-1 py-2.5 px-3 rounded-xl btn-gold-prestige font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 shadow-sm"
+                  className="flex-1 py-2.5 px-3 rounded-xl btn-gold-prestige font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95"
                   title={`Acheter sur WhatsApp (${getBoutiqueContact(product.domain).display})`}
                 >
                   <span className="material-symbols-outlined text-base text-[#25D366]">chat</span>
-                  <span>Acheter ({(product.price * quantity).toLocaleString('fr-FR')} F)</span>
+                  <span>Acheter ({(safePrice * quantity).toLocaleString('fr-FR')} F)</span>
                 </button>
                 <button
                   type="button"
                   onClick={handleAdd}
-                  className="py-2.5 px-3.5 rounded-xl border border-amber-300 hover:bg-amber-50 text-amber-900 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-colors"
+                  className="btn-gold-secondary py-2.5 px-3.5 rounded-xl text-[#7A5403] font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95"
                   title="Ajouter au panier pour commander plusieurs articles ensemble"
                 >
-                  <span className="material-symbols-outlined text-base">add_shopping_cart</span>
+                  <span className="material-symbols-outlined text-base text-[#9A6F07]">add_shopping_cart</span>
                   <span>Au panier</span>
                 </button>
               </>
@@ -388,7 +390,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 <button
                   type="button"
                   onClick={() => openBoutiqueWhatsAppBuy(normalizedProduct, quantity)}
-                  className="py-2.5 px-3.5 rounded-xl bg-slate-800 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95"
+                  className="btn-gold-obsidian py-2.5 px-3.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95"
                   title="Alerter l'équipe sur WhatsApp pour réapprovisionnement"
                 >
                   <span className="material-symbols-outlined text-base text-[#25D366]">chat</span>
@@ -400,19 +402,19 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 <button
                   type="button"
                   onClick={() => openBoutiqueWhatsAppBuy(normalizedProduct, quantity)}
-                  className="flex-1 py-2.5 px-3 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 shadow-sm"
+                  className="flex-1 py-2.5 px-3 rounded-xl btn-gold-prestige font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95"
                   title={`Commander sur WhatsApp (${getBoutiqueContact(product.domain).display})`}
                 >
                   <span className="material-symbols-outlined text-base text-[#25D366]">chat</span>
-                  <span>Commander sur WhatsApp ({(product.price * quantity).toLocaleString('fr-FR')} F)</span>
+                  <span>Commander sur WhatsApp ({(safePrice * quantity).toLocaleString('fr-FR')} F)</span>
                 </button>
                 <button
                   type="button"
                   onClick={handleAdd}
-                  className="py-2.5 px-3.5 rounded-xl border border-amber-400 hover:bg-amber-50 text-amber-900 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-colors"
+                  className="btn-gold-secondary py-2.5 px-3.5 rounded-xl text-[#7A5403] font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95"
                   title="Ajouter au panier pour commander plusieurs articles"
                 >
-                  <span className="material-symbols-outlined text-base">add_shopping_cart</span>
+                  <span className="material-symbols-outlined text-base text-[#9A6F07]">add_shopping_cart</span>
                   <span>Au panier</span>
                 </button>
               </>

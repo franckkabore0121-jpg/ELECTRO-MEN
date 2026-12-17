@@ -62,7 +62,7 @@ export const Navigation: React.FC<NavigationProps> = ({
   ];
 
   return (
-    <nav className="lg:hidden fixed bottom-0 left-0 w-full z-40 flex justify-around items-center px-4 py-2 border-t border-slate-200 bg-white/95 backdrop-blur-xl shadow-lg">
+    <nav className="lg:hidden fixed bottom-0 left-0 w-full z-40 flex justify-around items-center px-4 py-2 border-t border-[#E6DEC8] bg-white/95 backdrop-blur-xl shadow-lg">
       {tabs.map((tab) => {
         const isActive =
           currentTab === tab.id ||
@@ -75,14 +75,14 @@ export const Navigation: React.FC<NavigationProps> = ({
               onChangeTab(tab.id);
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
-            className={`flex flex-col items-center justify-center transition-all duration-200 active:scale-95 py-1 min-w-[56px] cursor-pointer ${
+            className={`relative flex flex-col items-center justify-center transition-all duration-200 active:scale-95 py-1.5 px-2.5 rounded-xl min-w-[60px] cursor-pointer ${
               isActive
-                ? 'text-[#b48c1e] font-bold'
-                : 'text-slate-500 hover:text-slate-900'
+                ? 'text-[#9A6F07] font-bold bg-[#FFFDF7] border border-[#D4AF37] shadow-[0_2px_8px_rgba(212,175,55,0.18)]'
+                : 'text-slate-500 hover:text-slate-900 border border-transparent'
             }`}
           >
             <span
-              className={`material-symbols-outlined text-[22px] ${isActive ? 'font-bold' : ''}`}
+              className={`material-symbols-outlined text-[22px] ${isActive ? 'font-bold text-[#9A6F07]' : ''}`}
             >
               {tab.icon}
             </span>

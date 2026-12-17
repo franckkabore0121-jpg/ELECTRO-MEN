@@ -57,6 +57,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
   if (!isOpen) return null;
 
+  const safeItems = Array.isArray(items) ? items : [];
+
   // Déterminer la boutique majoritaire selon le nombre total d'articles/composants dans le panier
   // (départage par nombre de références, sous-total puis rayon actif)
   const domainTotals: Record<
@@ -67,7 +69,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     electrotechnique: { qty: 0, lines: 0, subtotal: 0 },
     informatique: { qty: 0, lines: 0, subtotal: 0 }
   };
-  for (const it of items) {
+  for (const it of safeItems) {
+    if (!it?.product) continue;
     const dom = it.product.domain;
     if (dom === 'electronique' || dom === 'electrotechnique' || dom === 'informatique') {
       const qty = Math.max(0, Number(it.quantity) || 0);
@@ -101,7 +104,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const targetDepartment: 'informatique' | 'electrotechnique' | 'electronique' =
     rankedDomains[0] || activeBoutiqueFallback;
   const hasMultipleBoutiques = rankedDomains.length > 1;
-  const totalComponentsCount = items.reduce((acc, it) => acc + Math.max(0, Number(it.quantity) || 0), 0);
+  const totalComponentsCount = safeItems.reduce((acc, it) => acc + Math.max(0, Number(it?.quantity) || 0), 0);
   const boutiqueShortLabel: Record<'electronique' | 'electrotechnique' | 'informatique', string> = {
     electronique: 'Électronique',
     electrotechnique: 'Électrotechnique',
@@ -112,7 +115,10 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const cleanDestNumber = destinationContact.number.replace('+', '').trim();
 
   // Calculate pricing
-  const subtotal = items.reduce((acc, it) => acc + it.product.price * it.quantity, 0);
+  const subtotal = safeItems.reduce(
+    (acc, it) => acc + Math.max(0, Number(it?.product?.price) || 0) * Math.max(0, Number(it?.quantity) || 0),
+    0
+  );
 
   const handleWhatsAppCheckout = () => {
     setFormError(null);
@@ -141,8 +147,11 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     orderText += `• Adresse / Ville de livraison : ${deliveryAddressInput.trim() || 'À préciser avec le vendeur'}\n\n`;
 
     orderText += `*ARTICLES SÉLECTIONNÉS :*\n`;
-    items.forEach((it, idx) => {
-      orderText += `${idx + 1}. ${formatProductTitle(it.product.name)} (Réf: ${it.product.ref})\n   Qté: ${it.quantity} × ${it.product.price.toLocaleString('fr-FR')} F = ${(it.product.price * it.quantity).toLocaleString('fr-FR')} FCFA\n`;
+    safeItems.forEach((it, idx) => {
+      if (!it?.product) return;
+      const unitPrice = Number(it.product.price) || 0;
+      const qty = Math.max(1, Number(it.quantity) || 1);
+      orderText += `${idx + 1}. ${formatProductTitle(it.product.name)} (Réf: ${it.product.ref})\n   Qté: ${qty} × ${unitPrice.toLocaleString('fr-FR')} F = ${(unitPrice * qty).toLocaleString('fr-FR')} FCFA\n`;
     });
 
     orderText += `\n*RÉCAPITULATIF FINANCIER :*\n`;
@@ -166,10 +175,12 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         ...(cleanEmail ? { customerEmail: cleanEmail } : {}),
         deliveryAddress: deliveryAddressInput.trim(),
         domain: targetDepartment,
-        items: items.map((it) => ({
-          productId: it.product.id,
-          quantity: Math.max(1, Math.floor(Number(it.quantity) || 1))
-        }))
+        items: safeItems
+          .filter((it) => Boolean(it?.product?.id))
+          .map((it) => ({
+            productId: it.product.id,
+            quantity: Math.max(1, Math.floor(Number(it.quantity) || 1))
+          }))
       })
     }).catch(() => {});
 
@@ -196,25 +207,25 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/60 backdrop-blur-sm animate-fadeIn text-slate-900 font-sans">
       <div className="w-full max-w-md bg-white border-l border-slate-200 h-full flex flex-col justify-between overflow-y-auto no-scrollbar shadow-2xl">
         {/* Header */}
-        <div className="p-4 border-b border-slate-100 flex items-center justify-between sticky top-0 bg-white/95 backdrop-blur-md z-10">
+        <div className="p-4 border-b border-[#ECE6D6] flex items-center justify-between sticky top-0 bg-white/95 backdrop-blur-md z-10">
           <div className="flex items-center gap-2">
-            <span className="material-symbols-outlined text-amber-600">shopping_bag</span>
+            <span className="material-symbols-outlined text-[#B8860B]">shopping_bag</span>
             <div>
               <h2 className="text-base font-bold text-slate-900">
                 Panier {targetDepartment === 'informatique' ? 'Informatique' : targetDepartment === 'electrotechnique' ? 'Électrotechnique' : 'Électronique'}
               </h2>
-              <span className="text-[11px] text-cyan-800 font-semibold block">
+              <span className="text-[11px] text-[#8A6304] font-semibold block">
                 {destinationContact.service}
               </span>
             </div>
-            <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-bold ml-1">
-              {items.length}
+            <span className="px-2 py-0.5 rounded-full bg-[#FBF7EC] border border-[#E5D29A] text-[#7A5403] text-[10px] font-bold ml-1 tabular-nums">
+              {safeItems.length}
             </span>
           </div>
 
           <button
             onClick={onClose}
-            className="w-8 h-8 rounded-lg bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center cursor-pointer transition-colors"
+            className="btn-gold-secondary w-8 h-8 rounded-lg text-slate-700 flex items-center justify-center cursor-pointer"
           >
             <span className="material-symbols-outlined text-lg">close</span>
           </button>
@@ -224,7 +235,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         <div
           className={`px-4 py-2.5 text-xs border-b space-y-1.5 ${
             targetDepartment === 'informatique'
-              ? 'bg-cyan-50 border-cyan-200 text-cyan-950'
+              ? 'bg-[#FBF7EC] border-[#E5D29A] text-[#5C3D02]'
               : targetDepartment === 'electrotechnique'
               ? 'bg-amber-50 border-amber-200 text-amber-950'
               : 'bg-emerald-50 border-emerald-200 text-emerald-950'
@@ -251,7 +262,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 href={`https://wa.me/${cleanDestNumber}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="px-2 py-0.5 rounded-md bg-[#25D366] text-white text-[10px] font-bold hover:bg-[#20ba59] transition-colors"
+                className="btn-gold-whatsapp px-2 py-0.5 rounded-md text-[10px]"
                 title={`Écrire sur WhatsApp (${destinationContact.display})`}
               >
                 WhatsApp
@@ -259,7 +270,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             </div>
           </div>
 
-          {items.length > 0 && (
+          {safeItems.length > 0 && (
             <div className="text-[10px] opacity-85 flex flex-wrap items-center gap-x-2 gap-y-0.5">
               <span>
                 {hasMultipleBoutiques
@@ -278,7 +289,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
         {/* Content */}
         <div className="p-4 flex-1 space-y-4">
-          {items.length === 0 ? (
+          {safeItems.length === 0 ? (
             <div className="py-16 text-center space-y-3">
               <span className="material-symbols-outlined text-5xl text-slate-300">
                 production_quantity_limits
@@ -286,7 +297,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               <p className="text-sm text-slate-600 font-medium">Votre panier est actuellement vide.</p>
               <button
                 onClick={onClose}
-                className="btn-gold-prestige px-4 py-2 rounded-xl text-xs font-bold uppercase cursor-pointer shadow-sm"
+                className="btn-gold-prestige px-4 py-2 rounded-xl text-xs font-bold uppercase cursor-pointer"
               >
                 Explorer les boutiques
               </button>
@@ -359,15 +370,17 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               {/* Items List */}
               <div className="space-y-2.5">
                 <span className="text-[11px] text-slate-500 uppercase font-bold block">
-                  Articles dans le panier ({items.length})
+                  Articles dans le panier ({safeItems.length})
                 </span>
 
-                {items.map((it) => {
+                {safeItems.map((it) => {
+                  if (!it?.product) return null;
                   const displayTitle = formatProductTitle(it.product.name);
+                  const unitPrice = Number(it.product.price) || 0;
                   return (
                   <div
                     key={it.product.id}
-                    className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex gap-3 items-center justify-between shadow-xs"
+                    className="p-3 rounded-xl bg-slate-50 border border-[#E6DEC8] flex gap-3 items-center justify-between shadow-xs"
                   >
                     <div className="w-13 h-13 rounded-lg bg-white border border-slate-200 p-1 flex items-center justify-center shrink-0 overflow-hidden">
                       <ProductImage
@@ -385,8 +398,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                       <p className="text-[10px] text-slate-500 font-mono">
                         RÉF : {it.product.ref}
                       </p>
-                      <span className="text-xs text-amber-700 font-extrabold">
-                        {it.product.price.toLocaleString('fr-FR')} FCFA
+                      <span className="text-xs text-[#9A6F07] font-extrabold tabular-nums">
+                        {unitPrice.toLocaleString('fr-FR')} FCFA
                       </span>
                     </div>
 
@@ -394,16 +407,16 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         onClick={() => onUpdateQuantity(it.product.id, -1)}
-                        className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-800 flex items-center justify-center hover:bg-slate-100 text-xs font-bold cursor-pointer"
+                        className="btn-gold-secondary w-7 h-7 rounded-lg text-[#8A6304] flex items-center justify-center text-xs font-bold cursor-pointer"
                       >
                         -
                       </button>
-                      <span className="text-xs font-bold text-slate-900 w-5 text-center">
+                      <span className="text-xs font-bold text-slate-900 w-5 text-center tabular-nums">
                         {it.quantity}
                       </span>
                       <button
                         onClick={() => onUpdateQuantity(it.product.id, 1)}
-                        className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-800 flex items-center justify-center hover:bg-slate-100 text-xs font-bold cursor-pointer"
+                        className="btn-gold-secondary w-7 h-7 rounded-lg text-[#8A6304] flex items-center justify-center text-xs font-bold cursor-pointer"
                       >
                         +
                       </button>
@@ -426,7 +439,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               <div className="space-y-2 pt-2 border-t border-slate-100 text-xs">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] text-slate-700 uppercase font-bold flex items-center gap-1">
-                    <span className="material-symbols-outlined text-sm text-cyan-700">location_on</span>
+                    <span className="material-symbols-outlined text-sm text-[#9A6F07]">location_on</span>
                     <span>Lieu de livraison souhaité</span>
                   </span>
                   <span className="text-[10px] text-slate-500 font-medium">
@@ -439,7 +452,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   value={deliveryAddressInput}
                   onChange={(e) => setDeliveryAddressInput(e.target.value)}
                   placeholder="Quartier, ville ou point de retrait (ex : Ouaga 2000, Bobo...)"
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs text-slate-900 outline-none focus:bg-white focus:border-cyan-600"
+                  className="w-full bg-slate-50 border border-[#DEC98A] rounded-xl p-2.5 text-xs text-slate-900 outline-none focus:bg-white focus:border-[#C89B2B]"
                 />
               </div>
 
@@ -455,12 +468,12 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         </div>
 
         {/* Footer Summary & WhatsApp Order CTA */}
-        {items.length > 0 && (
-          <div className="p-4 border-t border-slate-200 bg-white space-y-3 sticky bottom-0">
+        {safeItems.length > 0 && (
+          <div className="p-4 border-t border-[#E6DEC8] bg-white space-y-3 sticky bottom-0">
             <div className="space-y-1 text-xs">
               <div className="flex justify-between text-slate-600">
                 <span>Sous-total articles</span>
-                <span className="font-semibold text-slate-800">{subtotal.toLocaleString('fr-FR')} FCFA</span>
+                <span className="font-semibold text-slate-800 tabular-nums">{subtotal.toLocaleString('fr-FR')} FCFA</span>
               </div>
 
               <div className="flex justify-between text-slate-600">
@@ -472,7 +485,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
               <div className="flex justify-between text-sm font-bold text-slate-900 pt-1.5 border-t border-slate-100">
                 <span>Total articles</span>
-                <span className="text-base font-extrabold text-slate-900">
+                <span className="text-base font-extrabold text-slate-900 tabular-nums">
                   {subtotal.toLocaleString('fr-FR')} FCFA
                 </span>
               </div>
@@ -483,7 +496,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               <button
                 type="button"
                 onClick={handleWhatsAppCheckout}
-                className="w-full py-3 px-4 rounded-xl bg-[#25D366] hover:bg-[#20ba59] text-white text-xs font-bold uppercase tracking-wide flex items-center justify-center gap-2 transition-transform active:scale-95 shadow-md cursor-pointer"
+                className="btn-gold-whatsapp w-full py-3 px-4 rounded-xl text-xs uppercase tracking-wide flex items-center justify-center gap-2 active:scale-95 cursor-pointer"
               >
                 <span className="material-symbols-outlined text-base">chat</span>
                 <span>Commander sur WhatsApp ({destinationContact.display})</span>

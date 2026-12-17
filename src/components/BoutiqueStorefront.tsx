@@ -100,18 +100,24 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
       .trim()
       .toLowerCase();
 
+  const safeDomainProducts = useMemo(
+    () => (Array.isArray(allDomainProducts) ? allDomainProducts : []),
+    [allDomainProducts]
+  );
+  const safeGroups = useMemo(() => (Array.isArray(groups) ? groups : []), [groups]);
+
   // Visible published products for this storefront
   const publishedShopProducts = useMemo(
     () =>
-      allDomainProducts.filter(
-        (p) => (p.isPublished as unknown) !== false && (p.isPublished as unknown) !== 'false' && !p.isDraft
+      safeDomainProducts.filter(
+        (p) => p && (p.isPublished as unknown) !== false && (p.isPublished as unknown) !== 'false' && !p.isDraft
       ),
-    [allDomainProducts]
+    [safeDomainProducts]
   );
 
   // Category chips (always starting with "Tout" + official groups + any subgroups found on live products)
   const categoryOptions = useMemo(() => {
-    const customCategories = groups.filter((g) => g.id !== 'all');
+    const customCategories = safeGroups.filter((g) => g && g.id !== 'all');
     const seenIds = new Set(customCategories.map((g) => normalizeToken(g.id)));
     const discovered: CategoryGroup[] = [];
     for (const product of publishedShopProducts) {
@@ -127,7 +133,7 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
       }
     }
     return [{ id: 'all', label: 'Tout', icon: 'apps' }, ...customCategories, ...discovered];
-  }, [groups, publishedShopProducts]);
+  }, [safeGroups, publishedShopProducts]);
 
   useEffect(() => {
     if (selectedGroup === 'all') return;
@@ -160,12 +166,12 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
             normalizeToken(p.categoryLabel) === selectedLabelNorm));
       const matchSearch =
         !q ||
-        p.name.toLowerCase().includes(q) ||
-        p.ref.toLowerCase().includes(q) ||
-        (p.brand || '').toLowerCase().includes(q) ||
-        (p.categoryLabel || '').toLowerCase().includes(q) ||
-        (p.subGroupLabel || '').toLowerCase().includes(q) ||
-        (p.description || '').toLowerCase().includes(q);
+        String(p.name || '').toLowerCase().includes(q) ||
+        String(p.ref || '').toLowerCase().includes(q) ||
+        String(p.brand || '').toLowerCase().includes(q) ||
+        String(p.categoryLabel || '').toLowerCase().includes(q) ||
+        String(p.subGroupLabel || '').toLowerCase().includes(q) ||
+        String(p.description || '').toLowerCase().includes(q);
       return matchGroup && matchSearch;
     });
   }, [publishedShopProducts, selectedGroup, debouncedSearchQuery, categoryOptions]);
@@ -286,7 +292,9 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
     const stockStatus = getProductStockStatus(prod);
     const isOut = stockStatus === 'out_of_stock';
     const isOnOrder = stockStatus === 'on_order';
-    const hasDiscount = typeof prod.oldPrice === 'number' && prod.oldPrice > prod.price;
+    const safePrice = Number(prod.price || 0);
+    const safeOldPrice = typeof prod.oldPrice === 'number' ? prod.oldPrice : 0;
+    const hasDiscount = safeOldPrice > safePrice;
     const showPromoBadge = isPromoProduct(prod);
     const displayTitle = formatProductTitle(prod.name);
 
@@ -302,11 +310,11 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
         }}
         role="button"
         tabIndex={0}
-        className="group min-w-0 overflow-hidden bg-white rounded-xl sm:rounded-2xl border border-slate-200/90 hover:border-slate-300 hover:shadow-sm p-1.5 sm:p-2.5 flex flex-col justify-between cursor-pointer transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
+        className="group min-w-0 overflow-hidden bg-white rounded-xl sm:rounded-2xl border border-[#E6DEC8] hover:border-[#D4AF37] hover:shadow-md p-1.5 sm:p-2.5 flex flex-col justify-between cursor-pointer transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4AF37]"
       >
         <div>
           {/* Image carrée légèrement arrondie */}
-          <div className="relative aspect-square w-full rounded-lg sm:rounded-xl bg-slate-50 border border-slate-100 overflow-hidden flex items-center justify-center p-1.5 sm:p-2">
+          <div className="relative aspect-square w-full rounded-lg sm:rounded-xl bg-slate-50 border border-[#ECE6D6] overflow-hidden flex items-center justify-center p-1.5 sm:p-2">
             {showPromoBadge && (
               <span className="absolute top-1.5 left-1.5 z-10 px-1.5 py-0.5 rounded-md bg-rose-600 text-white text-[9px] font-extrabold tracking-wide shadow-2xs">
                 PROMO
@@ -325,7 +333,7 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
                 onClick={(e) => handleQuickAdd(e, prod)}
                 title="Ajouter au panier"
                 aria-label={`Ajouter ${displayTitle} au panier`}
-                className="absolute bottom-1.5 right-1.5 z-10 w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white/95 hover:bg-slate-900 text-slate-800 hover:text-white border border-slate-200 shadow-xs flex items-center justify-center transition-colors cursor-pointer"
+                className="btn-gold-secondary absolute bottom-1.5 right-1.5 z-10 w-7 h-7 sm:w-8 sm:h-8 rounded-full text-[#8A6304] flex items-center justify-center cursor-pointer"
               >
                 <span className="material-symbols-outlined text-[15px] sm:text-base">
                   add_shopping_cart
@@ -335,7 +343,7 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
           </div>
 
           {/* Titre court (1 à 2 lignes) */}
-          <h3 className="mt-2 text-[11px] sm:text-xs font-semibold text-slate-900 line-clamp-2 leading-snug group-hover:text-slate-700">
+          <h3 className="mt-2 text-[11px] sm:text-xs font-semibold text-slate-900 line-clamp-2 leading-snug group-hover:text-[#9A6F07]">
             {displayTitle}
           </h3>
         </div>
@@ -345,11 +353,11 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
           <div className="space-y-0.5">
             <div className="flex items-baseline flex-wrap gap-x-1 gap-y-0.5">
               <span className="text-[10.5px] sm:text-sm font-extrabold text-slate-950 font-mono tabular-nums tracking-tight whitespace-nowrap">
-                {prod.price.toLocaleString('fr-FR')} FCFA
+                {safePrice.toLocaleString('fr-FR')} FCFA
               </span>
               {hasDiscount && (
                 <span className="text-[9.5px] sm:text-[11px] text-slate-400 line-through font-mono tabular-nums whitespace-nowrap">
-                  {prod.oldPrice!.toLocaleString('fr-FR')} FCFA
+                  {safeOldPrice.toLocaleString('fr-FR')} FCFA
                 </span>
               )}
             </div>
@@ -361,7 +369,7 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
             ) : null}
           </div>
 
-          <div className="pt-1.5 border-t border-slate-100">
+          <div className="pt-1.5 border-t border-[#ECE6D6]">
             <a
               href={buildBoutiqueWhatsAppUrl({ ...prod, domain: prod.domain || domain })}
               target="_blank"
@@ -369,7 +377,7 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
               onClick={(e) => e.stopPropagation()}
               title={`Acheter sur WhatsApp • ${shopTitle}`}
               aria-label={`Acheter ${displayTitle} sur WhatsApp`}
-              className="w-full py-1.5 px-2 rounded-lg sm:rounded-xl font-bold text-[10px] sm:text-xs uppercase tracking-wide inline-flex items-center justify-center gap-1 cursor-pointer transition-all duration-200 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-1 bg-[#25D366] hover:bg-[#1faa53] text-white shadow-2xs hover:shadow-xs whitespace-nowrap"
+              className="btn-gold-whatsapp w-full py-1.5 px-2 rounded-lg sm:rounded-xl text-[10px] sm:text-xs uppercase tracking-wide inline-flex items-center justify-center gap-1 cursor-pointer active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-1 whitespace-nowrap"
             >
               <svg className="w-3 h-3 sm:w-3.5 sm:h-3.5 fill-current shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946.003-6.556 5.338-11.891 11.893-11.891 3.181.001 6.167 1.24 8.413 3.488 2.245 2.248 3.481 5.236 3.48 8.414-.003 6.557-5.338 11.892-11.893 11.892-1.99-.001-3.951-.5-5.688-1.448l-6.305 1.654zm6.597-3.807c1.676.995 3.276 1.591 5.392 1.592 5.448 0 9.886-4.434 9.889-9.885.002-5.462-4.415-9.89-9.881-9.892-5.452 0-9.887 4.434-9.889 9.884-.001 2.225.651 3.891 1.746 5.634l-.999 3.648 3.742-.981zm11.387-5.464c-.074-.124-.272-.198-.57-.347-.297-.149-1.758-.868-2.031-.967-.272-.099-.47-.149-.669.149-.198.297-.768.967-.941 1.165-.173.198-.347.223-.644.074-.297-.149-1.255-.462-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.297-.347.446-.521.151-.172.2-.296.3-.495.099-.198.05-.372-.025-.521-.075-.148-.669-1.611-.916-2.206-.242-.579-.487-.501-.669-.51l-.57-.01c-.198 0-.52.074-.792.372s-1.04 1.016-1.04 2.479 1.065 2.876 1.213 3.074c.149.198 2.095 3.2 5.076 4.487.709.306 1.263.489 1.694.626.712.226 1.36.194 1.872.118.571-.085 1.758-.719 2.006-1.413.248-.695.248-1.29.173-1.414z" />
@@ -403,9 +411,9 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
         <button
           type="button"
           onClick={() => onGoTab('boutiques')}
-          className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-slate-900 py-1 px-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+          className="btn-gold-secondary inline-flex items-center gap-1 text-xs font-semibold py-1.5 px-3 rounded-xl cursor-pointer whitespace-nowrap shrink-0"
         >
-          <span className="material-symbols-outlined text-base">arrow_back</span>
+          <span className="material-symbols-outlined text-base text-[#9A6F07]">arrow_back</span>
           <span>Toutes les boutiques</span>
         </button>
 
@@ -420,9 +428,9 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
               disabled={isLoadingProducts}
               title="Recharger les derniers produits, prix, images et catégories"
               aria-label="Actualiser le catalogue"
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 hover:text-slate-950 text-[11px] font-bold cursor-pointer transition-colors disabled:opacity-60 whitespace-nowrap shrink-0"
+              className="btn-gold-secondary inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
             >
-              <span className={`material-symbols-outlined text-sm ${isLoadingProducts ? 'animate-spin' : ''}`}>
+              <span className={`material-symbols-outlined text-sm text-[#9A6F07] ${isLoadingProducts ? 'animate-spin' : ''}`}>
                 refresh
               </span>
               <span>Actualiser le catalogue</span>
@@ -435,12 +443,12 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
       </div>
 
       {/* 1. EN-TÊTE UNIFIÉ DE LA BOUTIQUE (NOM UNIQUE + DRAPEAU + ACTIONS COMPLÈTES) */}
-      <header className="bg-white rounded-2xl border border-slate-200/90 p-3.5 sm:p-5 shadow-2xs space-y-3.5">
+      <header className="bg-white rounded-2xl border border-[#E6DEC8] border-t-2 border-t-[#D4AF37] p-3.5 sm:p-5 shadow-2xs space-y-3.5">
         <div className="flex items-start justify-between gap-3">
           {/* Gauche : Logo + Drapeau + Nom unique de la boutique + Coordonnées/Localisation */}
           <div className="flex items-start gap-3 sm:gap-3.5 min-w-0 flex-1">
             <div className="relative shrink-0">
-              <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl overflow-hidden border border-slate-200 bg-slate-50 flex items-center justify-center shadow-2xs">
+              <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl overflow-hidden border border-[#D4AF37]/70 bg-slate-50 flex items-center justify-center shadow-2xs">
                 {!logoLoadError ? (
                   <img
                     src={logoUrl}
@@ -459,7 +467,7 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
                 <span
                   title={country || locationLabel}
                   aria-label={country ? `Pays : ${country}` : 'Drapeau de la boutique'}
-                  className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-white border border-slate-200 shadow-xs flex items-center justify-center text-sm leading-none select-none"
+                  className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-white border border-[#D4AF37]/70 shadow-xs flex items-center justify-center text-sm leading-none select-none"
                 >
                   {flag}
                 </span>
@@ -492,7 +500,7 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
               onClick={() => setIsInfoOpen(true)}
               title="Informations sur la boutique"
               aria-label="Informations sur la boutique"
-              className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer transition-colors"
+              className="btn-gold-secondary w-9 h-9 rounded-full text-[#8A6304] flex items-center justify-center cursor-pointer"
             >
               <span className="material-symbols-outlined text-[18px]">info</span>
             </button>
@@ -503,10 +511,10 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
               title={isSearchOpen ? 'Fermer la recherche' : 'Rechercher un produit'}
               aria-label={isSearchOpen ? 'Fermer la recherche' : 'Rechercher un produit'}
               aria-expanded={isSearchOpen}
-              className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+              className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer ${
                 isSearchOpen || searchQuery
-                  ? 'bg-slate-900 text-white'
-                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                  ? 'btn-gold-obsidian'
+                  : 'btn-gold-secondary text-[#8A6304]'
               }`}
             >
               <span className="material-symbols-outlined text-[18px]">
@@ -519,11 +527,11 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
               onClick={onOpenCart}
               title="Ouvrir le panier"
               aria-label={`Ouvrir le panier (${cartCount} article${cartCount > 1 ? 's' : ''})`}
-              className="relative w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-800 flex items-center justify-center cursor-pointer transition-colors"
+              className="btn-gold-secondary relative w-9 h-9 rounded-full text-[#8A6304] flex items-center justify-center cursor-pointer"
             >
               <span className="material-symbols-outlined text-[18px]">shopping_cart</span>
               {cartCount > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-slate-950 text-white text-[10px] font-extrabold font-mono tabular-nums flex items-center justify-center border border-white">
+                <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#D4AF37] text-slate-950 text-[10px] font-extrabold font-mono tabular-nums flex items-center justify-center border border-[#FFF4C4]">
                   {cartCount > 99 ? '99+' : cartCount}
                 </span>
               )}
@@ -532,22 +540,22 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
         </div>
 
         {/* Actions unifiées : Partager, Appeler, WhatsApp & Commande écrite sur mesure */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#ECE6D6]">
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={handleShareBoutique}
-              className="px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              className="btn-gold-secondary px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <span className="material-symbols-outlined text-[16px]">share</span>
+              <span className="material-symbols-outlined text-[16px] text-[#9A6F07]">share</span>
               <span>Partager</span>
             </button>
 
             <a
               href={`tel:${contact.number}`}
-              className="px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+              className="btn-gold-secondary px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5"
             >
-              <span className="material-symbols-outlined text-[16px]">call</span>
+              <span className="material-symbols-outlined text-[16px] text-[#9A6F07]">call</span>
               <span>Appeler</span>
             </a>
 
@@ -555,7 +563,7 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
               href={whatsappDirectHref}
               target="_blank"
               rel="noopener noreferrer"
-              className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs active:scale-95 transition-all"
+              className="btn-gold-whatsapp px-3.5 py-1.5 rounded-xl text-xs inline-flex items-center gap-1.5 active:scale-95"
             >
               <span className="material-symbols-outlined text-[16px]">chat</span>
               <span>WhatsApp</span>
@@ -565,9 +573,9 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
           <button
             type="button"
             onClick={() => setIsCustomOrderOpen(true)}
-            className="px-3.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-950 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            className="btn-gold-secondary px-3.5 py-1.5 rounded-xl text-[#7A5403] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
           >
-            <span className="material-symbols-outlined text-[16px] text-amber-700">edit_note</span>
+            <span className="material-symbols-outlined text-[16px] text-[#9A6F07]">edit_note</span>
             <span>Commander un article non listé / Écrire ma commande</span>
           </button>
         </div>
@@ -584,7 +592,7 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={searchPlaceholder}
-              className="w-full bg-slate-50 focus:bg-white border border-slate-200 focus:border-slate-900 rounded-xl py-2.5 pl-10 pr-9 text-xs sm:text-sm text-slate-900 outline-none transition-colors"
+              className="w-full bg-slate-50 focus:bg-white border border-[#DEC98A] focus:border-[#C89B2B] rounded-xl py-2.5 pl-10 pr-9 text-xs sm:text-sm text-slate-900 outline-none transition-colors"
             />
             {searchQuery && (
               <button
@@ -610,10 +618,10 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
               type="button"
               onClick={() => setSelectedGroup(cat.id)}
               aria-pressed={isActive}
-              className={`px-3.5 py-2 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              className={`px-3.5 py-2 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
                 isActive
-                  ? 'bg-slate-900 text-white shadow-2xs'
-                  : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-slate-300'
+                  ? 'btn-gold-obsidian'
+                  : 'btn-gold-secondary'
               }`}
             >
               {cat.label}
@@ -685,7 +693,7 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
                   setSelectedGroup('all');
                   setSearchQuery('');
                 }}
-                className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer transition-colors"
+                className="btn-gold-obsidian px-4 py-2 rounded-xl text-xs font-bold cursor-pointer"
               >
                 Afficher tout le catalogue
               </button>
@@ -693,9 +701,9 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
             <button
               type="button"
               onClick={() => setIsCustomOrderOpen(true)}
-              className="px-4 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-950 text-xs font-bold cursor-pointer transition-colors inline-flex items-center gap-1.5"
+              className="btn-gold-secondary px-4 py-2 rounded-xl text-[#7A5403] text-xs font-bold cursor-pointer inline-flex items-center gap-1.5"
             >
-              <span className="material-symbols-outlined text-base text-amber-700">edit_note</span>
+              <span className="material-symbols-outlined text-base text-[#9A6F07]">edit_note</span>
               <span>Écrire ma commande sur mesure</span>
             </button>
           </div>
@@ -718,7 +726,7 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
                   setSelectedGroup('all');
                   setSearchQuery('');
                 }}
-                className="text-xs font-semibold text-slate-700 hover:text-slate-950 underline cursor-pointer whitespace-nowrap"
+                className="btn-gold-secondary px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap"
               >
                 Tout voir
               </button>
@@ -827,7 +835,7 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
                       setIsInfoOpen(false);
                       onGoTab('boutique_electronique');
                     }}
-                    className="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 cursor-pointer"
+                    className="btn-gold-secondary px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer"
                   >
                     Électronique
                   </button>
@@ -839,7 +847,7 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
                       setIsInfoOpen(false);
                       onGoTab('boutique_informatique');
                     }}
-                    className="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 cursor-pointer"
+                    className="btn-gold-secondary px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer"
                   >
                     Informatique
                   </button>
@@ -851,7 +859,7 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
                       setIsInfoOpen(false);
                       onGoTab('boutique_electrotechnique');
                     }}
-                    className="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 cursor-pointer"
+                    className="btn-gold-secondary px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer"
                   >
                     Électrotechnique
                   </button>
@@ -862,16 +870,16 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
             <div className="flex items-center gap-2 pt-1">
               <a
                 href={`tel:${contact.number}`}
-                className="flex-1 py-2.5 px-4 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-900 text-xs font-bold text-center inline-flex items-center justify-center gap-1.5"
+                className="btn-gold-secondary flex-1 py-2.5 px-4 rounded-xl text-xs font-bold text-center inline-flex items-center justify-center gap-1.5"
               >
-                <span className="material-symbols-outlined text-base">call</span>
+                <span className="material-symbols-outlined text-base text-[#9A6F07]">call</span>
                 <span>Appeler</span>
               </a>
               <a
                 href={whatsappDirectHref}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex-1 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold text-center inline-flex items-center justify-center gap-1.5"
+                className="btn-gold-whatsapp flex-1 py-2.5 px-4 rounded-xl text-xs text-center inline-flex items-center justify-center gap-1.5"
               >
                 <span className="material-symbols-outlined text-base">chat</span>
                 <span>WhatsApp</span>

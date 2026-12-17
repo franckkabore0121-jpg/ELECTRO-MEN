@@ -4602,57 +4602,61 @@ export default function App() {
     }
   };
 
+  const isAdminView = currentTab === 'admin' && Boolean(currentAdminRole);
+
   return (
     <div
       className={`${
-        currentTab === 'admin'
+        isAdminView
           ? 'bg-[#FAF8F3]'
           : currentTab === 'bourse' && !currentProfile
             ? 'bg-[#faf9f5]'
             : 'bg-white'
       } text-slate-900 min-h-screen font-jakarta ${
-        currentTab === 'admin'
-          ? 'selection:bg-[#D4AF37] selection:text-[#111317]'
-          : 'selection:bg-[#d4af37] selection:text-slate-950'
-      } relative pb-24`}
+        isAdminView
+          ? 'selection:bg-[#D4AF37] selection:text-[#111317] pb-8'
+          : 'selection:bg-[#d4af37] selection:text-slate-950 pb-24'
+      } relative`}
     >
-      {/* Top Header & Ticker */}
-      <Header
-        currentTab={currentTab}
-        cartCount={cartCount}
-        emailsCount={personalEmails.length}
-        notificationsCount={unreadNotificationsCount}
-        isAdminMode={currentTab === 'admin'}
-        isAuthenticated={Boolean(currentProfile)}
-        investmentsOpen={areInvestmentsAvailable}
-        onOpenCart={() => setIsCartOpen(true)}
-        onOpenSearch={() => setIsSearchOpen(true)}
-        onOpenEmails={() => setIsEmailsOpen(true)}
-        onOpenNotifications={() => setIsNotificationsOpen(true)}
-        onOpenWallet={() => {
-          setWalletDefaultAction('depot');
-          setIsWalletOpen(true);
-        }}
-        onOpenAccount={() => {
-          if (retiredRouteBlocked) {
-            setRetiredRouteBlocked(false);
-            window.history.replaceState({}, '', '/');
-          }
-          setCurrentTab('profil');
-        }}
-        onGoTab={(tab) => {
-          if (retiredRouteBlocked) {
-            setRetiredRouteBlocked(false);
-            if (tab !== 'admin') {
+      {/* Top Header & Ticker (strictly excluded from /adp012 admin console) */}
+      {!isAdminView && (
+        <Header
+          currentTab={currentTab}
+          cartCount={cartCount}
+          emailsCount={personalEmails.length}
+          notificationsCount={unreadNotificationsCount}
+          isAdminMode={false}
+          isAuthenticated={Boolean(currentProfile)}
+          investmentsOpen={areInvestmentsAvailable}
+          onOpenCart={() => setIsCartOpen(true)}
+          onOpenSearch={() => setIsSearchOpen(true)}
+          onOpenEmails={() => setIsEmailsOpen(true)}
+          onOpenNotifications={() => setIsNotificationsOpen(true)}
+          onOpenWallet={() => {
+            setWalletDefaultAction('depot');
+            setIsWalletOpen(true);
+          }}
+          onOpenAccount={() => {
+            if (retiredRouteBlocked) {
+              setRetiredRouteBlocked(false);
               window.history.replaceState({}, '', '/');
             }
-          }
-          setCurrentTab(tab);
-        }}
-        onExitAdmin={handleAdminLogout}
-        searchQuery={marketplaceSearchQuery}
-        onSearchChange={setMarketplaceSearchQuery}
-      />
+            setCurrentTab('profil');
+          }}
+          onGoTab={(tab) => {
+            if (retiredRouteBlocked) {
+              setRetiredRouteBlocked(false);
+              if (tab !== 'admin') {
+                window.history.replaceState({}, '', '/');
+              }
+            }
+            setCurrentTab(tab);
+          }}
+          onExitAdmin={handleAdminLogout}
+          searchQuery={marketplaceSearchQuery}
+          onSearchChange={setMarketplaceSearchQuery}
+        />
+      )}
 
       {/* Main Content Viewport */}
       {retiredRouteBlocked ? (
@@ -4674,13 +4678,13 @@ export default function App() {
                 setCurrentTab('accueil');
                 window.history.replaceState({}, '', '/');
               }}
-              className="inline-flex items-center justify-center px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer transition-colors"
+              className="btn-gold-prestige inline-flex items-center justify-center px-5 py-2.5 rounded-xl text-xs cursor-pointer"
             >
               Retour à l’accueil
             </button>
           </div>
         </main>
-      ) : isMaintenanceMode && currentTab !== 'admin' ? (
+      ) : isMaintenanceMode && !isAdminView ? (
         <main className="max-w-xl mx-auto px-4 py-20 text-center space-y-6 animate-fadeIn">
           <div className="w-20 h-20 mx-auto rounded-3xl bg-slate-900 border-2 border-amber-400 p-2 flex items-center justify-center shadow-2xl">
             <img
@@ -4710,9 +4714,19 @@ export default function App() {
           </div>
         </main>
       ) : (
+        <ErrorBoundary
+          scope={isAdminView ? 'admin' : 'app'}
+          onReset={() => {
+            if (isAdminView) {
+              setAdminArchiveRefreshNonce((n) => n + 1);
+            } else {
+              window.location.reload();
+            }
+          }}
+        >
         <main className={
-          currentTab === 'admin'
-            ? "max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 pt-4"
+          isAdminView
+            ? "max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 pt-4 sm:pt-6"
             : currentTab === 'accueil' ||
               currentTab === 'boutique_electronique' ||
               currentTab === 'composants' ||
@@ -4724,12 +4738,12 @@ export default function App() {
           {/* PAGE D'ACCUEIL FLAGSHIP : ÉLECTROTECHNIQUE & ÉLECTRONIQUE */}
           {currentTab === 'accueil' && (
           <ScreenAccueil
-            products={products}
+            products={Array.isArray(products) ? products : []}
             isLoadingProducts={isLoadingProducts}
             productsLoadError={productsLoadError}
             onRetryLoadProducts={handleManualCatalogRefresh}
-            courses={courses}
-            projects={projects}
+            courses={Array.isArray(courses) ? courses : []}
+            projects={Array.isArray(projects) ? projects : []}
             heroVideoUrl={heroVideoUrl}
             onGoTab={(tab) => setCurrentTab(tab)}
             onOpenCreateAccount={!isSessionAuthenticated ? () => setIsCreateAccountOpen(true) : undefined}
@@ -4750,7 +4764,7 @@ export default function App() {
         {/* PAGE DES BOUTIQUES : UNIQUEMENT LES CARTES CLIQUABLES DIRIGEANT VERS LA BOUTIQUE CORRESPONDANTE */}
         {currentTab === 'boutiques' && (
           <BoutiquesDirectory
-            boutiques={marketplaceBoutiques}
+            boutiques={Array.isArray(marketplaceBoutiques) ? marketplaceBoutiques : []}
             onSelectBoutique={(tabId) => setCurrentTab(tabId as TabType)}
             onRefresh={handleManualCatalogRefresh}
             isRefreshing={isLoadingProducts}
@@ -4760,10 +4774,11 @@ export default function App() {
 
         {/* BOUTIQUE 1 : COMPOSANTS ÉLECTRONIQUES */}
         {(currentTab === 'boutique_electronique' || currentTab === 'composants') && (() => {
-          const shopMeta = marketplaceBoutiques.find((b) => b.category === 'electronique');
+          const safeBoutiquesList = Array.isArray(marketplaceBoutiques) ? marketplaceBoutiques : [];
+          const shopMeta = safeBoutiquesList.find((b) => b.category === 'electronique');
           return (
             <ScreenBoutiqueElectronique
-              products={products}
+              products={Array.isArray(products) ? products : []}
               isLoadingProducts={isLoadingProducts}
               productsLoadError={productsLoadError}
               onRetryLoadProducts={handleManualCatalogRefresh}
@@ -4775,7 +4790,7 @@ export default function App() {
               defaultCustomerName={currentProfile?.name}
               defaultCustomerPhone={currentProfile?.phone}
               defaultCustomerEmail={currentProfile?.email}
-              groups={domainGroups.electronique}
+              groups={Array.isArray(domainGroups?.electronique) ? domainGroups.electronique : []}
               onAddToCart={(prod) => handleAddToCart(prod, 1)}
               onSelectProduct={(prod) => setSelectedProduct(prod)}
               onOpenCart={() => setIsCartOpen(true)}
@@ -4786,10 +4801,11 @@ export default function App() {
 
         {/* BOUTIQUE 2 : COMPOSANTS ÉLECTROTECHNIQUES & PUISSANCE */}
         {currentTab === 'boutique_electrotechnique' && (() => {
-          const shopMeta = marketplaceBoutiques.find((b) => b.category === 'electrotechnique');
+          const safeBoutiquesList = Array.isArray(marketplaceBoutiques) ? marketplaceBoutiques : [];
+          const shopMeta = safeBoutiquesList.find((b) => b.category === 'electrotechnique');
           return (
             <ScreenBoutiqueElectrotechnique
-              products={products}
+              products={Array.isArray(products) ? products : []}
               isLoadingProducts={isLoadingProducts}
               productsLoadError={productsLoadError}
               onRetryLoadProducts={handleManualCatalogRefresh}
@@ -4801,7 +4817,7 @@ export default function App() {
               defaultCustomerName={currentProfile?.name}
               defaultCustomerPhone={currentProfile?.phone}
               defaultCustomerEmail={currentProfile?.email}
-              groups={domainGroups.electrotechnique}
+              groups={Array.isArray(domainGroups?.electrotechnique) ? domainGroups.electrotechnique : []}
               onAddToCart={(prod) => handleAddToCart(prod, 1)}
               onSelectProduct={(prod) => setSelectedProduct(prod)}
               onOpenCart={() => setIsCartOpen(true)}
@@ -4812,10 +4828,11 @@ export default function App() {
 
         {/* BOUTIQUE 3 : ÉQUIPEMENTS INFORMATIQUES */}
         {currentTab === 'boutique_informatique' && (() => {
-          const shopMeta = marketplaceBoutiques.find((b) => b.category === 'informatique');
+          const safeBoutiquesList = Array.isArray(marketplaceBoutiques) ? marketplaceBoutiques : [];
+          const shopMeta = safeBoutiquesList.find((b) => b.category === 'informatique');
           return (
             <ScreenBoutiqueInformatique
-              products={products}
+              products={Array.isArray(products) ? products : []}
               isLoadingProducts={isLoadingProducts}
               productsLoadError={productsLoadError}
               onRetryLoadProducts={handleManualCatalogRefresh}
@@ -4827,7 +4844,7 @@ export default function App() {
               defaultCustomerName={currentProfile?.name}
               defaultCustomerPhone={currentProfile?.phone}
               defaultCustomerEmail={currentProfile?.email}
-              groups={domainGroups.informatique}
+              groups={Array.isArray(domainGroups?.informatique) ? domainGroups.informatique : []}
               onAddToCart={(prod) => handleAddToCart(prod, 1)}
               onSelectProduct={(prod) => setSelectedProduct(prod)}
               onOpenCart={() => setIsCartOpen(true)}
@@ -4839,9 +4856,9 @@ export default function App() {
         {/* PAGE 2 : FORMATIONS ELECTRO-MEN */}
         {currentTab === 'solutions' && (
           <ScreenSolutions
-            courses={courses}
+            courses={Array.isArray(courses) ? courses : []}
             formationsVideoUrl={formationsVideoUrl}
-            enrollments={userCourseEnrollments}
+            enrollments={Array.isArray(userCourseEnrollments) ? userCourseEnrollments : []}
             onOpenEnrollModal={(course) => setEnrollingCourse(course)}
             onRefreshEnrollments={refreshUserCourseEnrollments}
           />
@@ -4863,39 +4880,45 @@ export default function App() {
               setIsWalletOpen(true);
             }}
             onOpenEmailInbox={() => setIsEmailsOpen(true)}
-            messages={investorMessages}
+            messages={Array.isArray(investorMessages) ? investorMessages : []}
             onSendMessage={handleSendInvestorMessage}
             isMessagingOpen={isInvestorChatOpen}
             investmentsOpen={areInvestmentsAvailable}
-            projects={projects}
-            activities={investorActivities}
-            documents={investorDocuments}
+            projects={Array.isArray(projects) ? projects : []}
+            activities={Array.isArray(investorActivities) ? investorActivities : []}
+            documents={Array.isArray(investorDocuments) ? investorDocuments : []}
           />
         )}
 
         {/* PAGE 4 : PROFIL PERSONNEL ET CONFIDENTIEL */}
         {currentTab === 'profil' && (() => {
+          const safeRegisteredInvestors = Array.isArray(registeredInvestors) ? registeredInvestors : [];
           const matchedAdminInvestor = currentProfile
-            ? registeredInvestors.find(
+            ? safeRegisteredInvestors.find(
                 (inv) =>
                   inv.id === currentProfile.id ||
-                  inv.email.trim().toLowerCase() === currentProfile.email.trim().toLowerCase()
+                  (inv.email || '').trim().toLowerCase() === (currentProfile.email || '').trim().toLowerCase()
               )
             : undefined;
           const resolvedTotalInvested =
             investorPortfolio?.totalInvested ?? matchedAdminInvestor?.totalInvested ?? 0;
           const resolvedAllocations =
-            investorPortfolio?.shareAllocations ?? matchedAdminInvestor?.shareAllocations ?? [];
+            Array.isArray(investorPortfolio?.shareAllocations)
+              ? investorPortfolio.shareAllocations
+              : Array.isArray(matchedAdminInvestor?.shareAllocations)
+              ? matchedAdminInvestor.shareAllocations
+              : [];
+          const safeBaseWallet = currentWallet || { balance: 0, sharesCount: 0, dividendsEarned: 0 };
           const resolvedWallet = {
-            ...currentWallet,
+            ...safeBaseWallet,
             sharesCount:
               investorPortfolio?.sharesCount ??
               matchedAdminInvestor?.sharesCount ??
-              currentWallet.sharesCount,
+              safeBaseWallet.sharesCount,
             dividendsEarned:
               investorPortfolio?.dividendsEarned ??
               matchedAdminInvestor?.dividendsEarned ??
-              currentWallet.dividendsEarned
+              safeBaseWallet.dividendsEarned
           };
           return (
             <ScreenProfil
@@ -4904,8 +4927,8 @@ export default function App() {
               wallet={resolvedWallet}
               totalInvested={resolvedTotalInvested}
               shareAllocations={resolvedAllocations}
-              projects={projects}
-              profitDistributions={profitDistributions}
+              projects={Array.isArray(projects) ? projects : []}
+              profitDistributions={Array.isArray(profitDistributions) ? profitDistributions : []}
               onOpenWallet={(action = 'depot') => {
                 setWalletDefaultAction(action);
                 setIsWalletOpen(true);
@@ -5071,32 +5094,22 @@ export default function App() {
           </ErrorBoundary>
         )}
 
-        {/* FOOTER PUBLIC ENTIÈREMENT DÉNUÉ DE TOUT INDICE ADMINISTRATEUR */}
-        <footer className="mt-12 pt-6 border-t border-slate-200 text-center space-y-2">
-          <div className="flex flex-wrap items-center justify-center gap-3 text-[11px] text-slate-500">
-            <span>© 2026 ELECTRO-MEN • Écosystème Industriel &amp; Finance Panafricaine</span>
-            <span>•</span>
-            <span>Ouagadougou, Burkina Faso</span>
-          </div>
-
-          {currentTab === 'admin' && (
-            <div className="pt-2 flex items-center justify-center">
-              <button
-                type="button"
-                onClick={handleAdminLogout}
-                className="text-[11px] text-[#7A5403] hover:text-[#5C3D02] font-semibold flex items-center gap-1.5 cursor-pointer bg-[#FBF7EC] hover:bg-[#F5E8C3] border border-[#E5D29A] px-3.5 py-1.5 rounded-xl transition-colors"
-              >
-                <span className="material-symbols-outlined text-sm">arrow_back</span>
-                <span>Quitter l'Admin et revenir à la Vue Publique</span>
-              </button>
+        {/* FOOTER PUBLIC ENTIÈREMENT DÉNUÉ DE TOUT INDICE ADMINISTRATEUR ET MASQUÉ EN CONSOLE ADMIN */}
+        {!isAdminView && (
+          <footer className="mt-12 pt-6 border-t border-[#E6DEC8] text-center space-y-2">
+            <div className="flex flex-wrap items-center justify-center gap-3 text-[11px] text-slate-500">
+              <span>© 2026 ELECTRO-MEN • Écosystème Industriel &amp; Finance Panafricaine</span>
+              <span>•</span>
+              <span>Ouagadougou, Burkina Faso</span>
             </div>
-          )}
-        </footer>
+          </footer>
+        )}
       </main>
+      </ErrorBoundary>
       )}
 
-      {/* Bottom Sticky Navigation for Users (Hidden during Maintenance or 404 blocks) */}
-      {(!isMaintenanceMode || currentTab === 'admin') && !retiredRouteBlocked && (
+      {/* Bottom Sticky Navigation for Users (Hidden in Admin, Maintenance, or 404 blocks) */}
+      {!isAdminView && !isMaintenanceMode && !retiredRouteBlocked && (
         <Navigation
           currentTab={currentTab}
           isAuthenticated={Boolean(currentProfile)}

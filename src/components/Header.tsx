@@ -99,9 +99,20 @@ export const Header: React.FC<HeaderProps> = ({
     currentTab === 'boutique_informatique' ||
     currentTab === 'composants';
 
+  if (isAdminMode) {
+    return (
+      <PWAInstallGuideModal
+        isOpen={installGuideOpen && isIOS}
+        onClose={() => setInstallGuideOpen(false)}
+        isIOS={isIOS}
+        lang={currentLang}
+      />
+    );
+  }
+
   return (
     <>
-      <header className="fixed top-0 left-0 w-full z-50 bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-xs transition-all">
+      <header className="fixed top-0 left-0 w-full z-50 bg-white/95 backdrop-blur-md border-b border-[#E6DEC8] shadow-xs transition-all">
         {/* =========================================================================
             ROW 1 : LOGO + "ELECTRO-MEN" À GAUCHE | PANIER NOUVEAU MODÈLE & 3 POINTS À DROITE
             (Au même niveau que le logo, AUCUNE phrase "composant et matériel")
@@ -184,29 +195,29 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             )}
 
-            {/* MODÈLE DE PANIER ÉLÉGANT SANS FOND NOIR (COULEURS DU LOGO) */}
+            {/* MODÈLE DE PANIER ÉLÉGANT AVEC BORDURE DORÉE BRILLANTE */}
             <button
               type="button"
               onClick={onOpenCart}
               aria-label="Panier d'achat"
-              className="group relative flex items-center gap-2 px-3 sm:px-4 py-2 rounded-2xl bg-white hover:bg-amber-50/50 text-slate-800 hover:text-[#b48c1e] border border-slate-200 hover:border-[#d4af37] shadow-2xs hover:shadow-xs transition-all duration-200 cursor-pointer active:scale-95"
+              className="btn-gold-secondary group relative flex items-center gap-2 px-3 sm:px-4 py-2 rounded-2xl cursor-pointer active:scale-95"
               title="Voir mon panier"
             >
-              <div className="relative flex items-center justify-center text-[#b48c1e]">
+              <div className="relative flex items-center justify-center text-[#A6790A]">
                 <span className="material-symbols-outlined text-[20px] transition-transform group-hover:scale-110">
                   shopping_bag
                 </span>
                 {cartCount > 0 && (
-                  <span className="absolute -top-1.5 -right-2 flex h-4 min-w-[16px] px-1 items-center justify-center rounded-full bg-[#d4af37] text-slate-950 text-[10px] font-black shadow-xs">
+                  <span className="absolute -top-1.5 -right-2 flex h-4 min-w-[16px] px-1 items-center justify-center rounded-full bg-[#d4af37] text-slate-950 text-[10px] font-black shadow-xs border border-[#FFF4C4]">
                     {cartCount}
                   </span>
                 )}
               </div>
-              <span className="text-xs font-bold uppercase tracking-wide text-slate-700 group-hover:text-slate-950 hidden sm:inline">
+              <span className="text-xs font-bold uppercase tracking-wide text-slate-800 group-hover:text-[#7A5403] hidden sm:inline">
                 {currentLang === 'FR' ? 'Panier' : 'Cart'}
               </span>
               {cartCount > 0 && (
-                <span className="text-xs font-mono font-bold text-[#b48c1e] hidden md:inline">
+                <span className="text-xs font-mono font-bold text-[#9A6F07] hidden md:inline tabular-nums">
                   ({cartCount})
                 </span>
               )}
@@ -218,14 +229,12 @@ export const Header: React.FC<HeaderProps> = ({
                 type="button"
                 onClick={() => setKebabMenuOpen((prev) => !prev)}
                 aria-label="Options du menu"
-                className={`w-10 h-10 rounded-2xl border flex items-center justify-center transition-all cursor-pointer ${
-                  kebabMenuOpen
-                    ? 'bg-slate-100 border-[#d4af37] text-slate-950'
-                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-slate-300'
+                className={`btn-gold-secondary w-10 h-10 rounded-2xl flex items-center justify-center cursor-pointer ${
+                  kebabMenuOpen ? 'ring-2 ring-[#D4AF37]/30' : ''
                 }`}
                 title="Options : Langue, À propos, Mode"
               >
-                <span className="material-symbols-outlined text-xl">more_vert</span>
+                <span className="material-symbols-outlined text-xl text-[#8A6304]">more_vert</span>
               </button>
 
               {/* DROPDOWN KEBAB MENU */}
@@ -301,9 +310,9 @@ export const Header: React.FC<HeaderProps> = ({
               type="button"
               onClick={() => setMobileMenuOpen((prev) => !prev)}
               aria-label={mobileMenuOpen ? 'Fermer menu' : 'Ouvrir menu'}
-              className="md:hidden w-10 h-10 rounded-2xl border border-slate-200 bg-white flex items-center justify-center text-slate-700 hover:text-slate-950 cursor-pointer"
+              className="btn-gold-secondary md:hidden w-10 h-10 rounded-2xl flex items-center justify-center cursor-pointer"
             >
-              <span className="material-symbols-outlined text-xl">
+              <span className="material-symbols-outlined text-xl text-[#8A6304]">
                 {mobileMenuOpen ? 'close' : 'menu'}
               </span>
             </button>
@@ -314,9 +323,9 @@ export const Header: React.FC<HeaderProps> = ({
             ROW 2 : BARRE DE RECHERCHE (masquée à l'intérieur des boutiques pour éviter le doublon)
             ========================================================================= */}
         {!isInsideBoutique && (
-          <div className="border-t border-slate-100 bg-slate-50/80 px-4 sm:px-6 lg:px-8 py-2">
+          <div className="border-t border-[#ECE5D3] bg-[#FAF7EE]/85 px-4 sm:px-6 lg:px-8 py-2">
             <div className="max-w-7xl mx-auto flex items-center gap-2">
-              <div className="flex-1 min-w-0 h-11 px-4 sm:px-5 rounded-2xl bg-white border border-slate-300 focus-within:border-[#d4af37] text-slate-800 flex items-center justify-between gap-3 shadow-2xs hover:shadow-xs transition-all">
+              <div className="flex-1 min-w-0 h-11 px-4 sm:px-5 rounded-2xl bg-white border border-[#DEC98A] focus-within:border-[#C89B2B] text-slate-800 flex items-center justify-between gap-3 shadow-2xs hover:shadow-xs transition-all">
                 <span className="material-symbols-outlined text-slate-400 text-xl shrink-0">
                   search
                 </span>
@@ -435,7 +444,7 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={() => setAboutModalOpen(false)}
-                className="px-5 py-2.5 rounded-full bg-slate-950 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer transition-colors"
+                className="btn-gold-prestige px-5 py-2.5 rounded-full text-xs cursor-pointer"
               >
                 Fermer
               </button>

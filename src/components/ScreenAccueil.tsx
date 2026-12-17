@@ -45,10 +45,13 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
   searchQuery = '',
   onSearchChange: _onSearchChange
 }) => {
+  const safeProducts = useMemo(() => (Array.isArray(products) ? products : []), [products]);
+  const safeCourses = useMemo(() => (Array.isArray(courses) ? courses : []), [courses]);
+
   // Published real products from database only
   const publishedProducts = useMemo(
-    () => products.filter((p) => p.isPublished !== false && !p.isDraft),
-    [products]
+    () => safeProducts.filter((p) => p && p.isPublished !== false && !p.isDraft),
+    [safeProducts]
   );
 
   // Uniquement les produits de la vente flash mis par l'administrateur
@@ -73,8 +76,8 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
 
   // Published real courses
   const publishedCourses = useMemo(
-    () => courses.filter((c) => c.isPublished || c.status === 'published'),
-    [courses]
+    () => safeCourses.filter((c) => c && (c.isPublished || c.status === 'published')),
+    [safeCourses]
   );
 
   // Category filter state ('all' | 'electronique' | 'informatique' | 'electrotechnique')
@@ -124,11 +127,16 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
       // Search query from header (debounced)
       if (debouncedSearchQuery.trim()) {
         const q = debouncedSearchQuery.toLowerCase().trim();
-        const matchName = p.name.toLowerCase().includes(q);
-        const matchRef = p.ref.toLowerCase().includes(q);
-        const matchCat = (p.categoryLabel || '').toLowerCase().includes(q);
-        const matchDomain = (p.domain || '').toLowerCase().includes(q);
-        const matchSpecs = (p.details || p.specs || []).some((s) => s.toLowerCase().includes(q));
+        const matchName = String(p.name || '').toLowerCase().includes(q);
+        const matchRef = String(p.ref || '').toLowerCase().includes(q);
+        const matchCat = String(p.categoryLabel || '').toLowerCase().includes(q);
+        const matchDomain = String(p.domain || '').toLowerCase().includes(q);
+        const specsList = Array.isArray(p.details)
+          ? p.details
+          : Array.isArray(p.specs)
+          ? p.specs
+          : [];
+        const matchSpecs = specsList.some((s) => String(s || '').toLowerCase().includes(q));
         if (!matchName && !matchRef && !matchCat && !matchDomain && !matchSpecs) return false;
       }
       return true;
@@ -200,14 +208,14 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
           - Texte sur le bouton : « Catégorie »
           - Au clic : affiche toutes les catégories et les boutiques correspondantes
           ========================================================================= */}
-      <section className="pt-1 flex items-center justify-between">
+      <section className="pt-1 flex items-center justify-between gap-2">
         <div className="relative inline-block" ref={categoryDropdownRef}>
           <button
             type="button"
             onClick={() => setIsCategoryDropdownOpen(!isCategoryDropdownOpen)}
-            className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 hover:border-[#d4af37] text-slate-900 shadow-2xs hover:shadow-xs transition-all cursor-pointer text-xs font-bold"
+            className="btn-gold-secondary inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl cursor-pointer text-xs font-bold"
           >
-            <span className="material-symbols-outlined text-[#d4af37] text-sm shrink-0">
+            <span className="material-symbols-outlined text-[#B8860B] text-sm shrink-0">
               category
             </span>
             <span className="font-syne font-extrabold uppercase tracking-wide text-xs">
@@ -315,9 +323,9 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
               disabled={isLoadingProducts}
               title="Recharger les derniers produits, prix et images depuis le serveur"
               aria-label="Actualiser le catalogue"
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 hover:border-[#d4af37] text-slate-700 hover:text-slate-950 text-[11px] font-bold cursor-pointer transition-colors disabled:opacity-60 whitespace-nowrap shrink-0"
+              className="btn-gold-secondary inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
             >
-              <span className={`material-symbols-outlined text-sm ${isLoadingProducts ? 'animate-spin' : ''}`}>
+              <span className={`material-symbols-outlined text-sm text-[#9A6F07] ${isLoadingProducts ? 'animate-spin' : ''}`}>
                 refresh
               </span>
               <span>Actualiser le catalogue</span>
@@ -350,7 +358,7 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
               <button
                 type="button"
                 onClick={() => setIsFlashManagerOpen(true)}
-                className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-[#b48c1e] text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors border border-amber-200/70"
+                className="btn-gold-secondary px-2.5 py-1 rounded-lg text-[#8A6304] text-[10px] font-bold flex items-center gap-1 cursor-pointer"
                 title="Gérer les produits de la Vente Flash"
               >
                 <span className="material-symbols-outlined text-xs">tune</span>
@@ -369,14 +377,16 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
               <div className="animate-flash-scroll flex items-stretch gap-3">
                 {animatedFlashProducts.map((p, idx) => {
                   const displayTitle = formatProductTitle(p.name);
+                  const safePrice = Number(p.price || 0);
+                  const safeOldPrice = typeof p.oldPrice === 'number' ? p.oldPrice : 0;
                   return (
                   <div
                     key={`${p.id}-flash-${idx}`}
                     onClick={() => onSelectProduct(p)}
-                    className="relative w-36 sm:w-44 shrink-0 rounded-2xl bg-white border border-slate-200 hover:border-[#d4af37] p-2.5 shadow-2xs hover:shadow-xs transition-all flex flex-col justify-between group cursor-pointer"
+                    className="relative w-36 sm:w-44 shrink-0 rounded-2xl bg-white border border-[#E6DEC8] hover:border-[#D4AF37] p-2.5 shadow-2xs hover:shadow-md transition-all flex flex-col justify-between group cursor-pointer"
                   >
                     <div className="space-y-1.5">
-                      <div className="aspect-square rounded-xl overflow-hidden bg-slate-50 border border-slate-100 p-2 flex items-center justify-center">
+                      <div className="aspect-square rounded-xl overflow-hidden bg-slate-50 border border-[#ECE6D6] p-2 flex items-center justify-center">
                         <ProductImage
                           product={p}
                           alt={displayTitle}
@@ -384,16 +394,16 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
                         />
                       </div>
 
-                      <div className="flex items-baseline gap-1 text-[11px] font-bold font-mono">
-                        <span className="text-[#b48c1e]">{p.price.toLocaleString('fr-FR')} FCFA</span>
-                        {p.oldPrice && p.oldPrice > p.price && (
+                      <div className="flex items-baseline gap-1 text-[11px] font-bold font-mono tabular-nums">
+                        <span className="text-[#9A6F07]">{safePrice.toLocaleString('fr-FR')} FCFA</span>
+                        {safeOldPrice > safePrice && (
                           <span className="text-[9px] text-slate-400 line-through font-normal">
-                            {p.oldPrice.toLocaleString('fr-FR')} F
+                            {safeOldPrice.toLocaleString('fr-FR')} F
                           </span>
                         )}
                       </div>
 
-                      <h4 className="font-syne text-[11px] font-bold text-slate-900 group-hover:text-[#b48c1e] transition-colors truncate">
+                      <h4 className="font-syne text-[11px] font-bold text-slate-900 group-hover:text-[#9A6F07] transition-colors truncate">
                         {displayTitle}
                       </h4>
                     </div>
@@ -407,17 +417,17 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
       )}
 
       {/* =========================================================================
-          3. CHIPS DE FILTRAGE RAPIDE (EXACTEMENT COMME DANS LA VIDÉO)
+          3. CHIPS DE FILTRAGE RAPIDE
           - Tous | 👑 Premium | 🏷️ Promos | ⚡ Nouveautés
           ========================================================================= */}
       <section className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
         <button
           type="button"
           onClick={() => setQuickFilter('all')}
-          className={`px-3 py-1 rounded-xl text-xs font-bold cursor-pointer transition-all ${
+          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 ${
             quickFilter === 'all'
-              ? 'bg-slate-900 text-white shadow-2xs'
-              : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+              ? 'btn-gold-obsidian'
+              : 'btn-gold-secondary'
           }`}
         >
           Tous
@@ -426,10 +436,10 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
         <button
           type="button"
           onClick={() => setQuickFilter('featured')}
-          className={`px-3 py-1 rounded-xl text-xs font-bold cursor-pointer transition-all flex items-center gap-1 ${
+          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
             quickFilter === 'featured'
-              ? 'bg-[#d4af37] text-slate-950 shadow-2xs font-extrabold'
-              : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+              ? 'btn-gold-prestige font-extrabold'
+              : 'btn-gold-secondary'
           }`}
         >
           <span>👑 Premium</span>
@@ -438,10 +448,10 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
         <button
           type="button"
           onClick={() => setQuickFilter('promos')}
-          className={`px-3 py-1 rounded-xl text-xs font-bold cursor-pointer transition-all flex items-center gap-1 ${
+          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
             quickFilter === 'promos'
-              ? 'bg-amber-100 text-amber-900 border border-amber-300 font-extrabold'
-              : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+              ? 'btn-gold-prestige font-extrabold'
+              : 'btn-gold-secondary'
           }`}
         >
           <span>🏷️ Promos</span>
@@ -450,10 +460,10 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
         <button
           type="button"
           onClick={() => setQuickFilter('new')}
-          className={`px-3 py-1 rounded-xl text-xs font-bold cursor-pointer transition-all flex items-center gap-1 ${
+          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
             quickFilter === 'new'
-              ? 'bg-slate-900 text-white shadow-2xs font-extrabold'
-              : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+              ? 'btn-gold-obsidian font-extrabold'
+              : 'btn-gold-secondary'
           }`}
         >
           <span>⚡ Nouveautés</span>
@@ -518,17 +528,19 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
               const stockStatus = getProductStockStatus(p);
               const canBuy = stockStatus === 'in_stock' || stockStatus === 'on_order';
               const displayTitle = formatProductTitle(p.name);
+              const safePrice = Number(p.price || 0);
+              const safeOldPrice = typeof p.oldPrice === 'number' ? p.oldPrice : 0;
 
               return (
                 <div
                   key={p.id}
-                  className="rounded-2xl bg-white border border-slate-200 hover:border-slate-300 p-2.5 sm:p-3 shadow-2xs hover:shadow-xs transition-all duration-200 flex flex-col justify-between group"
+                  className="rounded-2xl bg-white border border-[#E6DEC8] hover:border-[#D4AF37] p-2.5 sm:p-3 shadow-2xs hover:shadow-md transition-all duration-200 flex flex-col justify-between group"
                 >
                   <div className="space-y-2">
                     {/* Image avec Badge & Drapeau */}
                     <div
                       onClick={() => onSelectProduct(p)}
-                      className="aspect-square rounded-xl overflow-hidden bg-slate-50 border border-slate-100 p-2 flex items-center justify-center cursor-pointer relative"
+                      className="aspect-square rounded-xl overflow-hidden bg-slate-50 border border-[#ECE6D6] p-2 flex items-center justify-center cursor-pointer relative"
                     >
                       <ProductImage
                         product={p}
@@ -557,9 +569,9 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
                       )}
 
                       {/* Badge pourcentage de réduction si prix barré supérieur */}
-                      {p.oldPrice && p.oldPrice > p.price && (
+                      {safeOldPrice > safePrice && safeOldPrice > 0 && (
                         <span className="absolute top-1 right-1 text-[7.5px] font-black text-white bg-red-600 px-1 py-0.2 rounded shadow-xs">
-                          -{Math.round((1 - p.price / p.oldPrice) * 100)}%
+                          -{Math.round((1 - safePrice / safeOldPrice) * 100)}%
                         </span>
                       )}
                     </div>
@@ -567,14 +579,14 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
                     {/* Nom du produit */}
                     <h4
                       onClick={() => onSelectProduct(p)}
-                      className="font-syne text-xs sm:text-sm font-bold text-slate-900 hover:text-[#b48c1e] transition-colors cursor-pointer line-clamp-2 leading-tight"
+                      className="font-syne text-xs sm:text-sm font-bold text-slate-900 hover:text-[#9A6F07] transition-colors cursor-pointer line-clamp-2 leading-tight"
                     >
                       {displayTitle}
                     </h4>
 
                     {/* Étiquette Boutique d'appartenance */}
                     <div className="text-[10px] text-slate-500 font-medium flex items-center gap-1 truncate">
-                      <span className="material-symbols-outlined text-[11px] text-slate-400">storefront</span>
+                      <span className="material-symbols-outlined text-[11px] text-[#B8860B]">storefront</span>
                       <span className="truncate">{getBoutiqueLabel(p.domain)}</span>
                     </div>
 
@@ -582,11 +594,11 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
                     <div className="flex items-center justify-between pt-0.5">
                       <div className="flex items-baseline gap-1.5 flex-wrap">
                         <span className="font-syne text-xs sm:text-sm font-black text-slate-950 font-mono tabular-nums">
-                          {p.price.toLocaleString('fr-FR')} <span className="text-[9px] font-normal text-slate-500 font-sans">FCFA</span>
+                          {safePrice.toLocaleString('fr-FR')} <span className="text-[9px] font-normal text-slate-500 font-sans">FCFA</span>
                         </span>
-                        {p.oldPrice && p.oldPrice > p.price && (
+                        {safeOldPrice > safePrice && (
                           <span className="text-[10px] font-semibold text-slate-400 line-through font-mono tabular-nums">
-                            {p.oldPrice.toLocaleString('fr-FR')} F
+                            {safeOldPrice.toLocaleString('fr-FR')} F
                           </span>
                         )}
                       </div>
@@ -605,13 +617,13 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
                     </div>
                   </div>
 
-                  {/* Action Acheter sur WhatsApp (Modèle officiel WhatsApp) */}
-                  <div className="pt-2 border-t border-slate-100 mt-2 flex items-center gap-1.5">
+                  {/* Action Acheter sur WhatsApp (Modèle officiel WhatsApp avec bordure or brillante) */}
+                  <div className="pt-2 border-t border-[#ECE6D6] mt-2 flex items-center gap-1.5">
                     <a
                       href={buildBoutiqueWhatsAppUrl(p)}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="min-w-0 min-h-9 flex-1 px-3 rounded-xl font-bold text-xs uppercase tracking-wide inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all duration-200 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2 bg-[#25D366] hover:bg-[#1faa53] text-white shadow-sm hover:shadow-md"
+                      className="btn-gold-whatsapp min-w-0 min-h-9 flex-1 px-3 rounded-xl text-xs uppercase tracking-wide inline-flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2"
                       title={`Acheter sur WhatsApp • ${getBoutiqueLabel(p.domain)}`}
                     >
                       <svg className="w-3.5 h-3.5 fill-current shrink-0" viewBox="0 0 24 24">
@@ -626,7 +638,7 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
                         if (canBuy) onAddToCart(p);
                       }}
                       disabled={!canBuy}
-                      className="shrink-0 w-9 h-9 rounded-xl border border-slate-200 bg-white hover:bg-amber-50 hover:border-amber-300 text-amber-900 disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400 flex items-center justify-center cursor-pointer transition-all duration-200 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2 shadow-sm"
+                      className="btn-gold-secondary shrink-0 w-9 h-9 rounded-xl text-[#8A6304] disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400 disabled:shadow-none flex items-center justify-center cursor-pointer active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2"
                       title={canBuy ? 'Ajouter au panier' : 'Produit indisponible'}
                       aria-label={canBuy ? `Ajouter ${displayTitle} au panier` : `${displayTitle} indisponible`}
                     >
@@ -655,7 +667,7 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
           <button
             type="button"
             onClick={() => onGoTab('solutions')}
-            className="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-[#b48c1e] text-white hover:text-slate-950 font-bold text-[10px] uppercase tracking-wide flex items-center gap-1 shadow-2xs cursor-pointer transition-all shrink-0"
+            className="btn-gold-prestige px-3 py-1.5 rounded-lg text-[10px] uppercase tracking-wide flex items-center gap-1 cursor-pointer shrink-0"
           >
             <span>Accéder à l'Académie</span>
             <span className="material-symbols-outlined text-[12px]">arrow_forward</span>
@@ -668,10 +680,10 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
               <div
                 key={c.id}
                 onClick={() => onGoTab('solutions')}
-                className="p-2 rounded-lg bg-white border border-slate-200 hover:border-[#d4af37] transition-all cursor-pointer space-y-0.5 shadow-2xs"
+                className="p-2 rounded-lg bg-white border border-[#E6DEC8] hover:border-[#D4AF37] transition-all cursor-pointer space-y-0.5 shadow-2xs"
               >
                 <div className="flex items-center justify-between text-[9px] font-mono">
-                  <span className="font-bold text-[#b48c1e] uppercase truncate mr-1">
+                  <span className="font-bold text-[#9A6F07] uppercase truncate mr-1">
                     {c.category}
                   </span>
                   {c.duration && <span className="text-slate-400 shrink-0">{c.duration}</span>}
@@ -690,16 +702,16 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
       </section>
 
       {/* =========================================================================
-          7. BOUTON FLOTTANT DOCK MARKETPLACE (RÉFÉRENCE VIDÉO - BAS DE L'ÉCRAN)
+          7. BOUTON FLOTTANT DOCK MARKETPLACE
           [ ⊞ Grille | ≡ Liste | 🏪 Boutiques ]
           ========================================================================= */}
-      <div className="fixed bottom-14 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 p-1.5 rounded-full bg-white/95 backdrop-blur-md border border-slate-300 shadow-lg text-xs font-bold">
+      <div className="fixed bottom-14 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 p-1.5 rounded-full bg-white/95 backdrop-blur-md border border-[#D4AF37]/80 shadow-[0_6px_20px_rgba(17,18,21,0.14)] text-xs font-bold">
         <button
           type="button"
           onClick={() => setViewMode('grid')}
           aria-label="Affichage Grille"
           className={`p-1.5 rounded-full cursor-pointer transition-all ${
-            viewMode === 'grid' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'
+            viewMode === 'grid' ? 'bg-slate-900 text-[#E6C25A] border border-[#D4AF37]' : 'text-slate-600 hover:text-slate-900'
           }`}
           title="Affichage 2 colonnes"
         >
@@ -711,22 +723,22 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
           onClick={() => setViewMode('list')}
           aria-label="Affichage Liste"
           className={`p-1.5 rounded-full cursor-pointer transition-all ${
-            viewMode === 'list' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'
+            viewMode === 'list' ? 'bg-slate-900 text-[#E6C25A] border border-[#D4AF37]' : 'text-slate-600 hover:text-slate-900'
           }`}
           title="Affichage Liste"
         >
           <span className="material-symbols-outlined text-base">format_list_bulleted</span>
         </button>
 
-        <div className="w-px h-4 bg-slate-200 mx-0.5"></div>
+        <div className="w-px h-4 bg-[#E6DEC8] mx-0.5"></div>
 
         <button
           type="button"
           onClick={() => onGoTab('boutiques')}
-          className="px-3 py-1 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 flex items-center gap-1 cursor-pointer transition-all"
+          className="btn-gold-whatsapp px-3 py-1 rounded-full flex items-center gap-1 cursor-pointer"
           title="Voir les boutiques"
         >
-          <span className="material-symbols-outlined text-sm text-emerald-600">storefront</span>
+          <span className="material-symbols-outlined text-sm text-white">storefront</span>
           <span className="font-extrabold text-[11px]">Boutiques</span>
         </button>
       </div>
@@ -734,14 +746,14 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
       {/* =========================================================================
           8. PIED DE PAGE : UNIQUEMENT LES 3 ICÔNES OFFICIELLES
           ========================================================================= */}
-      <footer className="pt-4 border-t border-slate-200 text-center space-y-3">
+      <footer className="pt-4 border-t border-[#E6DEC8] text-center space-y-3">
         <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-4">
           <a
             href={SOCIAL_LINKS.facebook}
             target="_blank"
             rel="noopener noreferrer"
             aria-label="Facebook Officiel"
-            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 hover:text-slate-950 text-xs font-bold transition-all shadow-2xs"
+            className="btn-gold-secondary flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold"
           >
             <svg className="w-3.5 h-3.5 fill-current text-blue-600" viewBox="0 0 24 24">
               <path d="M22 12c0-5.52-4.48-10-10-10S2 6.48 2 12c0 4.84 3.44 8.87 8 9.8V15H8v-3h2V9.5C10 7.57 11.57 6 13.5 6H16v3h-2c-.55 0-1 .45-1 1v2h3v3h-3v6.95C18.05 21.45 22 17.19 22 12z" />
@@ -754,7 +766,7 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
             target="_blank"
             rel="noopener noreferrer"
             aria-label="TikTok Officiel"
-            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 hover:text-slate-950 text-xs font-bold transition-all shadow-2xs"
+            className="btn-gold-secondary flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold"
           >
             <svg className="w-3.5 h-3.5 fill-current text-slate-900" viewBox="0 0 24 24">
               <path d="M12.53.02C13.84 0 15.14.01 16.44 0c.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.93-.01 2.92.01 5.84-.02 8.75-.08 1.4-.54 2.79-1.35 3.94-1.31 1.92-3.58 3.17-5.91 3.21-1.43.08-2.86-.31-4.08-1.03-2.02-1.19-3.44-3.37-3.65-5.71-.02-.5-.03-1-.01-1.49.18-1.9 1.12-3.72 2.58-4.96 1.66-1.44 3.98-2.13 6.15-1.72.02 1.48-.04 2.96-.04 4.44-.99-.32-2.15-.23-3.02.37-.63.41-1.11 1.04-1.36 1.75-.21.51-.24 1.07-.14 1.61.24 1.64 1.82 3.02 3.5 2.87 1.12-.01 2.19-.66 2.77-1.61.19-.33.4-.67.41-1.06.1-3.48.07-6.96.08-10.44V.02z" />
@@ -767,7 +779,7 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
             target="_blank"
             rel="noopener noreferrer"
             aria-label="Chaîne YouTube"
-            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 hover:text-slate-950 text-xs font-bold transition-all shadow-2xs"
+            className="btn-gold-secondary flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold"
           >
             <svg className="w-3.5 h-3.5 fill-current text-red-600" viewBox="0 0 24 24">
               <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z" />
@@ -832,8 +844,8 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
                       </div>
                       <div className="min-w-0">
                         <div className="font-bold text-xs text-slate-900 truncate">{displayTitle}</div>
-                        <div className="text-[10px] text-slate-500 font-mono">
-                          {prod.ref} · {prod.price.toLocaleString('fr-FR')} FCFA
+                        <div className="text-[10px] text-slate-500 font-mono tabular-nums">
+                          {prod.ref} · {Number(prod.price || 0).toLocaleString('fr-FR')} FCFA
                         </div>
                       </div>
                     </div>
@@ -841,10 +853,10 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
                     <button
                       type="button"
                       onClick={() => toggleProductFlash(prod)}
-                      className={`px-3 py-1 rounded-lg font-bold text-xs flex items-center gap-1 cursor-pointer transition-colors shrink-0 ${
+                      className={`px-3 py-1 rounded-lg font-bold text-xs flex items-center gap-1 cursor-pointer shrink-0 ${
                         prod.isFlashSale
-                          ? 'bg-[#d4af37] text-slate-950 shadow-2xs font-extrabold'
-                          : 'bg-slate-100 hover:bg-amber-50 text-slate-700 hover:text-[#b48c1e]'
+                          ? 'btn-gold-prestige font-extrabold'
+                          : 'btn-gold-secondary'
                       }`}
                     >
                       <span className="material-symbols-outlined text-xs">
@@ -865,7 +877,7 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
               <button
                 type="button"
                 onClick={() => setIsFlashManagerOpen(false)}
-                className="px-5 py-2 rounded-full bg-slate-950 hover:bg-slate-800 text-white font-bold text-xs cursor-pointer transition-colors"
+                className="btn-gold-obsidian px-5 py-2 rounded-full font-bold text-xs cursor-pointer"
               >
                 Terminer
               </button>

@@ -122,6 +122,12 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
   onOpenEnrollModal,
   onRefreshEnrollments
 }) => {
+  const safeCourses = useMemo(() => (Array.isArray(courses) ? courses : []), [courses]);
+  const safeEnrollments = useMemo(
+    () => (Array.isArray(enrollments) ? enrollments : []),
+    [enrollments]
+  );
+
   const mainParsed = useMemo(() => parseVideoSource(formationsVideoUrl), [formationsVideoUrl]);
   const [mainVideoSrc, setMainVideoSrc] = useState<string>(mainParsed.cleanUrl);
   const [mainVideoError, setMainVideoError] = useState(false);
@@ -133,12 +139,13 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
 
   const publishedCourses = useMemo(
     () =>
-      courses.filter(
+      safeCourses.filter(
         (c) =>
+          c &&
           (!c.status || c.status === 'published') &&
           (c as { isPublished?: boolean }).isPublished !== false
       ),
-    [courses]
+    [safeCourses]
   );
 
   // Marquee pause state (hover + finger touch) & strictly click-driven excerpt selection
@@ -231,7 +238,7 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
   };
 
   const selectedEnrollment = selectedCourse
-    ? getLatestEnrollmentForCourse(enrollments, selectedCourse.id)
+    ? getLatestEnrollmentForCourse(safeEnrollments, selectedCourse.id)
     : null;
   const selectedExcerpt = selectedCourse
     ? parseOptionalExcerptVideo(selectedCourse.videoUrl)
@@ -241,14 +248,14 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
     const seen = new Set<string>();
     const list: Array<{ course: Course; enrollment: CourseEnrollment }> = [];
     for (const course of publishedCourses) {
-      const enr = getLatestEnrollmentForCourse(enrollments, course.id);
+      const enr = getLatestEnrollmentForCourse(safeEnrollments, course.id);
       if (enr && (enr.status === 'Confirmé' || enr.status === 'En attente') && !seen.has(course.id)) {
         seen.add(course.id);
         list.push({ course, enrollment: enr });
       }
     }
     return list;
-  }, [publishedCourses, enrollments]);
+  }, [publishedCourses, safeEnrollments]);
 
   return (
     <div className="max-w-5xl mx-auto space-y-6 pb-14 text-slate-900 font-sans animate-fadeIn">
@@ -299,7 +306,7 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
                   setMainVideoError(false);
                   setMainVideoSrc(DEFAULT_MAIN_VIDEO);
                 }}
-                className="px-3.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-semibold cursor-pointer"
+                className="btn-gold-prestige px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer"
               >
                 Recharger la vidéo
               </button>
@@ -357,10 +364,10 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
                     key={`${course.id}-${idx}`}
                     type="button"
                     onClick={() => setSelectedCourseId(course.id)}
-                    className={`w-64 sm:w-72 shrink-0 rounded-xl border overflow-hidden text-left bg-white transition-colors cursor-pointer focus:outline-none ${
+                    className={`w-64 sm:w-72 shrink-0 rounded-xl border overflow-hidden text-left bg-white transition-all cursor-pointer focus:outline-none ${
                       isSelected
-                        ? 'border-[#0284c7] ring-2 ring-[#0284c7]/25'
-                        : 'border-slate-200 hover:border-slate-300'
+                        ? 'border-[#D4AF37] ring-2 ring-[#D4AF37]/30 shadow-[0_4px_14px_rgba(212,175,55,0.18)]'
+                        : 'border-[#E6DEC8] hover:border-[#D4AF37]'
                     }`}
                   >
                     <div className="aspect-video w-full bg-slate-950 overflow-hidden relative">
@@ -417,7 +424,7 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
             <button
               type="button"
               onClick={() => setSelectedCourseId(null)}
-              className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 text-xs font-medium cursor-pointer shrink-0"
+              className="btn-gold-secondary px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer shrink-0"
             >
               Fermer
             </button>
@@ -568,7 +575,7 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
                       href={safeSelectedAccessUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="px-4 py-2 rounded-lg bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                      className="btn-gold-prestige px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
                     >
                       <span className="material-symbols-outlined text-sm">open_in_new</span>
                       <span>Suivre la formation</span>
@@ -578,9 +585,9 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
                       onClick={() =>
                         handleCopyAccessUrl(selectedCourse.id, safeSelectedAccessUrl)
                       }
-                      className="px-3.5 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                      className="btn-gold-secondary px-3.5 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                     >
-                      <span className="material-symbols-outlined text-sm">
+                      <span className="material-symbols-outlined text-sm text-[#9A6F07]">
                         {copiedCourseId === selectedCourse.id ? 'check' : 'content_copy'}
                       </span>
                       <span>
@@ -606,7 +613,7 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
                   <button
                     type="button"
                     onClick={() => onOpenEnrollModal(selectedCourse)}
-                    className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                    className="btn-gold-obsidian px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap"
                   >
                     Finaliser
                   </button>
@@ -615,7 +622,7 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
                       type="button"
                       onClick={() => handleRefreshSingle(selectedCourse.id)}
                       disabled={refreshingCourseId === selectedCourse.id}
-                      className="px-3.5 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                      className="btn-gold-secondary px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap"
                     >
                       {refreshingCourseId === selectedCourse.id ? 'Actualisation...' : 'Actualiser'}
                     </button>
@@ -682,7 +689,7 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
                         href={safeAccessUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="px-4 py-2 rounded-lg bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                        className="btn-gold-prestige px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
                       >
                         <span className="material-symbols-outlined text-sm">open_in_new</span>
                         <span>Suivre la formation</span>
@@ -690,7 +697,7 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
                       <button
                         type="button"
                         onClick={() => handleCopyAccessUrl(course.id, safeAccessUrl)}
-                        className="px-3.5 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                        className="btn-gold-secondary px-3.5 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                       >
                         <span>
                           {copiedCourseId === course.id ? 'Lien copié' : 'Copier le lien'}
@@ -702,7 +709,7 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
                       <button
                         type="button"
                         onClick={() => onOpenEnrollModal(course)}
-                        className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                        className="btn-gold-obsidian px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap"
                       >
                         Finaliser
                       </button>
@@ -711,7 +718,7 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
                           type="button"
                           onClick={() => handleRefreshSingle(course.id)}
                           disabled={refreshingCourseId === course.id}
-                          className="px-3.5 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                          className="btn-gold-secondary px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap"
                         >
                           {refreshingCourseId === course.id ? 'Actualisation...' : 'Actualiser'}
                         </button>

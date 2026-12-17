@@ -58,10 +58,12 @@ export const BoutiquesDirectory: React.FC<BoutiquesDirectoryProps> = ({
     setEditingBoutique(null);
   };
 
+  const safeBoutiques = Array.isArray(boutiques) ? boutiques : MARKETPLACE_BOUTIQUES;
+
   return (
     <div className="space-y-4 animate-fadeIn pb-12">
       {/* En-tête épuré de la page des boutiques */}
-      <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
+      <div className="flex items-center justify-between border-b border-[#E6DEC8] pb-2.5">
         <div className="flex items-center gap-2">
           <span className="material-symbols-outlined text-[#d4af37] text-xl">
             storefront
@@ -78,26 +80,26 @@ export const BoutiquesDirectory: React.FC<BoutiquesDirectoryProps> = ({
               disabled={isRefreshing}
               title="Actualiser les données des boutiques et du catalogue"
               aria-label="Actualiser le catalogue"
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 hover:text-slate-950 text-[11px] font-bold cursor-pointer transition-colors disabled:opacity-60 whitespace-nowrap"
+              className="btn-gold-secondary inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-bold cursor-pointer disabled:opacity-60 whitespace-nowrap"
             >
-              <span className={`material-symbols-outlined text-sm ${isRefreshing ? 'animate-spin' : ''}`}>
+              <span className={`material-symbols-outlined text-sm text-[#9A6F07] ${isRefreshing ? 'animate-spin' : ''}`}>
                 refresh
               </span>
               <span className="hidden sm:inline">Actualiser le catalogue</span>
               <span className="sm:hidden">Actualiser</span>
             </button>
           )}
-          <span className="text-[11px] font-mono text-slate-400 font-medium">
-            {boutiques.length} boutiques officielles
+          <span className="text-[11px] font-mono text-slate-400 font-medium tabular-nums">
+            {safeBoutiques.length} boutiques officielles
           </span>
         </div>
       </div>
 
-      {/* GRILLE 2 COLONNES SUR MOBILE (RÉFÉRENCE VISUELLE EXACTE) */}
+      {/* GRILLE 2 COLONNES SUR MOBILE */}
       <div className="grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4">
-        {boutiques.map((b) => {
+        {safeBoutiques.map((b) => {
           const isSelected = currentBoutique === b.category;
-          const cleanName = b.name.replace(/^ELECTRO-MEN\s*/i, '').trim();
+          const cleanName = String(b.name || '').replace(/^ELECTRO-MEN\s*/i, '').trim();
 
           return (
             <div
@@ -105,8 +107,8 @@ export const BoutiquesDirectory: React.FC<BoutiquesDirectoryProps> = ({
               onClick={() => onSelectBoutique(b.tabId)}
               className={`group relative rounded-2xl bg-white p-3.5 sm:p-5 flex flex-col justify-between text-center cursor-pointer transition-all duration-200 active:scale-95 ${
                 isSelected
-                  ? 'border-2 border-[#d4af37] shadow-sm bg-amber-50/10'
-                  : 'border border-slate-200/90 shadow-2xs hover:shadow-md hover:border-[#d4af37]'
+                  ? 'border-2 border-[#D4AF37] shadow-[0_4px_16px_rgba(212,175,55,0.2)] bg-[#FBF7EC]/30'
+                  : 'border border-[#E6DEC8] shadow-2xs hover:shadow-md hover:border-[#D4AF37]'
               }`}
             >
               {/* Drapeau Pays dans le coin supérieur (défini par l'administrateur, strictement en lecture seule pour les clients) */}
@@ -290,14 +292,14 @@ export const BoutiquesDirectory: React.FC<BoutiquesDirectoryProps> = ({
               <button
                 type="button"
                 onClick={() => setEditingBoutique(null)}
-                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer transition-colors"
+                className="btn-gold-secondary px-4 py-2 rounded-xl text-xs font-bold cursor-pointer"
               >
                 Annuler
               </button>
               <button
                 type="button"
                 onClick={() => handleApplyFlag(customFlagInput || '🇧🇫', customCountryInput || 'Burkina Faso')}
-                className="px-5 py-2 rounded-xl bg-slate-950 hover:bg-[#b48c1e] text-white hover:text-slate-950 font-bold text-xs uppercase tracking-wide cursor-pointer transition-all shadow-xs"
+                className="btn-gold-prestige px-5 py-2 rounded-xl text-xs uppercase tracking-wide cursor-pointer"
               >
                 Enregistrer le drapeau
               </button>
