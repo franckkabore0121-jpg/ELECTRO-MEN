@@ -9,6 +9,8 @@ import type {
   Product
 } from '../data/mockData.ts';
 import {
+  SITE_SUPABASE_PRODUCT_ALLOWLIST,
+  buildSiteSupabaseProductPayload,
   createSiteSupabaseClient,
   deleteActivityFromSiteSupabase,
   deleteBoutiqueFromSiteSupabase,
@@ -22,12 +24,14 @@ import {
   fetchDocumentsFromSiteSupabase,
   fetchOperationsFromSiteSupabase,
   fetchProductsFromSiteSupabase,
+  getIgnoredSiteSupabaseProductColumns,
   getProductPublicationBadge,
   getProductPublicationDestinations,
   getPublicationBadge,
   mergeAdminCatalogProducts,
   mergeAdminEntitiesByDestination,
   normalizeSiteSupabaseProductRow,
+  resetIgnoredSiteSupabaseProductColumns,
   saveActivityToSiteSupabase,
   saveBoutiqueToSiteSupabase,
   saveCourseToSiteSupabase,
@@ -404,18 +408,45 @@ describe('siteSupabase secondary client and destination helpers', () => {
     await expect(deleteBoutiqueFromSiteSupabase('btq-1', failingClient)).rejects.toThrow(/NetworkError/i);
   });
 
-  it('includes real datasheetUrl/pdfUrl in siteSupabase payloads without inventing missing fields and retries safely if empty optional column is missing', async () => {
+  it('builds a strict snake_case allowlist payload with zero camelCase keys and real datasheet/PDF URLs', () => {
+    resetIgnoredSiteSupabaseProductColumns();
     const withDatasheet = buildSampleProduct({
       id: 'p-doc-1',
+      name: 'Onduleur Hybride 5 kVA',
+      category: 'energie',
+      categoryLabel: 'Énergie Solaire',
       datasheetUrl: 'https://cdn.example.com/onduleur-5kva.pdf',
+      videoUrl: 'https://youtu.be/demo123',
       description: '',
-      specs: []
+      specs: ['5000W', '48V'],
+      details: ['MPPT 100A'],
+      isPromo: true,
+      isNew: true,
+      isPremium: true,
+      isFlashSale: true
     });
-    const payload = toSiteSupabaseProductPayload(withDatasheet);
-    expect(payload.datasheetUrl).toBe('https://cdn.example.com/onduleur-5kva.pdf');
-    expect(payload.pdfUrl).toBe('https://cdn.example.com/onduleur-5kva.pdf');
+    const payload = buildSiteSupabaseProductPayload(withDatasheet);
+    const keys = Object.keys(payload).sort();
+    expect(keys).toEqual([...SITE_SUPABASE_PRODUCT_ALLOWLIST].sort());
+    expect('categoryLabel' in payload).toBe(false);
+    expect('datasheetUrl' in payload).toBe(false);
+    expect('pdfUrl' in payload).toBe(false);
+    expect('videoUrl' in payload).toBe(false);
+    expect('isPromo' in payload).toBe(false);
+    expect('updatedAt' in payload).toBe(false);
+
+    expect(payload.slug).toBe('onduleur-hybride-5-kva');
+    expect(payload.category).toBe('energie');
+    expect(payload.category_label).toBe('Énergie Solaire');
+    expect(payload.datasheet_url).toBe('https://cdn.example.com/onduleur-5kva.pdf');
+    expect(payload.pdf_url).toBe('https://cdn.example.com/onduleur-5kva.pdf');
+    expect(payload.video_url).toBe('https://youtu.be/demo123');
+    expect(payload.image_url).toBeNull();
     expect(payload.description).toBe('');
-    expect(payload.specs).toEqual([]);
+    expect(payload.is_promo).toBe(true);
+    expect(payload.is_new).toBe(true);
+    expect(payload.is_premium).toBe(true);
+    expect(payload.flash_sale).toBe(true);
 
     const row = normalizeSiteSupabaseProductRow({
       ...payload,
@@ -425,33 +456,104 @@ describe('siteSupabase secondary client and destination helpers', () => {
     expect(row?.datasheetUrl).toBe('https://cdn.example.com/onduleur-5kva.pdf');
     expect(row?.description).toBe('');
     expect(row?.specs).toEqual([]);
-
-    // Retry succeeds when an optional empty column (e.g. homeOrder = null) is absent on remote schema
-    let callCount = 0;
-    const retryFromMock = vi.fn().mockImplementation(() => ({
-      upsert: vi.fn().mockImplementation((submitted: Record<string, unknown>) => ({
-        select: vi.fn().mockReturnValue({
-          maybeSingle: vi.fn().mockImplementation(async () => {
-            callCount += 1;
-            if (callCount === 1 && 'homeOrder' in submitted) {
-              return {
-                data: null,
-                error: { code: 'PGRST204', message: "Could not find the 'homeOrder' column of 'products' in the schema cache" }
-              };
-            }
-            return { data: submitted, error: null };
-          })
-        })
-      }))
-    }));
-    const retryClient = { from: retryFromMock } as unknown as SupabaseClient;
-    const withoutDatasheet = buildSampleProduct({ id: 'p-nodoc-1', datasheetUrl: undefined });
-    const savedAfterRetry = await saveProductToSiteSupabase(withoutDatasheet, retryClient);
-    expect(callCount).toBe(2);
-    expect(savedAfterRetry.id).toBe('p-nodoc-1');
   });
 
-  it('surfaces real Supabase error code/message/details on delete 42501 without mislabeling as network error', async () => {
+  it('auto-adapts to PGRST204 missing columns in a session Set (max 6 attempts) without failing the save', async () => {
+    resetIgnoredSiteSupabaseProductColumns();
+    const submittedPayloads: Record<string, unknown>[] = [];
+    const onSchemaWarning = vi.fn();
+
+    const retryFromMock = vi.fn().mockImplementation(() => ({
+      upsert: vi.fn().mockImplementation((submitted: Record<string, unknown>) => {
+        submittedPayloads.push({ ...submitted });
+        return {
+          select: vi.fn().mockReturnValue({
+            maybeSingle: vi.fn().mockImplementation(async () => {
+              if ('category_label' in submitted) {
+                return {
+                  data: null,
+                  error: {
+                    code: 'PGRST204',
+                    message: "Could not find the 'category_label' column of 'products' in the schema cache"
+                  }
+                };
+              }
+              if ('flash_sale' in submitted) {
+                return {
+                  data: null,
+                  error: {
+                    code: 'PGRST204',
+                    message: "Could not find the 'flash_sale' column of 'products' in the schema cache"
+                  }
+                };
+              }
+              return { data: submitted, error: null };
+            })
+          })
+        };
+      })
+    }));
+
+    const retryClient = { from: retryFromMock } as unknown as SupabaseClient;
+    const saved = await saveProductToSiteSupabase(
+      buildSampleProduct({ id: 'p-adapt-1', categoryLabel: 'Énergie' }),
+      retryClient,
+      { onSchemaWarning }
+    );
+
+    expect(submittedPayloads).toHaveLength(3);
+    expect(saved.id).toBe('p-adapt-1');
+    expect(saved.publishedOnWebsite).toBe(true);
+    expect(getIgnoredSiteSupabaseProductColumns()).toEqual(['category_label', 'flash_sale']);
+    expect(onSchemaWarning).toHaveBeenCalledTimes(1);
+    expect(onSchemaWarning.mock.calls[0][0]).toContain("NOTIFY pgrst, 'reload schema';");
+
+    // Next save immediately omits remembered missing columns on first attempt
+    submittedPayloads.length = 0;
+    await saveProductToSiteSupabase(
+      buildSampleProduct({ id: 'p-adapt-2', categoryLabel: 'Solaire' }),
+      retryClient
+    );
+    expect(submittedPayloads).toHaveLength(1);
+    expect('category_label' in submittedPayloads[0]).toBe(false);
+    expect('flash_sale' in submittedPayloads[0]).toBe(false);
+
+    resetIgnoredSiteSupabaseProductColumns();
+  });
+
+  it('caps PGRST204 adaptive retries at 6 attempts and surfaces NOTIFY pgrst hint on exhaustion', async () => {
+    resetIgnoredSiteSupabaseProductColumns();
+    const missingOrder = ['slug', 'category_label', 'flash_sale', 'video_url', 'datasheet_url', 'pdf_url', 'specs'];
+    let callCount = 0;
+    const exhaustiveClient = {
+      from: vi.fn().mockImplementation(() => ({
+        upsert: vi.fn().mockImplementation((submitted: Record<string, unknown>) => ({
+          select: vi.fn().mockReturnValue({
+            maybeSingle: vi.fn().mockImplementation(async () => {
+              callCount += 1;
+              const col = missingOrder.find((c) => c in submitted);
+              return {
+                data: null,
+                error: {
+                  code: 'PGRST204',
+                  message: `Could not find the '${col}' column of 'products' in the schema cache`
+                }
+              };
+            })
+          })
+        }))
+      }))
+    } as unknown as SupabaseClient;
+
+    await expect(
+      saveProductToSiteSupabase(buildSampleProduct({ id: 'p-exhaust-1' }), exhaustiveClient)
+    ).rejects.toThrow(/NOTIFY pgrst, 'reload schema';/i);
+    expect(callCount).toBe(6);
+
+    resetIgnoredSiteSupabaseProductColumns();
+  });
+
+  it('surfaces explicit GRANT DELETE, RLS and URL/key guidance on DELETE 42501 without mislabeling as network error', async () => {
     const rlsClient = {
       from: vi.fn().mockReturnValue({
         delete: vi.fn().mockReturnValue({
@@ -476,45 +578,20 @@ describe('siteSupabase secondary client and destination helpers', () => {
       expect(msg).toContain('permission denied for table products');
       expect(msg).toContain('code: 42501');
       expect(msg).toContain('RLS policy forbids anon delete');
+      expect(msg).toContain('GRANT DELETE');
+      expect(msg).toContain('RLS');
+      expect(msg).toContain('VITE_SITE_SUPABASE_URL');
+      expect(msg).toContain('VITE_SITE_SUPABASE_ANON_KEY');
       expect(msg).not.toContain('Erreur réseau');
     }
   });
 
-  it('never intercepts category PGRST204 with a fake missing-column diagnosis and provides a valid domain fallback when category is empty', async () => {
+  it('uses product domain fallback when category is empty and preserves strict snake_case alias compatibility', () => {
     const emptyCategoryPayload = toSiteSupabaseProductPayload(
       buildSampleProduct({ category: '', domain: 'electrotechnique' })
     );
     expect(emptyCategoryPayload.category).toBe('electrotechnique');
-
-    const schemaCacheClient = {
-      from: vi.fn().mockReturnValue({
-        upsert: vi.fn().mockReturnValue({
-          select: vi.fn().mockReturnValue({
-            maybeSingle: vi.fn().mockResolvedValue({
-              data: null,
-              error: {
-                code: 'PGRST204',
-                message: "Could not find the 'category' column of 'products' in the schema cache",
-                details: 'schema cache outdated',
-                hint: null
-              }
-            })
-          })
-        })
-      })
-    } as unknown as SupabaseClient;
-
-    try {
-      await saveProductToSiteSupabase(buildSampleProduct({ id: 'prod-cat-1' }), schemaCacheClient);
-      expect.fail('Expected saveProductToSiteSupabase to throw');
-    } catch (err) {
-      const msg = (err as Error).message;
-      expect(msg).toContain("Could not find the 'category' column of 'products' in the schema cache");
-      expect(msg).toContain('code: PGRST204');
-      expect(msg).toContain('schema cache outdated');
-      expect(msg).not.toContain('est absente de la table products');
-      expect(msg).not.toContain('Erreur réseau');
-    }
+    expect('categoryLabel' in emptyCategoryPayload).toBe(false);
   });
 });
 

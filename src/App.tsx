@@ -2635,7 +2635,11 @@ export default function App() {
 
     if (effectiveTargets.website) {
       try {
-        const savedSiteProd = await saveProductToSiteSupabase(cleanUpdated);
+        const savedSiteProd = await saveProductToSiteSupabase(cleanUpdated, undefined, {
+          onSchemaWarning: (warningMsg) => {
+            alert(warningMsg);
+          }
+        });
         setSiteProducts((prev) => {
           const exists = prev.some((p) => p.id === savedSiteProd.id);
           return exists
@@ -2645,6 +2649,12 @@ export default function App() {
       } catch (err) {
         setSiteProducts(previousSite);
         const msg = err instanceof Error ? err.message : 'Erreur lors de la mise à jour sur siteSupabase.';
+        if (effectiveTargets.mobile) {
+          alert(
+            `Le produit a bien été enregistré sur l’application mobile, mais la synchronisation vers siteSupabase a échoué.\n${msg}`
+          );
+          return;
+        }
         alert(msg);
         throw err instanceof Error ? err : new Error(msg);
       }
@@ -2722,7 +2732,11 @@ export default function App() {
 
     if (effectiveTargets.website) {
       try {
-        const savedSiteProd = await saveProductToSiteSupabase(persistedProduct);
+        const savedSiteProd = await saveProductToSiteSupabase(persistedProduct, undefined, {
+          onSchemaWarning: (warningMsg) => {
+            alert(warningMsg);
+          }
+        });
         setSiteProducts((prev) => [
           savedSiteProd,
           ...prev.filter((p) => p.id !== savedSiteProd.id)
@@ -2730,6 +2744,12 @@ export default function App() {
       } catch (err) {
         setSiteProducts(previousSite);
         const msg = err instanceof Error ? err.message : 'Erreur lors de la publication sur siteSupabase.';
+        if (effectiveTargets.mobile) {
+          alert(
+            `Le produit a bien été enregistré sur l’application mobile, mais la publication vers siteSupabase a échoué.\n${msg}`
+          );
+          return;
+        }
         alert(msg);
         throw err instanceof Error ? err : new Error(msg);
       }
@@ -2786,9 +2806,14 @@ export default function App() {
         await deleteProductFromSiteSupabase(id);
         setSiteProducts((prev) => prev.filter((p) => p.id !== id));
       } catch (err) {
-        throw err instanceof Error
-          ? err
-          : new Error('Erreur lors de la suppression sur siteSupabase.');
+        const msg = err instanceof Error ? err.message : 'Erreur lors de la suppression sur siteSupabase.';
+        if (effectiveTargets.mobile) {
+          alert(
+            `Le produit a bien été supprimé de l’application mobile, mais la suppression sur siteSupabase a échoué.\n${msg}`
+          );
+          return true;
+        }
+        throw err instanceof Error ? err : new Error(msg);
       }
     }
 
