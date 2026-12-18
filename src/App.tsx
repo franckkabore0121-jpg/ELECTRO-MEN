@@ -246,6 +246,15 @@ export default function App() {
     return !isCatalogCacheFresh();
   });
   const [productsLoadError, setProductsLoadError] = useState<string | null>(null);
+  const [syncWarningToast, setSyncWarningToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!syncWarningToast) return;
+    const timer = window.setTimeout(() => {
+      setSyncWarningToast(null);
+    }, 9000);
+    return () => window.clearTimeout(timer);
+  }, [syncWarningToast]);
 
   const fetchSiteProductsNow = useCallback(async () => {
     if (!siteSupabaseConfigured) {
@@ -2637,7 +2646,7 @@ export default function App() {
       try {
         const savedSiteProd = await saveProductToSiteSupabase(cleanUpdated, undefined, {
           onSchemaWarning: (warningMsg) => {
-            alert(warningMsg);
+            setSyncWarningToast(warningMsg);
           }
         });
         setSiteProducts((prev) => {
@@ -2734,7 +2743,7 @@ export default function App() {
       try {
         const savedSiteProd = await saveProductToSiteSupabase(persistedProduct, undefined, {
           onSchemaWarning: (warningMsg) => {
-            alert(warningMsg);
+            setSyncWarningToast(warningMsg);
           }
         });
         setSiteProducts((prev) => [
@@ -5664,6 +5673,29 @@ export default function App() {
           }
         }}
       />
+
+      {syncWarningToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-4 right-4 z-[9999] max-w-md rounded-xl border border-amber-400/50 bg-[#111318]/95 px-4 py-3 text-xs text-amber-50 shadow-2xl backdrop-blur-md"
+        >
+          <div className="flex items-start gap-2.5">
+            <span className="material-symbols-outlined mt-0.5 text-base text-amber-400 shrink-0">
+              warning
+            </span>
+            <p className="leading-relaxed">{syncWarningToast}</p>
+            <button
+              type="button"
+              onClick={() => setSyncWarningToast(null)}
+              aria-label="Fermer l’avertissement"
+              className="ml-1 shrink-0 rounded-md p-0.5 text-amber-200/80 transition hover:bg-white/10 hover:text-white"
+            >
+              <span className="material-symbols-outlined text-base">close</span>
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

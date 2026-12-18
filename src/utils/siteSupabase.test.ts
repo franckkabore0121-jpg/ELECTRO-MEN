@@ -458,10 +458,23 @@ describe('siteSupabase secondary client and destination helpers', () => {
     expect(row?.specs).toEqual([]);
   });
 
-  it('auto-adapts to PGRST204 missing columns in a session Set (max 6 attempts) without failing the save', async () => {
+  it('auto-adapts to PGRST204 missing columns in a session Set (including is_new beyond 6 columns) without failing the save', async () => {
     resetIgnoredSiteSupabaseProductColumns();
     const submittedPayloads: Record<string, unknown>[] = [];
     const onSchemaWarning = vi.fn();
+    const missingColumns = [
+      'category_label',
+      'datasheet_url',
+      'details',
+      'flash_sale',
+      'image_url',
+      'is_new',
+      'is_premium',
+      'is_promo',
+      'pdf_url',
+      'slug',
+      'video_url'
+    ];
 
     const retryFromMock = vi.fn().mockImplementation(() => ({
       upsert: vi.fn().mockImplementation((submitted: Record<string, unknown>) => {
@@ -469,21 +482,13 @@ describe('siteSupabase secondary client and destination helpers', () => {
         return {
           select: vi.fn().mockReturnValue({
             maybeSingle: vi.fn().mockImplementation(async () => {
-              if ('category_label' in submitted) {
+              const firstMissing = missingColumns.find((col) => col in submitted);
+              if (firstMissing) {
                 return {
                   data: null,
                   error: {
                     code: 'PGRST204',
-                    message: "Could not find the 'category_label' column of 'products' in the schema cache"
-                  }
-                };
-              }
-              if ('flash_sale' in submitted) {
-                return {
-                  data: null,
-                  error: {
-                    code: 'PGRST204',
-                    message: "Could not find the 'flash_sale' column of 'products' in the schema cache"
+                    message: `Could not find the '${firstMissing}' column of 'products' in the schema cache`
                   }
                 };
               }
@@ -496,34 +501,53 @@ describe('siteSupabase secondary client and destination helpers', () => {
 
     const retryClient = { from: retryFromMock } as unknown as SupabaseClient;
     const saved = await saveProductToSiteSupabase(
-      buildSampleProduct({ id: 'p-adapt-1', categoryLabel: 'Énergie' }),
+      buildSampleProduct({ id: 'p-adapt-1', categoryLabel: 'Énergie', isNew: true }),
       retryClient,
       { onSchemaWarning }
     );
 
-    expect(submittedPayloads).toHaveLength(3);
+    expect(submittedPayloads).toHaveLength(missingColumns.length + 1);
     expect(saved.id).toBe('p-adapt-1');
     expect(saved.publishedOnWebsite).toBe(true);
-    expect(getIgnoredSiteSupabaseProductColumns()).toEqual(['category_label', 'flash_sale']);
+    expect(getIgnoredSiteSupabaseProductColumns()).toEqual(missingColumns);
     expect(onSchemaWarning).toHaveBeenCalledTimes(1);
+    expect(onSchemaWarning.mock.calls[0][0]).toContain('is_new');
     expect(onSchemaWarning.mock.calls[0][0]).toContain("NOTIFY pgrst, 'reload schema';");
 
     // Next save immediately omits remembered missing columns on first attempt
     submittedPayloads.length = 0;
     await saveProductToSiteSupabase(
-      buildSampleProduct({ id: 'p-adapt-2', categoryLabel: 'Solaire' }),
+      buildSampleProduct({ id: 'p-adapt-2', categoryLabel: 'Solaire', isNew: true }),
       retryClient
     );
     expect(submittedPayloads).toHaveLength(1);
-    expect('category_label' in submittedPayloads[0]).toBe(false);
-    expect('flash_sale' in submittedPayloads[0]).toBe(false);
+    for (const col of missingColumns) {
+      expect(col in submittedPayloads[0]).toBe(false);
+    }
 
     resetIgnoredSiteSupabaseProductColumns();
   });
 
-  it('caps PGRST204 adaptive retries at 6 attempts and surfaces NOTIFY pgrst hint on exhaustion', async () => {
+  it('caps PGRST204 adaptive retries at 15 attempts and surfaces NOTIFY pgrst hint on exhaustion', async () => {
     resetIgnoredSiteSupabaseProductColumns();
-    const missingOrder = ['slug', 'category_label', 'flash_sale', 'video_url', 'datasheet_url', 'pdf_url', 'specs'];
+    const missingOrder = [
+      'slug',
+      'category_label',
+      'flash_sale',
+      'video_url',
+      'datasheet_url',
+      'pdf_url',
+      'specs',
+      'details',
+      'image_url',
+      'is_new',
+      'is_premium',
+      'is_promo',
+      'description',
+      'updated_at',
+      'stock',
+      'price'
+    ];
     let callCount = 0;
     const exhaustiveClient = {
       from: vi.fn().mockImplementation(() => ({
@@ -548,7 +572,7 @@ describe('siteSupabase secondary client and destination helpers', () => {
     await expect(
       saveProductToSiteSupabase(buildSampleProduct({ id: 'p-exhaust-1' }), exhaustiveClient)
     ).rejects.toThrow(/NOTIFY pgrst, 'reload schema';/i);
-    expect(callCount).toBe(6);
+    expect(callCount).toBe(15);
 
     resetIgnoredSiteSupabaseProductColumns();
   });

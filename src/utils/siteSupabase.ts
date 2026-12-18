@@ -319,7 +319,7 @@ export type SiteSupabaseProductColumn = (typeof SITE_SUPABASE_PRODUCT_ALLOWLIST)
 
 const SITE_SUPABASE_PRODUCT_ALLOWLIST_SET = new Set<string>(SITE_SUPABASE_PRODUCT_ALLOWLIST);
 const missingSiteProductColumns = new Set<string>();
-const MAX_SITE_PRODUCT_UPSERT_ATTEMPTS = 6;
+const MAX_SITE_PRODUCT_UPSERT_ATTEMPTS = 15;
 
 export function getIgnoredSiteSupabaseProductColumns(): string[] {
   return Array.from(missingSiteProductColumns);
@@ -538,15 +538,26 @@ export async function fetchProductsFromSiteSupabase(
 
 function extractMissingPostgrestColumnName(error: unknown): string | null {
   if (!error || typeof error !== 'object') return null;
-  const errObj = error as { code?: unknown; message?: unknown; details?: unknown };
-  const msg = `${typeof errObj.message === 'string' ? errObj.message : ''} ${
-    typeof errObj.details === 'string' ? errObj.details : ''
-  }`;
-  const matchPostgrest = msg.match(/Could not find the '([A-Za-z0-9_]+)' column/i);
-  if (matchPostgrest?.[1]) return matchPostgrest[1];
-  const matchPg = msg.match(/column "([A-Za-z0-9_]+)" of relation "products" does not exist/i);
-  if (matchPg?.[1]) return matchPg[1];
+  const errObj = error as { code?: unknown; message?: unknown; details?: unknown; hint?: unknown };
+  const msg = [errObj.message, errObj.details, errObj.hint]
+    .filter((part): part is string => typeof part === 'string' && part.trim().length > 0)
+    .join(' ');
+  const matchPostgrest = msg.match(/Could not find the '([^']+)' column/i);
+  if (matchPostgrest?.[1]) return matchPostgrest[1].trim();
+  const matchPostgrestDouble = msg.match(/Could not find the "([^"]+)" column/i);
+  if (matchPostgrestDouble?.[1]) return matchPostgrestDouble[1].trim();
+  const matchPg = msg.match(/column "([^"]+)" of relation "[^"]+" does not exist/i);
+  if (matchPg?.[1]) return matchPg[1].trim();
+  const matchPgUnquoted = msg.match(/column ([A-Za-z0-9_]+) does not exist/i);
+  if (matchPgUnquoted?.[1]) return matchPgUnquoted[1].trim();
   return null;
+}
+
+function findPayloadColumnKey(payload: Record<string, unknown>, column: string): string | null {
+  if (Object.prototype.hasOwnProperty.call(payload, column)) return column;
+  const lower = column.toLowerCase();
+  const matched = Object.keys(payload).find((key) => key.toLowerCase() === lower);
+  return matched ?? null;
 }
 
 export interface SaveProductToSiteSupabaseOptions {
@@ -561,17 +572,22 @@ export async function saveProductToSiteSupabase(
   const resolvedClient = assertSiteClient(client);
   const workingPayload: Record<string, unknown> = { ...buildSiteSupabaseProductPayload(product) };
 
-  const skippedColumns: string[] = [];
+  const skippedColumnsSet = new Set<string>();
   for (const ignoredCol of missingSiteProductColumns) {
-    if (ignoredCol !== 'id' && Object.prototype.hasOwnProperty.call(workingPayload, ignoredCol)) {
-      delete workingPayload[ignoredCol];
-      skippedColumns.push(ignoredCol);
+    if (ignoredCol === 'id') continue;
+    const matchedKey = findPayloadColumnKey(workingPayload, ignoredCol);
+    if (matchedKey && matchedKey !== 'id') {
+      delete workingPayload[matchedKey];
+      skippedColumnsSet.add(matchedKey);
     }
   }
 
   try {
     let lastError: unknown = null;
-    for (let attempt = 0; attempt < MAX_SITE_PRODUCT_UPSERT_ATTEMPTS; attempt += 1) {
+    let attempt = 0;
+
+    while (attempt < MAX_SITE_PRODUCT_UPSERT_ATTEMPTS) {
+      attempt += 1;
       const { data, error } = await resolvedClient
         .from('products')
         .upsert(workingPayload, { onConflict: 'id' })
@@ -579,6 +595,7 @@ export async function saveProductToSiteSupabase(
         .maybeSingle();
 
       if (!error) {
+        const skippedColumns = Array.from(skippedColumnsSet);
         if (skippedColumns.length > 0) {
           const warningMessage = `Synchronisation siteSupabase effectuée en ignorant les colonnes absentes du cache PostgREST (${skippedColumns.join(', ')}). Exécutez NOTIFY pgrst, 'reload schema'; sur siteSupabase si ces colonnes existent.`;
           console.warn(warningMessage);
@@ -592,23 +609,23 @@ export async function saveProductToSiteSupabase(
       }
 
       lastError = error;
-      const errObj = error as { code?: unknown; message?: unknown };
+      const errObj = error as { code?: unknown; message?: unknown; details?: unknown; hint?: unknown };
+      const errText = [errObj.message, errObj.details, errObj.hint]
+        .filter((part): part is string => typeof part === 'string' && part.trim().length > 0)
+        .join(' ');
       const isSchemaCacheMissingColumn =
         errObj.code === 'PGRST204' ||
-        (typeof errObj.message === 'string' && /Could not find the '[^']+' column|schema cache|does not exist/i.test(errObj.message));
+        /Could not find the ['"][^'"]+['"] column|schema cache|does not exist/i.test(errText);
       const missingColumn = isSchemaCacheMissingColumn ? extractMissingPostgrestColumnName(error) : null;
 
-      if (
-        missingColumn &&
-        missingColumn !== 'id' &&
-        Object.prototype.hasOwnProperty.call(workingPayload, missingColumn)
-      ) {
+      if (missingColumn && missingColumn !== 'id') {
         missingSiteProductColumns.add(missingColumn);
-        if (!skippedColumns.includes(missingColumn)) {
-          skippedColumns.push(missingColumn);
+        const matchedKey = findPayloadColumnKey(workingPayload, missingColumn);
+        if (matchedKey && matchedKey !== 'id') {
+          delete workingPayload[matchedKey];
+          skippedColumnsSet.add(matchedKey);
+          continue;
         }
-        delete workingPayload[missingColumn];
-        continue;
       }
       break;
     }
