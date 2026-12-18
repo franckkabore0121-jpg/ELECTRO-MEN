@@ -706,23 +706,71 @@ function extractCheckConstraintColumn(
   return null;
 }
 
-function getSafeNotNullFallback(column: string, product: Product): unknown {
+function isUuidColumn(lowerKey: string): boolean {
+  return lowerKey === 'id' || lowerKey.endsWith('_id') || lowerKey.includes('uuid');
+}
+
+function isDateColumn(lowerKey: string): boolean {
+  return lowerKey.endsWith('_at') || lowerKey.endsWith('date');
+}
+
+function isValidDateValue(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  return !Number.isNaN(Date.parse(trimmed));
+}
+
+function generateSafeUUID(): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (ch) => {
+    const rand = Math.floor(Math.random() * 16);
+    const val = ch === 'x' ? rand : (rand & 0x3) | 0x8;
+    return val.toString(16);
+  });
+}
+
+function getSafeNotNullFallback(
+  column: string,
+  product: Product,
+  writeModeKind: 'insert' | 'update' | 'upsert'
+): { stop: true; reason: string } | { stop: false; value: unknown } {
   const lower = column.toLowerCase();
   const extra = product as unknown as Record<string, unknown>;
+
+  if (isUuidColumn(lower)) {
+    if (lower === 'id' && writeModeKind === 'insert') {
+      return { stop: false, value: generateSafeUUID() };
+    }
+    return {
+      stop: true,
+      reason: `Colonne UUID NOT NULL requise « ${column} » (clé étrangère ou identifiant requis non fourni).`
+    };
+  }
+  if (isDateColumn(lower)) {
+    return { stop: false, value: new Date().toISOString() };
+  }
   if (lower === 'brand' || lower === 'marque' || lower === 'manufacturer') {
-    return resolveRawProductBrand(product) || 'ELECTRO-MEN';
+    return { stop: false, value: resolveRawProductBrand(product) || 'ELECTRO-MEN' };
   }
   if (lower === 'name' || lower === 'title') {
-    return resolveRawProductTitle(product);
+    return { stop: false, value: resolveRawProductTitle(product) };
   }
   if (lower === 'slug') {
-    return buildProductSlug(resolveRawProductTitle(product), product.ref || '', product.id || '');
+    return {
+      stop: false,
+      value: buildProductSlug(resolveRawProductTitle(product), product.ref || '', product.id || '')
+    };
   }
   if (lower === 'price' || lower === 'old_price' || lower === 'promo_price' || lower === 'stock') {
-    if (lower === 'price') return parseStrictNumber(product.price);
-    if (lower === 'old_price') return parseStrictNumber(product.oldPrice);
-    if (lower === 'promo_price') return parseStrictNumber(extra?.promo_price ?? extra?.promoPrice);
-    return Math.trunc(parseStrictNumber(product.stock));
+    if (lower === 'price') return { stop: false, value: parseStrictNumber(product.price) };
+    if (lower === 'old_price') return { stop: false, value: parseStrictNumber(product.oldPrice) };
+    if (lower === 'promo_price') {
+      return { stop: false, value: parseStrictNumber(extra?.promo_price ?? extra?.promoPrice) };
+    }
+    return { stop: false, value: Math.trunc(parseStrictNumber(product.stock)) };
   }
   if (
     lower === 'quantity' ||
@@ -731,13 +779,13 @@ function getSafeNotNullFallback(column: string, product: Product): unknown {
     lower.endsWith('_price') ||
     lower.endsWith('_qty')
   ) {
-    return 0;
+    return { stop: false, value: 0 };
   }
   if (lower === 'in_stock') {
-    return Boolean(product.inStock ?? parseStrictNumber(product.stock) > 0);
+    return { stop: false, value: Boolean(product.inStock ?? parseStrictNumber(product.stock) > 0) };
   }
   if (lower === 'is_draft') {
-    return Boolean(product.isDraft);
+    return { stop: false, value: Boolean(product.isDraft) };
   }
   if (
     lower.startsWith('is_') ||
@@ -747,28 +795,30 @@ function getSafeNotNullFallback(column: string, product: Product): unknown {
     lower.endsWith('_enabled') ||
     lower.endsWith('_active')
   ) {
-    return false;
+    return { stop: false, value: false };
   }
   if (lower === 'images') {
-    return Array.isArray(product.images) ? normalizeStringArray(product.images) : [];
+    return {
+      stop: false,
+      value: Array.isArray(product.images) ? normalizeStringArray(product.images) : []
+    };
   }
   if (lower === 'tags') {
-    return [];
+    return { stop: false, value: [] };
   }
   if (lower === 'specs' || lower === 'details' || lower === 'metadata') {
-    return {};
-  }
-  if (lower === 'updated_at' || lower === 'created_at') {
-    return new Date().toISOString();
+    return { stop: false, value: {} };
   }
   if (lower === 'category') {
-    return (
-      normalizeNullableString(product.category) ??
-      normalizeNullableString(product.domain) ??
-      'electronique'
-    );
+    return {
+      stop: false,
+      value:
+        normalizeNullableString(product.category) ??
+        normalizeNullableString(product.domain) ??
+        'electronique'
+    };
   }
-  return '';
+  return { stop: false, value: '' };
 }
 
 function findPayloadColumnKey(payload: Record<string, unknown>, column: string): string | null {
@@ -784,44 +834,71 @@ const BOOLEAN_COLUMNS = new Set([
   'is_premium',
   'flash_sale',
   'is_draft',
-  'in_stock'
+  'in_stock',
+  'active'
 ]);
 const NUMERIC_COLUMNS = new Set(['price', 'old_price', 'promo_price', 'stock', 'quantity', 'amount']);
+const URL_COLUMNS = new Set(['image_url', 'datasheet_url', 'pdf_url', 'video_url']);
 const NULLABLE_STRING_COLUMNS = new Set([
   'image_url',
   'category_label',
   'datasheet_url',
   'pdf_url',
-  'video_url',
-  'updated_at'
+  'video_url'
 ]);
 
-function sanitizePayloadUndefinedAndTypes(payload: Record<string, unknown>): Record<string, unknown> {
+export function sanitizePayloadForPostgres(
+  payload: Record<string, unknown>,
+  mode: 'insert' | 'update' | 'upsert' = 'upsert'
+): Record<string, unknown> {
   const cleaned: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(payload)) {
     if (value === undefined) continue;
     const lower = key.toLowerCase();
-    if (lower === 'id') {
+
+    if (mode === 'update' && (lower === 'id' || lower === 'created_at')) {
+      continue;
+    }
+
+    if (isUuidColumn(lower)) {
       if (!isValidUUID(value)) continue;
       cleaned[key] = value.trim();
       continue;
     }
-    if (lower === 'price' || lower === 'old_price' || lower === 'promo_price' || lower === 'amount') {
-      cleaned[key] = parseStrictNumber(value);
+
+    if (isDateColumn(lower)) {
+      if (!isValidDateValue(value)) continue;
+      cleaned[key] = String(value).trim();
       continue;
     }
-    if (lower === 'stock' || lower === 'quantity') {
-      cleaned[key] = Math.trunc(parseStrictNumber(value));
+
+    if (URL_COLUMNS.has(lower)) {
+      cleaned[key] = normalizeNullableString(value);
       continue;
     }
-    if (BOOLEAN_COLUMNS.has(lower) || lower.startsWith('is_') || lower.startsWith('has_')) {
-      cleaned[key] = Boolean(value);
-      continue;
-    }
+
     if (NULLABLE_STRING_COLUMNS.has(lower)) {
       cleaned[key] = normalizeNullableString(value);
       continue;
     }
+
+    if (lower === 'price' || lower === 'old_price' || lower === 'promo_price' || lower === 'amount') {
+      const parsed = parseStrictNumber(value);
+      cleaned[key] = Number.isFinite(parsed) ? parsed : 0;
+      continue;
+    }
+
+    if (lower === 'stock' || lower === 'quantity') {
+      const parsed = Math.trunc(parseStrictNumber(value));
+      cleaned[key] = Number.isFinite(parsed) ? parsed : 0;
+      continue;
+    }
+
+    if (BOOLEAN_COLUMNS.has(lower) || lower.startsWith('is_') || lower.startsWith('has_')) {
+      cleaned[key] = Boolean(value);
+      continue;
+    }
+
     if (lower === 'specs' || lower === 'details' || lower === 'images' || lower === 'metadata') {
       if (value === null || isValidJsonValue(value)) {
         cleaned[key] = value;
@@ -830,6 +907,7 @@ function sanitizePayloadUndefinedAndTypes(payload: Record<string, unknown>): Rec
       }
       continue;
     }
+
     cleaned[key] = value;
   }
   return cleaned;
@@ -942,22 +1020,20 @@ async function runSiteProductWrite(
   };
 
   if (mode.kind === 'update' && typeof table.update === 'function') {
-    const updatePayload = { ...payload };
-    delete updatePayload.id;
+    const updatePayload = sanitizePayloadForPostgres(payload, 'update');
     return table.update(updatePayload).eq(mode.column, mode.value).select().maybeSingle();
   }
   if (mode.kind === 'insert' && typeof table.insert === 'function') {
-    const insertPayload = { ...payload };
-    if (!isValidUUID(insertPayload.id)) {
-      delete insertPayload.id;
-    }
+    const insertPayload = sanitizePayloadForPostgres(payload, 'insert');
     return table.insert(insertPayload).select().maybeSingle();
   }
   if (typeof table.upsert === 'function') {
-    return table.upsert(payload, { onConflict: 'id' }).select().maybeSingle();
+    const upsertPayload = sanitizePayloadForPostgres(payload, 'upsert');
+    return table.upsert(upsertPayload, { onConflict: 'id' }).select().maybeSingle();
   }
   if (typeof table.insert === 'function') {
-    return table.insert(payload).select().maybeSingle();
+    const insertPayload = sanitizePayloadForPostgres(payload, 'insert');
+    return table.insert(insertPayload).select().maybeSingle();
   }
   throw new SiteSupabaseError('Méthode d’écriture Supabase indisponible sur la table products.');
 }
@@ -975,9 +1051,10 @@ export async function syncProductToSiteSupabase(
   options?: SaveProductToSiteSupabaseOptions
 ): Promise<Product> {
   const resolvedClient = assertSiteClient(client);
-  let workingPayload = sanitizePayloadUndefinedAndTypes({
-    ...buildSiteSupabaseProductPayload(product)
-  });
+  let workingPayload = sanitizePayloadForPostgres(
+    { ...buildSiteSupabaseProductPayload(product) },
+    'upsert'
+  );
 
   const normalizedProduct = normalizeClientProduct(product);
   const productTitle = resolveRawProductTitle(normalizedProduct);
@@ -1027,6 +1104,10 @@ export async function syncProductToSiteSupabase(
   const fkPatchedColumns = new Set<string>();
   const checkPatchedColumns = new Set<string>();
   const numericSanitizedColumns = new Set<string>();
+  const booleanSanitizedColumns = new Set<string>();
+  const jsonSanitizedColumns = new Set<string>();
+  const seenErrors = new Set<string>();
+  let lastErrorSignature = '';
   let duplicateFallbackTried = false;
   let truncationPass = 0;
 
@@ -1036,7 +1117,7 @@ export async function syncProductToSiteSupabase(
 
     while (attempt < MAX_SITE_PRODUCT_SYNC_ATTEMPTS) {
       attempt += 1;
-      workingPayload = sanitizePayloadUndefinedAndTypes(workingPayload);
+      workingPayload = sanitizePayloadForPostgres(workingPayload, writeMode.kind);
 
       const { data, error } = await runSiteProductWrite(resolvedClient, writeMode, workingPayload);
 
@@ -1069,9 +1150,30 @@ export async function syncProductToSiteSupabase(
       lastError = error;
       const errObj = error as { code?: unknown; message?: unknown; details?: unknown; hint?: unknown };
       const errCode = typeof errObj.code === 'string' ? errObj.code.trim() : '';
-      const errText = [errObj.message, errObj.details, errObj.hint]
+      const errMessage = typeof errObj.message === 'string' ? errObj.message.trim() : '';
+      const errText = [errMessage, errObj.details, errObj.hint]
         .filter((part): part is string => typeof part === 'string' && part.trim().length > 0)
         .join(' ');
+      const errorSignature = `${errCode}:${errMessage || errText}`;
+
+      // Anti-boucle infinie : arrêt immédiat si la même erreur exacte se répète
+      if (errorSignature === lastErrorSignature || seenErrors.has(errorSignature)) {
+        const suspectCol =
+          extractMissingPostgrestColumnName(error) ??
+          extractNotNullColumnName(error) ??
+          extractForeignKeyColumn(error) ??
+          extractCheckConstraintColumn(error, workingPayload);
+        const suspectVal =
+          suspectCol && Object.prototype.hasOwnProperty.call(workingPayload, suspectCol)
+            ? JSON.stringify(workingPayload[suspectCol])
+            : 'non présent';
+        throw new SiteSupabaseError(
+          `Synchronisation siteSupabase interrompue (erreur répétée ${errCode || 'inconnue'}) : ${errMessage || errText}${suspectCol ? ` — colonne « ${suspectCol} » (valeur: ${suspectVal})` : ''}.`,
+          { code: errCode || undefined }
+        );
+      }
+      seenErrors.add(errorSignature);
+      lastErrorSignature = errorSignature;
 
       // 1) Permissions / RLS (42501) : arrêt immédiat avec message clair
       if (errCode === '42501' || /permission denied/i.test(errText)) {
@@ -1094,17 +1196,21 @@ export async function syncProductToSiteSupabase(
         }
       }
 
-      // 3) Colonne NOT NULL manquante (23502)
+      // 3) Colonne NOT NULL manquante (23502) — zéro "" sur UUID/date/nombre/booléen/JSON
       if (errCode === '23502') {
         const notNullCol = extractNotNullColumnName(error);
-        if (notNullCol && notNullCol !== 'id' && !notNullPatchedColumns.has(notNullCol)) {
+        if (notNullCol && !notNullPatchedColumns.has(notNullCol)) {
           notNullPatchedColumns.add(notNullCol);
-          const safeValue = getSafeNotNullFallback(notNullCol, normalizedProduct);
+          const fallback = getSafeNotNullFallback(notNullCol, normalizedProduct, writeMode.kind);
+          if (fallback.stop) {
+            console.error(`[siteSupabase] ${fallback.reason}`);
+            throw new SiteSupabaseError(fallback.reason, { code: '23502' });
+          }
           console.warn(
-            `[siteSupabase] Colonne NOT NULL « ${notNullCol} » complétée avec une valeur minimale sûre (${JSON.stringify(safeValue)}).`
+            `[siteSupabase] Colonne NOT NULL « ${notNullCol} » complétée avec une valeur sûre (${JSON.stringify(fallback.value)}).`
           );
           if (!missingSiteColumns.has(notNullCol)) {
-            workingPayload[notNullCol] = safeValue;
+            workingPayload[notNullCol] = fallback.value;
             autoFixes.push(`${notNullCol}=défaut`);
             continue;
           }
@@ -1115,13 +1221,24 @@ export async function syncProductToSiteSupabase(
       if (errCode === '22P02' || /invalid input syntax/i.test(errText)) {
         const faultyCol = extractNotNullColumnName(error);
         if (/uuid/i.test(errText)) {
-          if (faultyCol && faultyCol !== 'id' && findPayloadColumnKey(workingPayload, faultyCol)) {
-            const matchedKey = findPayloadColumnKey(workingPayload, faultyCol)!;
-            delete workingPayload[matchedKey];
-            autoFixes.push(`${matchedKey} retiré (UUID invalide)`);
-            continue;
+          let removedAny = false;
+          for (const key of Object.keys(workingPayload)) {
+            const lower = key.toLowerCase();
+            if (isUuidColumn(lower) && !isValidUUID(workingPayload[key])) {
+              delete workingPayload[key];
+              autoFixes.push(`${key} retiré (UUID invalide)`);
+              removedAny = true;
+            }
           }
-          if ('id' in workingPayload || writeMode.kind === 'upsert') {
+          if (faultyCol) {
+            const matchedKey = findPayloadColumnKey(workingPayload, faultyCol);
+            if (matchedKey) {
+              delete workingPayload[matchedKey];
+              autoFixes.push(`${matchedKey} retiré (UUID invalide)`);
+              removedAny = true;
+            }
+          }
+          if (writeMode.kind === 'upsert' && ('id' in workingPayload || !isValidUUID(normalizedProduct.id))) {
             delete workingPayload.id;
             const existingUuid = await findExistingSiteProductId(resolvedClient, {
               slug: productSlug,
@@ -1132,8 +1249,29 @@ export async function syncProductToSiteSupabase(
               ? { kind: 'update', column: 'id', value: existingUuid }
               : { kind: 'insert' };
             autoFixes.push('id non-UUID retiré');
-            continue;
+            removedAny = true;
           }
+          if (removedAny) continue;
+        }
+        if (/timestamp|date/i.test(errText)) {
+          let removedAny = false;
+          for (const key of Object.keys(workingPayload)) {
+            const lower = key.toLowerCase();
+            if (isDateColumn(lower) && !isValidDateValue(workingPayload[key])) {
+              delete workingPayload[key];
+              autoFixes.push(`${key} retiré (date invalide)`);
+              removedAny = true;
+            }
+          }
+          if (faultyCol) {
+            const matchedKey = findPayloadColumnKey(workingPayload, faultyCol);
+            if (matchedKey && !isValidDateValue(workingPayload[matchedKey])) {
+              delete workingPayload[matchedKey];
+              autoFixes.push(`${matchedKey} retiré (date invalide)`);
+              removedAny = true;
+            }
+          }
+          if (removedAny) continue;
         }
         if (/integer|numeric|double|bigint|real/i.test(errText)) {
           let changed = false;
@@ -1152,7 +1290,12 @@ export async function syncProductToSiteSupabase(
           }
           if (!changed) {
             for (const key of Object.keys(workingPayload)) {
-              if (NUMERIC_COLUMNS.has(key.toLowerCase()) && !numericSanitizedColumns.has(key)) {
+              const lower = key.toLowerCase();
+              const val = workingPayload[key];
+              const isBadNum =
+                NUMERIC_COLUMNS.has(lower) &&
+                (val === '' || typeof val !== 'number' || !Number.isFinite(val));
+              if (isBadNum || (NUMERIC_COLUMNS.has(lower) && !numericSanitizedColumns.has(key))) {
                 numericSanitizedColumns.add(key);
                 workingPayload[key] = 0;
                 autoFixes.push(`${key}=0`);
@@ -1166,12 +1309,19 @@ export async function syncProductToSiteSupabase(
           let changed = false;
           const targetCol = faultyCol ? findPayloadColumnKey(workingPayload, faultyCol) : null;
           if (targetCol) {
-            workingPayload[targetCol] = false;
-            autoFixes.push(`${targetCol}=false`);
+            if (!booleanSanitizedColumns.has(targetCol)) {
+              booleanSanitizedColumns.add(targetCol);
+              workingPayload[targetCol] = false;
+              autoFixes.push(`${targetCol}=false`);
+            } else {
+              delete workingPayload[targetCol];
+              autoFixes.push(`${targetCol} retiré (booléen)`);
+            }
             changed = true;
           } else {
             for (const key of Object.keys(workingPayload)) {
-              if (BOOLEAN_COLUMNS.has(key.toLowerCase()) && typeof workingPayload[key] !== 'boolean') {
+              if (BOOLEAN_COLUMNS.has(key.toLowerCase()) && !booleanSanitizedColumns.has(key)) {
+                booleanSanitizedColumns.add(key);
                 workingPayload[key] = false;
                 autoFixes.push(`${key}=false`);
                 changed = true;
@@ -1183,13 +1333,20 @@ export async function syncProductToSiteSupabase(
         if (/json/i.test(errText)) {
           const targetCol = faultyCol ? findPayloadColumnKey(workingPayload, faultyCol) : null;
           if (targetCol) {
-            workingPayload[targetCol] = workingPayload[targetCol] === null ? null : {};
-            autoFixes.push(`${targetCol}={}`);
+            if (!jsonSanitizedColumns.has(targetCol)) {
+              jsonSanitizedColumns.add(targetCol);
+              workingPayload[targetCol] = targetCol.toLowerCase() === 'images' ? [] : {};
+              autoFixes.push(`${targetCol}={}`);
+            } else {
+              workingPayload[targetCol] = null;
+              autoFixes.push(`${targetCol}=null`);
+            }
             continue;
           }
           let changed = false;
           for (const key of ['specs', 'details', 'metadata', 'images']) {
-            if (key in workingPayload && workingPayload[key] !== null) {
+            if (key in workingPayload && workingPayload[key] !== null && !jsonSanitizedColumns.has(key)) {
+              jsonSanitizedColumns.add(key);
               workingPayload[key] = key === 'images' ? [] : {};
               autoFixes.push(`${key} corrigé`);
               changed = true;

@@ -33,6 +33,7 @@ import {
   mergeAdminEntitiesByDestination,
   normalizeSiteSupabaseProductRow,
   resetIgnoredSiteSupabaseProductColumns,
+  sanitizePayloadForPostgres,
   saveActivityToSiteSupabase,
   saveBoutiqueToSiteSupabase,
   saveCourseToSiteSupabase,
@@ -890,6 +891,187 @@ describe('siteSupabase secondary client and destination helpers', () => {
     expect(deleteEqCalls).toEqual([]);
 
     warnSpy.mockRestore();
+    resetIgnoredSiteSupabaseProductColumns();
+  });
+
+  it('sanitizes payloads strictly for Postgres, avoids UUID/date 23502->22P02 domino errors, and stops repeated errors via seenErrors', async () => {
+    resetIgnoredSiteSupabaseProductColumns();
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    // 1. sanitizePayloadForPostgres rules
+    const validUuid = '550e8400-e29b-41d4-a716-446655440000';
+    const sanitizedInsert = sanitizePayloadForPostgres(
+      {
+        id: 'prod-not-uuid',
+        category_id: '',
+        owner_uuid: 'bad',
+        created_at: '2026-12-18T10:00:00.000Z',
+        updated_at: '',
+        release_date: 'not-a-date',
+        image_url: '',
+        datasheet_url: '   ',
+        pdf_url: '',
+        video_url: '',
+        price: 'NaN',
+        stock: '',
+        quantity: Number.POSITIVE_INFINITY,
+        is_promo: 1,
+        has_warranty: 0,
+        flash_sale: 'yes',
+        in_stock: null,
+        extra_undef: undefined
+      },
+      'insert'
+    );
+    expect('id' in sanitizedInsert).toBe(false);
+    expect('category_id' in sanitizedInsert).toBe(false);
+    expect('owner_uuid' in sanitizedInsert).toBe(false);
+    expect(sanitizedInsert.created_at).toBe('2026-12-18T10:00:00.000Z');
+    expect('updated_at' in sanitizedInsert).toBe(false);
+    expect('release_date' in sanitizedInsert).toBe(false);
+    expect(sanitizedInsert.image_url).toBeNull();
+    expect(sanitizedInsert.datasheet_url).toBeNull();
+    expect(sanitizedInsert.pdf_url).toBeNull();
+    expect(sanitizedInsert.video_url).toBeNull();
+    expect(sanitizedInsert.price).toBe(0);
+    expect(sanitizedInsert.stock).toBe(0);
+    expect(sanitizedInsert.quantity).toBe(0);
+    expect(sanitizedInsert.is_promo).toBe(true);
+    expect(sanitizedInsert.has_warranty).toBe(false);
+    expect(sanitizedInsert.flash_sale).toBe(true);
+    expect(sanitizedInsert.in_stock).toBe(false);
+    expect('extra_undef' in sanitizedInsert).toBe(false);
+
+    // UPDATE always strips id and created_at
+    const sanitizedUpdate = sanitizePayloadForPostgres(
+      {
+        id: validUuid,
+        created_at: '2026-12-18T10:00:00.000Z',
+        name: 'Produit MAJ'
+      },
+      'update'
+    );
+    expect('id' in sanitizedUpdate).toBe(false);
+    expect('created_at' in sanitizedUpdate).toBe(false);
+    expect(sanitizedUpdate.name).toBe('Produit MAJ');
+
+    // 2. 23502 on non-PK UUID stops cleanly without inserting ""
+    const fkUuidClient = {
+      from: vi.fn().mockImplementation(() => ({
+        select: vi.fn().mockReturnValue({
+          eq: vi.fn().mockReturnValue({
+            limit: vi.fn().mockReturnValue({
+              maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null })
+            })
+          })
+        }),
+        insert: vi.fn().mockReturnValue({
+          select: vi.fn().mockReturnValue({
+            maybeSingle: vi.fn().mockResolvedValue({
+              data: null,
+              error: {
+                code: '23502',
+                message: 'null value in column "category_id" of relation "products" violates not-null constraint'
+              }
+            })
+          })
+        })
+      }))
+    } as unknown as SupabaseClient;
+
+    await expect(
+      syncProductToSiteSupabase(buildSampleProduct({ id: 'prod-fk-uuid' }), fkUuidClient)
+    ).rejects.toThrow(/category_id/i);
+    expect(errSpy).toHaveBeenCalled();
+
+    // 3. 23502 on PK id in INSERT generates a valid UUID + 23502 on published_at sets valid ISO timestamp
+    const seenPayloads: Record<string, unknown>[] = [];
+    let step = 0;
+    const pkAndDateClient = {
+      from: vi.fn().mockImplementation(() => ({
+        select: vi.fn().mockReturnValue({
+          eq: vi.fn().mockReturnValue({
+            limit: vi.fn().mockReturnValue({
+              maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null })
+            })
+          })
+        }),
+        insert: vi.fn().mockImplementation((payload: Record<string, unknown>) => {
+          seenPayloads.push({ ...payload });
+          return {
+            select: vi.fn().mockReturnValue({
+              maybeSingle: vi.fn().mockImplementation(async () => {
+                step += 1;
+                if (step === 1) {
+                  return {
+                    data: null,
+                    error: {
+                      code: '23502',
+                      message: 'null value in column "id" of relation "products" violates not-null constraint'
+                    }
+                  };
+                }
+                if (step === 2) {
+                  return {
+                    data: null,
+                    error: {
+                      code: '23502',
+                      message: 'null value in column "published_at" of relation "products" violates not-null constraint'
+                    }
+                  };
+                }
+                return { data: payload, error: null };
+              })
+            })
+          };
+        })
+      }))
+    } as unknown as SupabaseClient;
+
+    const savedWithGeneratedId = await syncProductToSiteSupabase(
+      buildSampleProduct({ id: 'prod-no-default-uuid' }),
+      pkAndDateClient
+    );
+    expect(isValidUUID(seenPayloads[1].id)).toBe(true);
+    expect(isValidUUID(savedWithGeneratedId.id)).toBe(true);
+    expect(Number.isNaN(Date.parse(String(seenPayloads[2].published_at)))).toBe(false);
+
+    // 4. seenErrors stops immediately when exact same error repeats twice
+    let repeatAttempts = 0;
+    const repeatingClient = {
+      from: vi.fn().mockImplementation(() => ({
+        select: vi.fn().mockReturnValue({
+          eq: vi.fn().mockReturnValue({
+            limit: vi.fn().mockReturnValue({
+              maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null })
+            })
+          })
+        }),
+        insert: vi.fn().mockImplementation(() => {
+          repeatAttempts += 1;
+          return {
+            select: vi.fn().mockReturnValue({
+              maybeSingle: vi.fn().mockResolvedValue({
+                data: null,
+                error: {
+                  code: '22P02',
+                  message: 'invalid input syntax for type numeric on column "price"'
+                }
+              })
+            })
+          };
+        })
+      }))
+    } as unknown as SupabaseClient;
+
+    await expect(
+      syncProductToSiteSupabase(buildSampleProduct({ id: 'prod-repeat-loop' }), repeatingClient)
+    ).rejects.toThrow(/erreur répétée 22P02/i);
+    expect(repeatAttempts).toBe(2);
+
+    warnSpy.mockRestore();
+    errSpy.mockRestore();
     resetIgnoredSiteSupabaseProductColumns();
   });
 
