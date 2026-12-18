@@ -337,6 +337,21 @@ export function isValidUUID(val: unknown): val is string {
   return typeof val === 'string' && UUID_REGEX.test(val.trim());
 }
 
+export const cleanPayloadForSite = (raw: Record<string, unknown>): Record<string, unknown> => {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (v === undefined || v === '') continue; // AUCUNE chaîne vide "" ne doit jamais partir vers siteSupabase
+    if (
+      (k === 'id' || k.endsWith('_id') || k.toLowerCase().includes('uuid')) &&
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(v))
+    ) {
+      continue;
+    }
+    out[k] = v;
+  }
+  return out;
+};
+
 function parseStrictNumber(value: unknown): number {
   if (typeof value === 'number') {
     return Number.isFinite(value) ? value : 0;
@@ -818,7 +833,7 @@ function getSafeNotNullFallback(
         'electronique'
     };
   }
-  return { stop: false, value: '' };
+  return { stop: false, value: 'N/A' };
 }
 
 function findPayloadColumnKey(payload: Record<string, unknown>, column: string): string | null {
@@ -1020,19 +1035,19 @@ async function runSiteProductWrite(
   };
 
   if (mode.kind === 'update' && typeof table.update === 'function') {
-    const updatePayload = sanitizePayloadForPostgres(payload, 'update');
+    const updatePayload = cleanPayloadForSite(sanitizePayloadForPostgres(payload, 'update'));
     return table.update(updatePayload).eq(mode.column, mode.value).select().maybeSingle();
   }
   if (mode.kind === 'insert' && typeof table.insert === 'function') {
-    const insertPayload = sanitizePayloadForPostgres(payload, 'insert');
+    const insertPayload = cleanPayloadForSite(sanitizePayloadForPostgres(payload, 'insert'));
     return table.insert(insertPayload).select().maybeSingle();
   }
   if (typeof table.upsert === 'function') {
-    const upsertPayload = sanitizePayloadForPostgres(payload, 'upsert');
+    const upsertPayload = cleanPayloadForSite(sanitizePayloadForPostgres(payload, 'upsert'));
     return table.upsert(upsertPayload, { onConflict: 'id' }).select().maybeSingle();
   }
   if (typeof table.insert === 'function') {
-    const insertPayload = sanitizePayloadForPostgres(payload, 'insert');
+    const insertPayload = cleanPayloadForSite(sanitizePayloadForPostgres(payload, 'insert'));
     return table.insert(insertPayload).select().maybeSingle();
   }
   throw new SiteSupabaseError('Méthode d’écriture Supabase indisponible sur la table products.');
@@ -1638,11 +1653,11 @@ export async function saveBoutiqueToSiteSupabase(
   client: SupabaseClient | null = siteSupabase
 ): Promise<MarketplaceBoutique> {
   const resolvedClient = assertSiteClient(client);
-  const payload = toSiteSupabaseBoutiquePayload(boutique);
+  const payload = cleanPayloadForSite(toSiteSupabaseBoutiquePayload(boutique));
   try {
     const { data, error } = await resolvedClient
       .from('boutiques')
-      .upsert(payload, { onConflict: 'id' })
+      .upsert(cleanPayloadForSite(payload), { onConflict: 'id' })
       .select()
       .maybeSingle();
 
@@ -1798,11 +1813,11 @@ export async function saveCourseToSiteSupabase(
   client: SupabaseClient | null = siteSupabase
 ): Promise<Course> {
   const resolvedClient = assertSiteClient(client);
-  const payload = toSiteSupabaseCoursePayload(course);
+  const payload = cleanPayloadForSite(toSiteSupabaseCoursePayload(course));
   try {
     const { data, error } = await resolvedClient
       .from('courses')
-      .upsert(payload, { onConflict: 'id' })
+      .upsert(cleanPayloadForSite(payload), { onConflict: 'id' })
       .select()
       .maybeSingle();
 
@@ -2011,11 +2026,11 @@ export async function saveOperationToSiteSupabase(
   client: SupabaseClient | null = siteSupabase
 ): Promise<InvestmentProject> {
   const resolvedClient = assertSiteClient(client);
-  const payload = toSiteSupabaseOperationPayload(project);
+  const payload = cleanPayloadForSite(toSiteSupabaseOperationPayload(project));
   try {
     const { data, error } = await resolvedClient
       .from('investment_operations')
-      .upsert(payload, { onConflict: 'id' })
+      .upsert(cleanPayloadForSite(payload), { onConflict: 'id' })
       .select()
       .maybeSingle();
 
@@ -2128,11 +2143,11 @@ export async function saveActivityToSiteSupabase(
   client: SupabaseClient | null = siteSupabase
 ): Promise<InvestorActivity> {
   const resolvedClient = assertSiteClient(client);
-  const payload = toSiteSupabaseActivityPayload(activity);
+  const payload = cleanPayloadForSite(toSiteSupabaseActivityPayload(activity));
   try {
     const { data, error } = await resolvedClient
       .from('investor_activities')
-      .upsert(payload, { onConflict: 'id' })
+      .upsert(cleanPayloadForSite(payload), { onConflict: 'id' })
       .select()
       .maybeSingle();
 
@@ -2241,11 +2256,11 @@ export async function saveDocumentToSiteSupabase(
   client: SupabaseClient | null = siteSupabase
 ): Promise<InvestorDocument> {
   const resolvedClient = assertSiteClient(client);
-  const payload = toSiteSupabaseDocumentPayload(doc);
+  const payload = cleanPayloadForSite(toSiteSupabaseDocumentPayload(doc));
   try {
     const { data, error } = await resolvedClient
       .from('investor_documents')
-      .upsert(payload, { onConflict: 'id' })
+      .upsert(cleanPayloadForSite(payload), { onConflict: 'id' })
       .select()
       .maybeSingle();
 

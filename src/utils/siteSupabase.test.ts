@@ -11,6 +11,7 @@ import type {
 import {
   SITE_SUPABASE_PRODUCT_ALLOWLIST,
   buildSiteSupabaseProductPayload,
+  cleanPayloadForSite,
   createSiteSupabaseClient,
   deleteActivityFromSiteSupabase,
   deleteBoutiqueFromSiteSupabase,
@@ -319,7 +320,7 @@ describe('siteSupabase secondary client and destination helpers', () => {
   });
 
   it('saves, fetches, and deletes boutiques, courses, operations, activities, and documents on siteSupabase', async () => {
-    const boutique = buildSampleBoutique();
+    const boutique = buildSampleBoutique({ id: '11111111-1111-4111-8111-111111111111' });
     const boutiqueMock = createMockSupabaseTableClient([]);
     const savedBoutique = await saveBoutiqueToSiteSupabase(boutique, boutiqueMock.client);
     expect(boutiqueMock.fromMock).toHaveBeenCalledWith('boutiques');
@@ -328,7 +329,7 @@ describe('siteSupabase secondary client and destination helpers', () => {
     await deleteBoutiqueFromSiteSupabase(boutique.id, boutiqueMock.client);
     expect(boutiqueMock.eqMock).toHaveBeenCalledWith('id', boutique.id);
 
-    const course = buildSampleCourse();
+    const course = buildSampleCourse({ id: '22222222-2222-4222-8222-222222222222' });
     const courseMock = createMockSupabaseTableClient([]);
     const savedCourse = await saveCourseToSiteSupabase(course, courseMock.client);
     expect(courseMock.fromMock).toHaveBeenCalledWith('courses');
@@ -337,7 +338,7 @@ describe('siteSupabase secondary client and destination helpers', () => {
     await deleteCourseFromSiteSupabase(course.id, courseMock.client);
     expect(courseMock.eqMock).toHaveBeenCalledWith('id', course.id);
 
-    const operation = buildSampleOperation();
+    const operation = buildSampleOperation({ id: '33333333-3333-4333-8333-333333333333' });
     const opMock = createMockSupabaseTableClient([]);
     const savedOp = await saveOperationToSiteSupabase(operation, opMock.client);
     expect(opMock.fromMock).toHaveBeenCalledWith('investment_operations');
@@ -346,7 +347,7 @@ describe('siteSupabase secondary client and destination helpers', () => {
     await deleteOperationFromSiteSupabase(operation.id, opMock.client);
     expect(opMock.eqMock).toHaveBeenCalledWith('id', operation.id);
 
-    const activity = buildSampleActivity();
+    const activity = buildSampleActivity({ id: '44444444-4444-4444-8444-444444444444' });
     const actMock = createMockSupabaseTableClient([]);
     const savedAct = await saveActivityToSiteSupabase(activity, actMock.client);
     expect(actMock.fromMock).toHaveBeenCalledWith('investor_activities');
@@ -355,7 +356,7 @@ describe('siteSupabase secondary client and destination helpers', () => {
     await deleteActivityFromSiteSupabase(activity.id, actMock.client);
     expect(actMock.eqMock).toHaveBeenCalledWith('id', activity.id);
 
-    const doc = buildSampleDocument();
+    const doc = buildSampleDocument({ id: '55555555-5555-4555-8555-555555555555' });
     const docMock = createMockSupabaseTableClient([]);
     const savedDoc = await saveDocumentToSiteSupabase(doc, docMock.client);
     expect(docMock.fromMock).toHaveBeenCalledWith('investor_documents');
@@ -857,7 +858,7 @@ describe('siteSupabase secondary client and destination helpers', () => {
     expect(saved.id).toBe(realUuid);
     expect(insertCalls).toHaveLength(2);
     expect('id' in insertCalls[0]).toBe(false);
-    expect(insertCalls[1].brand_label).toBe('');
+    expect(insertCalls[1].brand_label).toBe('N/A');
     expect(updateCalls).toHaveLength(1);
     expect(updateCalls[0].col).toBe('slug');
     expect(updateCalls[0].val).toBe('onduleur-hybride-5kva');
@@ -1069,6 +1070,22 @@ describe('siteSupabase secondary client and destination helpers', () => {
       syncProductToSiteSupabase(buildSampleProduct({ id: 'prod-repeat-loop' }), repeatingClient)
     ).rejects.toThrow(/erreur répétée 22P02/i);
     expect(repeatAttempts).toBe(2);
+
+    const cleanedRaw = cleanPayloadForSite({
+      id: 'prod-abc',
+      category_id: '',
+      owner_uuid: 'bad',
+      description: '',
+      price: 0,
+      is_promo: false,
+      extra_undef: undefined,
+      name: 'Produit test'
+    });
+    expect(cleanedRaw).toEqual({
+      price: 0,
+      is_promo: false,
+      name: 'Produit test'
+    });
 
     warnSpy.mockRestore();
     errSpy.mockRestore();
