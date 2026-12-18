@@ -28,6 +28,7 @@ import {
   getProductPublicationBadge,
   getProductPublicationDestinations,
   getPublicationBadge,
+  isValidUUID,
   mergeAdminCatalogProducts,
   mergeAdminEntitiesByDestination,
   normalizeSiteSupabaseProductRow,
@@ -296,7 +297,8 @@ describe('siteSupabase secondary client and destination helpers', () => {
   });
 
   it('saves, fetches, and deletes products cleanly on siteSupabase without touching primary DB', async () => {
-    const sample = buildSampleProduct({ id: 'p-web-1', name: 'Automate PLC S7' });
+    const validUuid = '11111111-2222-4333-8444-555555555555';
+    const sample = buildSampleProduct({ id: validUuid, name: 'Automate PLC S7' });
     const mock = createMockSupabaseTableClient([{ ...sample, isPublished: true }]);
 
     const saved = await saveProductToSiteSupabase(sample, mock.client);
@@ -306,12 +308,12 @@ describe('siteSupabase secondary client and destination helpers', () => {
 
     const fetched = await fetchProductsFromSiteSupabase(mock.client);
     expect(fetched).toHaveLength(1);
-    expect(fetched[0].id).toBe('p-web-1');
+    expect(fetched[0].id).toBe(validUuid);
     expect(fetched[0].publishedOnWebsite).toBe(true);
 
-    await deleteProductFromSiteSupabase('p-web-1', mock.client);
+    await deleteProductFromSiteSupabase(validUuid, mock.client);
     expect(mock.deleteMock).toHaveBeenCalledTimes(1);
-    expect(mock.eqMock).toHaveBeenCalledWith('id', 'p-web-1');
+    expect(mock.eqMock).toHaveBeenCalledWith('id', validUuid);
   });
 
   it('saves, fetches, and deletes boutiques, courses, operations, activities, and documents on siteSupabase', async () => {
@@ -408,10 +410,16 @@ describe('siteSupabase secondary client and destination helpers', () => {
     await expect(deleteBoutiqueFromSiteSupabase('btq-1', failingClient)).rejects.toThrow(/NetworkError/i);
   });
 
-  it('builds a strict snake_case allowlist payload with zero camelCase keys and real datasheet/PDF URLs', () => {
+  it('validates UUIDs strictly and builds a snake_case allowlist payload with clean types and real URLs', () => {
     resetIgnoredSiteSupabaseProductColumns();
-    const withDatasheet = buildSampleProduct({
-      id: 'p-doc-1',
+    const validUuid = '550e8400-e29b-41d4-a716-446655440000';
+    expect(isValidUUID(validUuid)).toBe(true);
+    expect(isValidUUID('prod-1796406396331-2-337')).toBe(false);
+    expect(isValidUUID('')).toBe(false);
+    expect(isValidUUID(null)).toBe(false);
+
+    const withValidUuid = buildSampleProduct({
+      id: validUuid,
       name: 'Onduleur Hybride 5 kVA',
       category: 'energie',
       categoryLabel: 'Énergie Solaire',
@@ -425,7 +433,7 @@ describe('siteSupabase secondary client and destination helpers', () => {
       isPremium: true,
       isFlashSale: true
     });
-    const payload = buildSiteSupabaseProductPayload(withDatasheet);
+    const payload = buildSiteSupabaseProductPayload(withValidUuid);
     const keys = Object.keys(payload).sort();
     expect(keys).toEqual([...SITE_SUPABASE_PRODUCT_ALLOWLIST].sort());
     expect('categoryLabel' in payload).toBe(false);
@@ -435,6 +443,7 @@ describe('siteSupabase secondary client and destination helpers', () => {
     expect('isPromo' in payload).toBe(false);
     expect('updatedAt' in payload).toBe(false);
 
+    expect(payload.id).toBe(validUuid);
     expect(payload.slug).toBe('onduleur-hybride-5-kva');
     expect(payload.category).toBe('energie');
     expect(payload.category_label).toBe('Énergie Solaire');
@@ -447,6 +456,28 @@ describe('siteSupabase secondary client and destination helpers', () => {
     expect(payload.is_new).toBe(true);
     expect(payload.is_premium).toBe(true);
     expect(payload.flash_sale).toBe(true);
+
+    // Non-UUID mobile ID is omitted from payload.id and dirty numeric/string fields are strictly sanitized
+    const nonUuidProduct = buildSampleProduct({
+      id: 'prod-1796406396331-2-337',
+      price: ' 12 500,50 ' as unknown as number,
+      stock: '' as unknown as number,
+      image: '   ',
+      datasheetUrl: '  ',
+      videoUrl: '',
+      isPromo: undefined,
+      isNew: undefined
+    });
+    const nonUuidPayload = buildSiteSupabaseProductPayload(nonUuidProduct);
+    expect('id' in nonUuidPayload).toBe(false);
+    expect(nonUuidPayload.price).toBe(12500.5);
+    expect(nonUuidPayload.stock).toBe(0);
+    expect(nonUuidPayload.image_url).toBeNull();
+    expect(nonUuidPayload.datasheet_url).toBeNull();
+    expect(nonUuidPayload.pdf_url).toBeNull();
+    expect(nonUuidPayload.video_url).toBeNull();
+    expect(nonUuidPayload.is_promo).toBe(false);
+    expect(nonUuidPayload.is_new).toBe(false);
 
     const row = normalizeSiteSupabaseProductRow({
       ...payload,
@@ -578,6 +609,7 @@ describe('siteSupabase secondary client and destination helpers', () => {
   });
 
   it('surfaces explicit GRANT DELETE, RLS and URL/key guidance on DELETE 42501 without mislabeling as network error', async () => {
+    const validUuid = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
     const rlsClient = {
       from: vi.fn().mockReturnValue({
         delete: vi.fn().mockReturnValue({
@@ -594,7 +626,7 @@ describe('siteSupabase secondary client and destination helpers', () => {
     } as unknown as SupabaseClient;
 
     try {
-      await deleteProductFromSiteSupabase('prod-rls-1', rlsClient);
+      await deleteProductFromSiteSupabase(validUuid, rlsClient);
       expect.fail('Expected deleteProductFromSiteSupabase to throw');
     } catch (err) {
       expect(err).toBeInstanceOf(Error);
@@ -608,6 +640,122 @@ describe('siteSupabase secondary client and destination helpers', () => {
       expect(msg).toContain('VITE_SITE_SUPABASE_ANON_KEY');
       expect(msg).not.toContain('Erreur réseau');
     }
+  });
+
+  it('never sends non-UUID id on insert/update/delete, resolves real UUID by slug/name, and handles 23505 and 23502 cleanly', async () => {
+    resetIgnoredSiteSupabaseProductColumns();
+    const realUuid = '99999999-8888-4777-8666-555555555555';
+    const insertCalls: Record<string, unknown>[] = [];
+    const updateCalls: Array<{ col: string; val: string; payload: Record<string, unknown> }> = [];
+    const deleteEqCalls: Array<[string, string]> = [];
+
+    // Case 1: New non-UUID product -> INSERT without id, handles 23502 then 23505 -> falls back to UPDATE by slug
+    const mockClient = {
+      from: vi.fn().mockImplementation(() => ({
+        select: vi.fn().mockReturnValue({
+          eq: vi.fn().mockImplementation((col: string, val: string) => ({
+            limit: vi.fn().mockReturnValue({
+              maybeSingle: vi.fn().mockImplementation(async () => {
+                if (col === 'slug' && val === 'regulateur-mppt-60a') {
+                  return { data: { id: realUuid }, error: null };
+                }
+                return { data: null, error: null };
+              })
+            })
+          }))
+        }),
+        insert: vi.fn().mockImplementation((payload: Record<string, unknown>) => {
+          insertCalls.push({ ...payload });
+          return {
+            select: vi.fn().mockReturnValue({
+              maybeSingle: vi.fn().mockImplementation(async () => {
+                if (!('brand_label' in payload)) {
+                  return {
+                    data: null,
+                    error: {
+                      code: '23502',
+                      message: 'null value in column "brand_label" of relation "products" violates not-null constraint'
+                    }
+                  };
+                }
+                return {
+                  data: null,
+                  error: {
+                    code: '23505',
+                    message: 'duplicate key value violates unique constraint "products_slug_key"',
+                    details: 'Key (slug)=(onduleur-hybride-5kva) already exists.'
+                  }
+                };
+              })
+            })
+          };
+        }),
+        update: vi.fn().mockImplementation((payload: Record<string, unknown>) => ({
+          eq: vi.fn().mockImplementation((col: string, val: string) => {
+            updateCalls.push({ col, val, payload: { ...payload } });
+            return {
+              select: vi.fn().mockReturnValue({
+                maybeSingle: vi.fn().mockResolvedValue({
+                  data: { ...payload, id: realUuid },
+                  error: null
+                })
+              })
+            };
+          })
+        })),
+        upsert: vi.fn(),
+        delete: vi.fn().mockReturnValue({
+          eq: vi.fn().mockImplementation(async (col: string, val: string) => {
+            deleteEqCalls.push([col, val]);
+            return { error: null };
+          })
+        })
+      }))
+    } as unknown as SupabaseClient;
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const saved = await saveProductToSiteSupabase(
+      buildSampleProduct({ id: 'prod-1796406396331-2-337', name: 'Onduleur Hybride 5kVA' }),
+      mockClient
+    );
+    expect(saved.id).toBe(realUuid);
+    expect(insertCalls).toHaveLength(2);
+    expect('id' in insertCalls[0]).toBe(false);
+    expect(insertCalls[1].brand_label).toBe('');
+    expect(updateCalls).toHaveLength(1);
+    expect(updateCalls[0].col).toBe('slug');
+    expect(updateCalls[0].val).toBe('onduleur-hybride-5kva');
+    expect('id' in updateCalls[0].payload).toBe(false);
+    expect(warnSpy).toHaveBeenCalled();
+
+    // Case 2: Non-UUID product already present by slug -> direct UPDATE by real UUID
+    updateCalls.length = 0;
+    await saveProductToSiteSupabase(
+      buildSampleProduct({ id: 'prod-mobile-2', name: 'Régulateur MPPT 60A' }),
+      mockClient
+    );
+    expect(updateCalls).toHaveLength(1);
+    expect(updateCalls[0].col).toBe('id');
+    expect(updateCalls[0].val).toBe(realUuid);
+    expect('id' in updateCalls[0].payload).toBe(false);
+
+    // Case 3: Delete non-UUID product resolves real UUID by slug before deleting
+    await deleteProductFromSiteSupabase('prod-mobile-2', mockClient, {
+      slug: 'regulateur-mppt-60a',
+      name: 'Régulateur MPPT 60A'
+    });
+    expect(deleteEqCalls).toEqual([['id', realUuid]]);
+
+    // Case 4: Delete non-UUID product not present on siteSupabase skips cleanly without 22P02
+    deleteEqCalls.length = 0;
+    await deleteProductFromSiteSupabase('prod-unknown-999', mockClient, {
+      slug: 'produit-inexistant',
+      name: 'Produit Inexistant'
+    });
+    expect(deleteEqCalls).toEqual([]);
+
+    warnSpy.mockRestore();
+    resetIgnoredSiteSupabaseProductColumns();
   });
 
   it('uses product domain fallback when category is empty and preserves strict snake_case alias compatibility', () => {

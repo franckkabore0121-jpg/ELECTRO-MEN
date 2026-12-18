@@ -86,6 +86,7 @@ import {
   saveCourseToSiteSupabase,
   saveDocumentToSiteSupabase,
   saveOperationToSiteSupabase,
+  buildProductSlug,
   saveProductToSiteSupabase
 } from './utils/siteSupabase.ts';
 import {
@@ -2812,7 +2813,14 @@ export default function App() {
 
     if (effectiveTargets.website) {
       try {
-        await deleteProductFromSiteSupabase(id);
+        const mobileTarget = products.find((p) => p.id === id);
+        const websiteTarget = siteProducts.find((p) => p.id === id);
+        const refProduct = websiteTarget ?? mobileTarget;
+        await deleteProductFromSiteSupabase(id, undefined, {
+          websiteId: websiteTarget?.id,
+          slug: refProduct ? buildProductSlug(refProduct.name, refProduct.ref, refProduct.id) : undefined,
+          name: refProduct?.name
+        });
         setSiteProducts((prev) => prev.filter((p) => p.id !== id));
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Erreur lors de la suppression sur siteSupabase.';
