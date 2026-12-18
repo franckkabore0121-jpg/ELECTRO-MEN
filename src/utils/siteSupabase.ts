@@ -210,20 +210,24 @@ function formatSiteSupabaseError(
 
     if (code === '42501' || /permission denied/i.test(message)) {
       if (options.operation === 'delete') {
-        formatted +=
-          ' — Vérifiez sur siteSupabase : le droit GRANT DELETE ON TABLE public.products TO anon, authenticated;, les politiques RLS (FOR DELETE) et la correspondance exacte des variables VITE_SITE_SUPABASE_URL / VITE_SITE_SUPABASE_ANON_KEY.';
+        formatted = `${context} : ${message} (code: 42501)\nVérifiez GRANT DELETE et les politiques RLS (FOR DELETE) sur siteSupabase, ainsi que VITE_SITE_SUPABASE_URL / VITE_SITE_SUPABASE_ANON_KEY.`;
       } else {
-        formatted +=
-          ' — Vérifiez sur siteSupabase : les droits GRANT INSERT, UPDATE ON TABLE public.products TO anon, authenticated;, les politiques RLS (FOR INSERT / FOR UPDATE) et la correspondance exacte des variables VITE_SITE_SUPABASE_URL / VITE_SITE_SUPABASE_ANON_KEY.';
+        formatted = `${context} : ${message} (code: 42501)\nVérifiez GRANT INSERT, UPDATE et les politiques RLS sur siteSupabase, ainsi que VITE_SITE_SUPABASE_URL / VITE_SITE_SUPABASE_ANON_KEY.`;
       }
     } else if (code === 'PGRST204' || /schema cache/i.test(message)) {
       formatted += " — Rechargez le cache schéma PostgREST sur siteSupabase (NOTIFY pgrst, 'reload schema';).";
     } else if (code === '23505') {
-      formatted += ' — Conflit d’unicité (id ou slug déjà présent sur siteSupabase).';
+      formatted += ' — Conflit d’unicité (id, slug ou sku déjà présent sur siteSupabase).';
     } else if (code === '23502') {
       formatted += ' — Une colonne NOT NULL requise sur siteSupabase n’a pas reçu de valeur.';
     } else if (code === '22P02') {
-      formatted += ' — Format de donnée invalide (type UUID, nombre ou booléen attendu par PostgreSQL).';
+      formatted += ' — Format de donnée invalide (type UUID, nombre, booléen ou JSON attendu).';
+    } else if (code === '22001') {
+      formatted += ' — Une valeur texte dépasse la longueur maximale autorisée sur siteSupabase.';
+    } else if (code === '23503') {
+      formatted += ' — Violation de clé étrangère sur siteSupabase.';
+    } else if (code === '23514') {
+      formatted += ' — Violation de contrainte de vérification (CHECK) sur siteSupabase.';
     }
 
     return new SiteSupabaseError(formatted, {
@@ -324,10 +328,10 @@ export const SITE_SUPABASE_PRODUCT_ALLOWLIST = [
 export type SiteSupabaseProductColumn = (typeof SITE_SUPABASE_PRODUCT_ALLOWLIST)[number];
 
 const SITE_SUPABASE_PRODUCT_ALLOWLIST_SET = new Set<string>(SITE_SUPABASE_PRODUCT_ALLOWLIST);
-const missingSiteProductColumns = new Set<string>();
-const MAX_SITE_PRODUCT_UPSERT_ATTEMPTS = 15;
+const missingSiteColumns = new Set<string>();
+const MAX_SITE_PRODUCT_SYNC_ATTEMPTS = 25;
 
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export function isValidUUID(val: unknown): val is string {
   return typeof val === 'string' && UUID_REGEX.test(val.trim());
@@ -363,12 +367,45 @@ function normalizeStringArray(value: unknown): string[] {
     .filter((entry) => entry.length > 0);
 }
 
+function resolveRawProductTitle(product: Product): string {
+  const extra = product as unknown as Record<string, unknown>;
+  const name = typeof product?.name === 'string' ? product.name.trim() : '';
+  if (name) return name;
+  const title = typeof extra?.title === 'string' ? extra.title.trim() : '';
+  if (title) return title;
+  return 'Produit';
+}
+
+function resolveRawProductBrand(product: Product): string {
+  const extra = product as unknown as Record<string, unknown>;
+  const brand =
+    normalizeNullableString(product?.brand) ??
+    normalizeNullableString(extra?.marque) ??
+    normalizeNullableString(extra?.manufacturer);
+  return brand ?? '';
+}
+
+function isValidJsonValue(value: unknown): boolean {
+  if (value === null) return true;
+  if (typeof value === 'string' || typeof value === 'boolean') return true;
+  if (typeof value === 'number') return Number.isFinite(value);
+  if (Array.isArray(value) || typeof value === 'object') {
+    try {
+      JSON.stringify(value);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 export function getIgnoredSiteSupabaseProductColumns(): string[] {
-  return Array.from(missingSiteProductColumns);
+  return Array.from(missingSiteColumns);
 }
 
 export function resetIgnoredSiteSupabaseProductColumns(): void {
-  missingSiteProductColumns.clear();
+  missingSiteColumns.clear();
 }
 
 export function buildProductSlug(name: string, ref: string, id: string): string {
@@ -402,11 +439,12 @@ export function buildSiteSupabaseProductPayload(
     'electronique';
   const rawDescription =
     typeof normalized.description === 'string' ? normalized.description.trim() : '';
+  const resolvedName = resolveRawProductTitle(normalized);
 
   const candidate: Record<SiteSupabaseProductColumn, unknown> = {
     id: isValidUUID(normalized.id) ? normalized.id.trim() : undefined,
-    name: typeof normalized.name === 'string' ? normalized.name.trim() : '',
-    slug: buildProductSlug(normalized.name, normalized.ref, normalized.id),
+    name: resolvedName,
+    slug: buildProductSlug(resolvedName, normalized.ref, normalized.id),
     price: rawPrice,
     stock: rawStock,
     description: rawDescription,
@@ -420,8 +458,8 @@ export function buildSiteSupabaseProductPayload(
     datasheet_url: datasheetUrl,
     pdf_url: pdfUrl,
     video_url: videoUrl,
-    specs,
-    details,
+    specs: isValidJsonValue(specs) ? specs : [],
+    details: isValidJsonValue(details) ? details : [],
     updated_at: nowIso
   };
 
@@ -612,7 +650,7 @@ function extractNotNullColumnName(error: unknown): string | null {
   const msg = [errObj.message, errObj.details]
     .filter((part): part is string => typeof part === 'string' && part.trim().length > 0)
     .join(' ');
-  const match = msg.match(/null value in column "([^"]+)"/i);
+  const match = msg.match(/column "([^"]+)"/i);
   if (match?.[1]) return match[1].trim();
   return null;
 }
@@ -626,31 +664,102 @@ function extractUniqueConflictColumn(error: unknown): string | null {
   const keyMatch = msg.match(/Key \(([^)]+)\)=/i);
   if (keyMatch?.[1]) return keyMatch[1].split(',')[0].trim();
   if (/products_slug_key|slug/i.test(msg)) return 'slug';
+  if (/products_sku_key|\bsku\b/i.test(msg)) return 'sku';
   if (/products_pkey|\bid\b/i.test(msg)) return 'id';
+  return null;
+}
+
+function extractForeignKeyColumn(error: unknown): string | null {
+  if (!error || typeof error !== 'object') return null;
+  const errObj = error as { message?: unknown; details?: unknown };
+  const msg = [errObj.message, errObj.details]
+    .filter((part): part is string => typeof part === 'string' && part.trim().length > 0)
+    .join(' ');
+  const match = msg.match(/Key \(([^)]+)\)=/i);
+  if (match?.[1]) return match[1].split(',')[0].trim();
+  return null;
+}
+
+function extractCheckConstraintColumn(
+  error: unknown,
+  payload: Record<string, unknown>
+): string | null {
+  if (!error || typeof error !== 'object') return null;
+  const errObj = error as { message?: unknown; details?: unknown };
+  const msg = [errObj.message, errObj.details]
+    .filter((part): part is string => typeof part === 'string' && part.trim().length > 0)
+    .join(' ');
+  const constraintMatch = msg.match(/constraint "([^"]+)"/i);
+  if (constraintMatch?.[1]) {
+    const rawConstraint = constraintMatch[1].toLowerCase();
+    const candidateKeys = Object.keys(payload)
+      .filter((k) => k !== 'id' && k !== 'name')
+      .sort((a, b) => b.length - a.length);
+    for (const key of candidateKeys) {
+      if (rawConstraint.includes(key.toLowerCase())) {
+        return key;
+      }
+    }
+  }
+  const colMatch = msg.match(/column "([^"]+)"/i);
+  if (colMatch?.[1]) return colMatch[1].trim();
   return null;
 }
 
 function getSafeNotNullFallback(column: string, product: Product): unknown {
   const lower = column.toLowerCase();
-  if (lower === 'price' || lower === 'stock' || lower.endsWith('_count') || lower.endsWith('_price')) {
+  const extra = product as unknown as Record<string, unknown>;
+  if (lower === 'brand' || lower === 'marque' || lower === 'manufacturer') {
+    return resolveRawProductBrand(product) || 'ELECTRO-MEN';
+  }
+  if (lower === 'name' || lower === 'title') {
+    return resolveRawProductTitle(product);
+  }
+  if (lower === 'slug') {
+    return buildProductSlug(resolveRawProductTitle(product), product.ref || '', product.id || '');
+  }
+  if (lower === 'price' || lower === 'old_price' || lower === 'promo_price' || lower === 'stock') {
+    if (lower === 'price') return parseStrictNumber(product.price);
+    if (lower === 'old_price') return parseStrictNumber(product.oldPrice);
+    if (lower === 'promo_price') return parseStrictNumber(extra?.promo_price ?? extra?.promoPrice);
+    return Math.trunc(parseStrictNumber(product.stock));
+  }
+  if (
+    lower === 'quantity' ||
+    lower === 'amount' ||
+    lower.endsWith('_count') ||
+    lower.endsWith('_price') ||
+    lower.endsWith('_qty')
+  ) {
     return 0;
+  }
+  if (lower === 'in_stock') {
+    return Boolean(product.inStock ?? parseStrictNumber(product.stock) > 0);
+  }
+  if (lower === 'is_draft') {
+    return Boolean(product.isDraft);
   }
   if (
     lower.startsWith('is_') ||
+    lower.startsWith('has_') ||
+    lower === 'active' ||
     lower === 'flash_sale' ||
     lower.endsWith('_enabled') ||
     lower.endsWith('_active')
   ) {
     return false;
   }
-  if (lower === 'specs' || lower === 'details' || lower === 'images') {
+  if (lower === 'images') {
+    return Array.isArray(product.images) ? normalizeStringArray(product.images) : [];
+  }
+  if (lower === 'tags') {
     return [];
+  }
+  if (lower === 'specs' || lower === 'details' || lower === 'metadata') {
+    return {};
   }
   if (lower === 'updated_at' || lower === 'created_at') {
     return new Date().toISOString();
-  }
-  if (lower === 'slug') {
-    return buildProductSlug(product.name || '', product.ref || '', product.id || '');
   }
   if (lower === 'category') {
     return (
@@ -658,9 +767,6 @@ function getSafeNotNullFallback(column: string, product: Product): unknown {
       normalizeNullableString(product.domain) ??
       'electronique'
     );
-  }
-  if (lower === 'name') {
-    return typeof product.name === 'string' ? product.name.trim() : '';
   }
   return '';
 }
@@ -672,36 +778,56 @@ function findPayloadColumnKey(payload: Record<string, unknown>, column: string):
   return matched ?? null;
 }
 
+const BOOLEAN_COLUMNS = new Set([
+  'is_promo',
+  'is_new',
+  'is_premium',
+  'flash_sale',
+  'is_draft',
+  'in_stock'
+]);
+const NUMERIC_COLUMNS = new Set(['price', 'old_price', 'promo_price', 'stock', 'quantity', 'amount']);
+const NULLABLE_STRING_COLUMNS = new Set([
+  'image_url',
+  'category_label',
+  'datasheet_url',
+  'pdf_url',
+  'video_url',
+  'updated_at'
+]);
+
 function sanitizePayloadUndefinedAndTypes(payload: Record<string, unknown>): Record<string, unknown> {
   const cleaned: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(payload)) {
     if (value === undefined) continue;
-    if (key === 'id') {
+    const lower = key.toLowerCase();
+    if (lower === 'id') {
       if (!isValidUUID(value)) continue;
       cleaned[key] = value.trim();
       continue;
     }
-    if (key === 'price') {
+    if (lower === 'price' || lower === 'old_price' || lower === 'promo_price' || lower === 'amount') {
       cleaned[key] = parseStrictNumber(value);
       continue;
     }
-    if (key === 'stock') {
+    if (lower === 'stock' || lower === 'quantity') {
       cleaned[key] = Math.trunc(parseStrictNumber(value));
       continue;
     }
-    if (key === 'is_promo' || key === 'is_new' || key === 'is_premium' || key === 'flash_sale') {
+    if (BOOLEAN_COLUMNS.has(lower) || lower.startsWith('is_') || lower.startsWith('has_')) {
       cleaned[key] = Boolean(value);
       continue;
     }
-    if (
-      key === 'image_url' ||
-      key === 'category_label' ||
-      key === 'datasheet_url' ||
-      key === 'pdf_url' ||
-      key === 'video_url' ||
-      key === 'updated_at'
-    ) {
+    if (NULLABLE_STRING_COLUMNS.has(lower)) {
       cleaned[key] = normalizeNullableString(value);
+      continue;
+    }
+    if (lower === 'specs' || lower === 'details' || lower === 'images' || lower === 'metadata') {
+      if (value === null || isValidJsonValue(value)) {
+        cleaned[key] = value;
+      } else {
+        cleaned[key] = lower === 'images' ? [] : {};
+      }
       continue;
     }
     cleaned[key] = value;
@@ -711,11 +837,12 @@ function sanitizePayloadUndefinedAndTypes(payload: Record<string, unknown>): Rec
 
 async function queryProductIdByColumn(
   client: SupabaseClient,
-  column: 'slug' | 'name',
+  column: 'id' | 'slug' | 'name' | 'sku',
   value: string
 ): Promise<string | null> {
   const cleanValue = value.trim();
-  if (!cleanValue || missingSiteProductColumns.has(column)) return null;
+  if (!cleanValue || (column !== 'id' && missingSiteColumns.has(column))) return null;
+  if (column === 'id' && !isValidUUID(cleanValue)) return null;
   try {
     const table = client.from('products');
     if (typeof table?.select !== 'function') return null;
@@ -729,8 +856,7 @@ async function queryProductIdByColumn(
     };
     if (typeof selectBuilder?.eq !== 'function') return null;
     const eqBuilder = selectBuilder.eq(column, cleanValue);
-    const runner =
-      typeof eqBuilder?.limit === 'function' ? eqBuilder.limit(1) : eqBuilder;
+    const runner = typeof eqBuilder?.limit === 'function' ? eqBuilder.limit(1) : eqBuilder;
     if (typeof runner?.maybeSingle !== 'function') return null;
     const { data, error } = await runner.maybeSingle();
     if (error) {
@@ -738,7 +864,7 @@ async function queryProductIdByColumn(
       if (errObj.code === 'PGRST204') {
         const missingCol = extractMissingPostgrestColumnName(error);
         if (missingCol && missingCol !== 'id') {
-          missingSiteProductColumns.add(missingCol);
+          missingSiteColumns.add(missingCol);
         }
       }
       return null;
@@ -750,8 +876,10 @@ async function queryProductIdByColumn(
 }
 
 export interface SiteProductLookupHint {
+  id?: string;
   slug?: string;
   name?: string;
+  sku?: string;
   websiteId?: string;
 }
 
@@ -762,6 +890,10 @@ export async function findExistingSiteProductId(
   if (isValidUUID(hint.websiteId)) {
     return hint.websiteId.trim();
   }
+  if (isValidUUID(hint.id)) {
+    const foundById = await queryProductIdByColumn(client, 'id', hint.id);
+    if (foundById) return foundById;
+  }
   if (typeof hint.slug === 'string' && hint.slug.trim()) {
     const foundBySlug = await queryProductIdByColumn(client, 'slug', hint.slug);
     if (foundBySlug) return foundBySlug;
@@ -769,6 +901,10 @@ export async function findExistingSiteProductId(
   if (typeof hint.name === 'string' && hint.name.trim()) {
     const foundByName = await queryProductIdByColumn(client, 'name', hint.name);
     if (foundByName) return foundByName;
+  }
+  if (typeof hint.sku === 'string' && hint.sku.trim()) {
+    const foundBySku = await queryProductIdByColumn(client, 'sku', hint.sku);
+    if (foundBySku) return foundBySku;
   }
   return null;
 }
@@ -780,7 +916,7 @@ export interface SaveProductToSiteSupabaseOptions {
 type SiteProductWriteMode =
   | { kind: 'upsert' }
   | { kind: 'insert' }
-  | { kind: 'update'; column: 'id' | 'slug'; value: string };
+  | { kind: 'update'; column: 'id' | 'slug' | 'sku'; value: string };
 
 async function runSiteProductWrite(
   client: SupabaseClient,
@@ -788,7 +924,7 @@ async function runSiteProductWrite(
   payload: Record<string, unknown>
 ): Promise<{ data: unknown; error: unknown }> {
   const table = client.from('products') as unknown as {
-    upsert: (
+    upsert?: (
       values: Record<string, unknown>,
       opts?: { onConflict?: string }
     ) => { select: () => { maybeSingle: () => Promise<{ data: unknown; error: unknown }> } };
@@ -817,10 +953,23 @@ async function runSiteProductWrite(
     }
     return table.insert(insertPayload).select().maybeSingle();
   }
-  return table.upsert(payload, { onConflict: 'id' }).select().maybeSingle();
+  if (typeof table.upsert === 'function') {
+    return table.upsert(payload, { onConflict: 'id' }).select().maybeSingle();
+  }
+  if (typeof table.insert === 'function') {
+    return table.insert(payload).select().maybeSingle();
+  }
+  throw new SiteSupabaseError('Méthode d’écriture Supabase indisponible sur la table products.');
 }
 
-export async function saveProductToSiteSupabase(
+function truncateTextField(value: unknown, maxLen: number, isSlug: boolean): string {
+  const raw = typeof value === 'string' ? value : '';
+  if (raw.length <= maxLen) return raw;
+  const sliced = raw.slice(0, maxLen);
+  return isSlug ? sliced.replace(/-+$/g, '') || 'produit' : sliced.trim();
+}
+
+export async function syncProductToSiteSupabase(
   product: Product,
   client: SupabaseClient | null = siteSupabase,
   options?: SaveProductToSiteSupabaseOptions
@@ -831,28 +980,40 @@ export async function saveProductToSiteSupabase(
   });
 
   const normalizedProduct = normalizeClientProduct(product);
+  const productTitle = resolveRawProductTitle(normalizedProduct);
   const productSlug =
     typeof workingPayload.slug === 'string' && workingPayload.slug.trim()
       ? workingPayload.slug.trim()
-      : buildProductSlug(normalizedProduct.name, normalizedProduct.ref, normalizedProduct.id);
-  const productName = typeof workingPayload.name === 'string' ? workingPayload.name.trim() : '';
+      : buildProductSlug(productTitle, normalizedProduct.ref, normalizedProduct.id);
+  const productSku =
+    typeof (product as unknown as Record<string, unknown>)?.sku === 'string'
+      ? String((product as unknown as Record<string, unknown>).sku).trim()
+      : '';
 
   const hasValidUuid = isValidUUID(normalizedProduct.id);
-  let writeMode: SiteProductWriteMode = hasValidUuid ? { kind: 'upsert' } : { kind: 'insert' };
+  let writeMode: SiteProductWriteMode;
 
-  if (!hasValidUuid) {
+  if (hasValidUuid) {
+    const existingById = await findExistingSiteProductId(resolvedClient, {
+      id: normalizedProduct.id
+    });
+    writeMode = existingById
+      ? { kind: 'update', column: 'id', value: existingById }
+      : { kind: 'upsert' };
+  } else {
     delete workingPayload.id;
     const existingUuid = await findExistingSiteProductId(resolvedClient, {
       slug: productSlug,
-      name: productName
+      name: productTitle,
+      sku: productSku
     });
-    if (existingUuid) {
-      writeMode = { kind: 'update', column: 'id', value: existingUuid };
-    }
+    writeMode = existingUuid
+      ? { kind: 'update', column: 'id', value: existingUuid }
+      : { kind: 'insert' };
   }
 
   const skippedColumnsSet = new Set<string>();
-  for (const ignoredCol of missingSiteProductColumns) {
+  for (const ignoredCol of missingSiteColumns) {
     if (ignoredCol === 'id') continue;
     const matchedKey = findPayloadColumnKey(workingPayload, ignoredCol);
     if (matchedKey && matchedKey !== 'id') {
@@ -861,15 +1022,19 @@ export async function saveProductToSiteSupabase(
     }
   }
 
+  const autoFixes: string[] = [];
   const notNullPatchedColumns = new Set<string>();
+  const fkPatchedColumns = new Set<string>();
+  const checkPatchedColumns = new Set<string>();
+  const numericSanitizedColumns = new Set<string>();
   let duplicateFallbackTried = false;
-  let invalidTypeFallbackTried = false;
+  let truncationPass = 0;
 
   try {
     let lastError: unknown = null;
     let attempt = 0;
 
-    while (attempt < MAX_SITE_PRODUCT_UPSERT_ATTEMPTS) {
+    while (attempt < MAX_SITE_PRODUCT_SYNC_ATTEMPTS) {
       attempt += 1;
       workingPayload = sanitizePayloadUndefinedAndTypes(workingPayload);
 
@@ -877,8 +1042,20 @@ export async function saveProductToSiteSupabase(
 
       if (!error) {
         const skippedColumns = Array.from(skippedColumnsSet);
-        if (skippedColumns.length > 0) {
-          const warningMessage = `Synchronisation siteSupabase effectuée en ignorant les colonnes absentes du cache PostgREST (${skippedColumns.join(', ')}). Exécutez NOTIFY pgrst, 'reload schema'; sur siteSupabase si ces colonnes existent.`;
+        if (skippedColumns.length > 0 || autoFixes.length > 0) {
+          const summaryParts: string[] = [];
+          if (skippedColumns.length > 0) {
+            summaryParts.push(
+              `colonnes absentes ignorées (${skippedColumns.join(', ')})`
+            );
+          }
+          if (autoFixes.length > 0) {
+            summaryParts.push(`auto-corrections (${Array.from(new Set(autoFixes)).join(', ')})`);
+          }
+          const notifyHint = skippedColumns.length > 0
+            ? " Exécutez NOTIFY pgrst, 'reload schema'; sur siteSupabase si ces colonnes existent."
+            : '';
+          const warningMessage = `Synchronisation siteSupabase effectuée avec ${summaryParts.join(' et ')}.${notifyHint}`;
           console.warn(warningMessage);
           options?.onSchemaWarning?.(warningMessage, skippedColumns);
         }
@@ -896,7 +1073,7 @@ export async function saveProductToSiteSupabase(
         .filter((part): part is string => typeof part === 'string' && part.trim().length > 0)
         .join(' ');
 
-      // 1) Permissions / RLS (42501) : inutile de réessayer
+      // 1) Permissions / RLS (42501) : arrêt immédiat avec message clair
       if (errCode === '42501' || /permission denied/i.test(errText)) {
         break;
       }
@@ -908,7 +1085,7 @@ export async function saveProductToSiteSupabase(
       const missingColumn = isSchemaCacheMissingColumn ? extractMissingPostgrestColumnName(error) : null;
 
       if (missingColumn && missingColumn !== 'id') {
-        missingSiteProductColumns.add(missingColumn);
+        missingSiteColumns.add(missingColumn);
         const matchedKey = findPayloadColumnKey(workingPayload, missingColumn);
         if (matchedKey && matchedKey !== 'id') {
           delete workingPayload[matchedKey];
@@ -917,73 +1094,208 @@ export async function saveProductToSiteSupabase(
         }
       }
 
-      // 3) Syntaxe invalide UUID / numérique (22P02)
-      if (errCode === '22P02' || /invalid input syntax/i.test(errText)) {
-        if (/uuid/i.test(errText) && ('id' in workingPayload || writeMode.kind === 'upsert')) {
-          delete workingPayload.id;
-          const existingUuid = await findExistingSiteProductId(resolvedClient, {
-            slug: productSlug,
-            name: productName
-          });
-          writeMode = existingUuid
-            ? { kind: 'update', column: 'id', value: existingUuid }
-            : { kind: 'insert' };
-          continue;
-        }
-        if (!invalidTypeFallbackTried) {
-          invalidTypeFallbackTried = true;
-          workingPayload = sanitizePayloadUndefinedAndTypes({
-            ...workingPayload,
-            price: parseStrictNumber(workingPayload.price),
-            stock: Math.trunc(parseStrictNumber(workingPayload.stock))
-          });
-          continue;
-        }
-      }
-
-      // 4) Doublon sur slug ou id (23505) -> bascule automatique sur UPDATE
-      if (errCode === '23505' && !duplicateFallbackTried) {
-        duplicateFallbackTried = true;
-        const conflictCol = extractUniqueConflictColumn(error);
-        if (conflictCol === 'slug' && productSlug && !missingSiteProductColumns.has('slug')) {
-          delete workingPayload.id;
-          writeMode = { kind: 'update', column: 'slug', value: productSlug };
-          continue;
-        }
-        if (conflictCol === 'id' && isValidUUID(workingPayload.id)) {
-          writeMode = { kind: 'update', column: 'id', value: String(workingPayload.id).trim() };
-          continue;
-        }
-        const existingUuid = await findExistingSiteProductId(resolvedClient, {
-          slug: productSlug,
-          name: productName
-        });
-        if (existingUuid) {
-          delete workingPayload.id;
-          writeMode = { kind: 'update', column: 'id', value: existingUuid };
-          continue;
-        }
-        if (productSlug && !missingSiteProductColumns.has('slug')) {
-          delete workingPayload.id;
-          writeMode = { kind: 'update', column: 'slug', value: productSlug };
-          continue;
-        }
-      }
-
-      // 5) Colonne NOT NULL manquante (23502) -> valeur neutre sûre + log console
+      // 3) Colonne NOT NULL manquante (23502)
       if (errCode === '23502') {
         const notNullCol = extractNotNullColumnName(error);
         if (notNullCol && notNullCol !== 'id' && !notNullPatchedColumns.has(notNullCol)) {
           notNullPatchedColumns.add(notNullCol);
           const safeValue = getSafeNotNullFallback(notNullCol, normalizedProduct);
           console.warn(
-            `[siteSupabase] Colonne NOT NULL « ${notNullCol} » absente du payload : valeur neutre appliquée (${JSON.stringify(safeValue)}).`
+            `[siteSupabase] Colonne NOT NULL « ${notNullCol} » complétée avec une valeur minimale sûre (${JSON.stringify(safeValue)}).`
           );
-          if (!missingSiteProductColumns.has(notNullCol)) {
+          if (!missingSiteColumns.has(notNullCol)) {
             workingPayload[notNullCol] = safeValue;
+            autoFixes.push(`${notNullCol}=défaut`);
             continue;
           }
         }
+      }
+
+      // 4) Syntaxe invalide / mauvais type (22P02)
+      if (errCode === '22P02' || /invalid input syntax/i.test(errText)) {
+        const faultyCol = extractNotNullColumnName(error);
+        if (/uuid/i.test(errText)) {
+          if (faultyCol && faultyCol !== 'id' && findPayloadColumnKey(workingPayload, faultyCol)) {
+            const matchedKey = findPayloadColumnKey(workingPayload, faultyCol)!;
+            delete workingPayload[matchedKey];
+            autoFixes.push(`${matchedKey} retiré (UUID invalide)`);
+            continue;
+          }
+          if ('id' in workingPayload || writeMode.kind === 'upsert') {
+            delete workingPayload.id;
+            const existingUuid = await findExistingSiteProductId(resolvedClient, {
+              slug: productSlug,
+              name: productTitle,
+              sku: productSku
+            });
+            writeMode = existingUuid
+              ? { kind: 'update', column: 'id', value: existingUuid }
+              : { kind: 'insert' };
+            autoFixes.push('id non-UUID retiré');
+            continue;
+          }
+        }
+        if (/integer|numeric|double|bigint|real/i.test(errText)) {
+          let changed = false;
+          if (faultyCol && faultyCol !== 'id') {
+            const matchedKey = findPayloadColumnKey(workingPayload, faultyCol);
+            if (matchedKey) {
+              if (!numericSanitizedColumns.has(matchedKey)) {
+                numericSanitizedColumns.add(matchedKey);
+                workingPayload[matchedKey] = 0;
+              } else {
+                delete workingPayload[matchedKey];
+              }
+              autoFixes.push(`${matchedKey}=0`);
+              changed = true;
+            }
+          }
+          if (!changed) {
+            for (const key of Object.keys(workingPayload)) {
+              if (NUMERIC_COLUMNS.has(key.toLowerCase()) && !numericSanitizedColumns.has(key)) {
+                numericSanitizedColumns.add(key);
+                workingPayload[key] = 0;
+                autoFixes.push(`${key}=0`);
+                changed = true;
+              }
+            }
+          }
+          if (changed) continue;
+        }
+        if (/boolean/i.test(errText)) {
+          let changed = false;
+          const targetCol = faultyCol ? findPayloadColumnKey(workingPayload, faultyCol) : null;
+          if (targetCol) {
+            workingPayload[targetCol] = false;
+            autoFixes.push(`${targetCol}=false`);
+            changed = true;
+          } else {
+            for (const key of Object.keys(workingPayload)) {
+              if (BOOLEAN_COLUMNS.has(key.toLowerCase()) && typeof workingPayload[key] !== 'boolean') {
+                workingPayload[key] = false;
+                autoFixes.push(`${key}=false`);
+                changed = true;
+              }
+            }
+          }
+          if (changed) continue;
+        }
+        if (/json/i.test(errText)) {
+          const targetCol = faultyCol ? findPayloadColumnKey(workingPayload, faultyCol) : null;
+          if (targetCol) {
+            workingPayload[targetCol] = workingPayload[targetCol] === null ? null : {};
+            autoFixes.push(`${targetCol}={}`);
+            continue;
+          }
+          let changed = false;
+          for (const key of ['specs', 'details', 'metadata', 'images']) {
+            if (key in workingPayload && workingPayload[key] !== null) {
+              workingPayload[key] = key === 'images' ? [] : {};
+              autoFixes.push(`${key} corrigé`);
+              changed = true;
+            }
+          }
+          if (changed) continue;
+        }
+      }
+
+      // 5) Doublon sur slug, id ou sku (23505) -> bascule immédiate sur UPDATE
+      if (errCode === '23505' && !duplicateFallbackTried) {
+        duplicateFallbackTried = true;
+        const conflictCol = extractUniqueConflictColumn(error);
+        if (conflictCol === 'slug' && productSlug && !missingSiteColumns.has('slug')) {
+          delete workingPayload.id;
+          writeMode = { kind: 'update', column: 'slug', value: productSlug };
+          autoFixes.push('UPDATE par slug (23505)');
+          continue;
+        }
+        if (conflictCol === 'sku' && productSku && !missingSiteColumns.has('sku')) {
+          delete workingPayload.id;
+          writeMode = { kind: 'update', column: 'sku', value: productSku };
+          autoFixes.push('UPDATE par sku (23505)');
+          continue;
+        }
+        if (conflictCol === 'id' && isValidUUID(workingPayload.id)) {
+          writeMode = { kind: 'update', column: 'id', value: String(workingPayload.id).trim() };
+          autoFixes.push('UPDATE par id (23505)');
+          continue;
+        }
+        const existingUuid = await findExistingSiteProductId(resolvedClient, {
+          slug: productSlug,
+          name: productTitle,
+          sku: productSku
+        });
+        if (existingUuid) {
+          delete workingPayload.id;
+          writeMode = { kind: 'update', column: 'id', value: existingUuid };
+          autoFixes.push('UPDATE par id résolu (23505)');
+          continue;
+        }
+        if (productSlug && !missingSiteColumns.has('slug')) {
+          delete workingPayload.id;
+          writeMode = { kind: 'update', column: 'slug', value: productSlug };
+          autoFixes.push('UPDATE par slug (23505)');
+          continue;
+        }
+      }
+
+      // 6) Valeur texte trop longue (22001)
+      if (errCode === '22001' && truncationPass < 2) {
+        truncationPass += 1;
+        const maxLen = truncationPass === 1 ? 100 : 50;
+        let truncatedAny = false;
+        for (const field of ['slug', 'brand', 'category', 'category_label', 'name']) {
+          if (typeof workingPayload[field] === 'string' && (workingPayload[field] as string).length > maxLen) {
+            workingPayload[field] = truncateTextField(workingPayload[field], maxLen, field === 'slug');
+            truncatedAny = true;
+          }
+        }
+        if (truncatedAny) {
+          autoFixes.push(`troncature<=${maxLen}`);
+          console.warn(`[siteSupabase] Valeur trop longue (22001) : champs texte tronqués à ${maxLen} caractères.`);
+          continue;
+        }
+      }
+
+      // 7) Violation de clé étrangère (23503)
+      if (errCode === '23503') {
+        const fkCol = extractForeignKeyColumn(error);
+        if (fkCol && fkCol !== 'id') {
+          const matchedKey = findPayloadColumnKey(workingPayload, fkCol);
+          if (matchedKey) {
+            if (!fkPatchedColumns.has(matchedKey)) {
+              fkPatchedColumns.add(matchedKey);
+              workingPayload[matchedKey] = null;
+              autoFixes.push(`${matchedKey}=null (23503)`);
+            } else {
+              delete workingPayload[matchedKey];
+              autoFixes.push(`${matchedKey} retiré (23503)`);
+            }
+            continue;
+          }
+        }
+      }
+
+      // 8) Violation de contrainte CHECK (23514)
+      if (errCode === '23514') {
+        let adjusted = false;
+        for (const key of ['price', 'old_price', 'promo_price', 'stock']) {
+          if (key in workingPayload && typeof workingPayload[key] === 'number' && (workingPayload[key] as number) < 0) {
+            workingPayload[key] = 0;
+            autoFixes.push(`${key}>=0 (23514)`);
+            adjusted = true;
+          }
+        }
+        if (!adjusted) {
+          const checkCol = extractCheckConstraintColumn(error, workingPayload);
+          if (checkCol && checkCol !== 'id' && checkCol !== 'name' && !checkPatchedColumns.has(checkCol)) {
+            checkPatchedColumns.add(checkCol);
+            delete workingPayload[checkCol];
+            autoFixes.push(`${checkCol} retiré (23514)`);
+            adjusted = true;
+          }
+        }
+        if (adjusted) continue;
       }
 
       break;
@@ -1006,6 +1318,8 @@ export async function saveProductToSiteSupabase(
   }
 }
 
+export const saveProductToSiteSupabase = syncProductToSiteSupabase;
+
 export async function deleteProductFromSiteSupabase(
   productId: string,
   client: SupabaseClient | null = siteSupabase,
@@ -1018,7 +1332,8 @@ export async function deleteProductFromSiteSupabase(
       targetUuid = await findExistingSiteProductId(resolvedClient, {
         websiteId: hint?.websiteId,
         slug: hint?.slug,
-        name: hint?.name
+        name: hint?.name,
+        sku: hint?.sku
       });
     }
 

@@ -87,7 +87,7 @@ import {
   saveDocumentToSiteSupabase,
   saveOperationToSiteSupabase,
   buildProductSlug,
-  saveProductToSiteSupabase
+  syncProductToSiteSupabase
 } from './utils/siteSupabase.ts';
 import {
   NO_CACHE_FETCH_INIT,
@@ -2645,7 +2645,7 @@ export default function App() {
 
     if (effectiveTargets.website) {
       try {
-        const savedSiteProd = await saveProductToSiteSupabase(cleanUpdated, undefined, {
+        const savedSiteProd = await syncProductToSiteSupabase(cleanUpdated, undefined, {
           onSchemaWarning: (warningMsg) => {
             setSyncWarningToast(warningMsg);
           }
@@ -2742,7 +2742,7 @@ export default function App() {
 
     if (effectiveTargets.website) {
       try {
-        const savedSiteProd = await saveProductToSiteSupabase(persistedProduct, undefined, {
+        const savedSiteProd = await syncProductToSiteSupabase(persistedProduct, undefined, {
           onSchemaWarning: (warningMsg) => {
             setSyncWarningToast(warningMsg);
           }

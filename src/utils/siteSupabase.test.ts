@@ -39,6 +39,7 @@ import {
   saveDocumentToSiteSupabase,
   saveOperationToSiteSupabase,
   saveProductToSiteSupabase,
+  syncProductToSiteSupabase,
   toSiteSupabaseProductPayload
 } from './siteSupabase.ts';
 
@@ -559,7 +560,7 @@ describe('siteSupabase secondary client and destination helpers', () => {
     resetIgnoredSiteSupabaseProductColumns();
   });
 
-  it('caps PGRST204 adaptive retries at 15 attempts and surfaces NOTIFY pgrst hint on exhaustion', async () => {
+  it('runs adaptive PGRST204 retries inside the 25-attempt loop and surfaces NOTIFY pgrst hint when all columns fail', async () => {
     resetIgnoredSiteSupabaseProductColumns();
     const missingOrder = [
       'slug',
@@ -577,7 +578,9 @@ describe('siteSupabase secondary client and destination helpers', () => {
       'description',
       'updated_at',
       'stock',
-      'price'
+      'price',
+      'category',
+      'name'
     ];
     let callCount = 0;
     const exhaustiveClient = {
@@ -601,14 +604,15 @@ describe('siteSupabase secondary client and destination helpers', () => {
     } as unknown as SupabaseClient;
 
     await expect(
-      saveProductToSiteSupabase(buildSampleProduct({ id: 'p-exhaust-1' }), exhaustiveClient)
+      syncProductToSiteSupabase(buildSampleProduct({ id: 'p-exhaust-1' }), exhaustiveClient)
     ).rejects.toThrow(/NOTIFY pgrst, 'reload schema';/i);
-    expect(callCount).toBe(15);
+    expect(callCount).toBeLessThanOrEqual(25);
+    expect(callCount).toBeGreaterThan(15);
 
     resetIgnoredSiteSupabaseProductColumns();
   });
 
-  it('surfaces explicit GRANT DELETE, RLS and URL/key guidance on DELETE 42501 without mislabeling as network error', async () => {
+  it('surfaces explicit 2-line GRANT DELETE, RLS and URL/key guidance on DELETE 42501 without mislabeling as network error', async () => {
     const validUuid = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
     const rlsClient = {
       from: vi.fn().mockReturnValue({
@@ -631,15 +635,146 @@ describe('siteSupabase secondary client and destination helpers', () => {
     } catch (err) {
       expect(err).toBeInstanceOf(Error);
       const msg = (err as Error).message;
+      expect(msg.split('\n')).toHaveLength(2);
       expect(msg).toContain('permission denied for table products');
       expect(msg).toContain('code: 42501');
-      expect(msg).toContain('RLS policy forbids anon delete');
       expect(msg).toContain('GRANT DELETE');
       expect(msg).toContain('RLS');
       expect(msg).toContain('VITE_SITE_SUPABASE_URL');
       expect(msg).toContain('VITE_SITE_SUPABASE_ANON_KEY');
       expect(msg).not.toContain('Erreur réseau');
     }
+  });
+
+  it('self-heals 23502, 22P02, 22001, 23503, 23514 inside syncProductToSiteSupabase and stops immediately on 42501', async () => {
+    resetIgnoredSiteSupabaseProductColumns();
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const onSchemaWarning = vi.fn();
+    const longName = 'Onduleur Industrielle Haute Puissance '.repeat(5);
+    let step = 0;
+    const seenPayloads: Record<string, unknown>[] = [];
+
+    const healingClient = {
+      from: vi.fn().mockImplementation(() => ({
+        select: vi.fn().mockReturnValue({
+          eq: vi.fn().mockReturnValue({
+            limit: vi.fn().mockReturnValue({
+              maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null })
+            })
+          })
+        }),
+        insert: vi.fn().mockImplementation((payload: Record<string, unknown>) => {
+          seenPayloads.push({ ...payload });
+          return {
+            select: vi.fn().mockReturnValue({
+              maybeSingle: vi.fn().mockImplementation(async () => {
+                step += 1;
+                if (step === 1) {
+                  return {
+                    data: null,
+                    error: { code: '23502', message: 'null value in column "brand" violates not-null constraint' }
+                  };
+                }
+                if (step === 2) {
+                  return {
+                    data: null,
+                    error: { code: '23502', message: 'null value in column "metadata" violates not-null constraint' }
+                  };
+                }
+                if (step === 3) {
+                  return {
+                    data: null,
+                    error: { code: '22001', message: 'value too long for type character varying(100)' }
+                  };
+                }
+                if (step === 4) {
+                  return {
+                    data: null,
+                    error: {
+                      code: '23503',
+                      message: 'insert or update on table "products" violates foreign key constraint',
+                      details: 'Key (category)=(energie) is not present in table "categories".'
+                    }
+                  };
+                }
+                if (step === 5) {
+                  return {
+                    data: null,
+                    error: {
+                      code: '23514',
+                      message: 'new row for relation "products" violates check constraint "products_price_check"'
+                    }
+                  };
+                }
+                if (step === 6) {
+                  return {
+                    data: null,
+                    error: {
+                      code: '22P02',
+                      message: 'invalid input syntax for type json on column "specs"'
+                    }
+                  };
+                }
+                return { data: { ...payload, id: '12345678-1234-4234-8234-1234567890ab' }, error: null };
+              })
+            })
+          };
+        })
+      }))
+    } as unknown as SupabaseClient;
+
+    const saved = await syncProductToSiteSupabase(
+      buildSampleProduct({
+        id: 'prod-1796406396331-99',
+        brand: undefined,
+        name: longName,
+        price: -500
+      }),
+      healingClient,
+      { onSchemaWarning }
+    );
+
+    expect(saved.id).toBe('12345678-1234-4234-8234-1234567890ab');
+    expect(seenPayloads[1].brand).toBe('ELECTRO-MEN');
+    expect(seenPayloads[2].metadata).toEqual({});
+    expect(String(seenPayloads[3].name).length).toBeLessThanOrEqual(100);
+    expect(seenPayloads[4].category).toBeNull();
+    expect(seenPayloads[5].price).toBe(0);
+    expect(seenPayloads[6].specs).toEqual({});
+    expect(onSchemaWarning).toHaveBeenCalledTimes(1);
+
+    // 42501 stops immediately on attempt 1 with concise 2-line error
+    let rlsAttempts = 0;
+    const rlsWriteClient = {
+      from: vi.fn().mockImplementation(() => ({
+        select: vi.fn().mockReturnValue({
+          eq: vi.fn().mockReturnValue({
+            limit: vi.fn().mockReturnValue({
+              maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null })
+            })
+          })
+        }),
+        insert: vi.fn().mockImplementation(() => {
+          rlsAttempts += 1;
+          return {
+            select: vi.fn().mockReturnValue({
+              maybeSingle: vi.fn().mockResolvedValue({
+                data: null,
+                error: { code: '42501', message: 'permission denied for table products' }
+              })
+            })
+          };
+        })
+      }))
+    } as unknown as SupabaseClient;
+
+    await expect(
+      syncProductToSiteSupabase(buildSampleProduct({ id: 'prod-rls-write' }), rlsWriteClient)
+    ).rejects.toThrow(/GRANT INSERT, UPDATE[\s\S]*RLS/i);
+    expect(rlsAttempts).toBe(1);
+
+    warnSpy.mockRestore();
+    resetIgnoredSiteSupabaseProductColumns();
   });
 
   it('never sends non-UUID id on insert/update/delete, resolves real UUID by slug/name, and handles 23505 and 23502 cleanly', async () => {
