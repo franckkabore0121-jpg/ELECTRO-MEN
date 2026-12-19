@@ -63,6 +63,8 @@ import {
   INFORMATIQUE_GROUPS
 } from './data/mockData.ts';
 import {
+  buildProductSlug,
+  clearSiteProductExistenceCache,
   deleteActivityFromSiteSupabase,
   deleteBoutiqueFromSiteSupabase,
   deleteCourseFromSiteSupabase,
@@ -80,13 +82,14 @@ import {
   isSiteSupabaseConfigured,
   mergeAdminCatalogProducts,
   mergeAdminEntitiesByDestination,
+  normalizeSiteProductSku,
   type PublishDestinationSelection,
+  SiteSupabaseError,
   saveActivityToSiteSupabase,
   saveBoutiqueToSiteSupabase,
   saveCourseToSiteSupabase,
   saveDocumentToSiteSupabase,
   saveOperationToSiteSupabase,
-  buildProductSlug,
   syncProductToSiteSupabase
 } from './utils/siteSupabase.ts';
 import {
@@ -247,15 +250,19 @@ export default function App() {
     return !isCatalogCacheFresh();
   });
   const [productsLoadError, setProductsLoadError] = useState<string | null>(null);
-  const [syncWarningToast, setSyncWarningToast] = useState<string | null>(null);
+  const [syncToast, setSyncToast] = useState<{
+    kind: 'success' | 'warning';
+    message: string;
+  } | null>(null);
 
   useEffect(() => {
-    if (!syncWarningToast) return;
+    if (!syncToast) return;
+    const delay = syncToast.kind === 'success' ? 5000 : 9000;
     const timer = window.setTimeout(() => {
-      setSyncWarningToast(null);
-    }, 9000);
+      setSyncToast(null);
+    }, delay);
     return () => window.clearTimeout(timer);
-  }, [syncWarningToast]);
+  }, [syncToast]);
 
   const fetchSiteProductsNow = useCallback(async () => {
     if (!siteSupabaseConfigured) {
@@ -596,6 +603,7 @@ export default function App() {
       return;
     }
     invalidateCatalogCache();
+    clearSiteProductExistenceCache();
     void fetchProductsNow(true, true);
     if (currentAdminRole) {
       void fetchSiteProductsNow();
@@ -1437,6 +1445,7 @@ export default function App() {
 
       fetch('/api/presence/heartbeat', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       }).catch(() => {});
@@ -1453,6 +1462,12 @@ export default function App() {
       }
     }, 60000);
 
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        sendHeartbeat();
+      }
+    };
+
     const handleUnload = () => {
       try {
         const blob = new Blob([JSON.stringify({ sessionId })], { type: 'application/json' });
@@ -1460,10 +1475,12 @@ export default function App() {
       } catch {}
     };
 
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('beforeunload', handleUnload);
 
     return () => {
       clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('beforeunload', handleUnload);
     };
   }, [currentTab, currentProfile, currentAdminRole, currentAdminName]);
@@ -2646,26 +2663,45 @@ export default function App() {
     if (effectiveTargets.website) {
       try {
         const savedSiteProd = await syncProductToSiteSupabase(cleanUpdated, undefined, {
-          onSchemaWarning: (warningMsg) => {
-            setSyncWarningToast(warningMsg);
+          onSyncSuccess: (res) => {
+            setSyncToast({
+              kind: 'success',
+              message: res.message
+            });
           }
         });
+        const savedSku = normalizeSiteProductSku(savedSiteProd.ref || savedSiteProd.id);
         setSiteProducts((prev) => {
-          const exists = prev.some((p) => p.id === savedSiteProd.id);
+          const exists = prev.some(
+            (p) =>
+              p.id === savedSiteProd.id ||
+              (savedSku !== 'SKU-ND' && normalizeSiteProductSku(p.ref || p.id) === savedSku)
+          );
           return exists
-            ? prev.map((p) => (p.id === savedSiteProd.id ? savedSiteProd : p))
+            ? prev.map((p) =>
+                p.id === savedSiteProd.id ||
+                (savedSku !== 'SKU-ND' && normalizeSiteProductSku(p.ref || p.id) === savedSku)
+                  ? savedSiteProd
+                  : p
+              )
             : [savedSiteProd, ...prev];
         });
       } catch (err) {
         setSiteProducts(previousSite);
+        const codePrefix =
+          err instanceof SiteSupabaseError && err.code ? `[${err.code}] ` : '';
         const msg = err instanceof Error ? err.message : 'Erreur lors de la mise à jour sur siteSupabase.';
+        setSyncToast({
+          kind: 'warning',
+          message: `Avertissement synchro ${codePrefix}${msg}`
+        });
         if (effectiveTargets.mobile) {
           alert(
-            `Le produit a bien été enregistré sur l’application mobile, mais la synchronisation vers siteSupabase a échoué.\n${msg}`
+            `Le produit a bien été enregistré sur l’application mobile, mais la synchronisation vers siteSupabase a échoué.\n${codePrefix}${msg}`
           );
           return;
         }
-        alert(msg);
+        alert(`${codePrefix}${msg}`);
         throw err instanceof Error ? err : new Error(msg);
       }
     }
@@ -2743,24 +2779,38 @@ export default function App() {
     if (effectiveTargets.website) {
       try {
         const savedSiteProd = await syncProductToSiteSupabase(persistedProduct, undefined, {
-          onSchemaWarning: (warningMsg) => {
-            setSyncWarningToast(warningMsg);
+          onSyncSuccess: (res) => {
+            setSyncToast({
+              kind: 'success',
+              message: res.message
+            });
           }
         });
+        const savedSku = normalizeSiteProductSku(savedSiteProd.ref || savedSiteProd.id);
         setSiteProducts((prev) => [
           savedSiteProd,
-          ...prev.filter((p) => p.id !== savedSiteProd.id)
+          ...prev.filter(
+            (p) =>
+              p.id !== savedSiteProd.id &&
+              (savedSku === 'SKU-ND' || normalizeSiteProductSku(p.ref || p.id) !== savedSku)
+          )
         ]);
       } catch (err) {
         setSiteProducts(previousSite);
+        const codePrefix =
+          err instanceof SiteSupabaseError && err.code ? `[${err.code}] ` : '';
         const msg = err instanceof Error ? err.message : 'Erreur lors de la publication sur siteSupabase.';
+        setSyncToast({
+          kind: 'warning',
+          message: `Avertissement synchro ${codePrefix}${msg}`
+        });
         if (effectiveTargets.mobile) {
           alert(
-            `Le produit a bien été enregistré sur l’application mobile, mais la publication vers siteSupabase a échoué.\n${msg}`
+            `Le produit a bien été enregistré sur l’application mobile, mais la publication vers siteSupabase a échoué.\n${codePrefix}${msg}`
           );
           return;
         }
-        alert(msg);
+        alert(`${codePrefix}${msg}`);
         throw err instanceof Error ? err : new Error(msg);
       }
     }
@@ -2774,8 +2824,17 @@ export default function App() {
       alert('Connexion Internet requise : impossible de supprimer un produit en mode hors ligne.');
       return false;
     }
-    const existsMobile = products.some((p) => p.id === id);
-    const existsWebsite = siteProducts.some((p) => p.id === id);
+    const mobileTargetForDelete = products.find((p) => p.id === id);
+    const targetSku = mobileTargetForDelete?.ref
+      ? normalizeSiteProductSku(mobileTargetForDelete.ref)
+      : '';
+    const websiteTargetForDelete = siteProducts.find(
+      (p) =>
+        p.id === id ||
+        (targetSku && targetSku !== 'SKU-ND' && normalizeSiteProductSku(p.ref || p.id) === targetSku)
+    );
+    const existsMobile = Boolean(mobileTargetForDelete);
+    const existsWebsite = Boolean(websiteTargetForDelete);
     const effectiveTargets = targets ?? {
       mobile: existsMobile || !existsWebsite,
       website: existsWebsite
@@ -2813,22 +2872,33 @@ export default function App() {
 
     if (effectiveTargets.website) {
       try {
-        const mobileTarget = products.find((p) => p.id === id);
-        const websiteTarget = siteProducts.find((p) => p.id === id);
-        const refProduct = websiteTarget ?? mobileTarget;
+        const refProduct = websiteTargetForDelete ?? mobileTargetForDelete;
         await deleteProductFromSiteSupabase(id, undefined, {
-          websiteId: websiteTarget?.id,
+          websiteId: websiteTargetForDelete?.id,
           sku: refProduct?.ref || refProduct?.id,
           ref: refProduct?.ref,
           slug: refProduct ? buildProductSlug(refProduct.name, refProduct.ref, refProduct.id) : undefined,
           name: refProduct?.name
         });
-        setSiteProducts((prev) => prev.filter((p) => p.id !== id));
+        setSiteProducts((prev) =>
+          prev.filter(
+            (p) =>
+              p.id !== id &&
+              p.id !== websiteTargetForDelete?.id &&
+              (!targetSku || targetSku === 'SKU-ND' || normalizeSiteProductSku(p.ref || p.id) !== targetSku)
+          )
+        );
       } catch (err) {
+        const codePrefix =
+          err instanceof SiteSupabaseError && err.code ? `[${err.code}] ` : '';
         const msg = err instanceof Error ? err.message : 'Erreur lors de la suppression sur siteSupabase.';
+        setSyncToast({
+          kind: 'warning',
+          message: `Avertissement synchro ${codePrefix}${msg}`
+        });
         if (effectiveTargets.mobile) {
           alert(
-            `Le produit a bien été supprimé de l’application mobile, mais la suppression sur siteSupabase a échoué.\n${msg}`
+            `Le produit a bien été supprimé de l’application mobile, mais la suppression sur siteSupabase a échoué.\n${codePrefix}${msg}`
           );
           return true;
         }
@@ -5684,22 +5754,32 @@ export default function App() {
         }}
       />
 
-      {syncWarningToast && (
+      {syncToast && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-4 right-4 z-[9999] max-w-md rounded-xl border border-amber-400/50 bg-[#111318]/95 px-4 py-3 text-xs text-amber-50 shadow-2xl backdrop-blur-md"
+          className={`fixed bottom-4 right-4 z-[9999] max-w-md rounded-xl border bg-[#111318]/95 px-4 py-3 text-xs shadow-2xl backdrop-blur-md ${
+            syncToast.kind === 'success'
+              ? 'border-[#D4AF37]/45 text-slate-50'
+              : 'border-amber-400/50 text-amber-50'
+          }`}
         >
           <div className="flex items-start gap-2.5">
-            <span className="material-symbols-outlined mt-0.5 text-base text-amber-400 shrink-0">
-              warning
+            <span
+              className={`material-symbols-outlined mt-0.5 text-base shrink-0 ${
+                syncToast.kind === 'success' ? 'text-emerald-400' : 'text-amber-400'
+              }`}
+            >
+              {syncToast.kind === 'success' ? 'check_circle' : 'warning'}
             </span>
-            <p className="leading-relaxed">{syncWarningToast}</p>
+            <p className="leading-relaxed">{syncToast.message}</p>
             <button
               type="button"
-              onClick={() => setSyncWarningToast(null)}
-              aria-label="Fermer l’avertissement"
-              className="ml-1 shrink-0 rounded-md p-0.5 text-amber-200/80 transition hover:bg-white/10 hover:text-white"
+              onClick={() => setSyncToast(null)}
+              aria-label={syncToast.kind === 'success' ? 'Fermer la confirmation' : 'Fermer l’avertissement'}
+              className={`ml-1 shrink-0 rounded-md p-0.5 transition hover:bg-white/10 hover:text-white ${
+                syncToast.kind === 'success' ? 'text-slate-300/80' : 'text-amber-200/80'
+              }`}
             >
               <span className="material-symbols-outlined text-base">close</span>
             </button>

@@ -104,6 +104,117 @@ export function isSiteSupabaseConfigured(client: SupabaseClient | null = siteSup
   return client !== null;
 }
 
+const SITE_SYNCED_PRODUCTS_STORAGE_KEY = 'electromen_site_synced_products_v1';
+const SITE_PRODUCT_EXISTS_CACHE_TTL_MS = 60_000;
+const siteProductExistenceCache = new Map<string, { exists: boolean; expiresAt: number }>();
+
+function buildLocalSyncKeys(input: { id?: string; ref?: string; sku?: string }): string[] {
+  const keys = new Set<string>();
+  const id = typeof input.id === 'string' ? input.id.trim() : '';
+  if (id) keys.add(`id:${id}`);
+
+  const ref = typeof input.ref === 'string' ? input.ref.trim().toUpperCase() : '';
+  if (ref) keys.add(`ref:${ref}`);
+
+  const skuRaw =
+    typeof input.sku === 'string' && input.sku.trim()
+      ? input.sku
+      : typeof input.ref === 'string' && input.ref.trim()
+      ? input.ref
+      : '';
+  if (skuRaw) {
+    const normSku = skuRaw.trim().replace(/\s+/g, '-').toUpperCase();
+    if (normSku && normSku !== 'SKU-ND') {
+      keys.add(`sku:${normSku}`);
+    }
+  }
+  return Array.from(keys);
+}
+
+function readLocalSyncedProductsMap(): Record<string, true> {
+  if (typeof window === 'undefined' || !window.localStorage) return {};
+  try {
+    const raw = window.localStorage.getItem(SITE_SYNCED_PRODUCTS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return parsed as Record<string, true>;
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalSyncedProductsMap(map: Record<string, true>): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(SITE_SYNCED_PRODUCTS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota/privacy mode errors
+  }
+}
+
+export function markSiteProductSyncedLocally(
+  input: { id?: string; ref?: string; sku?: string },
+  synced = true
+): void {
+  const keys = buildLocalSyncKeys(input);
+  if (keys.length === 0) return;
+
+  const map = readLocalSyncedProductsMap();
+  for (const key of keys) {
+    if (synced) {
+      map[key] = true;
+    } else {
+      delete map[key];
+    }
+  }
+  writeLocalSyncedProductsMap(map);
+
+  const skuRaw =
+    typeof input.sku === 'string' && input.sku.trim()
+      ? input.sku
+      : typeof input.ref === 'string' && input.ref.trim()
+      ? input.ref
+      : '';
+  if (skuRaw) {
+    const normSku = skuRaw.trim().replace(/\s+/g, '-').toUpperCase();
+    if (normSku && normSku !== 'SKU-ND') {
+      if (synced) {
+        siteProductExistenceCache.set(normSku, {
+          exists: true,
+          expiresAt: Date.now() + SITE_PRODUCT_EXISTS_CACHE_TTL_MS
+        });
+      } else {
+        siteProductExistenceCache.delete(normSku);
+      }
+    }
+  }
+}
+
+export function isSiteProductSyncedLocally(
+  input?: { id?: string; ref?: string; sku?: string } | null
+): boolean {
+  if (!input) return false;
+  const keys = buildLocalSyncKeys(input);
+  if (keys.length === 0) return false;
+  const map = readLocalSyncedProductsMap();
+  return keys.some((key) => map[key] === true);
+}
+
+export function clearSiteProductExistenceCache(): void {
+  siteProductExistenceCache.clear();
+}
+
+export function clearLocalSiteSyncedProducts(): void {
+  siteProductExistenceCache.clear();
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.removeItem(SITE_SYNCED_PRODUCTS_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function getPublicationDestinations(
   item?: PublicationDestinationFlags | null
 ): PublishDestinationSelection {
@@ -427,25 +538,79 @@ export function buildProductSlug(name: string, ref: string, id: string): string 
   return id.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'produit';
 }
 
+export function normalizeSiteProductSku(raw: unknown): string {
+  const cleaned = typeof raw === 'string'
+    ? raw.trim().replace(/\s+/g, '-').toUpperCase()
+    : raw !== null && raw !== undefined
+    ? String(raw).trim().replace(/\s+/g, '-').toUpperCase()
+    : '';
+  return cleaned || 'SKU-ND';
+}
+
+function matchExplicitDomain(candidate: unknown): Product['domain'] | null {
+  if (typeof candidate !== 'string') return null;
+  const normalized = candidate
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
+  if (!normalized) return null;
+  if (normalized === 'informatique' || normalized === 'info' || normalized.startsWith('informat')) {
+    return 'informatique';
+  }
+  if (normalized === 'electrotechnique' || normalized === 'electrotech' || normalized.startsWith('electrotech')) {
+    return 'electrotechnique';
+  }
+  if (normalized === 'electronique' || normalized === 'electro' || normalized.startsWith('electron')) {
+    return 'electronique';
+  }
+  return null;
+}
+
+function matchKeywordDomain(candidate: unknown): Product['domain'] | null {
+  if (typeof candidate !== 'string') return null;
+  const normalized = candidate
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
+  if (!normalized) return null;
+  if (normalized.includes('ordinateur') || normalized.includes('reseau')) {
+    return 'informatique';
+  }
+  if (normalized.includes('puissance') || normalized.includes('onduleur') || normalized.includes('energie')) {
+    return 'electrotechnique';
+  }
+  if (normalized.includes('composant')) {
+    return 'electronique';
+  }
+  return null;
+}
+
+export function normalizeSiteProductCategory(
+  rawCategory: unknown,
+  rawDomain?: unknown
+): Product['domain'] {
+  return (
+    matchExplicitDomain(rawCategory) ??
+    matchExplicitDomain(rawDomain) ??
+    matchKeywordDomain(rawCategory) ??
+    matchKeywordDomain(rawDomain) ??
+    'electronique'
+  );
+}
+
 function resolveSiteProductDomainCategory(product: Product): Product['domain'] {
-  const rawDomain = typeof product.domain === 'string' ? product.domain.trim().toLowerCase() : '';
-  if (rawDomain === 'informatique' || rawDomain === 'electronique' || rawDomain === 'electrotechnique') {
-    return rawDomain;
-  }
-  const rawCategory = typeof product.category === 'string' ? product.category.trim().toLowerCase() : '';
-  if (rawCategory === 'informatique' || rawCategory === 'electronique' || rawCategory === 'electrotechnique') {
-    return rawCategory;
-  }
-  return 'electronique';
+  return normalizeSiteProductCategory(product.category, product.domain);
 }
 
 function resolveProductSku(product: Product): string {
   const extra = product as unknown as Record<string, unknown>;
   const rawSku =
     typeof extra?.sku === 'string' && extra.sku.trim()
-      ? extra.sku.trim()
-      : String(product.ref || product.id || '').trim();
-  return rawSku || 'SKU-ND';
+      ? extra.sku
+      : product.ref || product.id || '';
+  return normalizeSiteProductSku(rawSku);
 }
 
 function enforceStrictSiteProductPayload(
@@ -458,7 +623,7 @@ function enforceStrictSiteProductPayload(
     if (value === undefined) continue;
 
     if (key === 'sku') {
-      strict.sku = typeof value === 'string' && value.trim() ? value.trim() : 'SKU-ND';
+      strict.sku = normalizeSiteProductSku(value);
       continue;
     }
     if (key === 'name') {
@@ -496,8 +661,7 @@ function enforceStrictSiteProductPayload(
       continue;
     }
     if (key === 'category') {
-      const cat = typeof value === 'string' ? value.trim() : '';
-      strict.category = cat || null;
+      strict.category = normalizeSiteProductCategory(value);
       continue;
     }
   }
@@ -540,7 +704,10 @@ export function buildSiteSupabaseProductPayload(
     image_url: String(rawImage).trim(),
     specs: isValidJsonValue(rawSpecs) ? rawSpecs : [],
     is_active: Boolean(!product.isDraft && product.isPublished !== false),
-    category: String(product.category || product.domain || normalized.category || normalized.domain || 'electronique').trim() || 'electronique'
+    category: normalizeSiteProductCategory(
+      product.category || normalized.category,
+      product.domain
+    )
   };
 
   return payload;
@@ -562,14 +729,7 @@ export function normalizeSiteSupabaseProductRow(raw: unknown): Product | null {
   const name = typeof source.name === 'string' ? source.name.trim() : '';
   if (!id || !name) return null;
 
-  const rawDomain = source.domain;
-  const rawCategory = typeof source.category === 'string' ? source.category.trim().toLowerCase() : '';
-  const domain: Product['domain'] =
-    rawDomain === 'informatique' || rawDomain === 'electrotechnique' || rawDomain === 'electronique'
-      ? rawDomain
-      : rawCategory === 'informatique' || rawCategory === 'electrotechnique' || rawCategory === 'electronique'
-      ? rawCategory
-      : 'electronique';
+  const domain = normalizeSiteProductCategory(source.category, source.domain);
 
   const rawStockStatus = source.stockStatus ?? source.stock_status;
   const stock = Number.isFinite(Number(source.stock)) ? Number(source.stock) : 0;
@@ -1085,7 +1245,7 @@ async function queryProductIdByColumn(
   column: 'id' | 'slug' | 'name' | 'sku' | 'ref',
   value: string
 ): Promise<string | null> {
-  const cleanValue = value.trim();
+  const cleanValue = column === 'sku' ? normalizeSiteProductSku(value) : value.trim();
   if (!cleanValue || (column !== 'id' && missingSiteColumns.has(column))) return null;
   if (column === 'id' && !isValidUUID(cleanValue)) return null;
   try {
@@ -1155,8 +1315,67 @@ export async function findExistingSiteProductId(
   return null;
 }
 
+export async function checkProductExistsOnSiteSupabaseBySku(
+  skuOrProduct: string | { id?: string; ref?: string; sku?: string },
+  client: SupabaseClient | null = siteSupabase,
+  options?: { force?: boolean; ttlMs?: number }
+): Promise<boolean> {
+  if (!client) return false;
+  const rawSku =
+    typeof skuOrProduct === 'string'
+      ? skuOrProduct
+      : (typeof skuOrProduct?.sku === 'string' && skuOrProduct.sku.trim()) ||
+        (typeof skuOrProduct?.ref === 'string' && skuOrProduct.ref.trim()) ||
+        '';
+  const normalizedSku = rawSku ? normalizeSiteProductSku(rawSku) : '';
+  if (!normalizedSku || normalizedSku === 'SKU-ND') return false;
+
+  const ttlMs =
+    typeof options?.ttlMs === 'number' && options.ttlMs >= 0
+      ? options.ttlMs
+      : SITE_PRODUCT_EXISTS_CACHE_TTL_MS;
+  const now = Date.now();
+  if (!options?.force) {
+    const cached = siteProductExistenceCache.get(normalizedSku);
+    if (cached && cached.expiresAt > now) {
+      return cached.exists;
+    }
+  }
+
+  try {
+    const foundUuid = await queryProductIdByColumn(client, 'sku', normalizedSku);
+    const exists = Boolean(foundUuid);
+    siteProductExistenceCache.set(normalizedSku, {
+      exists,
+      expiresAt: now + ttlMs
+    });
+    if (exists) {
+      markSiteProductSyncedLocally(
+        typeof skuOrProduct === 'string'
+          ? { sku: normalizedSku, id: foundUuid ?? undefined }
+          : { id: skuOrProduct.id, ref: skuOrProduct.ref, sku: normalizedSku },
+        true
+      );
+    }
+    return exists;
+  } catch {
+    return false;
+  }
+}
+
+export interface SiteProductSyncResult {
+  operation: 'insert' | 'update';
+  status: 'créé' | 'mis à jour';
+  sku: string;
+  autoCorrected: boolean;
+  skippedColumns: string[];
+  autoFixes: string[];
+  message: string;
+}
+
 export interface SaveProductToSiteSupabaseOptions {
   onSchemaWarning?: (message: string, skippedColumns: string[]) => void;
+  onSyncSuccess?: (result: SiteProductSyncResult) => void;
 }
 
 type SiteProductWriteMode =
@@ -1266,24 +1485,59 @@ export async function syncProductToSiteSupabase(
 
       if (!error) {
         const skippedColumns = Array.from(skippedColumnsSet);
-        if (skippedColumns.length > 0 || autoFixes.length > 0) {
+        const uniqueAutoFixes = Array.from(new Set(autoFixes));
+        const autoCorrected = skippedColumns.length > 0 || uniqueAutoFixes.length > 0;
+        const operation: 'insert' | 'update' = writeMode.kind === 'insert' ? 'insert' : 'update';
+        const status: 'créé' | 'mis à jour' = operation === 'insert' ? 'créé' : 'mis à jour';
+        const confirmedMessage = `OK (${operation.toUpperCase()} confirmé) — ${productSku} ${status}`;
+
+        if (autoCorrected) {
           const summaryParts: string[] = [];
           if (skippedColumns.length > 0) {
             summaryParts.push(
               `colonnes absentes ignorées (${skippedColumns.join(', ')})`
             );
           }
-          if (autoFixes.length > 0) {
-            summaryParts.push(`auto-corrections (${Array.from(new Set(autoFixes)).join(', ')})`);
+          if (uniqueAutoFixes.length > 0) {
+            summaryParts.push(`auto-corrections (${uniqueAutoFixes.join(', ')})`);
           }
           const notifyHint = skippedColumns.length > 0
             ? " Exécutez NOTIFY pgrst, 'reload schema'; sur siteSupabase si ces colonnes existent."
             : '';
-          const warningMessage = `Synchronisation siteSupabase effectuée avec ${summaryParts.join(' et ')}.${notifyHint}`;
+          const warningMessage = `${confirmedMessage} après ${summaryParts.join(' et ')}.${notifyHint}`;
           console.warn(warningMessage);
           options?.onSchemaWarning?.(warningMessage, skippedColumns);
         }
+
+        options?.onSyncSuccess?.({
+          operation,
+          status,
+          sku: productSku,
+          autoCorrected,
+          skippedColumns,
+          autoFixes: uniqueAutoFixes,
+          message: confirmedMessage
+        });
+
         const normalized = normalizeSiteSupabaseProductRow(data ?? workingPayload);
+        markSiteProductSyncedLocally(
+          {
+            id: product.id,
+            ref: product.ref,
+            sku: productSku
+          },
+          true
+        );
+        if (normalized?.id && normalized.id !== product.id) {
+          markSiteProductSyncedLocally(
+            {
+              id: normalized.id,
+              ref: normalized.ref,
+              sku: productSku
+            },
+            true
+          );
+        }
         return {
           ...(normalized ?? normalizedProduct),
           publishedOnWebsite: normalized ? Boolean(normalized.publishedOnWebsite) : !normalizedProduct.isDraft
@@ -1527,15 +1781,18 @@ export async function syncProductToSiteSupabase(
         }
       }
 
-      // 5) Doublon sur sku ou id (23505) -> bascule immédiate sur UPDATE
+      // 5) Doublon sur sku ou id (23505) -> relit la ligne existante par sku puis bascule proprement sur UPDATE
       if (errCode === '23505' && !duplicateFallbackTried) {
         duplicateFallbackTried = true;
-        const conflictCol = extractUniqueConflictColumn(error);
-        if (conflictCol === 'sku' && productSku && !missingSiteColumns.has('sku')) {
-          writeMode = { kind: 'update', column: 'sku', value: productSku };
-          autoFixes.push('UPDATE par sku (23505)');
-          continue;
+        if (productSku && !missingSiteColumns.has('sku')) {
+          const existingBySkuUuid = await queryProductIdByColumn(resolvedClient, 'sku', productSku);
+          if (existingBySkuUuid) {
+            writeMode = { kind: 'update', column: 'id', value: existingBySkuUuid };
+            autoFixes.push('UPDATE par id relu via sku (23505)');
+            continue;
+          }
         }
+        const conflictCol = extractUniqueConflictColumn(error);
         const existingResolvedUuid = await findExistingSiteProductId(resolvedClient, {
           sku: productSku,
           name: productTitle
@@ -1545,7 +1802,7 @@ export async function syncProductToSiteSupabase(
           autoFixes.push('UPDATE par id résolu (23505)');
           continue;
         }
-        if (productSku && !missingSiteColumns.has('sku')) {
+        if ((conflictCol === 'sku' || productSku) && productSku && !missingSiteColumns.has('sku')) {
           writeMode = { kind: 'update', column: 'sku', value: productSku };
           autoFixes.push('UPDATE par sku (23505)');
           continue;
@@ -1664,6 +1921,24 @@ export async function deleteProductFromSiteSupabase(
         { operation: 'delete' }
       );
     }
+    markSiteProductSyncedLocally(
+      {
+        id: productId,
+        ref: hint?.ref,
+        sku: hint?.sku ?? hint?.ref ?? productId
+      },
+      false
+    );
+    if (targetUuid !== productId) {
+      markSiteProductSyncedLocally(
+        {
+          id: targetUuid,
+          ref: hint?.ref,
+          sku: hint?.sku ?? hint?.ref
+        },
+        false
+      );
+    }
   } catch (err) {
     if (err instanceof SiteSupabaseError) {
       throw err;
@@ -1681,11 +1956,85 @@ export function mergeAdminCatalogProducts(
   websiteProducts: Product[],
   siteConfigured: boolean
 ): Product[] {
-  return mergeAdminEntitiesByDestination(
-    Array.isArray(mobileProducts) ? mobileProducts : [],
-    Array.isArray(websiteProducts) ? websiteProducts : [],
-    siteConfigured
+  const safeMobile = (Array.isArray(mobileProducts) ? mobileProducts : []).filter(
+    (item): item is Product => Boolean(item && typeof item === 'object' && typeof item.id === 'string')
   );
+  const safeWebsite = (Array.isArray(websiteProducts) ? websiteProducts : []).filter(
+    (item): item is Product => Boolean(item && typeof item === 'object' && typeof item.id === 'string')
+  );
+
+  if (!siteConfigured) {
+    return safeMobile.map((item) => ({
+      ...item,
+      domain: normalizeSiteProductCategory(item.category, item.domain),
+      publishedOnMobile: item.publishedOnMobile !== false,
+      publishedOnWebsite: Boolean(item.publishedOnWebsite)
+    }));
+  }
+
+  const websiteById = new Map<string, Product>();
+  const websiteBySku = new Map<string, Product>();
+  for (const webItem of safeWebsite) {
+    websiteById.set(webItem.id, webItem);
+    const webSku = typeof webItem.ref === 'string' && webItem.ref.trim()
+      ? normalizeSiteProductSku(webItem.ref)
+      : '';
+    if (webSku && webSku !== 'SKU-ND') {
+      websiteBySku.set(webSku, webItem);
+    }
+  }
+
+  const matchedWebsiteIds = new Set<string>();
+  const matchedByMobileId = new Map<string, Product>();
+
+  // Pass 1: exact ID matches take strict priority
+  for (const mobItem of safeMobile) {
+    const exactMatch = websiteById.get(mobItem.id);
+    if (exactMatch) {
+      matchedWebsiteIds.add(exactMatch.id);
+      matchedByMobileId.set(mobItem.id, exactMatch);
+    }
+  }
+
+  // Pass 2: for unmatched mobile items, match remaining unmatched website items by normalized SKU
+  const merged: Product[] = [];
+  for (const mobItem of safeMobile) {
+    let match = matchedByMobileId.get(mobItem.id);
+    if (!match) {
+      const mobSku = typeof mobItem.ref === 'string' && mobItem.ref.trim()
+        ? normalizeSiteProductSku(mobItem.ref)
+        : '';
+      if (mobSku && mobSku !== 'SKU-ND') {
+        const skuCandidate = websiteBySku.get(mobSku);
+        if (skuCandidate && !matchedWebsiteIds.has(skuCandidate.id)) {
+          match = skuCandidate;
+          matchedWebsiteIds.add(skuCandidate.id);
+        }
+      }
+    }
+
+    merged.push({
+      ...mobItem,
+      domain: normalizeSiteProductCategory(mobItem.category, mobItem.domain),
+      publishedOnMobile: true,
+      publishedOnWebsite:
+        Boolean(match) ||
+        Boolean(mobItem.publishedOnWebsite) ||
+        isSiteProductSyncedLocally(mobItem)
+    });
+  }
+
+  for (const webItem of safeWebsite) {
+    if (matchedWebsiteIds.has(webItem.id)) continue;
+    merged.push({
+      ...webItem,
+      domain: normalizeSiteProductCategory(webItem.category, webItem.domain),
+      publishedOnMobile: false,
+      publishedOnWebsite: true
+    });
+  }
+
+  return merged;
 }
 
 /* ============================================================================

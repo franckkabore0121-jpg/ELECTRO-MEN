@@ -11,7 +11,9 @@ import type {
 import {
   SITE_SUPABASE_PRODUCT_ALLOWLIST,
   buildSiteSupabaseProductPayload,
+  checkProductExistsOnSiteSupabaseBySku,
   cleanPayloadForSite,
+  clearLocalSiteSyncedProducts,
   createSiteSupabaseClient,
   deleteActivityFromSiteSupabase,
   deleteBoutiqueFromSiteSupabase,
@@ -29,9 +31,13 @@ import {
   getProductPublicationBadge,
   getProductPublicationDestinations,
   getPublicationBadge,
+  isSiteProductSyncedLocally,
   isValidUUID,
+  markSiteProductSyncedLocally,
   mergeAdminCatalogProducts,
   mergeAdminEntitiesByDestination,
+  normalizeSiteProductCategory,
+  normalizeSiteProductSku,
   normalizeSiteSupabaseProductRow,
   resetIgnoredSiteSupabaseProductColumns,
   sanitizePayloadForPostgres,
@@ -257,15 +263,17 @@ describe('siteSupabase secondary client and destination helpers', () => {
   });
 
   it('merges mobile and website catalogs cleanly for the admin product list', () => {
-    const mobileOnly = buildSampleProduct({ id: 'p-mobile', name: 'Produit Mobile' });
-    const sharedMobile = buildSampleProduct({ id: 'p-shared', name: 'Produit Partagé' });
+    const mobileOnly = buildSampleProduct({ id: 'p-mobile', ref: 'REF-MOBILE', name: 'Produit Mobile' });
+    const sharedMobile = buildSampleProduct({ id: 'p-shared', ref: 'REF-SHARED', name: 'Produit Partagé' });
     const sharedWebsite = buildSampleProduct({
       id: 'p-shared',
+      ref: 'REF-SHARED',
       name: 'Produit Partagé',
       publishedOnWebsite: true
     });
     const websiteOnly = buildSampleProduct({
       id: 'p-web',
+      ref: 'REF-WEB',
       name: 'Produit Site Web',
       publishedOnWebsite: true
     });
@@ -506,7 +514,7 @@ describe('siteSupabase secondary client and destination helpers', () => {
       image_url: '',
       specs: ['5000W', '48V'],
       is_active: true,
-      category: 'energie'
+      category: 'electrotechnique'
     });
 
     // Empty fields apply exact required defaults (never null for image_url)
@@ -529,7 +537,7 @@ describe('siteSupabase secondary client and destination helpers', () => {
       })
     );
     expect(fallbackPayload).toEqual({
-      sku: 'prod-fallback-1',
+      sku: 'PROD-FALLBACK-1',
       name: 'Produit',
       brand: 'ELECTRO-MEN',
       price_fcfa: 0,
@@ -886,5 +894,182 @@ describe('siteSupabase secondary client and destination helpers', () => {
     expect(aliasPayload.category).toBe('electrotechnique');
     expect('category_id' in aliasPayload).toBe(false);
   });
+
+  it('normalizes SKU and category, emits sober onSyncSuccess confirmation, re-reads sku on 23505, and deduplicates synced catalog items by SKU', async () => {
+    resetIgnoredSiteSupabaseProductColumns();
+
+    expect(normalizeSiteProductSku('  esp 32-wroom  ')).toBe('ESP-32-WROOM');
+    expect(normalizeSiteProductCategory('Électrotechnique')).toBe('electrotechnique');
+    expect(normalizeSiteProductCategory('Informatique & Réseaux')).toBe('informatique');
+    expect(normalizeSiteProductCategory('Électronique CMS')).toBe('electronique');
+    expect(normalizeSiteProductCategory('unknown', 'Info')).toBe('informatique');
+
+    const payload = buildSiteSupabaseProductPayload(
+      buildSampleProduct({
+        id: 'prod-norm-1',
+        ref: '  abb var 5kw  ',
+        category: 'Électrotechnique',
+        domain: undefined as unknown as Product['domain']
+      })
+    );
+    expect(payload.sku).toBe('ABB-VAR-5KW');
+    expect(payload.category).toBe('electrotechnique');
+
+    // Deduplicate mobile (prod-...) + website (UUID) sharing the same normalized SKU
+    const merged = mergeAdminCatalogProducts(
+      [buildSampleProduct({ id: 'prod-mob-1', ref: ' esp 32-wroom ', domain: 'electronique' })],
+      [
+        buildSampleProduct({
+          id: 'aaaaaaaa-1111-4222-8333-444444444444',
+          ref: 'ESP-32-WROOM',
+          domain: 'electronique',
+          publishedOnWebsite: true
+        })
+      ],
+      true
+    );
+    expect(merged).toHaveLength(1);
+    expect(getProductPublicationBadge(merged[0]).label).toBe('Mobile + Site web');
+
+    // 23505 on INSERT re-reads existing row by sku and performs clean UPDATE by its UUID
+    const existingUuid = '77777777-6666-4555-8444-333333333333';
+    let skuSelectCount = 0;
+    const updateTargets: Array<{ col: string; val: string }> = [];
+    const onSyncSuccess = vi.fn();
+
+    const conflictClient = {
+      from: vi.fn().mockImplementation(() => ({
+        select: vi.fn().mockReturnValue({
+          eq: vi.fn().mockImplementation((col: string, val: string) => ({
+            limit: vi.fn().mockReturnValue({
+              maybeSingle: vi.fn().mockImplementation(async () => {
+                if (col === 'sku' && val === 'SKU-RACE') {
+                  skuSelectCount += 1;
+                  // First lookup returns null (simulates race), re-read after 23505 returns real UUID
+                  return skuSelectCount >= 2
+                    ? { data: { id: existingUuid }, error: null }
+                    : { data: null, error: null };
+                }
+                return { data: null, error: null };
+              })
+            })
+          }))
+        }),
+        insert: vi.fn().mockReturnValue({
+          select: vi.fn().mockReturnValue({
+            maybeSingle: vi.fn().mockResolvedValue({
+              data: null,
+              error: {
+                code: '23505',
+                message: 'duplicate key value violates unique constraint "products_sku_key"',
+                details: 'Key (sku)=(SKU-RACE) already exists.'
+              }
+            })
+          })
+        }),
+        update: vi.fn().mockImplementation((updatePayload: Record<string, unknown>) => ({
+          eq: vi.fn().mockImplementation((col: string, val: string) => {
+            updateTargets.push({ col, val });
+            return {
+              select: vi.fn().mockReturnValue({
+                maybeSingle: vi.fn().mockResolvedValue({
+                  data: { ...updatePayload, id: existingUuid },
+                  error: null
+                })
+              })
+            };
+          })
+        }))
+      }))
+    } as unknown as SupabaseClient;
+
+    await syncProductToSiteSupabase(
+      buildSampleProduct({ id: 'prod-race', ref: '  sku race  ' }),
+      conflictClient,
+      { onSyncSuccess }
+    );
+
+    expect(skuSelectCount).toBe(2);
+    expect(updateTargets).toEqual([{ col: 'id', val: existingUuid }]);
+    expect(onSyncSuccess).toHaveBeenCalledTimes(1);
+    expect(onSyncSuccess.mock.calls[0][0]).toMatchObject({
+      operation: 'update',
+      status: 'mis à jour',
+      sku: 'SKU-RACE',
+      autoCorrected: true
+    });
+    expect(onSyncSuccess.mock.calls[0][0].message).toBe('OK (UPDATE confirmé) — SKU-RACE mis à jour');
+
+    resetIgnoredSiteSupabaseProductColumns();
+  });
+
+  it('persists synced status locally by id/ref/sku, caches lightweight SKU existence checks, and never resets publishedOnWebsite to false', async () => {
+    resetIgnoredSiteSupabaseProductColumns();
+    const originalWindow = (globalThis as { window?: unknown }).window;
+    const store = new Map<string, string>();
+    (globalThis as { window?: unknown }).window = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          store.set(k, v);
+        },
+        removeItem: (k: string) => {
+          store.delete(k);
+        }
+      }
+    };
+
+    try {
+      clearLocalSiteSyncedProducts();
+      const prod = buildSampleProduct({ id: 'prod-persist-1', ref: '  esp 8266 mod  ' });
+
+      expect(isSiteProductSyncedLocally(prod)).toBe(false);
+      markSiteProductSyncedLocally({ id: prod.id, ref: prod.ref, sku: 'ESP-8266-MOD' }, true);
+      expect(isSiteProductSyncedLocally({ id: 'prod-persist-1' })).toBe(true);
+      expect(isSiteProductSyncedLocally({ ref: 'ESP 8266 MOD' })).toBe(true);
+      expect(isSiteProductSyncedLocally({ sku: 'esp-8266-mod' })).toBe(true);
+
+      // Even if siteProducts is empty on reload, mergeAdminCatalogProducts keeps publishedOnWebsite = true
+      const mergedReloaded = mergeAdminCatalogProducts([prod], [], true);
+      expect(mergedReloaded).toHaveLength(1);
+      expect(mergedReloaded[0].publishedOnWebsite).toBe(true);
+
+      // Cached SKU existence check only hits Supabase once within TTL
+      clearLocalSiteSyncedProducts();
+      let selectCalls = 0;
+      const existingUuid = '12121212-3434-4567-8901-abcdefabcdef';
+      const existsClient = {
+        from: vi.fn().mockImplementation(() => ({
+          select: vi.fn().mockImplementation(() => {
+            selectCalls += 1;
+            return {
+              eq: vi.fn().mockReturnValue({
+                limit: vi.fn().mockReturnValue({
+                  maybeSingle: vi.fn().mockResolvedValue({ data: { id: existingUuid }, error: null })
+                })
+              })
+            };
+          })
+        }))
+      } as unknown as SupabaseClient;
+
+      const first = await checkProductExistsOnSiteSupabaseBySku(
+        { id: 'prod-check-1', ref: '  sku cache 1 ' },
+        existsClient
+      );
+      const second = await checkProductExistsOnSiteSupabaseBySku(
+        { id: 'prod-check-1', ref: 'SKU-CACHE-1' },
+        existsClient
+      );
+      expect(first).toBe(true);
+      expect(second).toBe(true);
+      expect(selectCalls).toBe(1);
+      expect(isSiteProductSyncedLocally({ id: 'prod-check-1' })).toBe(true);
+    } finally {
+      clearLocalSiteSyncedProducts();
+      (globalThis as { window?: unknown }).window = originalWindow;
+    }
+  });
 });
+
 

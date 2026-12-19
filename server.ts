@@ -8912,7 +8912,7 @@ function cleanStaleSessions(): boolean {
   const now = Date.now();
   let changed = false;
   for (const [sid, session] of activeSessions.entries()) {
-    if (now - session.lastSeen > 35000) {
+    if (now - session.lastSeen > 130000) {
       activeSessions.delete(sid);
       changed = true;
     }

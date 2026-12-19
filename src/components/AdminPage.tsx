@@ -77,11 +77,14 @@ import {
 import { extractYouTubeVideoId, isYouTubeShortsUrl, normalizeYouTubeUrlIfNeeded } from '../utils/youtube.ts';
 import { YouTubeCleanPlayer } from './YouTubeCleanPlayer.tsx';
 import {
+  checkProductExistsOnSiteSupabaseBySku,
   getProductPublicationBadge,
   getProductPublicationDestinations,
   getPublicationBadge,
   getPublicationDestinations,
+  isSiteProductSyncedLocally,
   isSiteSupabaseConfigured,
+  normalizeSiteProductCategory,
   type PublicationDestinationFlags,
   type PublishDestinationSelection
 } from '../utils/siteSupabase.ts';
@@ -711,8 +714,18 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [projectStatusFilter, setProjectStatusFilter] = useState<'all' | 'Ouvert' | 'Fermé' | 'Brouillon'>('all');
   const [fundSearchQuery, setFundSearchQuery] = useState('');
 
+  const catalogDomainCounts = products.reduce(
+    (acc, p) => {
+      const domain = normalizeSiteProductCategory(p.category, p.domain);
+      acc[domain] += 1;
+      return acc;
+    },
+    { informatique: 0, electronique: 0, electrotechnique: 0 }
+  );
+
   const filteredCatalogProducts = products.filter((p) => {
-    if (productDomainFilter !== 'all' && p.domain !== productDomainFilter) return false;
+    const normalizedDomain = normalizeSiteProductCategory(p.category, p.domain);
+    if (productDomainFilter !== 'all' && normalizedDomain !== productDomainFilter) return false;
     if (productStockFilter !== 'all') {
       if ((productStockFilter as string) === 'featured' && !p.isFeaturedOnHome) return false;
       if ((productStockFilter as string) === 'flash' && !p.isFlashSale) return false;
@@ -722,7 +735,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     }
     const q = productSearchQuery.trim().toLowerCase();
     if (!q) return true;
-    return [p.name, p.ref, p.brand, p.categoryLabel, p.domain]
+    return [p.name, p.ref, p.brand, p.categoryLabel, normalizedDomain]
       .filter(Boolean)
       .some((field) => String(field).toLowerCase().includes(q));
   });
@@ -749,6 +762,20 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [publishToMobile, setPublishToMobile] = useState(true);
   const [publishToWebsite, setPublishToWebsite] = useState(false);
   const [publishTargetError, setPublishTargetError] = useState<string | null>(null);
+  const userTouchedWebsiteToggleRef = useRef(false);
+  const activeEditCheckIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!isAddProdOpen || !editingProductId || userTouchedWebsiteToggleRef.current) return;
+    const currentProd = products.find((p) => p.id === editingProductId);
+    if (!currentProd) return;
+    const isSynced =
+      Boolean(getProductPublicationDestinations(currentProd).website) ||
+      isSiteProductSyncedLocally(currentProd);
+    if (isSynced) {
+      setPublishToWebsite(true);
+    }
+  }, [isAddProdOpen, editingProductId, products]);
   const [deleteProductTargetModal, setDeleteProductTargetModal] = useState<{
     isOpen: boolean;
     product: Product | null;
@@ -2871,6 +2898,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       setNewProdIsFlashSale(false);
       setPublishToMobile(true);
       setPublishToWebsite(false);
+      userTouchedWebsiteToggleRef.current = false;
+      activeEditCheckIdRef.current = null;
       setPublishTargetError(null);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Erreur lors de la sauvegarde du produit.';
@@ -2908,6 +2937,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const handleEditProduct = (prod: Product) => {
     if (!hasPerm('manage_products')) return;
     const destinations = getProductPublicationDestinations(prod);
+    const initialWebsite = Boolean(
+      destinations.website || isSiteProductSyncedLocally(prod)
+    );
+    userTouchedWebsiteToggleRef.current = false;
+    activeEditCheckIdRef.current = prod.id;
     setEditingProductId(prod.id);
     setNewProdName(prod.name);
     setNewProdBrand(prod.brand || '');
@@ -2932,9 +2966,25 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     setNewProdIsNew(Boolean(prod.isNew || prod.isNewArrival));
     setNewProdIsFlashSale(Boolean(prod.isFlashSale));
     setPublishToMobile(destinations.mobile);
-    setPublishToWebsite(destinations.website);
+    setPublishToWebsite(initialWebsite);
     setPublishTargetError(null);
     setIsAddProdOpen(true);
+
+    if (!initialWebsite && effectiveSiteSupabaseConfigured) {
+      const targetEditId = prod.id;
+      void checkProductExistsOnSiteSupabaseBySku({
+        id: prod.id,
+        ref: prod.ref
+      }).then((existsOnSite) => {
+        if (
+          existsOnSite &&
+          activeEditCheckIdRef.current === targetEditId &&
+          !userTouchedWebsiteToggleRef.current
+        ) {
+          setPublishToWebsite(true);
+        }
+      });
+    }
   };
 
   // Handle Product Delete with destination selection modal
@@ -4184,12 +4234,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  fetch('/api/presence/online-users')
-                    .then((r) => r.json())
+                  fetch('/api/presence/online-users', { credentials: 'same-origin' })
+                    .then((r) => (r.ok ? r.json() : null))
                     .then((data) => {
                       if (data?.sessions) setLiveUsers(data.sessions);
                       if (data?.breakdown) setPresenceBreakdown(data.breakdown);
-                    });
+                    })
+                    .catch(() => {});
                 }}
                 className="px-3.5 py-2 rounded-xl bg-[#FBF7EC] hover:bg-[#F5E8C3] border border-[#E5D29A] text-[#7D5903] text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
                 title="Actualiser instantanément la liste des sessions"
@@ -4417,6 +4468,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       setNewProdIsFlashSale(false);
                       setPublishToMobile(true);
                       setPublishToWebsite(false);
+                      userTouchedWebsiteToggleRef.current = false;
+                      activeEditCheckIdRef.current = null;
                       setPublishTargetError(null);
                     }
                     setIsAddProdOpen(nextOpen);
@@ -5091,6 +5144,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   if (checked || publishToWebsite) setPublishTargetError(null);
                 },
                 onChangeWebsite: (checked) => {
+                  userTouchedWebsiteToggleRef.current = true;
                   setPublishToWebsite(checked);
                   if (checked || publishToMobile) setPublishTargetError(null);
                 },
@@ -5105,6 +5159,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   onClick={() => {
                     setIsAddProdOpen(false);
                     setEditingProductId(null);
+                    userTouchedWebsiteToggleRef.current = false;
+                    activeEditCheckIdRef.current = null;
                     setPublishTargetError(null);
                   }}
                   className="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-semibold cursor-pointer"
@@ -5220,7 +5276,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                           : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
                       }`}
                     >
-                      Info ({products.filter((p) => p.domain === 'informatique').length})
+                      Info ({catalogDomainCounts.informatique})
                     </button>
                     <button
                       type="button"
@@ -5231,7 +5287,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                           : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
                       }`}
                     >
-                      Électro ({products.filter((p) => p.domain === 'electronique').length})
+                      Électro ({catalogDomainCounts.electronique})
                     </button>
                     <button
                       type="button"
@@ -5242,7 +5298,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                           : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
                       }`}
                     >
-                      Électrotech ({products.filter((p) => p.domain === 'electrotechnique').length})
+                      Électrotech ({catalogDomainCounts.electrotechnique})
                     </button>
                   </div>
                 </div>
