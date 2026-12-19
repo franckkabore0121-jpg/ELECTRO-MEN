@@ -60,9 +60,20 @@ describe('evaluatePasswordStrength & validateStrongPassword', () => {
     }
   });
 
-  it('accepts passwords of 8+ chars containing uppercase, lowercase, digit, and special char', () => {
-    expect(validateStrongPassword('Abcd123!').isValid).toBe(true);
+  it('accepts strong passwords and rejects predictable, sequential, or personal-token passwords', () => {
+    expect(validateStrongPassword('B0bo#M7k!').isValid).toBe(true);
     expect(validateStrongPassword('K@bore97').isValid).toBe(true);
+
+    // Reject weak common password, weak substring, sequential run, and personal token
+    expect(validateStrongPassword('Abcd123!').isValid).toBe(false);
+    expect(validateStrongPassword('Motdepasse1!').isValid).toBe(false);
+    expect(validateStrongPassword('Electromen9!').isValid).toBe(false);
+    expect(
+      validateStrongPassword('Kabore97!', { email: 'kabore.franck@gmail.com', firstName: 'Franck', lastName: 'Kabore' }).isValid
+    ).toBe(false);
+    expect(
+      validateStrongPassword('Jean#M7k!', { email: 'jean.ouedraogo@gmail.com', firstName: 'Jean', lastName: 'Ouedraogo' }).isValid
+    ).toBe(false);
 
     const tresFort = evaluatePasswordStrength('F@s0-K@b0re!2026#Ir');
     expect(tresFort.isValid).toBe(true);

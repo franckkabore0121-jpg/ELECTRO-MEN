@@ -225,7 +225,15 @@ export interface AdminPageProps {
     period?: string,
     companyAmount?: number,
     operationId?: string,
-    idempotencyKey?: string
+    idempotencyKey?: string,
+    options?: {
+      distributionMode?: 'prorata_parts' | 'egalitaire_manuel';
+      totalProfit?: number;
+      promoBonusAmount?: number;
+      investorsPercent?: number;
+      companyPercent?: number;
+      promoBonusPercent?: number;
+    }
   ) => boolean | void | Promise<boolean | void>;
   customGroups?: Record<string, { id: string; label: string }[]>;
   onAddCustomGroup?: (domain: 'electronique' | 'electrotechnique' | 'informatique', group: { id: string; label: string }) => void;
@@ -924,7 +932,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [distPeriod, setDistPeriod] = useState('3ème Trimestre 2026');
   const [distProjectName, setDistProjectName] = useState('');
   const [distAmount, setDistAmount] = useState<number>(70000);
-  const [distCompanyAmount, setDistCompanyAmount] = useState<number>(30000);
+  const [distCompanyAmount, setDistCompanyAmount] = useState<number>(25000);
+  const [distPromoBonusAmount, setDistPromoBonusAmount] = useState<number>(5000);
+  const [distTotalProfit, setDistTotalProfit] = useState<number>(100000);
+  const [distInvestorsPercent, setDistInvestorsPercent] = useState<number>(70);
+  const [distCompanyPercent, setDistCompanyPercent] = useState<number>(25);
+  const [distPromoBonusPercent, setDistPromoBonusPercent] = useState<number>(5);
+  const [distMode, setDistMode] = useState<'prorata_parts' | 'egalitaire_manuel'>('prorata_parts');
   const [distNotes, setDistNotes] = useState('Distribution directe des bénéfices validés');
   const [isDistributingProfit, setIsDistributingProfit] = useState(false);
   const [profitDistIdempotencyKey, setProfitDistIdempotencyKey] = useState<string>('');
@@ -962,7 +976,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [newDocTitle, setNewDocTitle] = useState('');
   const [newDocDesc, setNewDocDesc] = useState('');
   const [newDocFormat, setNewDocFormat] = useState('PDF Juridique (Certifié)');
-  const [newDocSize, setNewDocSize] = useState('1.4 Mo');
+  const [newDocSize, setNewDocSize] = useState('178 Ko');
   const [newDocUrl, setNewDocUrl] = useState('');
   const [docPublishMobile, setDocPublishMobile] = useState(true);
   const [docPublishWebsite, setDocPublishWebsite] = useState(false);
@@ -9781,10 +9795,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     className="p-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 hover:bg-slate-50 transition-colors"
                   >
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-bold text-slate-900 text-xs">{dist.reference}</span>
                         <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#FBF7EC] border border-[#E5D29A] text-[#7A5403]">
                           {dist.sector}
+                        </span>
+                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-cyan-50 border border-cyan-200 text-cyan-800">
+                          {dist.distributionMode === 'egalitaire_manuel' ? 'Égalitaire manuel' : 'Prorata parts'}
                         </span>
                         <span className="text-[10px] font-mono text-slate-500">{dist.period}</span>
                         <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
@@ -9797,17 +9814,31 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                           <strong className="text-emerald-700">
                             {Number(dist.investorsShareTotal || 0).toLocaleString('fr-FR')} FCFA
                           </strong>
+                          {typeof dist.investorsPercent === 'number' ? ` (${dist.investorsPercent}%)` : ''}
                         </span>
                         <span>•</span>
                         <span>
-                          ELECTRO-MEN :{' '}
+                          Gestion :{' '}
                           <strong>{Number(dist.companyShare || 0).toLocaleString('fr-FR')} FCFA</strong>
+                          {typeof dist.companyPercent === 'number' ? ` (${dist.companyPercent}%)` : ''}
                         </span>
+                        {(dist.promoBonusAmount || 0) > 0 && (
+                          <>
+                            <span>•</span>
+                            <span>
+                              Prime promo :{' '}
+                              <strong>{Number(dist.promoBonusAmount || 0).toLocaleString('fr-FR')} FCFA</strong>
+                              {typeof dist.promoBonusPercent === 'number' ? ` (${dist.promoBonusPercent}%)` : ''}
+                            </span>
+                          </>
+                        )}
                         <span>•</span>
                         <span>
-                          Unité ({dist.eligibleCount} associés) :{' '}
+                          {dist.eligibleCount} associés{typeof dist.totalShares === 'number' && dist.totalShares > 0 ? ` / ${dist.totalShares} parts` : ''} :{' '}
                           <strong className="text-emerald-800">
-                            {Number(dist.individualAmount || 0).toLocaleString('fr-FR')} FCFA/personne
+                            {dist.distributionMode === 'egalitaire_manuel'
+                              ? `${Number(dist.individualAmount || 0).toLocaleString('fr-FR')} FCFA/personne`
+                              : `moy. ${Number(dist.individualAmount || 0).toLocaleString('fr-FR')} FCFA`}
                           </strong>
                         </span>
                       </div>
@@ -10436,19 +10467,94 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   })
                 : [];
 
-              const investorsShareTotal = Math.max(0, distAmount || 0);
-              const companyShare = Math.max(0, distCompanyAmount || 0);
-              const totalOperationAmount = investorsShareTotal + companyShare;
-              const eligibleCount = eligibleInvestors.length;
+              const eligibleWithShares = eligibleInvestors.map((inv) => {
+                const allocShares = Array.isArray(inv.shareAllocations)
+                  ? inv.shareAllocations
+                      .filter((alloc) => alloc.sector === distSector && alloc.operationId === resolvedOpId && (alloc.shares || 0) > 0)
+                      .reduce((sum, alloc) => sum + Math.max(0, Math.trunc(Number(alloc.shares) || 0)), 0)
+                  : 0;
+                const subShares = allocShares > 0
+                  ? allocShares
+                  : subscriptions
+                      .filter(
+                        (s) =>
+                          s.operationId === resolvedOpId &&
+                          (s.status === 'paid_and_issued' || s.status === 'approved_pending_payment') &&
+                          ((s.investorId && s.investorId === inv.id) ||
+                            (s.investorEmail && s.investorEmail.trim().toLowerCase() === inv.email.trim().toLowerCase()))
+                      )
+                      .reduce((sum, s) => sum + Math.max(0, Math.trunc(Number(s.shares) || 0)), 0);
+                return { investor: inv, shares: subShares };
+              });
+              const totalShares = eligibleWithShares.reduce((sum, e) => sum + e.shares, 0);
+
+              const investorsShareTotal = Math.max(0, Math.trunc(distAmount || 0));
+              const companyShare = Math.max(0, Math.trunc(distCompanyAmount || 0));
+              const promoBonus = Math.max(0, Math.trunc(distPromoBonusAmount || 0));
+              const allocatedSum = investorsShareTotal + companyShare + promoBonus;
+              const totalOperationAmount = Math.max(allocatedSum, Math.max(0, Math.trunc(distTotalProfit || 0)));
+              const percentSum =
+                Math.round(((distInvestorsPercent || 0) + (distCompanyPercent || 0) + (distPromoBonusPercent || 0)) * 100) / 100;
+              const isPercentInvalid = percentSum > 100.0001;
+              const isAmountOverflow = allocatedSum > totalOperationAmount;
+              const eligibleCount = eligibleWithShares.length;
+
+              const previewPayoutMap = new Map<string, number>();
+              if (eligibleCount > 0 && investorsShareTotal > 0) {
+                if (distMode === 'prorata_parts' && totalShares > 0) {
+                  const raw = eligibleWithShares.map((entry) => {
+                    const exact = (investorsShareTotal * entry.shares) / totalShares;
+                    const floored = Math.floor(exact);
+                    return { id: entry.investor.id, shares: entry.shares, floored, rem: exact - floored };
+                  });
+                  let left = investorsShareTotal - raw.reduce((s, r) => s + r.floored, 0);
+                  const sorted = [...raw].sort((a, b) => (b.rem !== a.rem ? b.rem - a.rem : b.shares - a.shares));
+                  for (let i = 0; i < sorted.length && left > 0; i += 1) {
+                    sorted[i].floored += 1;
+                    left -= 1;
+                  }
+                  raw.forEach((r) => previewPayoutMap.set(r.id, r.floored));
+                } else if (distMode === 'egalitaire_manuel') {
+                  const eq = Math.floor(investorsShareTotal / eligibleCount);
+                  eligibleWithShares.forEach((e) => previewPayoutMap.set(e.investor.id, eq));
+                }
+              }
+
               const individualAmount = eligibleCount > 0 ? Math.floor(investorsShareTotal / eligibleCount) : 0;
-              const isBlocked = !selectedOp || eligibleCount === 0 || investorsShareTotal <= 0 || individualAmount <= 0 || isDistributingProfit;
+              const isProrataBlocked = distMode === 'prorata_parts' && totalShares <= 0;
+              const isBlocked =
+                !selectedOp ||
+                eligibleCount === 0 ||
+                investorsShareTotal <= 0 ||
+                isPercentInvalid ||
+                isAmountOverflow ||
+                isProrataBlocked ||
+                (distMode === 'egalitaire_manuel' && individualAmount <= 0) ||
+                isDistributingProfit;
+
+              const applyPercentToAmounts = (baseTotal: number, invPct: number, compPct: number, promoPct: number) => {
+                const safeBase = Math.max(0, Math.trunc(baseTotal || 0));
+                setDistTotalProfit(safeBase);
+                setDistInvestorsPercent(invPct);
+                setDistCompanyPercent(compPct);
+                setDistPromoBonusPercent(promoPct);
+                setDistAmount(Math.floor((safeBase * invPct) / 100));
+                setDistCompanyAmount(Math.floor((safeBase * compPct) / 100));
+                setDistPromoBonusAmount(Math.floor((safeBase * promoPct) / 100));
+              };
 
               return (
                 <form
                   onSubmit={async (e) => {
                     e.preventDefault();
                     if (isBlocked || !selectedOp || !onDistributeProfits) {
-                      setProfitDistError('La distribution est bloquée : sélectionnez une boutique et une opération ayant au moins un investisseur approuvé admissible.');
+                      setProfitDistError(
+                        isPercentInvalid
+                          ? `La somme des pourcentages (${percentSum}%) dépasse 100 %.`
+                          : isProrataBlocked
+                          ? 'Aucune part comptabilisée sur cette opération pour calculer un prorata.'
+                          : 'La distribution est bloquée : vérifiez les montants, pourcentages et l’éligibilité des associés.'
+                      );
                       return;
                     }
                     setIsDistributingProfit(true);
@@ -10463,7 +10569,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                           distPeriod,
                           companyShare,
                           resolvedOpId,
-                          profitDistIdempotencyKey
+                          profitDistIdempotencyKey,
+                          {
+                            distributionMode: distMode,
+                            totalProfit: totalOperationAmount,
+                            promoBonusAmount: promoBonus,
+                            investorsPercent: distInvestorsPercent,
+                            companyPercent: distCompanyPercent,
+                            promoBonusPercent: distPromoBonusPercent
+                          }
                         )
                       );
                       if (ok !== false) {
@@ -10483,10 +10597,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <div className="p-3.5 rounded-xl bg-[#FBF7EC]/90 text-slate-800 border border-[#E5D29A] space-y-1">
                     <div className="flex items-center gap-1.5 text-[#7A5403] font-bold text-[11px] uppercase tracking-wide">
                       <span className="material-symbols-outlined text-sm">verified_user</span>
-                      <span>Ciblage Boutique &amp; Opération</span>
+                      <span>Contrôle Manuel &amp; Ciblage Boutique</span>
                     </div>
                     <p className="text-[11px] text-slate-600 leading-relaxed tabular-nums">
-                      Seuls les <strong className="text-emerald-700">investisseurs approuvés</strong> détenant des parts sur l’opération sélectionnée de la boutique <strong className="text-slate-900">{distSector}</strong> reçoivent ce versement ({eligibleCount} éligible{eligibleCount > 1 ? 's' : ''}).
+                      Vous gardez la main sur les pourcentages et montants (somme ≤ 100 %). Seuls les <strong className="text-emerald-700">investisseurs approuvés</strong> de la boutique <strong className="text-slate-900">{distSector}</strong> sont crédités ({eligibleCount} éligible{eligibleCount > 1 ? 's' : ''} • {totalShares} part{totalShares > 1 ? 's' : ''}).
                     </p>
                   </div>
 
@@ -10543,42 +10657,155 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     </div>
                   </div>
 
-                  {/* Ligne 2 : Opération de financement appartenant à la boutique */}
-                  <div>
-                    <label className="text-[11px] font-bold text-slate-700 block mb-1">
-                      Opération Ciblée (Boutique {distSector}) *
-                    </label>
-                    {sectorOperations.length === 0 ? (
-                      <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-semibold">
-                        Aucune opération de financement n’est rattachée à la boutique « {distSector} ». Créez d’abord une opération dans ce secteur.
-                      </div>
-                    ) : (
-                      <select
-                        required
-                        disabled={isDistributingProfit}
-                        value={resolvedOpId}
-                        onChange={(e) => {
-                          const op = sectorOperations.find((p) => p.id === e.target.value);
-                          setDistOperationId(e.target.value);
-                          setDistProjectName(op?.title || '');
-                          setProfitDistError(null);
-                        }}
-                        className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 text-xs text-slate-900 font-semibold outline-none focus:border-emerald-500 focus:bg-white"
-                      >
-                        {sectorOperations.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.title} ({p.offerStatus || p.status || 'Ouvert'})
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                  </div>
-
-                  {/* Ligne 3 : Saisie Directe des Montants */}
+                  {/* Ligne 2 : Opération et Mode de répartition */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="text-[11px] font-bold text-slate-700 block mb-1">
-                        Montant alloué aux Associés (FCFA) *
+                        Opération Ciblée (Boutique {distSector}) *
+                      </label>
+                      {sectorOperations.length === 0 ? (
+                        <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-[11px] font-semibold">
+                          Aucune opération rattachée à « {distSector} ».
+                        </div>
+                      ) : (
+                        <select
+                          required
+                          disabled={isDistributingProfit}
+                          value={resolvedOpId}
+                          onChange={(e) => {
+                            const op = sectorOperations.find((p) => p.id === e.target.value);
+                            setDistOperationId(e.target.value);
+                            setDistProjectName(op?.title || '');
+                            setProfitDistError(null);
+                          }}
+                          className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 text-xs text-slate-900 font-semibold outline-none focus:border-emerald-500 focus:bg-white"
+                        >
+                          {sectorOperations.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.title} ({p.offerStatus || p.status || 'Ouvert'})
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                        Mode de Répartition entre Associés *
+                      </label>
+                      <select
+                        value={distMode}
+                        disabled={isDistributingProfit}
+                        onChange={(e) => setDistMode(e.target.value === 'egalitaire_manuel' ? 'egalitaire_manuel' : 'prorata_parts')}
+                        className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 text-xs text-slate-900 font-bold outline-none focus:border-emerald-500 focus:bg-white"
+                      >
+                        <option value="prorata_parts">Prorata des parts détenues (Défaut)</option>
+                        <option value="egalitaire_manuel">Égalitaire manuel (Exception)</option>
+                      </select>
+                      <span className="text-[10px] text-slate-500 block mt-0.5">
+                        {distMode === 'prorata_parts' ? 'Conforme à la note officielle (art. 12)' : 'Parts égales par investisseur éligible'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Ligne 3 : Bénéfice Net & Pourcentages manuels */}
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-[11px] font-bold text-slate-800">
+                        Bénéfice Net Distribuable (FCFA) &amp; Pourcentages Manuels
+                      </label>
+                      <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded ${isPercentInvalid ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-800'}`}>
+                        Total : {percentSum} % / 100 %
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      <div>
+                        <span className="text-[10px] text-slate-500 font-semibold block mb-0.5">Bénéfice net</span>
+                        <input
+                          type="number"
+                          min={1}
+                          step={1}
+                          disabled={isDistributingProfit}
+                          value={distTotalProfit}
+                          onChange={(e) =>
+                            applyPercentToAmounts(
+                              Math.max(0, Number(e.target.value)),
+                              distInvestorsPercent,
+                              distCompanyPercent,
+                              distPromoBonusPercent
+                            )
+                          }
+                          className="w-full bg-white border border-slate-300 rounded-lg p-2 text-xs font-mono font-bold text-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-emerald-700 font-semibold block mb-0.5">% Associés</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          step={0.5}
+                          disabled={isDistributingProfit}
+                          value={distInvestorsPercent}
+                          onChange={(e) =>
+                            applyPercentToAmounts(
+                              distTotalProfit,
+                              Math.max(0, Math.min(100, Number(e.target.value))),
+                              distCompanyPercent,
+                              distPromoBonusPercent
+                            )
+                          }
+                          className="w-full bg-white border border-emerald-400 rounded-lg p-2 text-xs font-mono font-bold text-emerald-900"
+                        />
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-[#7A5403] font-semibold block mb-0.5">% Gestion</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          step={0.5}
+                          disabled={isDistributingProfit}
+                          value={distCompanyPercent}
+                          onChange={(e) =>
+                            applyPercentToAmounts(
+                              distTotalProfit,
+                              distInvestorsPercent,
+                              Math.max(0, Math.min(100, Number(e.target.value))),
+                              distPromoBonusPercent
+                            )
+                          }
+                          className="w-full bg-white border border-[#D4AF37] rounded-lg p-2 text-xs font-mono font-bold text-[#6E4D02]"
+                        />
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-cyan-700 font-semibold block mb-0.5">% Prime promo</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          step={0.5}
+                          disabled={isDistributingProfit}
+                          value={distPromoBonusPercent}
+                          onChange={(e) =>
+                            applyPercentToAmounts(
+                              distTotalProfit,
+                              distInvestorsPercent,
+                              distCompanyPercent,
+                              Math.max(0, Math.min(100, Number(e.target.value)))
+                            )
+                          }
+                          className="w-full bg-white border border-cyan-400 rounded-lg p-2 text-xs font-mono font-bold text-cyan-900"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Ligne 4 : Saisie Directe des Montants */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                        Associés (FCFA) *
                       </label>
                       <input
                         type="number"
@@ -10587,18 +10814,20 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         step={1}
                         disabled={isDistributingProfit}
                         value={distAmount}
-                        onChange={(e) => setDistAmount(Math.max(0, Number(e.target.value)))}
-                        placeholder="Ex: 70000"
-                        className="w-full bg-emerald-50/50 border-2 border-emerald-400 rounded-xl p-2.5 text-sm font-mono font-bold text-emerald-950 outline-none focus:border-emerald-600 focus:bg-white"
+                        onChange={(e) => {
+                          const val = Math.max(0, Math.trunc(Number(e.target.value)));
+                          setDistAmount(val);
+                          const nextTotal = Math.max(distTotalProfit, val + distCompanyAmount + distPromoBonusAmount);
+                          setDistTotalProfit(nextTotal);
+                          if (nextTotal > 0) setDistInvestorsPercent(Math.round((val / nextTotal) * 10000) / 100);
+                        }}
+                        className="w-full bg-emerald-50/50 border-2 border-emerald-400 rounded-xl p-2 text-sm font-mono font-bold text-emerald-950 outline-none focus:border-emerald-600 focus:bg-white"
                       />
-                      <span className="text-[10px] text-slate-500 block mt-0.5">
-                        Montant total à répartir entre les associés éligibles
-                      </span>
                     </div>
 
                     <div>
                       <label className="text-[11px] font-bold text-slate-700 block mb-1">
-                        Part conservée par ELECTRO-MEN (FCFA)
+                        Gestion ELECTRO-MEN
                       </label>
                       <input
                         type="number"
@@ -10606,74 +10835,62 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         step={1}
                         disabled={isDistributingProfit}
                         value={distCompanyAmount}
-                        onChange={(e) => setDistCompanyAmount(Math.max(0, Number(e.target.value)))}
-                        placeholder="Ex: 30000"
-                        className="w-full bg-[#FBF7EC] border-2 border-[#D4AF37] rounded-xl p-2.5 text-sm font-mono font-bold text-[#6E4D02] outline-none focus:border-[#9A6F07] focus:bg-white"
+                        onChange={(e) => {
+                          const val = Math.max(0, Math.trunc(Number(e.target.value)));
+                          setDistCompanyAmount(val);
+                          const nextTotal = Math.max(distTotalProfit, distAmount + val + distPromoBonusAmount);
+                          setDistTotalProfit(nextTotal);
+                          if (nextTotal > 0) setDistCompanyPercent(Math.round((val / nextTotal) * 10000) / 100);
+                        }}
+                        className="w-full bg-[#FBF7EC] border-2 border-[#D4AF37] rounded-xl p-2 text-sm font-mono font-bold text-[#6E4D02] outline-none focus:border-[#9A6F07] focus:bg-white"
                       />
-                      <span className="text-[10px] text-slate-500 block mt-0.5">
-                        Trésorerie &amp; gestion interne (optionnel)
-                      </span>
+                    </div>
+
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                        Prime Promo (opt.)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        step={1}
+                        disabled={isDistributingProfit}
+                        value={distPromoBonusAmount}
+                        onChange={(e) => {
+                          const val = Math.max(0, Math.trunc(Number(e.target.value)));
+                          setDistPromoBonusAmount(val);
+                          const nextTotal = Math.max(distTotalProfit, distAmount + distCompanyAmount + val);
+                          setDistTotalProfit(nextTotal);
+                          if (nextTotal > 0) setDistPromoBonusPercent(Math.round((val / nextTotal) * 10000) / 100);
+                        }}
+                        className="w-full bg-cyan-50/60 border-2 border-cyan-300 rounded-xl p-2 text-sm font-mono font-bold text-cyan-950 outline-none focus:border-cyan-500 focus:bg-white"
+                      />
                     </div>
                   </div>
 
                   {/* Live Calculation Preview Card */}
-                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5 tabular-nums">
-                    <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2 tabular-nums">
+                    <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
                       <span className="font-bold text-slate-900 text-xs flex items-center gap-1.5">
                         <span className="material-symbols-outlined text-[#8A6304] text-sm">payments</span>
-                        Récapitulatif des Dividendes
+                        Récapitulatif Auditable
                       </span>
                       <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-[#FBF7EC] border border-[#E5D29A] text-[#7A5403] font-bold">
-                        Total Opération : {totalOperationAmount.toLocaleString('fr-FR')} FCFA
+                        Alloué : {allocatedSum.toLocaleString('fr-FR')} / {totalOperationAmount.toLocaleString('fr-FR')} FCFA
                       </span>
                     </div>
-
-                    <div className="grid grid-cols-2 gap-2.5 text-xs">
-                      <div className="p-2.5 rounded-xl bg-white border border-emerald-200">
-                        <div className="text-[10px] text-emerald-700 font-bold uppercase tracking-wider">
-                          Total Associés
-                        </div>
-                        <div className="font-mono text-base font-extrabold text-slate-900 mt-0.5">
-                          {investorsShareTotal.toLocaleString('fr-FR')} FCFA
-                        </div>
-                        <div className="text-[10px] text-slate-500 mt-0.5">
-                          À répartir à parts égales
-                        </div>
+                    <div className="grid grid-cols-3 gap-2 text-xs">
+                      <div className="p-2 rounded-lg bg-white border border-emerald-200">
+                        <div className="text-[10px] text-emerald-700 font-bold">Associés ({distInvestorsPercent}%)</div>
+                        <div className="font-mono text-sm font-extrabold text-slate-900">{investorsShareTotal.toLocaleString('fr-FR')}</div>
                       </div>
-
-                      <div className="p-2.5 rounded-xl bg-white border border-[#E5D29A]">
-                        <div className="text-[10px] text-[#7A5403] font-bold uppercase tracking-wider">
-                          ELECTRO-MEN
-                        </div>
-                        <div className="font-mono text-base font-extrabold text-slate-900 mt-0.5">
-                          {companyShare.toLocaleString('fr-FR')} FCFA
-                        </div>
-                        <div className="text-[10px] text-slate-500 mt-0.5">
-                          Réserve &amp; logistique
-                        </div>
+                      <div className="p-2 rounded-lg bg-white border border-[#E5D29A]">
+                        <div className="text-[10px] text-[#7A5403] font-bold">Gestion ({distCompanyPercent}%)</div>
+                        <div className="font-mono text-sm font-extrabold text-slate-900">{companyShare.toLocaleString('fr-FR')}</div>
                       </div>
-                    </div>
-
-                    {/* Part Individuelle par Investisseur */}
-                    <div className="p-3 rounded-xl bg-white border border-emerald-300 flex items-center justify-between shadow-2xs">
-                      <div>
-                        <div className="text-[11px] font-bold text-slate-800 flex items-center gap-1.5">
-                          <span>Dividende unitaire par associé éligible</span>
-                          <span className="px-1.5 py-0.5 rounded bg-[#FBF7EC] border border-[#E5D29A] text-[#7A5403] font-bold text-[10px]">
-                            Égalité stricte
-                          </span>
-                        </div>
-                        <div className="text-[10px] text-slate-500 mt-0.5">
-                          {investorsShareTotal.toLocaleString('fr-FR')} FCFA ÷ {eligibleCount} associés admissibles
-                        </div>
-                      </div>
-                      <div className="text-right">
-                        <div className="font-mono text-lg font-black text-emerald-700">
-                          {individualAmount.toLocaleString('fr-FR')} FCFA
-                        </div>
-                        <div className="text-[10px] text-slate-500 font-semibold">
-                          par associé admissible
-                        </div>
+                      <div className="p-2 rounded-lg bg-white border border-cyan-200">
+                        <div className="text-[10px] text-cyan-700 font-bold">Prime ({distPromoBonusPercent}%)</div>
+                        <div className="font-mono text-sm font-extrabold text-slate-900">{promoBonus.toLocaleString('fr-FR')}</div>
                       </div>
                     </div>
                   </div>
@@ -10683,10 +10900,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     <div className="flex items-center justify-between">
                       <label className="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
                         <span className="material-symbols-outlined text-slate-500 text-sm">group</span>
-                        Investisseurs Admissibles ({eligibleCount})
+                        Investisseurs Admissibles ({eligibleCount} • {totalShares} part{totalShares > 1 ? 's' : ''})
                       </label>
                       <span className="text-[10px] text-slate-500">
-                        {distSector} • {resolvedOpTitle || 'Aucune opération'}
+                        {distMode === 'prorata_parts' ? 'Prorata parts' : 'Égalitaire manuel'}
                       </span>
                     </div>
 
@@ -10700,26 +10917,35 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                           Aucun investisseur approuvé ne détient de part ou souscription validée sur cette opération de la boutique « {distSector} ».
                         </p>
                       </div>
+                    ) : isProrataBlocked ? (
+                      <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-[11px] font-semibold">
+                        0 part comptabilisée sur cette opération : impossible d&apos;appliquer le prorata. Passez explicitement en mode « Égalitaire manuel » si nécessaire.
+                      </div>
                     ) : (
                       <div className="max-h-28 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 divide-y divide-slate-200 p-1">
-                        {eligibleInvestors.map((inv) => (
-                          <div key={inv.id} className="p-2 flex items-center justify-between text-[11px] hover:bg-white rounded transition-colors">
-                            <div className="flex items-center gap-2">
-                              <span className="w-6 h-6 rounded-full bg-emerald-100 text-emerald-800 font-bold flex items-center justify-center text-[10px]">
-                                {inv.name.slice(0, 1)}
-                              </span>
-                              <div>
-                                <div className="font-bold text-slate-800">{inv.name}</div>
-                                <div className="text-[10px] text-slate-500">{inv.phone} • {inv.email}</div>
+                        {eligibleWithShares.map(({ investor: inv, shares }) => {
+                          const payout = previewPayoutMap.get(inv.id) ?? 0;
+                          return (
+                            <div key={inv.id} className="p-2 flex items-center justify-between text-[11px] hover:bg-white rounded transition-colors">
+                              <div className="flex items-center gap-2">
+                                <span className="w-6 h-6 rounded-full bg-emerald-100 text-emerald-800 font-bold flex items-center justify-center text-[10px]">
+                                  {inv.name.slice(0, 1)}
+                                </span>
+                                <div>
+                                  <div className="font-bold text-slate-800">{inv.name}</div>
+                                  <div className="text-[10px] text-slate-500">
+                                    {shares} part{shares > 1 ? 's' : ''} • {inv.email}
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="text-right">
+                                <span className="font-mono font-bold text-emerald-700">
+                                  +{payout.toLocaleString('fr-FR')} FCFA
+                                </span>
                               </div>
                             </div>
-                            <div className="text-right">
-                              <span className="font-mono font-bold text-emerald-700">
-                                +{individualAmount.toLocaleString('fr-FR')} FCFA
-                              </span>
-                            </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
                   </div>

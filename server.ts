@@ -244,7 +244,78 @@ function applyNoCacheHeaders(res: Response): void {
   res.removeHeader('ETag');
 }
 
+function buildAllowedCorsOrigins(): Set<string> {
+  const origins = new Set<string>([
+    'https://electromen-site-officiel.vercel.app',
+    'https://electro-men.vercel.app',
+    'https://electro-men-six.vercel.app'
+  ]);
+  if (process.env.NODE_ENV !== 'production') {
+    origins.add('http://localhost:3000');
+    origins.add('http://localhost:5173');
+    origins.add('http://127.0.0.1:3000');
+    origins.add('http://127.0.0.1:5173');
+  }
+  const envSources = [
+    process.env.PUBLIC_APP_URL,
+    process.env.APP_URL,
+    process.env.OFFICIAL_SITE_URL,
+    process.env.SITE_URL,
+    ...(process.env.ALLOWED_CORS_ORIGINS || '').split(',')
+  ];
+  for (const raw of envSources) {
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        origins.add(parsed.origin.toLowerCase());
+      }
+    } catch {
+      // ignore invalid origin entry
+    }
+  }
+  return origins;
+}
+
+function resolveAllowedCorsOrigin(req: Request): string | null {
+  const rawOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+  if (!rawOrigin) return null;
+  let normalized: string;
+  try {
+    normalized = new URL(rawOrigin).origin.toLowerCase();
+  } catch {
+    return null;
+  }
+  const allowlist = buildAllowedCorsOrigins();
+  if (allowlist.has(normalized)) {
+    return rawOrigin;
+  }
+  if (/^https:\/\/electromen-site-officiel(-[a-z0-9-]+)?\.vercel\.app$/i.test(normalized)) {
+    return rawOrigin;
+  }
+  return null;
+}
+
 app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+  const matchedOrigin = resolveAllowedCorsOrigin(req);
+  if (matchedOrigin) {
+    res.setHeader('Access-Control-Allow-Origin', matchedOrigin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Idempotency-Key, X-Requested-With');
+    res.setHeader('Access-Control-Max-Age', '86400');
+  }
+  if (req.method === 'OPTIONS') {
+    if (matchedOrigin || !req.headers.origin) {
+      res.status(204).end();
+      return;
+    }
+    res.status(403).json({ success: false, error: 'Origine CORS non autorisée.' });
+    return;
+  }
   if (
     req.method === 'GET' ||
     req.method === 'HEAD' ||
@@ -301,13 +372,16 @@ app.use(bodyParserErrorHandler);
 app.use(rejectMaliciousPayloadMiddleware);
 app.use('/api', (req: Request, res: Response, next: NextFunction) => {
   if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return next();
+  // Requests authenticated strictly with an explicit Bearer token are not vulnerable to cookie CSRF
+  const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization.trim() : '';
+  const hasBearer = authHeader.toLowerCase().startsWith('bearer ') && authHeader.length > 7;
   const hasCookie = Boolean(req.headers.cookie && (
     req.headers.cookie.includes('electromen_admin_session=') ||
     req.headers.cookie.includes('electromen_investor_session=') ||
     req.headers.cookie.includes('electromen_client_session=')
   ));
-  if (!hasCookie) return next();
-  if (isSameOriginMutationAllowed(req)) return next();
+  if (!hasCookie || hasBearer) return next();
+  if (isSameOriginMutationAllowed(req) || Boolean(resolveAllowedCorsOrigin(req))) return next();
   return res.status(403).json({ success: false, error: 'Origine de requête non autorisée.' });
 });
 
@@ -844,6 +918,11 @@ function publicInvestor(investor: ServerInvestorUser) {
 }
 
 function getInvestorSessionToken(req: Request): string | null {
+  const authorization = req.headers.authorization;
+  if (typeof authorization === 'string' && authorization.toLowerCase().startsWith('bearer ')) {
+    const bearerToken = authorization.slice(7).trim();
+    if (bearerToken) return bearerToken;
+  }
   return getRequestCookie(req, INVESTOR_SESSION_COOKIE);
 }
 
@@ -936,12 +1015,13 @@ async function hasAnyActiveSession(req: Request): Promise<boolean> {
   return Boolean(admin || investor || client);
 }
 
-async function establishInvestorSession(investor: ServerInvestorUser, req: Request, res: Response): Promise<void> {
+async function establishInvestorSession(investor: ServerInvestorUser, req: Request, res: Response): Promise<string> {
   const token = generateToken();
   const expiresAt = new Date(Date.now() + INVESTOR_SESSION_DURATION_MS);
   const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
   await createInvestorSession(tokenHash, investor.id, expiresAt);
   setHttpOnlySessionCookie(req, res, INVESTOR_SESSION_COOKIE, token, Math.floor(INVESTOR_SESSION_DURATION_MS / 1000));
+  return token;
 }
 
 async function establishUserSession(user: StoredUser, req: Request, res: Response, cookieName: string, durationMs: number): Promise<string> {
@@ -1262,6 +1342,7 @@ function matchesInvestorClauseAcceptance(
 
 export interface ShareSubscription {
   id: string;
+  idempotencyKey?: string;
   investorId: string;
   investorName: string;
   investorEmail: string;
@@ -1340,6 +1421,15 @@ export interface ServerCustomOrder {
   updatedAt?: string;
 }
 
+export type ProfitDistributionMode = 'prorata_parts' | 'egalitaire_manuel';
+
+export interface ServerProfitDistributionPayout {
+  investorId: string;
+  investorName: string;
+  shares: number;
+  amount: number;
+}
+
 export interface ServerProfitDistribution {
   id: string;
   idempotencyKey?: string;
@@ -1350,9 +1440,16 @@ export interface ServerProfitDistribution {
   totalProfit?: number;
   investorsAmount: number;
   companyAmount: number;
+  promoBonusAmount?: number;
+  investorsPercent?: number;
+  companyPercent?: number;
+  promoBonusPercent?: number;
+  distributionMode?: ProfitDistributionMode;
+  totalShares?: number;
   individualAmount: number;
   eligibleCount: number;
   recipientIds: string[];
+  payouts?: ServerProfitDistributionPayout[];
   period: string;
   notes: string;
   distributedAt: string;
@@ -2006,6 +2103,8 @@ function investorConflictMessage(error: unknown): string | null {
   return 'Cet identifiant est déjà utilisé. Veuillez vous connecter.';
 }
 
+const recentInvestorRegisterKeys = new Map<string, { investorId: string; expiresAt: number }>();
+
 app.post('/api/investor/register', otpRegisterRateLimiter, async (req: Request, res: Response) => {
   const config = await loadConfig();
   if (config.isInvestmentsOpen === false) {
@@ -2014,6 +2113,32 @@ app.post('/api/investor/register', otpRegisterRateLimiter, async (req: Request, 
       investmentsClosed: true,
       error: 'Les investissements sont actuellement fermés par l’administrateur.'
     });
+  }
+
+  const rawIdempotencyKey = req.get('X-Idempotency-Key') ?? req.body?.idempotencyKey;
+  let idempotencyKey: string | undefined;
+  if (rawIdempotencyKey !== undefined) {
+    const validKey = validateSafeId(rawIdempotencyKey, 120);
+    if (!validKey) {
+      return res.status(400).json({ success: false, error: 'Clé d’idempotence invalide.' });
+    }
+    idempotencyKey = validKey;
+    const now = Date.now();
+    for (const [key, entry] of recentInvestorRegisterKeys.entries()) {
+      if (entry.expiresAt <= now) recentInvestorRegisterKeys.delete(key);
+    }
+    const existingEntry = recentInvestorRegisterKeys.get(idempotencyKey);
+    if (existingEntry) {
+      const existingInvestor = await findInvestorByIdentifier<ServerInvestorUser>(existingEntry.investorId);
+      if (existingInvestor) {
+        return res.status(200).json({
+          success: true,
+          duplicate: true,
+          message: 'Ce compte investisseur a déjà été créé.',
+          investor: publicInvestor(existingInvestor)
+        });
+      }
+    }
   }
 
   if (await hasAnyActiveSession(req)) {
@@ -2038,12 +2163,13 @@ app.post('/api/investor/register', otpRegisterRateLimiter, async (req: Request, 
     return res.status(400).json({ success: false, error: 'Vous devez accepter les Conditions Générales d’utilisation et la Politique de confidentialité.' });
   }
 
+  const normalizedEmailInput = email.trim().toLowerCase();
   const rawPhone = typeof phone === 'string' ? phone.trim() : '';
-  const identityCheck = validateRealIdentity(lastName, firstName, email, rawPhone, { allowEmptyPhone: true });
+  const identityCheck = validateRealIdentity(lastName, firstName, normalizedEmailInput, rawPhone, { allowEmptyPhone: true });
   if (!identityCheck.valid) {
     return res.status(400).json({ success: false, error: identityCheck.error });
   }
-  const cleanEmail = validateEmailInput(email);
+  const cleanEmail = validateEmailInput(normalizedEmailInput);
   const cleanPhone = rawPhone ? validatePhoneInput(rawPhone) : '';
   const cleanLastName = sanitizePlainText(lastName, { minLength: 2, maxLength: 60, required: true });
   const cleanFirstName = sanitizePlainText(firstName, { minLength: 2, maxLength: 60, required: true });
@@ -2100,10 +2226,17 @@ app.post('/api/investor/register', otpRegisterRateLimiter, async (req: Request, 
     };
 
     await createInvestor(newInvestor);
-    await establishInvestorSession(newInvestor, req, res);
+    if (idempotencyKey) {
+      recentInvestorRegisterKeys.set(idempotencyKey, {
+        investorId: newInvestor.id,
+        expiresAt: Date.now() + 15 * 60 * 1000
+      });
+    }
+    const sessionToken = await establishInvestorSession(newInvestor, req, res);
     registerBackgroundWork(
       addServerAuditLog(fullName, 'investor_application', `Nouvelle candidature investisseur : ${fullName} (${cleanEmail})`, 'investor', newInvestor.id)
     );
+    broadcastDataChanged('investors');
     try {
       broadcastPresenceUpdate();
     } catch {}
@@ -2119,6 +2252,7 @@ app.post('/api/investor/register', otpRegisterRateLimiter, async (req: Request, 
 
     return res.status(201).json({
       success: true,
+      sessionToken,
       message: 'Votre compte investisseur a été créé. Votre dossier est en attente d’approbation administrative.',
       investor: publicInvestor(newInvestor)
     });
@@ -2200,8 +2334,8 @@ app.post('/api/investor/login', authRateLimiter, async (req: Request, res: Respo
       authenticatedInvestor = upgradedInvestor;
     }
 
-    await establishInvestorSession(authenticatedInvestor, req, res);
-    return res.json({ success: true, investor: publicInvestor(authenticatedInvestor) });
+    const sessionToken = await establishInvestorSession(authenticatedInvestor, req, res);
+    return res.json({ success: true, sessionToken, investor: publicInvestor(authenticatedInvestor) });
   } catch (error) {
     console.error('Investor login failed:', error);
     return res.status(500).json({ success: false, error: 'La connexion est momentanément indisponible.' });
@@ -3146,19 +3280,161 @@ app.get('/api/profit-distributions', asyncRoute(async (req: Request, res: Respon
   return res.json({ success: true, distributions: scoped });
 }));
 
+function computeInvestorSharesForOperation(
+  investor: ServerInvestorUser,
+  subscriptions: ShareSubscription[],
+  cleanSector: BoutiqueSector,
+  operationId: string
+): number {
+  const allocationShares = Array.isArray(investor.shareAllocations)
+    ? investor.shareAllocations
+        .filter((alloc) => alloc.sector === cleanSector && alloc.operationId === operationId && (alloc.shares || 0) > 0)
+        .reduce((sum, alloc) => sum + Math.max(0, Math.trunc(Number(alloc.shares) || 0)), 0)
+    : 0;
+  if (allocationShares > 0) return allocationShares;
+
+  const investorEmail = (investor.email || '').trim().toLowerCase();
+  return subscriptions
+    .filter(
+      (sub) =>
+        sub.operationId === operationId &&
+        (sub.status === 'paid_and_issued' || sub.status === 'approved_pending_payment') &&
+        ((sub.investorId && sub.investorId === investor.id) ||
+          (sub.investorEmail && sub.investorEmail.trim().toLowerCase() === investorEmail))
+    )
+    .reduce((sum, sub) => sum + Math.max(0, Math.trunc(Number(sub.shares) || 0)), 0);
+}
+
 app.post('/api/admin/profits/distribute', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
   const admin = await requireAdminPermission(req, res, 'manage_subscriptions');
   if (!admin) return;
-  const { investorsAmount, companyAmount, totalProfit, projectName, notes, sector, operationId, period } = req.body || {};
-  const parsedInvestorsAmount = validateSafePositiveInt(investorsAmount, { min: 1, max: 500_000_000 });
-  const parsedCompanyAmount = companyAmount === undefined ? 0 : validateSafeNonNegativeInt(companyAmount, { max: 500_000_000 });
-  const parsedTotalProfit = totalProfit === undefined
-    ? parsedInvestorsAmount !== null && parsedCompanyAmount !== null
-      ? parsedInvestorsAmount + parsedCompanyAmount
-      : null
-    : validateSafeNonNegativeInt(totalProfit, { max: 1_000_000_000 });
-  if (parsedInvestorsAmount === null || parsedCompanyAmount === null || parsedTotalProfit === null) {
-    return res.status(400).json({ success: false, error: 'Les montants de distribution doivent être des entiers positifs valides.' });
+  const {
+    investorsAmount,
+    companyAmount,
+    promoBonusAmount,
+    investorsPercent,
+    companyPercent,
+    promoBonusPercent,
+    totalProfit,
+    projectName,
+    notes,
+    sector,
+    operationId,
+    period,
+    distributionMode: rawDistributionMode
+  } = req.body || {};
+
+  const distributionMode: ProfitDistributionMode =
+    rawDistributionMode === 'egalitaire_manuel' ? 'egalitaire_manuel' : 'prorata_parts';
+
+  const parseOptionalPercent = (raw: unknown): number | null | 'invalid' => {
+    if (raw === undefined || raw === null || raw === '') return null;
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n < 0 || n > 100) return 'invalid';
+    return Math.round(n * 100) / 100;
+  };
+
+  const pInvestorsPct = parseOptionalPercent(investorsPercent);
+  const pCompanyPct = parseOptionalPercent(companyPercent);
+  const pPromoPct = parseOptionalPercent(promoBonusPercent);
+  if (pInvestorsPct === 'invalid' || pCompanyPct === 'invalid' || pPromoPct === 'invalid') {
+    return res.status(400).json({
+      success: false,
+      error: 'Les pourcentages saisis doivent être des nombres valides compris entre 0 et 100.'
+    });
+  }
+
+  const hasPercentInputs = pInvestorsPct !== null || pCompanyPct !== null || pPromoPct !== null;
+  if (hasPercentInputs) {
+    const pctSum = (pInvestorsPct ?? 0) + (pCompanyPct ?? 0) + (pPromoPct ?? 0);
+    if (pctSum > 100.0001) {
+      return res.status(400).json({
+        success: false,
+        error: `La somme des pourcentages (${pctSum.toFixed(2)} %) ne peut pas dépasser 100 %.`
+      });
+    }
+  }
+
+  const parsedPromoBonusAmount =
+    promoBonusAmount === undefined || promoBonusAmount === null || promoBonusAmount === ''
+      ? null
+      : validateSafeNonNegativeInt(promoBonusAmount, { max: 500_000_000 });
+  if (promoBonusAmount !== undefined && promoBonusAmount !== null && promoBonusAmount !== '' && parsedPromoBonusAmount === null) {
+    return res.status(400).json({
+      success: false,
+      error: 'Le montant de la prime promotion doit être un entier positif ou nul valide.'
+    });
+  }
+
+  let parsedInvestorsAmount =
+    investorsAmount === undefined || investorsAmount === null || investorsAmount === ''
+      ? null
+      : validateSafePositiveInt(investorsAmount, { min: 1, max: 500_000_000 });
+  let parsedCompanyAmount =
+    companyAmount === undefined || companyAmount === null || companyAmount === ''
+      ? null
+      : validateSafeNonNegativeInt(companyAmount, { max: 500_000_000 });
+  let resolvedPromoBonusAmount = parsedPromoBonusAmount ?? 0;
+
+  const explicitTotalProfit =
+    totalProfit === undefined || totalProfit === null || totalProfit === ''
+      ? null
+      : validateSafePositiveInt(totalProfit, { min: 1, max: 1_000_000_000 });
+  if (totalProfit !== undefined && totalProfit !== null && totalProfit !== '' && explicitTotalProfit === null) {
+    return res.status(400).json({
+      success: false,
+      error: 'Le bénéfice net distribuable doit être un entier positif valide.'
+    });
+  }
+
+  // Compute missing integer amounts from explicit percentages & totalProfit when supplied
+  if (explicitTotalProfit !== null && hasPercentInputs) {
+    if (parsedInvestorsAmount === null && pInvestorsPct !== null) {
+      parsedInvestorsAmount = Math.floor((explicitTotalProfit * pInvestorsPct) / 100);
+    }
+    if (parsedCompanyAmount === null && pCompanyPct !== null) {
+      parsedCompanyAmount = Math.floor((explicitTotalProfit * pCompanyPct) / 100);
+    }
+    if (parsedPromoBonusAmount === null && pPromoPct !== null) {
+      resolvedPromoBonusAmount = Math.floor((explicitTotalProfit * pPromoPct) / 100);
+    }
+  }
+
+  if (parsedCompanyAmount === null) parsedCompanyAmount = 0;
+
+  const parsedTotalProfit =
+    explicitTotalProfit !== null
+      ? explicitTotalProfit
+      : parsedInvestorsAmount !== null
+        ? parsedInvestorsAmount + parsedCompanyAmount + resolvedPromoBonusAmount
+        : null;
+
+  if (parsedInvestorsAmount === null || parsedInvestorsAmount <= 0 || parsedCompanyAmount === null || parsedTotalProfit === null) {
+    return res.status(400).json({
+      success: false,
+      error: 'Les montants de distribution doivent être des entiers positifs valides (part associés >= 1 FCFA).'
+    });
+  }
+
+  if (parsedInvestorsAmount + parsedCompanyAmount + resolvedPromoBonusAmount > parsedTotalProfit) {
+    return res.status(400).json({
+      success: false,
+      error: 'La somme des montants alloués (associés + gestion + prime promo) dépasse le bénéfice net distribuable.'
+    });
+  }
+
+  const effectiveInvestorsPercent =
+    pInvestorsPct ?? Math.round((parsedInvestorsAmount / parsedTotalProfit) * 10000) / 100;
+  const effectiveCompanyPercent =
+    pCompanyPct ?? Math.round((parsedCompanyAmount / parsedTotalProfit) * 10000) / 100;
+  const effectivePromoPercent =
+    pPromoPct ?? Math.round((resolvedPromoBonusAmount / parsedTotalProfit) * 10000) / 100;
+
+  if (effectiveInvestorsPercent + effectiveCompanyPercent + effectivePromoPercent > 100.05) {
+    return res.status(400).json({
+      success: false,
+      error: 'La somme des pourcentages calculés dépasse 100 %.'
+    });
   }
 
   if (typeof sector !== 'string' || !VALID_BOUTIQUE_SECTORS.has(sector as BoutiqueSector)) {
@@ -3239,10 +3515,65 @@ app.post('/api/admin/profits/distribute', sensitiveActionRateLimiter, asyncRoute
       });
     }
 
-    const individualAmount = Math.floor(parsedInvestorsAmount / eligible.length);
-    if (individualAmount <= 0) {
+    const eligibleWithShares = eligible.map((inv) => ({
+      investor: inv,
+      shares: computeInvestorSharesForOperation(inv, subscriptions, cleanSector, operation.id)
+    }));
+    const totalShares = eligibleWithShares.reduce((sum, entry) => sum + entry.shares, 0);
+
+    let payouts: Array<{ investor: ServerInvestorUser; shares: number; amount: number }> = [];
+    if (distributionMode === 'prorata_parts') {
+      if (totalShares <= 0) {
+        return res.status(400).json({
+          success: false,
+          error: 'Aucune part comptabilisée pour cette opération : impossible de calculer un prorata. Sélectionnez explicitement le mode égalitaire manuel ou vérifiez les parts attribuées.'
+        });
+      }
+      // Deterministic largest-remainder integer split so sum(payouts) === parsedInvestorsAmount
+      const rawAllocations = eligibleWithShares.map((entry, idx) => {
+        const exact = (parsedInvestorsAmount as number) * entry.shares / totalShares;
+        const floored = Math.floor(exact);
+        return {
+          idx,
+          investor: entry.investor,
+          shares: entry.shares,
+          floored,
+          remainder: exact - floored
+        };
+      });
+      const distributedSoFar = rawAllocations.reduce((sum, a) => sum + a.floored, 0);
+      let left = (parsedInvestorsAmount as number) - distributedSoFar;
+      const orderedByRemainder = [...rawAllocations].sort((a, b) => {
+        if (b.remainder !== a.remainder) return b.remainder - a.remainder;
+        if (b.shares !== a.shares) return b.shares - a.shares;
+        return a.investor.id.localeCompare(b.investor.id);
+      });
+      for (let i = 0; i < orderedByRemainder.length && left > 0; i += 1) {
+        orderedByRemainder[i].floored += 1;
+        left -= 1;
+      }
+      payouts = rawAllocations.map((a) => ({
+        investor: a.investor,
+        shares: a.shares,
+        amount: a.floored
+      }));
+    } else {
+      const equalAmount = Math.floor(parsedInvestorsAmount / eligible.length);
+      if (equalAmount <= 0) {
+        return res.status(400).json({ success: false, error: 'Montant par investisseur trop faible pour être réparti.' });
+      }
+      payouts = eligibleWithShares.map((entry) => ({
+        investor: entry.investor,
+        shares: entry.shares,
+        amount: equalAmount
+      }));
+    }
+
+    const totalDistributed = payouts.reduce((sum, p) => sum + p.amount, 0);
+    if (totalDistributed <= 0) {
       return res.status(400).json({ success: false, error: 'Montant par investisseur trop faible pour être réparti.' });
     }
+    const averageIndividualAmount = Math.floor(totalDistributed / payouts.length);
 
     const cleanPeriod = sanitizePlainText(period, { maxLength: 80 }) || 'Cycle en cours';
     const cleanNotes = sanitizePlainText(notes, { maxLength: 300 }) || 'Distribution directe des dividendes';
@@ -3257,23 +3588,27 @@ app.post('/api/admin/profits/distribute', sensitiveActionRateLimiter, asyncRoute
     const creditedRecipients: Array<{
       email: string;
       name: string;
+      amount: number;
       newWalletBalance: number;
       totalDividendsEarned: number;
     }> = [];
 
-    for (const inv of eligible) {
+    for (const payout of payouts) {
+      if (payout.amount <= 0) continue;
+      const inv = payout.investor;
       const updatedInv = await updateInvestor<ServerInvestorUser>(inv.id, (current) => ({
         ...current,
-        walletBalance: getRealInvestorBalance(current) + individualAmount,
-        dividendsEarned: (current.dividendsEarned || 0) + individualAmount
+        walletBalance: getRealInvestorBalance(current) + payout.amount,
+        dividendsEarned: (current.dividendsEarned || 0) + payout.amount
       }));
       const validEmail = validateEmailInput(updatedInv?.email || inv.email);
       if (validEmail) {
         creditedRecipients.push({
           email: validEmail,
           name: sanitizePlainText(inv.firstName || inv.name, { maxLength: 100 }) || 'Investisseur',
-          newWalletBalance: updatedInv ? getRealInvestorBalance(updatedInv) : getRealInvestorBalance(inv) + individualAmount,
-          totalDividendsEarned: updatedInv?.dividendsEarned ?? ((inv.dividendsEarned || 0) + individualAmount)
+          amount: payout.amount,
+          newWalletBalance: updatedInv ? getRealInvestorBalance(updatedInv) : getRealInvestorBalance(inv) + payout.amount,
+          totalDividendsEarned: updatedInv?.dividendsEarned ?? ((inv.dividendsEarned || 0) + payout.amount)
         });
       }
       await appendApplicationRecord('wallet-transactions', {
@@ -3281,14 +3616,21 @@ app.post('/api/admin/profits/distribute', sensitiveActionRateLimiter, asyncRoute
         investorId: inv.id,
         investorEmail: inv.email,
         type: 'dividende',
-        amount: individualAmount,
+        amount: payout.amount,
         date: formattedDate,
-        method: `Dividendes ${cleanSector} — ${operation.title}`,
+        method: `Dividendes ${cleanSector} — ${operation.title} (${distributionMode === 'prorata_parts' ? 'Prorata parts' : 'Égalitaire manuel'})`,
         status: 'completed',
         reference: `DIST-${cleanSector.slice(0, 4).toUpperCase()}-${Date.now().toString().slice(-4)}`,
-        note: `${cleanNotes} (${cleanPeriod})`
+        note: `${cleanNotes} (${cleanPeriod} • ${payout.shares} part(s))`
       } satisfies ServerWalletTransaction);
     }
+
+    const publicPayouts: ServerProfitDistributionPayout[] = payouts.map((p) => ({
+      investorId: p.investor.id,
+      investorName: p.investor.name,
+      shares: p.shares,
+      amount: p.amount
+    }));
 
     const distributionRecord: ServerProfitDistribution = {
       id: `dist-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
@@ -3300,9 +3642,16 @@ app.post('/api/admin/profits/distribute', sensitiveActionRateLimiter, asyncRoute
       totalProfit: parsedTotalProfit,
       investorsAmount: parsedInvestorsAmount,
       companyAmount: parsedCompanyAmount,
-      individualAmount,
-      eligibleCount: eligible.length,
-      recipientIds: eligible.map((inv) => inv.id),
+      promoBonusAmount: resolvedPromoBonusAmount,
+      investorsPercent: effectiveInvestorsPercent,
+      companyPercent: effectiveCompanyPercent,
+      promoBonusPercent: effectivePromoPercent,
+      distributionMode,
+      totalShares,
+      individualAmount: averageIndividualAmount,
+      eligibleCount: payouts.length,
+      recipientIds: payouts.filter((p) => p.amount > 0).map((p) => p.investor.id),
+      payouts: publicPayouts,
       period: cleanPeriod,
       notes: cleanNotes,
       distributedAt: now.toLocaleDateString('fr-FR'),
@@ -3313,7 +3662,7 @@ app.post('/api/admin/profits/distribute', sensitiveActionRateLimiter, asyncRoute
     await addServerAuditLog(
       admin.name,
       'profit_distribution',
-      `Distribution ciblée (${cleanSector} / ${operation.title}) de ${parsedInvestorsAmount.toLocaleString('fr-FR')} FCFA (${individualAmount.toLocaleString('fr-FR')} FCFA/associé, ${eligible.length} éligibles)`,
+      `Distribution (${distributionMode}, ${cleanSector} / ${operation.title}) — Total: ${parsedTotalProfit.toLocaleString('fr-FR')} FCFA | Associés: ${parsedInvestorsAmount.toLocaleString('fr-FR')} FCFA (${effectiveInvestorsPercent}%) | Gestion: ${parsedCompanyAmount.toLocaleString('fr-FR')} FCFA (${effectiveCompanyPercent}%) | Prime promo: ${resolvedPromoBonusAmount.toLocaleString('fr-FR')} FCFA (${effectivePromoPercent}%) | ${payouts.length} éligibles / ${totalShares} parts`,
       'wallet',
       distributionRecord.id
     );
@@ -3329,7 +3678,7 @@ app.post('/api/admin/profits/distribute', sensitiveActionRateLimiter, asyncRoute
         sendInvestorProfitDistributionEmail({
           to: recipient.email,
           investorName: recipient.name,
-          amountFcfa: individualAmount,
+          amountFcfa: recipient.amount,
           operationTitle: operation.title,
           sector: cleanSector,
           period: cleanPeriod,
@@ -3344,10 +3693,17 @@ app.post('/api/admin/profits/distribute', sensitiveActionRateLimiter, asyncRoute
     return res.json({
       success: true,
       distribution: distributionRecord,
-      eligibleCount: eligible.length,
-      individualAmount,
+      eligibleCount: payouts.length,
+      individualAmount: averageIndividualAmount,
+      distributionMode,
+      totalShares,
+      payouts: publicPayouts,
       investorsShareTotal: parsedInvestorsAmount,
       companyShare: parsedCompanyAmount,
+      promoBonusAmount: resolvedPromoBonusAmount,
+      investorsPercent: effectiveInvestorsPercent,
+      companyPercent: effectiveCompanyPercent,
+      promoBonusPercent: effectivePromoPercent,
       emailNotificationQueued: emailBatch.queued,
       emailRecipientCount: emailBatch.total,
       ...(emailBatch.warning ? { emailWarning: emailBatch.warning } : {})
@@ -3630,6 +3986,21 @@ app.post('/api/investor/subscribe-shares', sensitiveActionRateLimiter, asyncRout
         error: 'Le prix unitaire de cette opération n’est pas défini. Contactez l’administrateur.'
       });
     }
+    const existingSubs = await readJson<ShareSubscription[]>(SUBSCRIPTIONS_FILE, []);
+    if (idempotencyKey) {
+      const duplicateSub = existingSubs.find(
+        (sub) => sub.idempotencyKey === idempotencyKey && sub.investorId === investor.id
+      );
+      if (duplicateSub) {
+        return res.status(200).json({
+          success: true,
+          duplicate: true,
+          message: 'Cette souscription a déjà été enregistrée.',
+          subscription: duplicateSub
+        });
+      }
+    }
+
     if (!await reserveOperationShares(operation.id, count)) {
       return res.status(409).json({
         success: false,
@@ -3671,6 +4042,7 @@ app.post('/api/investor/subscribe-shares', sensitiveActionRateLimiter, asyncRout
 
     const newSub: ShareSubscription = {
       id: subId,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
       investorId: investor.id,
       investorName: investor.name,
       investorEmail: investor.email,
@@ -3729,7 +4101,7 @@ app.post('/api/investor/subscribe-shares', sensitiveActionRateLimiter, asyncRout
     if (operation.targetAmount && operation.targetAmount > 0) {
       operation.percent = Math.min(100, Math.round((operation.collectedAmount / operation.targetAmount) * 100));
     }
-    const subs = await readJson<ShareSubscription[]>(SUBSCRIPTIONS_FILE, []);
+    const subs = existingSubs;
     subs.unshift(newSub);
     try {
       await writeJson(SUBSCRIPTIONS_FILE, subs);
@@ -3758,6 +4130,7 @@ app.post('/api/investor/subscribe-shares', sensitiveActionRateLimiter, asyncRout
     }
     broadcastDataChanged('investors');
     broadcastDataChanged('subscriptions');
+    broadcastDataChanged('operations');
 
     await addServerAuditLog(
       investor.name,

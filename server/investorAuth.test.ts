@@ -578,7 +578,7 @@ describe('HTTP password-reset OTP continuous session flow', () => {
 
     const email = 'continuous.reset@electromen.bf';
     const oldPassword = 'OldContinuousPass123!';
-    const newPassword = 'NewContinuousPass456!';
+    const newPassword = 'B0bo#M7k!9Z2';
     const investor = buildTestInvestor('inv-http-reset-1', email, '+22670007788', 'approuve', oldPassword);
     await createInvestor(investor);
 

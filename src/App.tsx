@@ -1135,8 +1135,15 @@ export default function App() {
     netProfit: Number(raw?.netProfit ?? raw?.totalProfit ?? 0),
     investorsShareTotal: Number(raw?.investorsShareTotal ?? raw?.investorsAmount ?? 0),
     companyShare: Number(raw?.companyShare ?? raw?.companyAmount ?? 0),
+    promoBonusAmount: Number(raw?.promoBonusAmount ?? 0),
+    investorsPercent: typeof raw?.investorsPercent === 'number' ? raw.investorsPercent : undefined,
+    companyPercent: typeof raw?.companyPercent === 'number' ? raw.companyPercent : undefined,
+    promoBonusPercent: typeof raw?.promoBonusPercent === 'number' ? raw.promoBonusPercent : undefined,
+    distributionMode: raw?.distributionMode === 'egalitaire_manuel' ? 'egalitaire_manuel' : 'prorata_parts',
+    totalShares: typeof raw?.totalShares === 'number' ? raw.totalShares : undefined,
     eligibleCount: Number(raw?.eligibleCount ?? 0),
     individualAmount: Number(raw?.individualAmount ?? 0),
+    payouts: Array.isArray(raw?.payouts) ? raw.payouts : undefined,
     notes: String(raw?.notes || ''),
     publishedAt: String(raw?.publishedAt || raw?.distributedAt || ''),
     status: raw?.status === 'Payé' ? 'Payé' : 'Publié',
@@ -4495,13 +4502,27 @@ export default function App() {
     period?: string,
     companyAmount?: number,
     operationId?: string,
-    idempotencyKey?: string
+    idempotencyKey?: string,
+    options?: {
+      distributionMode?: 'prorata_parts' | 'egalitaire_manuel';
+      totalProfit?: number;
+      promoBonusAmount?: number;
+      investorsPercent?: number;
+      companyPercent?: number;
+      promoBonusPercent?: number;
+    }
   ): Promise<boolean> => {
     const sec: BoutiqueSector = sector || 'Électronique';
     const per = period || '3ème Trimestre 2026';
 
     const totalInvestorsShare = Math.round(Number(investorsAmount) || 0);
     const companyShare = Math.round(Number(companyAmount) || 0);
+    const promoBonusAmount = Math.round(Number(options?.promoBonusAmount) || 0);
+    const distributionMode = options?.distributionMode === 'egalitaire_manuel' ? 'egalitaire_manuel' : 'prorata_parts';
+    const totalProfit =
+      typeof options?.totalProfit === 'number' && options.totalProfit > 0
+        ? Math.round(options.totalProfit)
+        : totalInvestorsShare + companyShare + promoBonusAmount;
 
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (idempotencyKey) {
@@ -4517,6 +4538,12 @@ export default function App() {
           projectName,
           investorsAmount: totalInvestorsShare,
           companyAmount: companyShare,
+          promoBonusAmount,
+          totalProfit,
+          investorsPercent: options?.investorsPercent,
+          companyPercent: options?.companyPercent,
+          promoBonusPercent: options?.promoBonusPercent,
+          distributionMode,
           notes,
           sector: sec,
           operationId,
@@ -4530,11 +4557,16 @@ export default function App() {
         return false;
       }
 
-      const recipientIdSet = new Set<string>(
-        Array.isArray(serverRes.distribution?.recipientIds) ? serverRes.distribution.recipientIds : []
-      );
+      const payoutMap = new Map<string, number>();
+      if (Array.isArray(serverRes.payouts)) {
+        for (const p of serverRes.payouts) {
+          if (p && typeof p.investorId === 'string' && typeof p.amount === 'number' && p.amount > 0) {
+            payoutMap.set(p.investorId, p.amount);
+          }
+        }
+      }
       const individualAmount = Number(serverRes.individualAmount || 0);
-      const eligibleCount = Number(serverRes.eligibleCount || recipientIdSet.size || 0);
+      const eligibleCount = Number(serverRes.eligibleCount || payoutMap.size || 0);
       const normalizedDist = serverRes.distribution
         ? normalizeServerDistribution(serverRes.distribution)
         : normalizeServerDistribution({
@@ -4545,11 +4577,18 @@ export default function App() {
             operationTitle: projectName,
             projectName,
             period: per,
-            totalProfit: totalInvestorsShare + companyShare,
+            totalProfit,
             investorsAmount: totalInvestorsShare,
             companyAmount: companyShare,
+            promoBonusAmount,
+            distributionMode,
+            investorsPercent: serverRes.investorsPercent,
+            companyPercent: serverRes.companyPercent,
+            promoBonusPercent: serverRes.promoBonusPercent,
+            totalShares: serverRes.totalShares,
             eligibleCount,
             individualAmount,
+            payouts: serverRes.payouts,
             notes: notes || 'Distribution directe des dividendes',
             distributedAt: new Date().toLocaleDateString('fr-FR'),
             distributedBy: currentAdminName || 'Admin'
@@ -4557,11 +4596,12 @@ export default function App() {
 
       setProfitDistributions((prev) => [normalizedDist, ...prev.filter((d) => d.id !== normalizedDist.id)]);
 
-      if (recipientIdSet.size > 0 && individualAmount > 0) {
+      if (payoutMap.size > 0) {
         setWalletsByEmail((prev) => {
           const next = { ...prev };
           registeredInvestors.forEach((inv) => {
-            if (!recipientIdSet.has(inv.id)) return;
+            const credit = payoutMap.get(inv.id);
+            if (!credit) return;
             const emailKey = inv.email.toLowerCase().trim();
             const existing = next[emailKey] || {
               balance: 0,
@@ -4570,30 +4610,32 @@ export default function App() {
             };
             next[emailKey] = {
               ...existing,
-              balance: existing.balance + individualAmount,
-              dividendsEarned: existing.dividendsEarned + individualAmount
+              balance: existing.balance + credit,
+              dividendsEarned: existing.dividendsEarned + credit
             };
           });
           return next;
         });
 
         setRegisteredInvestors((prev) =>
-          prev.map((inv) =>
-            recipientIdSet.has(inv.id)
-              ? { ...inv, dividendsEarned: (inv.dividendsEarned || 0) + individualAmount }
-              : inv
-          )
+          prev.map((inv) => {
+            const credit = payoutMap.get(inv.id);
+            return credit
+              ? { ...inv, dividendsEarned: (inv.dividendsEarned || 0) + credit }
+              : inv;
+          })
         );
       }
 
+      const modeLabel = distributionMode === 'prorata_parts' ? 'Prorata des parts' : 'Égalitaire manuel';
       alert(
-        `Distribution des dividendes publiée avec succès !\n\n• Boutique : ${sec}\n• Opération : ${normalizedDist.operationTitle || projectName}\n• Montant alloué aux associés : ${totalInvestorsShare.toLocaleString(
+        `Distribution des dividendes publiée avec succès !\n\n• Boutique : ${sec}\n• Opération : ${normalizedDist.operationTitle || projectName}\n• Mode : ${modeLabel}\n• Associés : ${totalInvestorsShare.toLocaleString(
           'fr-FR'
-        )} FCFA\n• Part ELECTRO-MEN : ${companyShare.toLocaleString(
+        )} FCFA (${normalizedDist.investorsPercent ?? 0}%)\n• Gestion ELECTRO-MEN : ${companyShare.toLocaleString(
           'fr-FR'
-        )} FCFA\n• Montant individuel (${eligibleCount} associés éligibles) : ${individualAmount.toLocaleString(
+        )} FCFA (${normalizedDist.companyPercent ?? 0}%)\n• Prime promo : ${promoBonusAmount.toLocaleString(
           'fr-FR'
-        )} FCFA\n• Période : ${per}`
+        )} FCFA (${normalizedDist.promoBonusPercent ?? 0}%)\n• Bénéficiaires : ${eligibleCount} associé(s)\n• Période : ${per}`
       );
       return true;
     } catch {
@@ -5335,16 +5377,31 @@ export default function App() {
       <ContractModal
         isOpen={isContractOpen}
         onClose={() => setIsContractOpen(false)}
-        investorData={{
-          name: currentProfile?.name || '',
-          email: currentProfile?.email || '',
-          phone: currentProfile?.phone || '',
-          shares: currentWallet.sharesCount || 4,
-          total: subscriptions
-            .filter((subscription) => subscription.investorEmail.toLowerCase() === (currentProfile?.email || '').toLowerCase())
-            .reduce((total, subscription) => total + subscription.totalAmount, 0),
-          id: currentProfile?.id || ''
-        }}
+        investorData={
+          currentProfile
+            ? (() => {
+                const emailLower = (currentProfile.email || '').toLowerCase();
+                const investorSubs = subscriptions.filter(
+                  (subscription) => subscription.investorEmail.toLowerCase() === emailLower
+                );
+                const latestSub = investorSubs[0];
+                const matchedOp = latestSub
+                  ? projects.find((p) => p.id === latestSub.operationId)
+                  : projects.find((p) => p.isPublished !== false);
+                return {
+                  name: currentProfile.name || '',
+                  email: currentProfile.email || '',
+                  phone: currentProfile.phone || '',
+                  shares: currentWallet.sharesCount || 0,
+                  total: investorSubs.reduce((total, subscription) => total + subscription.totalAmount, 0),
+                  id: currentProfile.id || '',
+                  operationTitle: matchedOp?.title,
+                  yieldLabel: matchedOp?.yield,
+                  clauseDigest: matchedOp?.clauseDigest
+                };
+              })()
+            : undefined
+        }
       />
 
       <ProductDetailModal

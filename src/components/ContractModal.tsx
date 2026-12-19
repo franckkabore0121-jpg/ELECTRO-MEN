@@ -10,22 +10,29 @@ interface ContractModalProps {
     shares: number;
     total: number;
     id: string;
+    operationTitle?: string;
+    yieldLabel?: string;
+    clauseDigest?: string;
   };
 }
 
 export const ContractModal: React.FC<ContractModalProps> = ({
   isOpen,
   onClose,
-  investorData = {
-    name: 'Franck Kaboré',
-    email: 'franckkabore454@gmail.com',
-    phone: '+226 65 48 47 38',
-    shares: 4,
-    total: 10000,
-    id: '#EM-INV-4541'
-  }
+  investorData
 }) => {
   if (!isOpen) return null;
+
+  const hasInvestorData = Boolean(investorData && (investorData.id || investorData.name || investorData.email));
+  const safeName = investorData?.name?.trim() || 'Non renseigné';
+  const safeId = investorData?.id?.trim() || 'Non attribué';
+  const safePhone = investorData?.phone?.trim() || 'Non renseigné';
+  const safeEmail = investorData?.email?.trim() || '';
+  const safeShares = typeof investorData?.shares === 'number' && Number.isFinite(investorData.shares) ? Math.max(0, investorData.shares) : 0;
+  const safeTotal = typeof investorData?.total === 'number' && Number.isFinite(investorData.total) ? Math.max(0, investorData.total) : 0;
+  const operationTitle = investorData?.operationTitle?.trim() || 'Participation commerciale par cycles ELECTRO-MEN';
+  const indicativeYield = investorData?.yieldLabel?.trim();
+  const realDigest = investorData?.clauseDigest?.trim();
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-950/60 backdrop-blur-sm animate-fadeIn">
@@ -38,10 +45,10 @@ export const ContractModal: React.FC<ContractModalProps> = ({
             </div>
             <div>
               <h3 className="font-syne text-[15px] font-bold text-slate-900">
-                Contrat de Souscription &amp; Pacte d'Investissement
+                Synthèse de Participation &amp; Règles d&apos;Investissement
               </h3>
               <span className="text-[11px] text-cyan-800 font-medium">
-                Société Industrielle ELECTRO-MEN SAS • RCCM BF-OUA-2026-B
+                ELECTRO-MEN • Note officielle de référence (11 pages, ~178 Ko)
               </span>
             </div>
           </div>
@@ -55,75 +62,111 @@ export const ContractModal: React.FC<ContractModalProps> = ({
 
         {/* Contract Text */}
         <div className="p-5 overflow-y-auto no-scrollbar space-y-4 text-xs text-slate-600 leading-relaxed bg-white">
-          <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5 shadow-sm">
-            <div className="flex justify-between items-center text-[12px] pb-1.5 border-b border-slate-200">
-              <span className="text-slate-700 font-bold">Identifiant Actionnaire :</span>
-              <span className="font-syne text-amber-800 font-bold bg-amber-100 px-2 py-0.5 rounded">{investorData.id}</span>
+          {!hasInvestorData ? (
+            <div className="p-4 bg-amber-50 rounded-xl border border-amber-200 text-amber-900 text-xs font-medium">
+              Aucune donnée de souscription active n&apos;est chargée. Connectez-vous à votre compte investisseur pour afficher votre récapitulatif personnel.
             </div>
-            <div className="flex justify-between items-center text-[11px]">
-              <span className="text-slate-500">Souscripteur Légale :</span>
-              <span className="text-slate-900 font-bold">{investorData.name}</span>
-            </div>
-            <div className="flex justify-between items-center text-[11px]">
-              <span className="text-slate-500">Contact WhatsApp vérifié :</span>
-              <span className="text-cyan-700 font-medium">{investorData.phone}</span>
-            </div>
-            {investorData.email && (
-              <div className="flex justify-between items-center text-[11px]">
-                <span className="text-slate-500">Email Personnel :</span>
-                <span className="text-cyan-700 font-mono font-medium">{investorData.email}</span>
+          ) : (
+            <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5 shadow-sm">
+              <div className="flex justify-between items-center text-[12px] pb-1.5 border-b border-slate-200 gap-2">
+                <span className="text-slate-700 font-bold">Identifiant Investisseur :</span>
+                <span className="font-mono text-[11px] text-amber-800 font-bold bg-amber-100 px-2 py-0.5 rounded break-all">
+                  {safeId}
+                </span>
               </div>
-            )}
-            <div className="flex justify-between items-center text-[12px] pt-1.5 border-t border-slate-200">
-              <span className="text-slate-700 font-bold">Parts souscrites :</span>
-              <span className="text-amber-800 font-bold font-syne text-[14px]">
-                {investorData.shares} part(s) ({investorData.total.toLocaleString('fr-FR')} FCFA)
-              </span>
+              <div className="flex justify-between items-center text-[11px]">
+                <span className="text-slate-500">Souscripteur :</span>
+                <span className="text-slate-900 font-bold">{safeName}</span>
+              </div>
+              <div className="flex justify-between items-center text-[11px]">
+                <span className="text-slate-500">Contact WhatsApp :</span>
+                <span className="text-cyan-700 font-medium">{safePhone}</span>
+              </div>
+              {safeEmail && (
+                <div className="flex justify-between items-center text-[11px]">
+                  <span className="text-slate-500">E-mail :</span>
+                  <span className="text-cyan-700 font-mono font-medium">{safeEmail}</span>
+                </div>
+              )}
+              <div className="flex justify-between items-center text-[11px]">
+                <span className="text-slate-500">Opération concernée :</span>
+                <span className="text-slate-900 font-semibold text-right">{operationTitle}</span>
+              </div>
+              <div className="flex justify-between items-center text-[12px] pt-1.5 border-t border-slate-200">
+                <span className="text-slate-700 font-bold">Parts enregistrées :</span>
+                <span className="text-amber-800 font-bold font-syne text-[14px]">
+                  {safeShares} part(s) ({safeTotal.toLocaleString('fr-FR')} FCFA)
+                </span>
+              </div>
             </div>
-          </div>
+          )}
 
           <div className="space-y-1 text-[12px]">
             <h4 className="font-syne text-[14px] text-amber-900 font-bold">
-              Article 1 : Objet de l'Investissement
+              Article 1 : Nature de la Participation
             </h4>
             <p className="text-slate-600">
-              Le présent contrat régit la prise de participation au capital industriel de la société
-              ELECTRO-MEN SAS, pour le financement exclusif de la chaîne de gravure et montage CMS de
-              cartes électroniques et du FabLab 2026.
+              La participation dans la boutique ELECTRO-MEN constitue un investissement dans une activité
+              commerciale organisée par cycles de marchandises, et non un prêt. Les règles complètes sont
+              définies dans la note officielle signée le 20 août 2026 à Bobo-Dioulasso (11 pages).
             </p>
           </div>
 
           <div className="space-y-1 text-[12px]">
             <h4 className="font-syne text-[14px] text-amber-900 font-bold">
-              Article 2 : Droits Financiers &amp; Dividendes
+              Article 2 : Bénéfices, Pertes &amp; Absence de Garantie
             </h4>
             <p className="text-slate-600">
-              Chaque part ouvre droit à une quote-part des bénéfices nets distribuables, versée
-              trimestriellement par canal monétique sécurisé. Un rendement cible annuel de 14% à 18% est
-              indexé sur la production des cartes électroniques.
+              Les résultats dépendent exclusivement des ventes réelles, du coût des marchandises et des
+              dépenses du cycle. Il n&apos;existe <strong>aucune garantie de bénéfice</strong>,{' '}
+              <strong>aucun rendement fixe garanti</strong> et{' '}
+              <strong>aucune garantie absolue de récupération du capital</strong>. En cas de perte, celle-ci
+              est répartie proportionnellement aux parts détenues, sans obligation d&apos;apport supplémentaire.
+              {indicativeYield && (
+                <>
+                  {' '}À titre purement indicatif et non contractuel, l&apos;opération affiche un objectif
+                  configurable de <strong>{indicativeYield}</strong>.
+                </>
+              )}
             </p>
           </div>
 
           <div className="space-y-1 text-[12px]">
             <h4 className="font-syne text-[14px] text-amber-900 font-bold">
-              Article 3 : Clause de Rachat &amp; Liquidité Garantie
+              Article 3 : Retraits &amp; Disponibilité de Trésorerie
             </h4>
             <p className="text-slate-600">
-              L'actionnaire bénéficie d'une garantie de rachat au pair après un préavis de 30 jours,
-              assurée par le fonds de réserve interne de la manufacture.
+              Conformément à l&apos;article 15 de la note officielle, un investisseur peut demander la
+              récupération de sa participation lorsque les ventes couvrent le montant investi (de préférence
+              en fin de cycle). Tout retrait reste soumis à la <strong>trésorerie disponible</strong> et à la
+              situation réelle de l&apos;activité, sans garantie de rachat au pair.
             </p>
           </div>
 
-          <div className="p-3.5 bg-cyan-50/50 rounded-xl border border-cyan-200 flex items-center justify-between">
-            <div>
+          <div className="p-3.5 bg-cyan-50/50 rounded-xl border border-cyan-200 flex items-center justify-between gap-3">
+            <div className="min-w-0">
               <span className="text-[11px] text-cyan-900 block font-bold">
-                SCEAU D'AUTHENTIFICATION ÉLECTRONIQUE
+                EMPREINTE DE LA CLAUSE SERVEUR (SHA-256)
               </span>
-              <span className="text-[10px] font-mono text-slate-500">
-                SHA-256: 8f9b2a7e4c19d...verified
+              <span className="text-[10px] font-mono text-slate-600 break-all">
+                {realDigest || 'Aucune empreinte de clause serveur attachée à cette vue.'}
               </span>
             </div>
-            <span className="material-symbols-outlined text-2xl text-cyan-600">verified</span>
+            <span className={`material-symbols-outlined text-2xl shrink-0 ${realDigest ? 'text-cyan-600' : 'text-slate-400'}`}>
+              {realDigest ? 'verified' : 'info'}
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between text-[11px] pt-1">
+            <span className="text-slate-500">Document de référence officiel :</span>
+            <a
+              href="/assets/aistudio/Note_Regle_f4d3053f.pdf"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-cyan-700 font-bold hover:underline"
+            >
+              Note de Règles (11 pages • ~178 Ko)
+            </a>
           </div>
         </div>
 

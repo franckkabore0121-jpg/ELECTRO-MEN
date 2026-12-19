@@ -668,6 +668,126 @@ function enforceStrictSiteProductPayload(
   return strict;
 }
 
+export interface ProductImageUrlDiagnostic {
+  rawUrl: string;
+  publicUrl: string | null;
+  status:
+    | 'ok_public_https'
+    | 'ok_resolved_relative'
+    | 'empty'
+    | 'local_blob'
+    | 'inline_data_uri'
+    | 'relative_no_base'
+    | 'invalid_scheme';
+  isExternallyServable: boolean;
+  warning: string | null;
+}
+
+export function diagnoseProductImageUrl(
+  rawUrl: unknown,
+  options?: { publicBaseUrl?: string }
+): ProductImageUrlDiagnostic {
+  const value = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+  if (!value) {
+    return {
+      rawUrl: '',
+      publicUrl: null,
+      status: 'empty',
+      isExternallyServable: false,
+      warning: 'Aucune URL image définie.'
+    };
+  }
+  const lower = value.toLowerCase();
+  if (lower.startsWith('blob:')) {
+    return {
+      rawUrl: value,
+      publicUrl: null,
+      status: 'local_blob',
+      isExternallyServable: false,
+      warning: 'URL locale blob: non accessible hors de cet onglet navigateur. Téléversez l’image vers un hébergement public HTTPS.'
+    };
+  }
+  if (lower.startsWith('data:')) {
+    return {
+      rawUrl: value,
+      publicUrl: null,
+      status: 'inline_data_uri',
+      isExternallyServable: false,
+      warning: 'Image encodée en data: URI non recommandée pour la synchronisation externe. Utilisez une URL publique HTTPS.'
+    };
+  }
+  if (value.startsWith('/') && !value.startsWith('//')) {
+    const rawBase =
+      options?.publicBaseUrl ||
+      (typeof import.meta !== 'undefined' && (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_PUBLIC_APP_URL) ||
+      (typeof window !== 'undefined' ? window.location.origin : '');
+    const cleanBase = typeof rawBase === 'string' ? rawBase.trim().replace(/\/+$/, '') : '';
+    if (cleanBase && /^https?:\/\//i.test(cleanBase)) {
+      const resolved = `${cleanBase}${value}`;
+      const isLocalhost = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i.test(cleanBase);
+      return {
+        rawUrl: value,
+        publicUrl: resolved,
+        status: 'ok_resolved_relative',
+        isExternallyServable: !isLocalhost,
+        warning: isLocalhost
+          ? 'URL résolue sur localhost : non accessible depuis le site public déployé.'
+          : null
+      };
+    }
+    return {
+      rawUrl: value,
+      publicUrl: null,
+      status: 'relative_no_base',
+      isExternallyServable: false,
+      warning: 'Chemin relatif local sans URL de base publique (VITE_PUBLIC_APP_URL).'
+    };
+  }
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      const isLocalhost = /^(localhost|127\.0\.0\.1)$/i.test(parsed.hostname);
+      return {
+        rawUrl: value,
+        publicUrl: parsed.toString(),
+        status: 'ok_public_https',
+        isExternallyServable: parsed.protocol === 'https:' && !isLocalhost,
+        warning: isLocalhost
+          ? 'URL pointant vers localhost : non accessible hors de cette machine.'
+          : parsed.protocol === 'http:'
+          ? 'URL HTTP non chiffrée : préférez HTTPS pour éviter le blocage mixed-content.'
+          : null
+      };
+    }
+    return {
+      rawUrl: value,
+      publicUrl: null,
+      status: 'invalid_scheme',
+      isExternallyServable: false,
+      warning: `Protocole image non pris en charge (${parsed.protocol}).`
+    };
+  } catch {
+    return {
+      rawUrl: value,
+      publicUrl: null,
+      status: 'invalid_scheme',
+      isExternallyServable: false,
+      warning: 'Format d’URL image invalide.'
+    };
+  }
+}
+
+export function buildProductImageDiagnostic(
+  product: Partial<Product> | null | undefined,
+  publicBaseUrl?: string
+): ProductImageUrlDiagnostic {
+  const candidate =
+    (typeof product?.image === 'string' && product.image.trim()) ||
+    (Array.isArray(product?.images) && typeof product.images[0] === 'string' ? product.images[0].trim() : '') ||
+    '';
+  return diagnoseProductImageUrl(candidate, { publicBaseUrl });
+}
+
 export function buildSiteSupabaseProductPayload(
   product: Product
 ): Record<SiteSupabaseProductColumn, unknown> {

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ShareSubscription, InvestorWallet } from '../data/mockData.ts';
 
 interface SharePaymentModalProps {
@@ -6,7 +6,7 @@ interface SharePaymentModalProps {
   onClose: () => void;
   subscription: ShareSubscription | null;
   wallet: InvestorWallet;
-  onExecutePayment: (subId: string, paymentMethod: string, useWalletBalance: boolean) => void;
+  onExecutePayment: (subId: string, paymentMethod: string, useWalletBalance: boolean) => void | Promise<boolean | void>;
   onOpenEmailInbox: () => void;
 }
 
@@ -22,10 +22,21 @@ export const SharePaymentModal: React.FC<SharePaymentModalProps> = ({
   const [isPasswordUnlocked, setIsPasswordUnlocked] = useState(false);
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<'wallet' | 'orange_money' | 'moov_money'>('wallet');
-  const [paymentPhone, setPaymentPhone] = useState('65 48 47 38');
+  const [paymentPhone, setPaymentPhone] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
   const [paymentCompleted, setPaymentCompleted] = useState(false);
   const [paymentError, setPaymentError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen || !subscription) return;
+    setEnteredPassword('');
+    setIsPasswordUnlocked(false);
+    setPasswordError(null);
+    setPaymentError(null);
+    setPaymentCompleted(false);
+    const cleanedPhone = (subscription.investorPhone || '').replace(/^\+?226\s*/, '').trim();
+    setPaymentPhone(cleanedPhone);
+  }, [isOpen, subscription]);
 
   if (!isOpen || !subscription) return null;
 
@@ -39,26 +50,26 @@ export const SharePaymentModal: React.FC<SharePaymentModalProps> = ({
     setPasswordError(null);
 
     const trimmed = enteredPassword.trim().toUpperCase();
-    if (
-      trimmed &&
-      (trimmed === subscription.adminPasswordCode?.toUpperCase() ||
-        (subscription.adminPasswordCode && trimmed === subscription.adminPasswordCode) ||
-        trimmed.startsWith('ELM-'))
-    ) {
+    const expectedCode = (subscription.adminPasswordCode || '').trim().toUpperCase();
+
+    if (!expectedCode) {
+      setPasswordError(
+        "Cette demande est en attente d'accord de l'Administrateur. Dès que l'administrateur valide votre demande sur le serveur, vous recevrez votre code d'accès par e-mail."
+      );
+      return;
+    }
+
+    if (trimmed && trimmed === expectedCode) {
       setIsPasswordUnlocked(true);
       setPasswordError(null);
-    } else if (subscription.status === 'pending_admin' && !subscription.adminPasswordCode) {
-      setPasswordError(
-        "Cette demande est en attente d'accord de l'Administrateur. Dès que l'administrateur valide votre demande, vous recevrez votre mot de passe d'accès par email."
-      );
     } else {
       setPasswordError(
-        `Mot de passe invalide pour la demande ${subscription.id}. Vérifiez le mot de passe reçu sur votre email (${subscription.investorEmail}).`
+        `Code d'autorisation invalide pour la demande ${subscription.id}. Vérifiez le code reçu sur votre e-mail (${subscription.investorEmail}).`
       );
     }
   };
 
-  const handleProcessPayment = () => {
+  const handleProcessPayment = async () => {
     if (isProcessing) return;
     setPaymentError(null);
 
@@ -73,20 +84,36 @@ export const SharePaymentModal: React.FC<SharePaymentModalProps> = ({
       return;
     }
 
+    if (paymentMethod !== 'wallet' && paymentPhone.replace(/[^0-9]/g, '').length < 8) {
+      setPaymentError('Veuillez saisir un numéro Mobile Money valide (au moins 8 chiffres).');
+      return;
+    }
+
     setIsProcessing(true);
-    setTimeout(() => {
-      onExecutePayment(
-        subscription.id,
-        paymentMethod === 'wallet'
-          ? 'Solde Portefeuille Cash'
-          : paymentMethod === 'orange_money'
-          ? `Orange Money (+226 ${paymentPhone})`
-          : `Moov Money (+226 ${paymentPhone})`,
-        paymentMethod === 'wallet'
+    try {
+      const ok = await Promise.resolve(
+        onExecutePayment(
+          subscription.id,
+          paymentMethod === 'wallet'
+            ? 'Solde Portefeuille Cash'
+            : paymentMethod === 'orange_money'
+            ? `Orange Money (+226 ${paymentPhone.trim()})`
+            : `Moov Money (+226 ${paymentPhone.trim()})`,
+          paymentMethod === 'wallet'
+        )
       );
-      setIsProcessing(false);
+      if (ok === false) {
+        setPaymentError('Le règlement n’a pas été confirmé par le serveur. Vérifiez votre dossier ou contactez l’administration.');
+        return;
+      }
       setPaymentCompleted(true);
-    }, 1500);
+    } catch (err) {
+      setPaymentError(
+        err instanceof Error ? err.message : 'Erreur lors de la validation du règlement.'
+      );
+    } finally {
+      setIsProcessing(false);
+    }
   };
 
   return (

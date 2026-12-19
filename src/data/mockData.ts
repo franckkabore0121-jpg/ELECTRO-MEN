@@ -306,7 +306,7 @@ export const INITIAL_INVESTOR_DOCUMENTS: InvestorDocument[] = [
     desc: 'Document officiel signé par M. PARE Badra Aliyou Haidara, Technicien Supérieur.',
     fileUrl: '/assets/aistudio/Note_Regle_f4d3053f.pdf',
     format: 'PDF',
-    size: '1.4 Mo',
+    size: '178 Ko',
     date: '20 août 2026'
   }
 ];
@@ -535,6 +535,15 @@ export interface FundOperationRequest {
 
 export const INITIAL_FUND_REQUESTS: FundOperationRequest[] = [];
 
+export type ProfitDistributionMode = 'prorata_parts' | 'egalitaire_manuel';
+
+export interface ProfitDistributionPayout {
+  investorId: string;
+  investorName?: string;
+  shares: number;
+  amount: number;
+}
+
 export interface ProfitDistribution {
   id: string;
   reference: string;
@@ -546,8 +555,15 @@ export interface ProfitDistribution {
   netProfit: number;
   investorsShareTotal: number; // Montant alloué aux associés
   companyShare: number; // Part ELECTRO-MEN
+  promoBonusAmount?: number; // Prime promotion éventuelle
+  investorsPercent?: number;
+  companyPercent?: number;
+  promoBonusPercent?: number;
+  distributionMode?: ProfitDistributionMode;
+  totalShares?: number;
   eligibleCount: number;
-  individualAmount: number; // investorsShareTotal / eligibleCount
+  individualAmount: number; // Moyenne ou montant unitaire (egalitaire_manuel)
+  payouts?: ProfitDistributionPayout[];
   notes: string;
   publishedAt: string;
   status: 'Publié' | 'Payé';
