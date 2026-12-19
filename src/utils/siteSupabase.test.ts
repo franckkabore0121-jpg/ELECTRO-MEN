@@ -413,7 +413,7 @@ describe('siteSupabase secondary client and destination helpers', () => {
     await expect(deleteBoutiqueFromSiteSupabase('btq-1', failingClient)).rejects.toThrow(/NetworkError/i);
   });
 
-  it('validates UUIDs strictly and builds the camelCase electromen-site-officiel allowlist payload with forced publication flags', () => {
+  it('validates UUIDs strictly, omits non-UUID id, and builds the camelCase site payload with forced publication flags', () => {
     resetIgnoredSiteSupabaseProductColumns();
     const validUuid = '550e8400-e29b-41d4-a716-446655440000';
     expect(isValidUUID(validUuid)).toBe(true);
@@ -421,8 +421,8 @@ describe('siteSupabase secondary client and destination helpers', () => {
     expect(isValidUUID('')).toBe(false);
     expect(isValidUUID(null)).toBe(false);
 
-    const publishedProduct = buildSampleProduct({
-      id: 'prod-1796406396331-2-337',
+    const publishedWithUuid = buildSampleProduct({
+      id: validUuid,
       ref: 'REF-OND-5K',
       name: 'Onduleur Hybride 5 kVA',
       brand: 'Victron',
@@ -440,7 +440,7 @@ describe('siteSupabase secondary client and destination helpers', () => {
       isPremium: true,
       isFlashSale: true
     });
-    const payload = buildSiteSupabaseProductPayload(publishedProduct);
+    const payload = buildSiteSupabaseProductPayload(publishedWithUuid);
     expect(Object.keys(payload).sort()).toEqual([...SITE_SUPABASE_PRODUCT_ALLOWLIST].sort());
     expect('category_id' in payload).toBe(false);
     expect('category_label' in payload).toBe(false);
@@ -448,7 +448,7 @@ describe('siteSupabase secondary client and destination helpers', () => {
     expect('is_new' in payload).toBe(false);
     expect('updated_at' in payload).toBe(false);
 
-    expect(payload.id).toBe('prod-1796406396331-2-337');
+    expect(payload.id).toBe(validUuid);
     expect(payload.ref).toBe('REF-OND-5K');
     expect(payload.brand).toBe('Victron');
     expect(payload.category).toBe('electrotechnique');
@@ -481,14 +481,15 @@ describe('siteSupabase secondary client and destination helpers', () => {
         publishedOnMobile: true
       })
     );
+    expect('id' in draftPayload).toBe(false);
     expect(draftPayload.isDraft).toBe(true);
     expect(draftPayload.isPublished).toBe(false);
     expect(draftPayload.publishedOnWebsite).toBe(false);
     expect(draftPayload.publishedOnMobile).toBe(true);
 
-    // Dirty numeric/string fields are strictly sanitized while keeping non-empty text id
-    const dirtyProduct = buildSampleProduct({
-      id: 'prod-dirty-1',
+    // Non-UUID id is NEVER sent and dirty numeric/string fields are strictly sanitized
+    const nonUuidProduct = buildSampleProduct({
+      id: 'prod-1796406396331-2-337',
       price: ' 12 500,50 ' as unknown as number,
       stock: '' as unknown as number,
       brand: '   ',
@@ -498,18 +499,18 @@ describe('siteSupabase secondary client and destination helpers', () => {
       isPromo: undefined,
       isNew: undefined
     });
-    const dirtyPayload = buildSiteSupabaseProductPayload(dirtyProduct);
-    expect(dirtyPayload.id).toBe('prod-dirty-1');
-    expect(dirtyPayload.brand).toBeNull();
-    expect(dirtyPayload.price).toBe(12500.5);
-    expect(dirtyPayload.stock).toBe(0);
-    expect(dirtyPayload.image).toBeNull();
-    expect(dirtyPayload.datasheetUrl).toBeNull();
-    expect(dirtyPayload.pdfUrl).toBeNull();
-    expect(dirtyPayload.videoUrl).toBeNull();
-    expect(dirtyPayload.youtubeUrl).toBeNull();
-    expect(dirtyPayload.isPromo).toBe(false);
-    expect(dirtyPayload.isNew).toBe(false);
+    const nonUuidPayload = buildSiteSupabaseProductPayload(nonUuidProduct);
+    expect('id' in nonUuidPayload).toBe(false);
+    expect(nonUuidPayload.brand).toBeNull();
+    expect(nonUuidPayload.price).toBe(12500.5);
+    expect(nonUuidPayload.stock).toBe(0);
+    expect(nonUuidPayload.image).toBeNull();
+    expect(nonUuidPayload.datasheetUrl).toBeNull();
+    expect(nonUuidPayload.pdfUrl).toBeNull();
+    expect(nonUuidPayload.videoUrl).toBeNull();
+    expect(nonUuidPayload.youtubeUrl).toBeNull();
+    expect(nonUuidPayload.isPromo).toBe(false);
+    expect(nonUuidPayload.isNew).toBe(false);
 
     const row = normalizeSiteSupabaseProductRow({
       ...payload,
@@ -550,7 +551,7 @@ describe('siteSupabase secondary client and destination helpers', () => {
           })
         })
       }),
-      upsert: vi.fn().mockImplementation((submitted: Record<string, unknown>) => {
+      insert: vi.fn().mockImplementation((submitted: Record<string, unknown>) => {
         submittedPayloads.push({ ...submitted });
         return {
           select: vi.fn().mockReturnValue({
@@ -565,7 +566,7 @@ describe('siteSupabase secondary client and destination helpers', () => {
                   }
                 };
               }
-              return { data: submitted, error: null };
+              return { data: { ...submitted, id: '11111111-2222-4333-8444-555555555551' }, error: null };
             })
           })
         };
@@ -580,8 +581,8 @@ describe('siteSupabase secondary client and destination helpers', () => {
     );
 
     expect(submittedPayloads).toHaveLength(missingColumns.length + 1);
-    expect(submittedPayloads[0].id).toBe('p-adapt-1');
-    expect(saved.id).toBe('p-adapt-1');
+    expect('id' in submittedPayloads[0]).toBe(false);
+    expect(saved.id).toBe('11111111-2222-4333-8444-555555555551');
     expect(saved.publishedOnWebsite).toBe(true);
     expect(getIgnoredSiteSupabaseProductColumns()).toEqual(missingColumns);
     expect(onSchemaWarning).toHaveBeenCalledTimes(1);
@@ -643,7 +644,7 @@ describe('siteSupabase secondary client and destination helpers', () => {
             })
           })
         }),
-        upsert: vi.fn().mockImplementation((submitted: Record<string, unknown>) => ({
+        insert: vi.fn().mockImplementation((submitted: Record<string, unknown>) => ({
           select: vi.fn().mockReturnValue({
             maybeSingle: vi.fn().mockImplementation(async () => {
               callCount += 1;
@@ -721,7 +722,7 @@ describe('siteSupabase secondary client and destination helpers', () => {
             })
           })
         }),
-        upsert: vi.fn().mockImplementation((payload: Record<string, unknown>) => {
+        insert: vi.fn().mockImplementation((payload: Record<string, unknown>) => {
           seenPayloads.push({ ...payload });
           return {
             select: vi.fn().mockReturnValue({
@@ -773,7 +774,7 @@ describe('siteSupabase secondary client and destination helpers', () => {
                     }
                   };
                 }
-                return { data: { ...payload, id: 'prod-1796406396331-99' }, error: null };
+                return { data: { ...payload, id: '12345678-1234-4234-8234-1234567890ab' }, error: null };
               })
             })
           };
@@ -792,8 +793,8 @@ describe('siteSupabase secondary client and destination helpers', () => {
       { onSchemaWarning }
     );
 
-    expect(saved.id).toBe('prod-1796406396331-99');
-    expect(seenPayloads[0].id).toBe('prod-1796406396331-99');
+    expect(saved.id).toBe('12345678-1234-4234-8234-1234567890ab');
+    expect('id' in seenPayloads[0]).toBe(false);
     expect(seenPayloads[1].brand).toBe('ELECTRO-MEN');
     expect(seenPayloads[2].metadata).toEqual({});
     expect(String(seenPayloads[3].name).length).toBeLessThanOrEqual(100);
@@ -813,7 +814,7 @@ describe('siteSupabase secondary client and destination helpers', () => {
             })
           })
         }),
-        upsert: vi.fn().mockImplementation(() => {
+        insert: vi.fn().mockImplementation(() => {
           rlsAttempts += 1;
           return {
             select: vi.fn().mockReturnValue({
@@ -836,45 +837,33 @@ describe('siteSupabase secondary client and destination helpers', () => {
     resetIgnoredSiteSupabaseProductColumns();
   });
 
-  it('sends non-empty text id natively, falls back to UUID mode if Postgres returns 22P02 on uuid, and handles 23505 cleanly', async () => {
+  it('never sends non-UUID id on insert/update/delete, resolves UUID by ref first then slug/name, and handles 23505 cleanly', async () => {
     resetIgnoredSiteSupabaseProductColumns();
     const realUuid = '99999999-8888-4777-8666-555555555555';
-    const upsertCalls: Record<string, unknown>[] = [];
+    const lookupOrder: Array<[string, string]> = [];
     const insertCalls: Record<string, unknown>[] = [];
     const updateCalls: Array<{ col: string; val: string; payload: Record<string, unknown> }> = [];
     const deleteEqCalls: Array<[string, string]> = [];
 
-    // Case 1: DB rejects text id with 22P02 uuid -> auto-switches to UUID mode, drops non-UUID id, handles 23502 and 23505
     const mockClient = {
       from: vi.fn().mockImplementation(() => ({
         select: vi.fn().mockReturnValue({
-          eq: vi.fn().mockImplementation((col: string, val: string) => ({
-            limit: vi.fn().mockReturnValue({
-              maybeSingle: vi.fn().mockImplementation(async () => {
-                if (col === 'id' && val === 'prod-mobile-2') {
-                  return { data: { id: 'prod-mobile-2' }, error: null };
-                }
-                if (col === 'slug' && val === 'regulateur-mppt-60a') {
-                  return { data: { id: realUuid }, error: null };
-                }
-                return { data: null, error: null };
+          eq: vi.fn().mockImplementation((col: string, val: string) => {
+            lookupOrder.push([col, val]);
+            return {
+              limit: vi.fn().mockReturnValue({
+                maybeSingle: vi.fn().mockImplementation(async () => {
+                  if (col === 'ref' && val === 'REF-EXISTING') {
+                    return { data: { id: realUuid }, error: null };
+                  }
+                  if (col === 'slug' && val === 'regulateur-mppt-60a') {
+                    return { data: { id: realUuid }, error: null };
+                  }
+                  return { data: null, error: null };
+                })
               })
-            })
-          }))
-        }),
-        upsert: vi.fn().mockImplementation((payload: Record<string, unknown>) => {
-          upsertCalls.push({ ...payload });
-          return {
-            select: vi.fn().mockReturnValue({
-              maybeSingle: vi.fn().mockResolvedValue({
-                data: null,
-                error: {
-                  code: '22P02',
-                  message: `invalid input syntax for type uuid: "${payload.id}"`
-                }
-              })
-            })
-          };
+            };
+          })
         }),
         insert: vi.fn().mockImplementation((payload: Record<string, unknown>) => {
           insertCalls.push({ ...payload });
@@ -908,7 +897,7 @@ describe('siteSupabase secondary client and destination helpers', () => {
             return {
               select: vi.fn().mockReturnValue({
                 maybeSingle: vi.fn().mockResolvedValue({
-                  data: { ...payload, id: col === 'id' ? val : realUuid },
+                  data: { ...payload, id: realUuid },
                   error: null
                 })
               })
@@ -925,11 +914,13 @@ describe('siteSupabase secondary client and destination helpers', () => {
     } as unknown as SupabaseClient;
 
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    // Case 1: New non-UUID product -> INSERT without id, handles 23502 then 23505 -> UPDATE by ref
     const saved = await saveProductToSiteSupabase(
       buildSampleProduct({ id: 'prod-1796406396331-2-337', name: 'Onduleur Hybride 5kVA' }),
       mockClient
     );
-    expect(upsertCalls[0].id).toBe('prod-1796406396331-2-337');
+    expect(lookupOrder[0]).toEqual(['ref', 'REF-SAMPLE-1']);
     expect(saved.id).toBe(realUuid);
     expect(insertCalls).toHaveLength(2);
     expect('id' in insertCalls[0]).toBe(false);
@@ -939,27 +930,33 @@ describe('siteSupabase secondary client and destination helpers', () => {
     expect(updateCalls[0].val).toBe('REF-SAMPLE-1');
     expect('id' in updateCalls[0].payload).toBe(false);
 
-    // Case 2: Text id already present -> direct UPDATE by text id
+    // Case 2: Non-UUID product matched by ref FIRST -> direct UPDATE by real UUID (no id in body)
+    lookupOrder.length = 0;
     updateCalls.length = 0;
     await saveProductToSiteSupabase(
-      buildSampleProduct({ id: 'prod-mobile-2', name: 'Régulateur MPPT 60A' }),
+      buildSampleProduct({ id: 'prod-mobile-ref', ref: 'REF-EXISTING', name: 'Régulateur MPPT 60A' }),
       mockClient
     );
+    expect(lookupOrder).toEqual([['ref', 'REF-EXISTING']]);
     expect(updateCalls).toHaveLength(1);
     expect(updateCalls[0].col).toBe('id');
-    expect(updateCalls[0].val).toBe('prod-mobile-2');
+    expect(updateCalls[0].val).toBe(realUuid);
     expect('id' in updateCalls[0].payload).toBe(false);
 
-    // Case 3: Delete text id present directly on siteSupabase
-    await deleteProductFromSiteSupabase('prod-mobile-2', mockClient, {
+    // Case 3: Delete non-UUID product resolves real UUID by ref FIRST before deleting
+    lookupOrder.length = 0;
+    await deleteProductFromSiteSupabase('prod-mobile-ref', mockClient, {
+      ref: 'REF-EXISTING',
       slug: 'regulateur-mppt-60a',
       name: 'Régulateur MPPT 60A'
     });
-    expect(deleteEqCalls).toEqual([['id', 'prod-mobile-2']]);
+    expect(lookupOrder).toEqual([['ref', 'REF-EXISTING']]);
+    expect(deleteEqCalls).toEqual([['id', realUuid]]);
 
-    // Case 4: Delete non-existent product skips cleanly without 22P02
+    // Case 4: Delete non-UUID product not present on siteSupabase skips cleanly without 22P02
     deleteEqCalls.length = 0;
     await deleteProductFromSiteSupabase('prod-unknown-999', mockClient, {
+      ref: 'REF-UNKNOWN',
       slug: 'produit-inexistant',
       name: 'Produit Inexistant'
     });
@@ -975,7 +972,7 @@ describe('siteSupabase secondary client and destination helpers', () => {
 
     // 1. sanitizePayloadForPostgres rules
     const validUuid = '550e8400-e29b-41d4-a716-446655440000';
-    const sanitizedInsertDefault = sanitizePayloadForPostgres(
+    const sanitizedInsert = sanitizePayloadForPostgres(
       {
         id: 'prod-not-uuid',
         category_id: '',
@@ -999,34 +996,25 @@ describe('siteSupabase secondary client and destination helpers', () => {
       },
       'insert'
     );
-    expect('id' in sanitizedInsertDefault).toBe(false);
-    expect('category_id' in sanitizedInsertDefault).toBe(false);
-    expect('owner_uuid' in sanitizedInsertDefault).toBe(false);
-    expect(sanitizedInsertDefault.created_at).toBe('2026-12-18T10:00:00.000Z');
-    expect('updatedAt' in sanitizedInsertDefault).toBe(false);
-    expect('release_date' in sanitizedInsertDefault).toBe(false);
-    expect(sanitizedInsertDefault.image).toBeNull();
-    expect(sanitizedInsertDefault.datasheetUrl).toBeNull();
-    expect(sanitizedInsertDefault.pdfUrl).toBeNull();
-    expect(sanitizedInsertDefault.videoUrl).toBeNull();
-    expect(sanitizedInsertDefault.youtubeUrl).toBeNull();
-    expect(sanitizedInsertDefault.price).toBe(0);
-    expect(sanitizedInsertDefault.stock).toBe(0);
-    expect(sanitizedInsertDefault.quantity).toBe(0);
-    expect(sanitizedInsertDefault.isPromo).toBe(true);
-    expect(sanitizedInsertDefault.hasRealPhoto).toBe(false);
-    expect(sanitizedInsertDefault.isFlashSale).toBe(true);
-    expect(sanitizedInsertDefault.isPublished).toBe(false);
-    expect('extra_undef' in sanitizedInsertDefault).toBe(false);
-
-    // allowTextId keeps non-empty text id on INSERT/UPSERT while still stripping empty/bad FK UUIDs
-    const sanitizedTextId = sanitizePayloadForPostgres(
-      { id: 'prod-text-42', category_id: '', name: 'Test' },
-      'upsert',
-      { allowTextId: true }
-    );
-    expect(sanitizedTextId.id).toBe('prod-text-42');
-    expect('category_id' in sanitizedTextId).toBe(false);
+    expect('id' in sanitizedInsert).toBe(false);
+    expect('category_id' in sanitizedInsert).toBe(false);
+    expect('owner_uuid' in sanitizedInsert).toBe(false);
+    expect(sanitizedInsert.created_at).toBe('2026-12-18T10:00:00.000Z');
+    expect('updatedAt' in sanitizedInsert).toBe(false);
+    expect('release_date' in sanitizedInsert).toBe(false);
+    expect(sanitizedInsert.image).toBeNull();
+    expect(sanitizedInsert.datasheetUrl).toBeNull();
+    expect(sanitizedInsert.pdfUrl).toBeNull();
+    expect(sanitizedInsert.videoUrl).toBeNull();
+    expect(sanitizedInsert.youtubeUrl).toBeNull();
+    expect(sanitizedInsert.price).toBe(0);
+    expect(sanitizedInsert.stock).toBe(0);
+    expect(sanitizedInsert.quantity).toBe(0);
+    expect(sanitizedInsert.isPromo).toBe(true);
+    expect(sanitizedInsert.hasRealPhoto).toBe(false);
+    expect(sanitizedInsert.isFlashSale).toBe(true);
+    expect(sanitizedInsert.isPublished).toBe(false);
+    expect('extra_undef' in sanitizedInsert).toBe(false);
 
     // UPDATE always strips id and created_at/createdAt
     const sanitizedUpdate = sanitizePayloadForPostgres(
@@ -1035,8 +1023,7 @@ describe('siteSupabase secondary client and destination helpers', () => {
         createdAt: '2026-12-18T10:00:00.000Z',
         name: 'Produit MAJ'
       },
-      'update',
-      { allowTextId: true }
+      'update'
     );
     expect('id' in sanitizedUpdate).toBe(false);
     expect('createdAt' in sanitizedUpdate).toBe(false);
@@ -1053,7 +1040,7 @@ describe('siteSupabase secondary client and destination helpers', () => {
             })
           })
         }),
-        upsert: vi.fn().mockImplementation((payload: Record<string, unknown>) => ({
+        insert: vi.fn().mockImplementation((payload: Record<string, unknown>) => ({
           select: vi.fn().mockReturnValue({
             maybeSingle: vi.fn().mockImplementation(async () => {
               catStep += 1;
@@ -1075,7 +1062,7 @@ describe('siteSupabase secondary client and destination helpers', () => {
                   }
                 };
               }
-              return { data: payload, error: null };
+              return { data: { ...payload, id: validUuid }, error: null };
             })
           })
         }))
@@ -1086,11 +1073,54 @@ describe('siteSupabase secondary client and destination helpers', () => {
       buildSampleProduct({ id: 'prod-cat-id-tolerant' }),
       categoryIdClient
     );
-    expect(savedWithoutCategoryId.id).toBe('prod-cat-id-tolerant');
+    expect(savedWithoutCategoryId.id).toBe(validUuid);
     expect(catStep).toBe(3);
     expect(getIgnoredSiteSupabaseProductColumns()).toContain('category_id');
 
-    // 3. seenErrors stops immediately when exact same error repeats twice
+    // 3. 23502 on PK id in INSERT generates a valid UUID (never prod-...)
+    const pkPayloads: Record<string, unknown>[] = [];
+    let pkStep = 0;
+    const pkClient = {
+      from: vi.fn().mockImplementation(() => ({
+        select: vi.fn().mockReturnValue({
+          eq: vi.fn().mockReturnValue({
+            limit: vi.fn().mockReturnValue({
+              maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null })
+            })
+          })
+        }),
+        insert: vi.fn().mockImplementation((payload: Record<string, unknown>) => {
+          pkPayloads.push({ ...payload });
+          return {
+            select: vi.fn().mockReturnValue({
+              maybeSingle: vi.fn().mockImplementation(async () => {
+                pkStep += 1;
+                if (pkStep === 1) {
+                  return {
+                    data: null,
+                    error: {
+                      code: '23502',
+                      message: 'null value in column "id" of relation "products" violates not-null constraint'
+                    }
+                  };
+                }
+                return { data: payload, error: null };
+              })
+            })
+          };
+        })
+      }))
+    } as unknown as SupabaseClient;
+
+    const savedWithGeneratedUuid = await syncProductToSiteSupabase(
+      buildSampleProduct({ id: 'prod-no-default-uuid' }),
+      pkClient
+    );
+    expect('id' in pkPayloads[0]).toBe(false);
+    expect(isValidUUID(pkPayloads[1].id)).toBe(true);
+    expect(isValidUUID(savedWithGeneratedUuid.id)).toBe(true);
+
+    // 4. seenErrors stops immediately when exact same error repeats twice
     let repeatAttempts = 0;
     const repeatingClient = {
       from: vi.fn().mockImplementation(() => ({
@@ -1101,7 +1131,7 @@ describe('siteSupabase secondary client and destination helpers', () => {
             })
           })
         }),
-        upsert: vi.fn().mockImplementation(() => {
+        insert: vi.fn().mockImplementation(() => {
           repeatAttempts += 1;
           return {
             select: vi.fn().mockReturnValue({
@@ -1123,37 +1153,18 @@ describe('siteSupabase secondary client and destination helpers', () => {
     ).rejects.toThrow(/erreur répétée 22P02/i);
     expect(repeatAttempts).toBe(2);
 
-    // 4. cleanPayloadForSite default strips non-UUID id; allowTextId keeps non-empty text id
+    // 5. cleanPayloadForSite strictly strips non-UUID id, empty strings, and undefined
     const cleanedRaw = cleanPayloadForSite({
       id: 'prod-abc',
       category_id: '',
       owner_uuid: 'bad',
       description: '',
       price: 0,
-      is_promo: false,
+      isPromo: false,
       extra_undef: undefined,
       name: 'Produit test'
     });
     expect(cleanedRaw).toEqual({
-      price: 0,
-      is_promo: false,
-      name: 'Produit test'
-    });
-
-    const cleanedWithTextId = cleanPayloadForSite(
-      {
-        id: 'prod-abc',
-        category_id: '',
-        description: '',
-        price: 0,
-        isPromo: false,
-        extra_undef: undefined,
-        name: 'Produit test'
-      },
-      { allowTextId: true }
-    );
-    expect(cleanedWithTextId).toEqual({
-      id: 'prod-abc',
       price: 0,
       isPromo: false,
       name: 'Produit test'

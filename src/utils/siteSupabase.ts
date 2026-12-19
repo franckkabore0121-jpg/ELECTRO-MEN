@@ -348,30 +348,13 @@ export function isValidUUID(val: unknown): val is string {
   return typeof val === 'string' && UUID_REGEX.test(val.trim());
 }
 
-export interface CleanPayloadForSiteOptions {
-  allowTextId?: boolean;
-}
-
-export const cleanPayloadForSite = (
-  raw: Record<string, unknown>,
-  options?: CleanPayloadForSiteOptions
-): Record<string, unknown> => {
-  const allowTextId = options?.allowTextId === true;
+export const cleanPayloadForSite = (raw: Record<string, unknown>): Record<string, unknown> => {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(raw)) {
     if (v === undefined || v === '') continue; // AUCUNE chaîne vide "" ne doit jamais partir vers siteSupabase
     const lower = k.toLowerCase();
-    if (lower === 'id') {
-      const idStr = typeof v === 'string' ? v.trim() : String(v ?? '').trim();
-      if (!idStr) continue;
-      if (!allowTextId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(idStr)) {
-        continue;
-      }
-      out[k] = idStr;
-      continue;
-    }
     if (
-      (k.endsWith('_id') || lower.includes('uuid')) &&
+      (lower === 'id' || k.endsWith('_id') || lower.includes('uuid')) &&
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(v))
     ) {
       continue;
@@ -496,14 +479,15 @@ export function buildSiteSupabaseProductPayload(
     typeof normalized.description === 'string' ? normalized.description.trim() : '';
   const resolvedName = resolveRawProductTitle(normalized);
   const resolvedBrand = normalizeNullableString(resolveRawProductBrand(normalized));
-  const resolvedId =
+  const validUuidId = isValidUUID(normalized.id) ? normalized.id.trim() : undefined;
+  const fallbackRefSource =
     typeof normalized.id === 'string' && normalized.id.trim().length > 0
       ? normalized.id.trim()
-      : generateSafeUUID();
+      : 'PROD';
   const resolvedRef =
     typeof normalized.ref === 'string' && normalized.ref.trim().length > 0
       ? normalized.ref.trim()
-      : resolvedId.toUpperCase();
+      : fallbackRefSource.toUpperCase();
 
   const isExplicitDraft = normalized.isDraft === true || normalized.isPublished === false;
   const isPublished = !isExplicitDraft;
@@ -512,7 +496,7 @@ export function buildSiteSupabaseProductPayload(
   const publishedOnMobile = Boolean(normalized.publishedOnMobile);
 
   const candidate: Record<SiteSupabaseProductColumn, unknown> = {
-    id: resolvedId,
+    id: validUuidId,
     ref: resolvedRef,
     name: resolvedName,
     brand: resolvedBrand,
@@ -791,7 +775,7 @@ function extractCheckConstraintColumn(
 }
 
 function isUuidColumn(lowerKey: string): boolean {
-  return lowerKey.endsWith('_id') || lowerKey.includes('uuid');
+  return lowerKey === 'id' || lowerKey.endsWith('_id') || lowerKey.includes('uuid');
 }
 
 function isDateColumn(lowerKey: string): boolean {
@@ -835,8 +819,7 @@ function getSafeNotNullFallback(
   }
   if (lower === 'id') {
     if (writeModeKind === 'insert' || writeModeKind === 'upsert') {
-      const textId = normalizeNullableString(product.id);
-      return { stop: false, value: textId ?? generateSafeUUID() };
+      return { stop: false, value: generateSafeUUID() };
     }
     return { stop: false, skip: true };
   }
@@ -989,30 +972,16 @@ const NULLABLE_STRING_COLUMNS = new Set([
   'youtube_url'
 ]);
 
-export interface SanitizePayloadForPostgresOptions {
-  allowTextId?: boolean;
-}
-
 export function sanitizePayloadForPostgres(
   payload: Record<string, unknown>,
-  mode: 'insert' | 'update' | 'upsert' = 'upsert',
-  options?: SanitizePayloadForPostgresOptions
+  mode: 'insert' | 'update' | 'upsert' = 'upsert'
 ): Record<string, unknown> {
-  const allowTextId = options?.allowTextId === true;
   const cleaned: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(payload)) {
     if (value === undefined) continue;
     const lower = key.toLowerCase();
 
     if (mode === 'update' && (lower === 'id' || lower === 'created_at' || lower === 'createdat')) {
-      continue;
-    }
-
-    if (lower === 'id') {
-      const idStr = typeof value === 'string' ? value.trim() : '';
-      if (!idStr) continue;
-      if (!allowTextId && !isValidUUID(idStr)) continue;
-      cleaned[key] = idStr;
       continue;
     }
 
@@ -1072,12 +1041,11 @@ export function sanitizePayloadForPostgres(
 async function queryProductIdByColumn(
   client: SupabaseClient,
   column: 'id' | 'slug' | 'name' | 'sku' | 'ref',
-  value: string,
-  allowTextId = true
+  value: string
 ): Promise<string | null> {
   const cleanValue = value.trim();
   if (!cleanValue || (column !== 'id' && missingSiteColumns.has(column))) return null;
-  if (column === 'id' && !allowTextId && !isValidUUID(cleanValue)) return null;
+  if (column === 'id' && !isValidUUID(cleanValue)) return null;
   try {
     const table = client.from('products');
     if (typeof table?.select !== 'function') return null;
@@ -1104,11 +1072,7 @@ async function queryProductIdByColumn(
       }
       return null;
     }
-    if (data && typeof data.id === 'string' && data.id.trim().length > 0) {
-      const foundId = data.id.trim();
-      return allowTextId || isValidUUID(foundId) ? foundId : null;
-    }
-    return null;
+    return data && isValidUUID(data.id) ? data.id.trim() : null;
   } catch {
     return null;
   }
@@ -1125,35 +1089,29 @@ export interface SiteProductLookupHint {
 
 export async function findExistingSiteProductId(
   client: SupabaseClient,
-  hint: SiteProductLookupHint,
-  options?: { allowTextId?: boolean }
+  hint: SiteProductLookupHint
 ): Promise<string | null> {
-  const allowTextId = options?.allowTextId !== false;
-  if (typeof hint.websiteId === 'string' && hint.websiteId.trim().length > 0) {
-    if (allowTextId || isValidUUID(hint.websiteId)) {
-      return hint.websiteId.trim();
-    }
+  if (isValidUUID(hint.websiteId)) {
+    return hint.websiteId.trim();
   }
-  if (typeof hint.id === 'string' && hint.id.trim().length > 0) {
-    if (allowTextId || isValidUUID(hint.id)) {
-      const foundById = await queryProductIdByColumn(client, 'id', hint.id, allowTextId);
-      if (foundById) return foundById;
-    }
+  if (isValidUUID(hint.id)) {
+    const foundById = await queryProductIdByColumn(client, 'id', hint.id);
+    if (foundById) return foundById;
   }
   if (typeof hint.ref === 'string' && hint.ref.trim()) {
-    const foundByRef = await queryProductIdByColumn(client, 'ref', hint.ref, allowTextId);
+    const foundByRef = await queryProductIdByColumn(client, 'ref', hint.ref);
     if (foundByRef) return foundByRef;
   }
   if (typeof hint.slug === 'string' && hint.slug.trim()) {
-    const foundBySlug = await queryProductIdByColumn(client, 'slug', hint.slug, allowTextId);
+    const foundBySlug = await queryProductIdByColumn(client, 'slug', hint.slug);
     if (foundBySlug) return foundBySlug;
   }
   if (typeof hint.name === 'string' && hint.name.trim()) {
-    const foundByName = await queryProductIdByColumn(client, 'name', hint.name, allowTextId);
+    const foundByName = await queryProductIdByColumn(client, 'name', hint.name);
     if (foundByName) return foundByName;
   }
   if (typeof hint.sku === 'string' && hint.sku.trim()) {
-    const foundBySku = await queryProductIdByColumn(client, 'sku', hint.sku, allowTextId);
+    const foundBySku = await queryProductIdByColumn(client, 'sku', hint.sku);
     if (foundBySku) return foundBySku;
   }
   return null;
@@ -1171,8 +1129,7 @@ type SiteProductWriteMode =
 async function runSiteProductWrite(
   client: SupabaseClient,
   mode: SiteProductWriteMode,
-  payload: Record<string, unknown>,
-  allowTextId = true
+  payload: Record<string, unknown>
 ): Promise<{ data: unknown; error: unknown }> {
   const table = client.from('products') as unknown as {
     upsert?: (
@@ -1193,31 +1150,19 @@ async function runSiteProductWrite(
   };
 
   if (mode.kind === 'update' && typeof table.update === 'function') {
-    const updatePayload = cleanPayloadForSite(
-      sanitizePayloadForPostgres(payload, 'update', { allowTextId }),
-      { allowTextId }
-    );
+    const updatePayload = cleanPayloadForSite(sanitizePayloadForPostgres(payload, 'update'));
     return table.update(updatePayload).eq(mode.column, mode.value).select().maybeSingle();
   }
   if (mode.kind === 'insert' && typeof table.insert === 'function') {
-    const insertPayload = cleanPayloadForSite(
-      sanitizePayloadForPostgres(payload, 'insert', { allowTextId }),
-      { allowTextId }
-    );
+    const insertPayload = cleanPayloadForSite(sanitizePayloadForPostgres(payload, 'insert'));
     return table.insert(insertPayload).select().maybeSingle();
   }
   if (typeof table.upsert === 'function') {
-    const upsertPayload = cleanPayloadForSite(
-      sanitizePayloadForPostgres(payload, 'upsert', { allowTextId }),
-      { allowTextId }
-    );
+    const upsertPayload = cleanPayloadForSite(sanitizePayloadForPostgres(payload, 'upsert'));
     return table.upsert(upsertPayload, { onConflict: 'id' }).select().maybeSingle();
   }
   if (typeof table.insert === 'function') {
-    const insertPayload = cleanPayloadForSite(
-      sanitizePayloadForPostgres(payload, 'insert', { allowTextId }),
-      { allowTextId }
-    );
+    const insertPayload = cleanPayloadForSite(sanitizePayloadForPostgres(payload, 'insert'));
     return table.insert(insertPayload).select().maybeSingle();
   }
   throw new SiteSupabaseError('Méthode d’écriture Supabase indisponible sur la table products.');
@@ -1236,11 +1181,9 @@ export async function syncProductToSiteSupabase(
   options?: SaveProductToSiteSupabaseOptions
 ): Promise<Product> {
   const resolvedClient = assertSiteClient(client);
-  let allowTextId = true;
   let workingPayload = sanitizePayloadForPostgres(
     { ...buildSiteSupabaseProductPayload(product) },
-    'upsert',
-    { allowTextId }
+    'upsert'
   );
 
   const normalizedProduct = normalizeClientProduct(product);
@@ -1254,27 +1197,29 @@ export async function syncProductToSiteSupabase(
     typeof (product as unknown as Record<string, unknown>)?.sku === 'string'
       ? String((product as unknown as Record<string, unknown>).sku).trim()
       : '';
-  const textId =
-    typeof workingPayload.id === 'string' && workingPayload.id.trim().length > 0
-      ? workingPayload.id.trim()
-      : generateSafeUUID();
-  workingPayload.id = textId;
 
-  const existingId = await findExistingSiteProductId(
-    resolvedClient,
-    {
-      id: textId,
+  const hasValidUuid = isValidUUID(normalizedProduct.id);
+  let writeMode: SiteProductWriteMode;
+
+  if (hasValidUuid) {
+    const existingById = await findExistingSiteProductId(resolvedClient, {
+      id: normalizedProduct.id
+    });
+    writeMode = existingById
+      ? { kind: 'update', column: 'id', value: existingById }
+      : { kind: 'upsert' };
+  } else {
+    delete workingPayload.id;
+    const existingUuid = await findExistingSiteProductId(resolvedClient, {
       ref: productRef,
       slug: productSlug,
       name: productTitle,
       sku: productSku
-    },
-    { allowTextId }
-  );
-
-  let writeMode: SiteProductWriteMode = existingId
-    ? { kind: 'update', column: 'id', value: existingId }
-    : { kind: 'upsert' };
+    });
+    writeMode = existingUuid
+      ? { kind: 'update', column: 'id', value: existingUuid }
+      : { kind: 'insert' };
+  }
 
   const skippedColumnsSet = new Set<string>();
   for (const ignoredCol of missingSiteColumns) {
@@ -1304,19 +1249,12 @@ export async function syncProductToSiteSupabase(
 
     while (attempt < MAX_SITE_PRODUCT_SYNC_ATTEMPTS) {
       attempt += 1;
-      if ((writeMode.kind === 'insert' || writeMode.kind === 'upsert') && allowTextId) {
-        const currentId = typeof workingPayload.id === 'string' ? workingPayload.id.trim() : '';
-        if (!currentId) {
-          workingPayload.id = textId;
-        }
-      }
-      workingPayload = sanitizePayloadForPostgres(workingPayload, writeMode.kind, { allowTextId });
+      workingPayload = sanitizePayloadForPostgres(workingPayload, writeMode.kind);
 
       const { data, error } = await runSiteProductWrite(
         resolvedClient,
         writeMode,
-        workingPayload,
-        allowTextId
+        workingPayload
       );
 
       if (!error) {
@@ -1466,18 +1404,13 @@ export async function syncProductToSiteSupabase(
             }
           }
           if (!isValidUUID(workingPayload.id) && ('id' in workingPayload || !isValidUUID(normalizedProduct.id))) {
-            allowTextId = false;
             delete workingPayload.id;
-            const existingUuid = await findExistingSiteProductId(
-              resolvedClient,
-              {
-                ref: productRef,
-                slug: productSlug,
-                name: productTitle,
-                sku: productSku
-              },
-              { allowTextId: false }
-            );
+            const existingUuid = await findExistingSiteProductId(resolvedClient, {
+              ref: productRef,
+              slug: productSlug,
+              name: productTitle,
+              sku: productSku
+            });
             writeMode = existingUuid
               ? { kind: 'update', column: 'id', value: existingUuid }
               : { kind: 'insert' };
@@ -1611,24 +1544,20 @@ export async function syncProductToSiteSupabase(
           autoFixes.push('UPDATE par ref (23505)');
           continue;
         }
-        if (conflictCol === 'id' && typeof workingPayload.id === 'string' && workingPayload.id.trim().length > 0) {
-          writeMode = { kind: 'update', column: 'id', value: workingPayload.id.trim() };
+        if (conflictCol === 'id' && isValidUUID(workingPayload.id)) {
+          writeMode = { kind: 'update', column: 'id', value: String(workingPayload.id).trim() };
           autoFixes.push('UPDATE par id (23505)');
           continue;
         }
-        const existingResolvedId = await findExistingSiteProductId(
-          resolvedClient,
-          {
-            ref: productRef,
-            slug: productSlug,
-            name: productTitle,
-            sku: productSku
-          },
-          { allowTextId }
-        );
-        if (existingResolvedId) {
+        const existingResolvedUuid = await findExistingSiteProductId(resolvedClient, {
+          ref: productRef,
+          slug: productSlug,
+          name: productTitle,
+          sku: productSku
+        });
+        if (existingResolvedUuid) {
           delete workingPayload.id;
-          writeMode = { kind: 'update', column: 'id', value: existingResolvedId };
+          writeMode = { kind: 'update', column: 'id', value: existingResolvedUuid };
           autoFixes.push('UPDATE par id résolu (23505)');
           continue;
         }
@@ -1728,38 +1657,26 @@ export async function deleteProductFromSiteSupabase(
 ): Promise<void> {
   const resolvedClient = assertSiteClient(client);
   try {
-    let targetId: string | null = isValidUUID(productId) ? productId.trim() : null;
-    if (!targetId) {
-      targetId = await findExistingSiteProductId(
-        resolvedClient,
-        {
-          id: productId,
-          websiteId: hint?.websiteId,
-          ref: hint?.ref,
-          slug: hint?.slug,
-          name: hint?.name,
-          sku: hint?.sku
-        },
-        { allowTextId: true }
-      );
+    let targetUuid: string | null = isValidUUID(productId) ? productId.trim() : null;
+    if (!targetUuid) {
+      targetUuid = await findExistingSiteProductId(resolvedClient, {
+        websiteId: hint?.websiteId,
+        ref: hint?.ref,
+        slug: hint?.slug,
+        name: hint?.name,
+        sku: hint?.sku
+      });
     }
 
-    if (!targetId) {
+    if (!targetUuid) {
       console.warn(
-        `[siteSupabase] Suppression ignorée : aucun produit correspondant trouvé pour « ${productId} »${hint?.slug ? ` (slug: ${hint.slug})` : ''}.`
+        `[siteSupabase] Suppression ignorée : aucun identifiant UUID valide trouvé pour le produit « ${productId} »${hint?.ref ? ` (ref: ${hint.ref})` : ''}${hint?.slug ? ` (slug: ${hint.slug})` : ''}.`
       );
       return;
     }
 
-    const { error } = await resolvedClient.from('products').delete().eq('id', targetId);
+    const { error } = await resolvedClient.from('products').delete().eq('id', targetUuid);
     if (error) {
-      const errObj = error as { code?: unknown; message?: unknown };
-      if (errObj.code === '22P02' && !isValidUUID(targetId)) {
-        console.warn(
-          `[siteSupabase] Suppression ignorée (id texte non compatible UUID) pour « ${targetId} ».`
-        );
-        return;
-      }
       throw formatSiteSupabaseError(
         'Erreur suppression produit sur le site officiel (siteSupabase)',
         error,
