@@ -2818,6 +2818,7 @@ export default function App() {
         const refProduct = websiteTarget ?? mobileTarget;
         await deleteProductFromSiteSupabase(id, undefined, {
           websiteId: websiteTarget?.id,
+          sku: refProduct?.ref || refProduct?.id,
           ref: refProduct?.ref,
           slug: refProduct ? buildProductSlug(refProduct.name, refProduct.ref, refProduct.id) : undefined,
           name: refProduct?.name

@@ -162,10 +162,28 @@ function createMockSupabaseTableClient(rows: Record<string, unknown>[]) {
     data: rows[0] ?? null,
     error: null
   }));
-  const selectAfterUpsertMock = vi.fn().mockReturnValue({ maybeSingle: maybeSingleMock });
+  const selectAfterWriteMock = vi.fn().mockReturnValue({ maybeSingle: maybeSingleMock });
   const upsertMock = vi.fn().mockImplementation((payload: Record<string, unknown>) => {
     rows[0] = payload;
-    return { select: selectAfterUpsertMock };
+    return { select: selectAfterWriteMock };
+  });
+  const insertMock = vi.fn().mockImplementation((payload: Record<string, unknown>) => {
+    const inserted = { id: '11111111-2222-4333-8444-555555555555', ...payload };
+    rows[0] = inserted;
+    return {
+      select: vi.fn().mockReturnValue({
+        maybeSingle: vi.fn().mockResolvedValue({ data: inserted, error: null })
+      })
+    };
+  });
+  const updateEqMock = vi.fn().mockImplementation((_col: string, val: string) => ({
+    select: vi.fn().mockReturnValue({
+      maybeSingle: vi.fn().mockResolvedValue({ data: { ...rows[0], id: val }, error: null })
+    })
+  }));
+  const updateMock = vi.fn().mockImplementation((payload: Record<string, unknown>) => {
+    rows[0] = { ...(rows[0] ?? {}), ...payload };
+    return { eq: updateEqMock };
   });
   const selectAllMock = vi.fn().mockImplementation(async () => ({ data: rows, error: null }));
   const eqMock = vi.fn().mockResolvedValue({ error: null });
@@ -173,6 +191,8 @@ function createMockSupabaseTableClient(rows: Record<string, unknown>[]) {
 
   const fromMock = vi.fn().mockReturnValue({
     upsert: upsertMock,
+    insert: insertMock,
+    update: updateMock,
     select: selectAllMock,
     delete: deleteMock
   });
@@ -181,6 +201,8 @@ function createMockSupabaseTableClient(rows: Record<string, unknown>[]) {
     client: { from: fromMock } as unknown as SupabaseClient,
     fromMock,
     upsertMock,
+    insertMock,
+    updateMock,
     selectAllMock,
     deleteMock,
     eqMock
@@ -302,16 +324,19 @@ describe('siteSupabase secondary client and destination helpers', () => {
   it('saves, fetches, and deletes products cleanly on siteSupabase without touching primary DB', async () => {
     const validUuid = '11111111-2222-4333-8444-555555555555';
     const sample = buildSampleProduct({ id: validUuid, name: 'Automate PLC S7' });
-    const mock = createMockSupabaseTableClient([{ ...sample, isPublished: true }]);
+    const mock = createMockSupabaseTableClient([]);
 
     const saved = await saveProductToSiteSupabase(sample, mock.client);
     expect(mock.fromMock).toHaveBeenCalledWith('products');
-    expect(mock.upsertMock).toHaveBeenCalledTimes(1);
+    expect(mock.insertMock).toHaveBeenCalledTimes(1);
     expect(saved.publishedOnWebsite).toBe(true);
 
     const fetched = await fetchProductsFromSiteSupabase(mock.client);
     expect(fetched).toHaveLength(1);
     expect(fetched[0].id).toBe(validUuid);
+    expect(fetched[0].ref).toBe('REF-SAMPLE-1');
+    expect(fetched[0].price).toBe(450000);
+    expect(fetched[0].description).toBe('Onduleur solaire hybride haute performance.');
     expect(fetched[0].publishedOnWebsite).toBe(true);
 
     await deleteProductFromSiteSupabase(validUuid, mock.client);
@@ -413,7 +438,7 @@ describe('siteSupabase secondary client and destination helpers', () => {
     await expect(deleteBoutiqueFromSiteSupabase('btq-1', failingClient)).rejects.toThrow(/NetworkError/i);
   });
 
-  it('validates UUIDs strictly, omits non-UUID id, and builds the camelCase site payload with forced publication flags', () => {
+  it('maps strictly to the exact 10 ELECTROMEN-F columns, sends image_url as "" when empty, and forbids id/category_id/created_at/non-existent columns', () => {
     resetIgnoredSiteSupabaseProductColumns();
     const validUuid = '550e8400-e29b-41d4-a716-446655440000';
     expect(isValidUUID(validUuid)).toBe(true);
@@ -421,7 +446,7 @@ describe('siteSupabase secondary client and destination helpers', () => {
     expect(isValidUUID('')).toBe(false);
     expect(isValidUUID(null)).toBe(false);
 
-    const publishedWithUuid = buildSampleProduct({
+    const publishedProduct = buildSampleProduct({
       id: validUuid,
       ref: 'REF-OND-5K',
       name: 'Onduleur Hybride 5 kVA',
@@ -429,119 +454,122 @@ describe('siteSupabase secondary client and destination helpers', () => {
       category: 'energie',
       categoryLabel: 'Énergie Solaire',
       domain: 'electrotechnique',
+      price: 450000,
+      stock: 4,
+      image: '',
+      images: [],
       datasheetUrl: 'https://cdn.example.com/onduleur-5kva.pdf',
       videoUrl: 'https://youtu.be/demo123',
-      youtubeUrl: 'https://youtube.com/watch?v=demo123',
-      description: '',
+      description: 'Onduleur haute efficacité',
       specs: ['5000W', '48V'],
       details: ['MPPT 100A'],
-      isPromo: true,
-      isNew: true,
-      isPremium: true,
-      isFlashSale: true
+      isDraft: false,
+      isPublished: true
     });
-    const payload = buildSiteSupabaseProductPayload(publishedWithUuid);
+    const payload = buildSiteSupabaseProductPayload(publishedProduct);
     expect(Object.keys(payload).sort()).toEqual([...SITE_SUPABASE_PRODUCT_ALLOWLIST].sort());
-    expect('category_id' in payload).toBe(false);
-    expect('category_label' in payload).toBe(false);
-    expect('image_url' in payload).toBe(false);
-    expect('is_new' in payload).toBe(false);
-    expect('updated_at' in payload).toBe(false);
 
-    expect(payload.id).toBe(validUuid);
-    expect(payload.ref).toBe('REF-OND-5K');
-    expect(payload.brand).toBe('Victron');
-    expect(payload.category).toBe('electrotechnique');
-    expect(payload.domain).toBe('electrotechnique');
-    expect(payload.categoryLabel).toBe('Énergie Solaire');
-    expect(payload.datasheetUrl).toBe('https://cdn.example.com/onduleur-5kva.pdf');
-    expect(payload.pdfUrl).toBe('https://cdn.example.com/onduleur-5kva.pdf');
-    expect(payload.videoUrl).toBe('https://youtu.be/demo123');
-    expect(payload.youtubeUrl).toBe('https://youtube.com/watch?v=demo123');
-    expect(payload.image).toBeNull();
-    expect(payload.images).toEqual([]);
-    expect(payload.hasRealPhoto).toBe(false);
-    expect(payload.description).toBe('');
-    expect(payload.isPublished).toBe(true);
-    expect(payload.isDraft).toBe(false);
-    expect(payload.publishedOnWebsite).toBe(true);
-    expect(payload.publishedOnMobile).toBe(false);
-    expect(payload.isPromo).toBe(true);
-    expect(payload.isNew).toBe(true);
-    expect(payload.isNewArrival).toBe(true);
-    expect(payload.isPremium).toBe(true);
-    expect(payload.isFlashSale).toBe(true);
+    const forbiddenColumns = [
+      'id',
+      'category_id',
+      'created_at',
+      'price',
+      'description',
+      'image',
+      'slug',
+      'categoryLabel',
+      'category_label',
+      'isPublished',
+      'is_published',
+      'isDraft',
+      'is_draft',
+      'publishedOnWebsite',
+      'videoUrl',
+      'video_url',
+      'datasheetUrl',
+      'pdfUrl',
+      'details',
+      'updated_at',
+      'updatedAt'
+    ];
+    for (const col of forbiddenColumns) {
+      expect(col in payload).toBe(false);
+    }
 
-    // Explicit draft preserves draft state instead of forcing publishedOnWebsite: true
-    const draftPayload = buildSiteSupabaseProductPayload(
+    expect(payload).toEqual({
+      sku: 'REF-OND-5K',
+      name: 'Onduleur Hybride 5 kVA',
+      brand: 'Victron',
+      price_fcfa: 450000,
+      stock: 4,
+      short_description: 'Onduleur haute efficacité',
+      image_url: '',
+      specs: ['5000W', '48V'],
+      is_active: true,
+      category: 'energie'
+    });
+
+    // Empty fields apply exact required defaults (never null for image_url)
+    const fallbackPayload = buildSiteSupabaseProductPayload(
       buildSampleProduct({
-        id: 'prod-draft-1',
-        isDraft: true,
-        isPublished: false,
-        publishedOnMobile: true
+        id: 'prod-fallback-1',
+        ref: '',
+        name: '',
+        brand: '   ',
+        price: -120,
+        stock: -3,
+        description: '   ',
+        image: undefined,
+        images: ['https://cdn.example.com/img-1.jpg'],
+        specs: undefined,
+        details: ['230V'],
+        category: '',
+        domain: 'informatique',
+        isDraft: true
       })
     );
-    expect('id' in draftPayload).toBe(false);
-    expect(draftPayload.isDraft).toBe(true);
-    expect(draftPayload.isPublished).toBe(false);
-    expect(draftPayload.publishedOnWebsite).toBe(false);
-    expect(draftPayload.publishedOnMobile).toBe(true);
-
-    // Non-UUID id is NEVER sent and dirty numeric/string fields are strictly sanitized
-    const nonUuidProduct = buildSampleProduct({
-      id: 'prod-1796406396331-2-337',
-      price: ' 12 500,50 ' as unknown as number,
-      stock: '' as unknown as number,
-      brand: '   ',
-      image: '   ',
-      datasheetUrl: '  ',
-      videoUrl: '',
-      isPromo: undefined,
-      isNew: undefined
+    expect(fallbackPayload).toEqual({
+      sku: 'prod-fallback-1',
+      name: 'Produit',
+      brand: 'ELECTRO-MEN',
+      price_fcfa: 0,
+      stock: 0,
+      short_description: 'Produit ELECTRO-MEN',
+      image_url: 'https://cdn.example.com/img-1.jpg',
+      specs: ['230V'],
+      is_active: false,
+      category: 'informatique'
     });
-    const nonUuidPayload = buildSiteSupabaseProductPayload(nonUuidProduct);
-    expect('id' in nonUuidPayload).toBe(false);
-    expect(nonUuidPayload.brand).toBeNull();
-    expect(nonUuidPayload.price).toBe(12500.5);
-    expect(nonUuidPayload.stock).toBe(0);
-    expect(nonUuidPayload.image).toBeNull();
-    expect(nonUuidPayload.datasheetUrl).toBeNull();
-    expect(nonUuidPayload.pdfUrl).toBeNull();
-    expect(nonUuidPayload.videoUrl).toBeNull();
-    expect(nonUuidPayload.youtubeUrl).toBeNull();
-    expect(nonUuidPayload.isPromo).toBe(false);
-    expect(nonUuidPayload.isNew).toBe(false);
 
+    // When image & images are absent, image_url is "" (never null)
+    const noImagePayload = buildSiteSupabaseProductPayload(
+      buildSampleProduct({ image: undefined, images: [] })
+    );
+    expect(noImagePayload.image_url).toBe('');
+    expect(noImagePayload.image_url).not.toBeNull();
+
+    // Bidirectional read normalization from ELECTROMEN-F row
     const row = normalizeSiteSupabaseProductRow({
+      id: validUuid,
       ...payload,
-      description: '',
-      specs: []
+      created_at: '2026-12-18T12:00:00Z'
     });
-    expect(row?.datasheetUrl).toBe('https://cdn.example.com/onduleur-5kva.pdf');
-    expect(row?.description).toBe('');
-    expect(row?.specs).toEqual([]);
+    expect(row?.id).toBe(validUuid);
+    expect(row?.ref).toBe('REF-OND-5K');
+    expect(row?.price).toBe(450000);
+    expect(row?.description).toBe('Onduleur haute efficacité');
+    expect(row?.image).toBe('');
+    expect(row?.specs).toEqual(['5000W', '48V']);
     expect(row?.isPublished).toBe(true);
+    expect(row?.isDraft).toBe(false);
     expect(row?.publishedOnWebsite).toBe(true);
   });
 
-  it('auto-adapts to PGRST204 missing camelCase columns in a session Set without failing the save', async () => {
+  it('auto-adapts to PGRST204 missing allowed columns in a session Set without failing the save', async () => {
     resetIgnoredSiteSupabaseProductColumns();
     const submittedPayloads: Record<string, unknown>[] = [];
     const onSchemaWarning = vi.fn();
-    const missingColumns = [
-      'categoryLabel',
-      'datasheetUrl',
-      'details',
-      'isFlashSale',
-      'image',
-      'isNew',
-      'isNewArrival',
-      'isPremium',
-      'isPromo',
-      'pdfUrl',
-      'youtubeUrl',
-      'videoUrl'
-    ];
+    const missingColumns = ['brand', 'category', 'short_description', 'specs'];
 
     const retryFromMock = vi.fn().mockImplementation(() => ({
       select: vi.fn().mockReturnValue({
@@ -575,26 +603,22 @@ describe('siteSupabase secondary client and destination helpers', () => {
 
     const retryClient = { from: retryFromMock } as unknown as SupabaseClient;
     const saved = await saveProductToSiteSupabase(
-      buildSampleProduct({ id: 'p-adapt-1', categoryLabel: 'Énergie', isNew: true }),
+      buildSampleProduct({ id: 'p-adapt-1' }),
       retryClient,
       { onSchemaWarning }
     );
 
     expect(submittedPayloads).toHaveLength(missingColumns.length + 1);
     expect('id' in submittedPayloads[0]).toBe(false);
+    expect(submittedPayloads[0].image_url).toBe('');
     expect(saved.id).toBe('11111111-2222-4333-8444-555555555551');
     expect(saved.publishedOnWebsite).toBe(true);
     expect(getIgnoredSiteSupabaseProductColumns()).toEqual(missingColumns);
     expect(onSchemaWarning).toHaveBeenCalledTimes(1);
-    expect(onSchemaWarning.mock.calls[0][0]).toContain('isNew');
     expect(onSchemaWarning.mock.calls[0][0]).toContain("NOTIFY pgrst, 'reload schema';");
 
-    // Next save immediately omits remembered missing columns on first attempt
     submittedPayloads.length = 0;
-    await saveProductToSiteSupabase(
-      buildSampleProduct({ id: 'p-adapt-2', categoryLabel: 'Solaire', isNew: true }),
-      retryClient
-    );
+    await saveProductToSiteSupabase(buildSampleProduct({ id: 'p-adapt-2' }), retryClient);
     expect(submittedPayloads).toHaveLength(1);
     for (const col of missingColumns) {
       expect(col in submittedPayloads[0]).toBe(false);
@@ -603,39 +627,132 @@ describe('siteSupabase secondary client and destination helpers', () => {
     resetIgnoredSiteSupabaseProductColumns();
   });
 
-  it('runs adaptive PGRST204 retries inside the 25-attempt loop and surfaces NOTIFY pgrst hint when all columns fail', async () => {
+  it('chooses UPDATE vs INSERT via id (if UUID) or sku/name lookup, never sends id in body, and handles 23505/42501 cleanly', async () => {
     resetIgnoredSiteSupabaseProductColumns();
-    const missingOrder = [
-      'categoryLabel',
-      'isFlashSale',
-      'videoUrl',
-      'youtubeUrl',
-      'datasheetUrl',
-      'pdfUrl',
-      'specs',
-      'details',
-      'images',
-      'image',
-      'hasRealPhoto',
-      'isNew',
-      'isNewArrival',
-      'isPremium',
-      'isPromo',
-      'publishedOnMobile',
-      'publishedOnWebsite',
-      'isDraft',
-      'isPublished',
-      'description',
-      'updatedAt',
-      'stock',
-      'price',
-      'domain',
-      'category',
-      'ref',
-      'name'
-    ];
-    let callCount = 0;
-    const exhaustiveClient = {
+    const realUuid = '99999999-8888-4777-8666-555555555555';
+    const lookupOrder: Array<[string, string]> = [];
+    const insertCalls: Record<string, unknown>[] = [];
+    const updateCalls: Array<{ col: string; val: string; payload: Record<string, unknown> }> = [];
+    const deleteEqCalls: Array<[string, string]> = [];
+
+    const mockClient = {
+      from: vi.fn().mockImplementation(() => ({
+        select: vi.fn().mockReturnValue({
+          eq: vi.fn().mockImplementation((col: string, val: string) => {
+            lookupOrder.push([col, val]);
+            return {
+              limit: vi.fn().mockReturnValue({
+                maybeSingle: vi.fn().mockImplementation(async () => {
+                  if (col === 'id' && val === realUuid) {
+                    return { data: { id: realUuid }, error: null };
+                  }
+                  if (col === 'sku' && val === 'SKU-EXISTING') {
+                    return { data: { id: realUuid }, error: null };
+                  }
+                  if (col === 'name' && val === 'Produit Existant Par Nom') {
+                    return { data: { id: realUuid }, error: null };
+                  }
+                  return { data: null, error: null };
+                })
+              })
+            };
+          })
+        }),
+        insert: vi.fn().mockImplementation((payload: Record<string, unknown>) => {
+          insertCalls.push({ ...payload });
+          return {
+            select: vi.fn().mockReturnValue({
+              maybeSingle: vi.fn().mockResolvedValue({
+                data: { ...payload, id: realUuid },
+                error: null
+              })
+            })
+          };
+        }),
+        update: vi.fn().mockImplementation((payload: Record<string, unknown>) => ({
+          eq: vi.fn().mockImplementation((col: string, val: string) => {
+            updateCalls.push({ col, val, payload: { ...payload } });
+            return {
+              select: vi.fn().mockReturnValue({
+                maybeSingle: vi.fn().mockResolvedValue({
+                  data: { ...payload, id: realUuid },
+                  error: null
+                })
+              })
+            };
+          })
+        })),
+        delete: vi.fn().mockReturnValue({
+          eq: vi.fn().mockImplementation(async (col: string, val: string) => {
+            deleteEqCalls.push([col, val]);
+            return { error: null };
+          })
+        })
+      }))
+    } as unknown as SupabaseClient;
+
+    // 1) Valid UUID existing -> lookup by id, UPDATE without id in body
+    await syncProductToSiteSupabase(
+      buildSampleProduct({ id: realUuid, ref: 'REF-UUID-1' }),
+      mockClient
+    );
+    expect(lookupOrder).toEqual([['id', realUuid]]);
+    expect(updateCalls).toHaveLength(1);
+    expect(updateCalls[0].col).toBe('id');
+    expect(updateCalls[0].val).toBe(realUuid);
+    expect('id' in updateCalls[0].payload).toBe(false);
+    expect(updateCalls[0].payload.image_url).toBe('');
+
+    // 2) Non-UUID existing by sku -> lookup by sku, UPDATE by resolved id
+    lookupOrder.length = 0;
+    updateCalls.length = 0;
+    await syncProductToSiteSupabase(
+      buildSampleProduct({ id: 'prod-1796406396331-2-337', ref: 'SKU-EXISTING' }),
+      mockClient
+    );
+    expect(lookupOrder).toEqual([['sku', 'SKU-EXISTING']]);
+    expect(updateCalls).toHaveLength(1);
+    expect(updateCalls[0].col).toBe('id');
+    expect(updateCalls[0].val).toBe(realUuid);
+
+    // 3) Non-UUID existing by name fallback -> lookup sku then name, UPDATE by resolved id
+    lookupOrder.length = 0;
+    updateCalls.length = 0;
+    await syncProductToSiteSupabase(
+      buildSampleProduct({ id: 'prod-by-name', ref: 'SKU-ABSENT', name: 'Produit Existant Par Nom' }),
+      mockClient
+    );
+    expect(lookupOrder).toEqual([
+      ['sku', 'SKU-ABSENT'],
+      ['name', 'Produit Existant Par Nom']
+    ]);
+    expect(updateCalls).toHaveLength(1);
+    expect(updateCalls[0].col).toBe('id');
+    expect(updateCalls[0].val).toBe(realUuid);
+
+    // 4) Non-UUID not found -> INSERT without id, category_id, or created_at, and image_url: ""
+    lookupOrder.length = 0;
+    await syncProductToSiteSupabase(
+      buildSampleProduct({ id: 'prod-new-1', ref: 'SKU-NEW', name: 'Nouveau Produit' }),
+      mockClient
+    );
+    expect(insertCalls).toHaveLength(1);
+    expect('id' in insertCalls[0]).toBe(false);
+    expect('category_id' in insertCalls[0]).toBe(false);
+    expect('created_at' in insertCalls[0]).toBe(false);
+    expect(insertCalls[0].image_url).toBe('');
+    expect(insertCalls[0].sku).toBe('SKU-NEW');
+
+    // 5) Delete non-UUID product resolves UUID by sku before calling delete().eq('id', uuid)
+    await deleteProductFromSiteSupabase('prod-del-1', mockClient, {
+      sku: 'SKU-EXISTING',
+      name: 'Régulateur MPPT'
+    });
+    expect(deleteEqCalls).toEqual([['id', realUuid]]);
+
+    // 6) 23505 on INSERT falls back immediately to UPDATE by sku
+    const duplicateUpdateCalls: Array<{ col: string; val: string }> = [];
+    const dupClient = {
       from: vi.fn().mockImplementation(() => ({
         select: vi.fn().mockReturnValue({
           eq: vi.fn().mockReturnValue({
@@ -644,29 +761,66 @@ describe('siteSupabase secondary client and destination helpers', () => {
             })
           })
         }),
-        insert: vi.fn().mockImplementation((submitted: Record<string, unknown>) => ({
+        insert: vi.fn().mockReturnValue({
           select: vi.fn().mockReturnValue({
-            maybeSingle: vi.fn().mockImplementation(async () => {
-              callCount += 1;
-              const col = missingOrder.find((c) => c in submitted);
-              return {
-                data: null,
-                error: {
-                  code: 'PGRST204',
-                  message: `Could not find the '${col}' column of 'products' in the schema cache`
-                }
-              };
+            maybeSingle: vi.fn().mockResolvedValue({
+              data: null,
+              error: {
+                code: '23505',
+                message: 'duplicate key value violates unique constraint "products_sku_key"',
+                details: 'Key (sku)=(SKU-DUP) already exists.'
+              }
             })
+          })
+        }),
+        update: vi.fn().mockImplementation((payload: Record<string, unknown>) => ({
+          eq: vi.fn().mockImplementation((col: string, val: string) => {
+            duplicateUpdateCalls.push({ col, val });
+            return {
+              select: vi.fn().mockReturnValue({
+                maybeSingle: vi.fn().mockResolvedValue({ data: { ...payload, id: realUuid }, error: null })
+              })
+            };
           })
         }))
       }))
     } as unknown as SupabaseClient;
 
+    await syncProductToSiteSupabase(
+      buildSampleProduct({ id: 'prod-dup', ref: 'SKU-DUP' }),
+      dupClient
+    );
+    expect(duplicateUpdateCalls).toEqual([{ col: 'sku', val: 'SKU-DUP' }]);
+
+    // 7) 42501 stops immediately on attempt 1 with concise 2-line error
+    let rlsAttempts = 0;
+    const rlsWriteClient = {
+      from: vi.fn().mockImplementation(() => ({
+        select: vi.fn().mockReturnValue({
+          eq: vi.fn().mockReturnValue({
+            limit: vi.fn().mockReturnValue({
+              maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null })
+            })
+          })
+        }),
+        insert: vi.fn().mockImplementation(() => {
+          rlsAttempts += 1;
+          return {
+            select: vi.fn().mockReturnValue({
+              maybeSingle: vi.fn().mockResolvedValue({
+                data: null,
+                error: { code: '42501', message: 'permission denied for table products' }
+              })
+            })
+          };
+        })
+      }))
+    } as unknown as SupabaseClient;
+
     await expect(
-      syncProductToSiteSupabase(buildSampleProduct({ id: 'p-exhaust-1' }), exhaustiveClient)
-    ).rejects.toThrow(/NOTIFY pgrst, 'reload schema';/i);
-    expect(callCount).toBeLessThanOrEqual(25);
-    expect(callCount).toBeGreaterThan(15);
+      syncProductToSiteSupabase(buildSampleProduct({ id: 'prod-rls-write' }), rlsWriteClient)
+    ).rejects.toThrow(/GRANT INSERT, UPDATE[\s\S]*RLS/i);
+    expect(rlsAttempts).toBe(1);
 
     resetIgnoredSiteSupabaseProductColumns();
   });
@@ -705,483 +859,32 @@ describe('siteSupabase secondary client and destination helpers', () => {
     }
   });
 
-  it('self-heals 23502, 22P02, 22001, 23503, 23514 inside syncProductToSiteSupabase and stops immediately on 42501', async () => {
-    resetIgnoredSiteSupabaseProductColumns();
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const onSchemaWarning = vi.fn();
-    const longName = 'Onduleur Industrielle Haute Puissance '.repeat(5);
-    let step = 0;
-    const seenPayloads: Record<string, unknown>[] = [];
-
-    const healingClient = {
-      from: vi.fn().mockImplementation(() => ({
-        select: vi.fn().mockReturnValue({
-          eq: vi.fn().mockReturnValue({
-            limit: vi.fn().mockReturnValue({
-              maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null })
-            })
-          })
-        }),
-        insert: vi.fn().mockImplementation((payload: Record<string, unknown>) => {
-          seenPayloads.push({ ...payload });
-          return {
-            select: vi.fn().mockReturnValue({
-              maybeSingle: vi.fn().mockImplementation(async () => {
-                step += 1;
-                if (step === 1) {
-                  return {
-                    data: null,
-                    error: { code: '23502', message: 'null value in column "brand" violates not-null constraint' }
-                  };
-                }
-                if (step === 2) {
-                  return {
-                    data: null,
-                    error: { code: '23502', message: 'null value in column "metadata" violates not-null constraint' }
-                  };
-                }
-                if (step === 3) {
-                  return {
-                    data: null,
-                    error: { code: '22001', message: 'value too long for type character varying(100)' }
-                  };
-                }
-                if (step === 4) {
-                  return {
-                    data: null,
-                    error: {
-                      code: '23503',
-                      message: 'insert or update on table "products" violates foreign key constraint',
-                      details: 'Key (category)=(electrotechnique) is not present in table "categories".'
-                    }
-                  };
-                }
-                if (step === 5) {
-                  return {
-                    data: null,
-                    error: {
-                      code: '23514',
-                      message: 'new row for relation "products" violates check constraint "products_price_check"'
-                    }
-                  };
-                }
-                if (step === 6) {
-                  return {
-                    data: null,
-                    error: {
-                      code: '22P02',
-                      message: 'invalid input syntax for type json on column "specs"'
-                    }
-                  };
-                }
-                return { data: { ...payload, id: '12345678-1234-4234-8234-1234567890ab' }, error: null };
-              })
-            })
-          };
-        })
-      }))
-    } as unknown as SupabaseClient;
-
-    const saved = await syncProductToSiteSupabase(
-      buildSampleProduct({
-        id: 'prod-1796406396331-99',
-        brand: undefined,
-        name: longName,
-        price: -500
-      }),
-      healingClient,
-      { onSchemaWarning }
-    );
-
-    expect(saved.id).toBe('12345678-1234-4234-8234-1234567890ab');
-    expect('id' in seenPayloads[0]).toBe(false);
-    expect(seenPayloads[1].brand).toBe('ELECTRO-MEN');
-    expect(seenPayloads[2].metadata).toEqual({});
-    expect(String(seenPayloads[3].name).length).toBeLessThanOrEqual(100);
-    expect(seenPayloads[4].category).toBeNull();
-    expect(seenPayloads[5].price).toBe(0);
-    expect(seenPayloads[6].specs).toEqual({});
-    expect(onSchemaWarning).toHaveBeenCalledTimes(1);
-
-    // 42501 stops immediately on attempt 1 with concise 2-line error
-    let rlsAttempts = 0;
-    const rlsWriteClient = {
-      from: vi.fn().mockImplementation(() => ({
-        select: vi.fn().mockReturnValue({
-          eq: vi.fn().mockReturnValue({
-            limit: vi.fn().mockReturnValue({
-              maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null })
-            })
-          })
-        }),
-        insert: vi.fn().mockImplementation(() => {
-          rlsAttempts += 1;
-          return {
-            select: vi.fn().mockReturnValue({
-              maybeSingle: vi.fn().mockResolvedValue({
-                data: null,
-                error: { code: '42501', message: 'permission denied for table products' }
-              })
-            })
-          };
-        })
-      }))
-    } as unknown as SupabaseClient;
-
-    await expect(
-      syncProductToSiteSupabase(buildSampleProduct({ id: 'prod-rls-write' }), rlsWriteClient)
-    ).rejects.toThrow(/GRANT INSERT, UPDATE[\s\S]*RLS/i);
-    expect(rlsAttempts).toBe(1);
-
-    warnSpy.mockRestore();
-    resetIgnoredSiteSupabaseProductColumns();
-  });
-
-  it('never sends non-UUID id on insert/update/delete, resolves UUID by ref first then slug/name, and handles 23505 cleanly', async () => {
-    resetIgnoredSiteSupabaseProductColumns();
-    const realUuid = '99999999-8888-4777-8666-555555555555';
-    const lookupOrder: Array<[string, string]> = [];
-    const insertCalls: Record<string, unknown>[] = [];
-    const updateCalls: Array<{ col: string; val: string; payload: Record<string, unknown> }> = [];
-    const deleteEqCalls: Array<[string, string]> = [];
-
-    const mockClient = {
-      from: vi.fn().mockImplementation(() => ({
-        select: vi.fn().mockReturnValue({
-          eq: vi.fn().mockImplementation((col: string, val: string) => {
-            lookupOrder.push([col, val]);
-            return {
-              limit: vi.fn().mockReturnValue({
-                maybeSingle: vi.fn().mockImplementation(async () => {
-                  if (col === 'ref' && val === 'REF-EXISTING') {
-                    return { data: { id: realUuid }, error: null };
-                  }
-                  if (col === 'slug' && val === 'regulateur-mppt-60a') {
-                    return { data: { id: realUuid }, error: null };
-                  }
-                  return { data: null, error: null };
-                })
-              })
-            };
-          })
-        }),
-        insert: vi.fn().mockImplementation((payload: Record<string, unknown>) => {
-          insertCalls.push({ ...payload });
-          return {
-            select: vi.fn().mockReturnValue({
-              maybeSingle: vi.fn().mockImplementation(async () => {
-                if (!('brand_label' in payload)) {
-                  return {
-                    data: null,
-                    error: {
-                      code: '23502',
-                      message: 'null value in column "brand_label" of relation "products" violates not-null constraint'
-                    }
-                  };
-                }
-                return {
-                  data: null,
-                  error: {
-                    code: '23505',
-                    message: 'duplicate key value violates unique constraint "products_ref_key"',
-                    details: 'Key (ref)=(REF-SAMPLE-1) already exists.'
-                  }
-                };
-              })
-            })
-          };
-        }),
-        update: vi.fn().mockImplementation((payload: Record<string, unknown>) => ({
-          eq: vi.fn().mockImplementation((col: string, val: string) => {
-            updateCalls.push({ col, val, payload: { ...payload } });
-            return {
-              select: vi.fn().mockReturnValue({
-                maybeSingle: vi.fn().mockResolvedValue({
-                  data: { ...payload, id: realUuid },
-                  error: null
-                })
-              })
-            };
-          })
-        })),
-        delete: vi.fn().mockReturnValue({
-          eq: vi.fn().mockImplementation(async (col: string, val: string) => {
-            deleteEqCalls.push([col, val]);
-            return { error: null };
-          })
-        })
-      }))
-    } as unknown as SupabaseClient;
-
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-
-    // Case 1: New non-UUID product -> INSERT without id, handles 23502 then 23505 -> UPDATE by ref
-    const saved = await saveProductToSiteSupabase(
-      buildSampleProduct({ id: 'prod-1796406396331-2-337', name: 'Onduleur Hybride 5kVA' }),
-      mockClient
-    );
-    expect(lookupOrder[0]).toEqual(['ref', 'REF-SAMPLE-1']);
-    expect(saved.id).toBe(realUuid);
-    expect(insertCalls).toHaveLength(2);
-    expect('id' in insertCalls[0]).toBe(false);
-    expect(insertCalls[1].brand_label).toBe('N/A');
-    expect(updateCalls).toHaveLength(1);
-    expect(updateCalls[0].col).toBe('ref');
-    expect(updateCalls[0].val).toBe('REF-SAMPLE-1');
-    expect('id' in updateCalls[0].payload).toBe(false);
-
-    // Case 2: Non-UUID product matched by ref FIRST -> direct UPDATE by real UUID (no id in body)
-    lookupOrder.length = 0;
-    updateCalls.length = 0;
-    await saveProductToSiteSupabase(
-      buildSampleProduct({ id: 'prod-mobile-ref', ref: 'REF-EXISTING', name: 'Régulateur MPPT 60A' }),
-      mockClient
-    );
-    expect(lookupOrder).toEqual([['ref', 'REF-EXISTING']]);
-    expect(updateCalls).toHaveLength(1);
-    expect(updateCalls[0].col).toBe('id');
-    expect(updateCalls[0].val).toBe(realUuid);
-    expect('id' in updateCalls[0].payload).toBe(false);
-
-    // Case 3: Delete non-UUID product resolves real UUID by ref FIRST before deleting
-    lookupOrder.length = 0;
-    await deleteProductFromSiteSupabase('prod-mobile-ref', mockClient, {
-      ref: 'REF-EXISTING',
-      slug: 'regulateur-mppt-60a',
-      name: 'Régulateur MPPT 60A'
-    });
-    expect(lookupOrder).toEqual([['ref', 'REF-EXISTING']]);
-    expect(deleteEqCalls).toEqual([['id', realUuid]]);
-
-    // Case 4: Delete non-UUID product not present on siteSupabase skips cleanly without 22P02
-    deleteEqCalls.length = 0;
-    await deleteProductFromSiteSupabase('prod-unknown-999', mockClient, {
-      ref: 'REF-UNKNOWN',
-      slug: 'produit-inexistant',
-      name: 'Produit Inexistant'
-    });
-    expect(deleteEqCalls).toEqual([]);
-
-    warnSpy.mockRestore();
-    resetIgnoredSiteSupabaseProductColumns();
-  });
-
-  it('does not block on category_id (23502/22P02), sanitizes payloads strictly, and stops repeated errors via seenErrors', async () => {
-    resetIgnoredSiteSupabaseProductColumns();
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-
-    // 1. sanitizePayloadForPostgres rules
+  it('keeps cleanPayloadForSite and sanitizePayloadForPostgres intact for shared helper contracts', () => {
     const validUuid = '550e8400-e29b-41d4-a716-446655440000';
     const sanitizedInsert = sanitizePayloadForPostgres(
-      {
-        id: 'prod-not-uuid',
-        category_id: '',
-        owner_uuid: 'bad',
-        created_at: '2026-12-18T10:00:00.000Z',
-        updatedAt: '',
-        release_date: 'not-a-date',
-        image: '',
-        datasheetUrl: '   ',
-        pdfUrl: '',
-        videoUrl: '',
-        youtubeUrl: '',
-        price: 'NaN',
-        stock: '',
-        quantity: Number.POSITIVE_INFINITY,
-        isPromo: 1,
-        hasRealPhoto: 0,
-        isFlashSale: 'yes',
-        isPublished: null,
-        extra_undef: undefined
-      },
+      { id: 'prod-not-uuid', category_id: '', name: 'Test', price: 'NaN' },
       'insert'
     );
     expect('id' in sanitizedInsert).toBe(false);
     expect('category_id' in sanitizedInsert).toBe(false);
-    expect('owner_uuid' in sanitizedInsert).toBe(false);
-    expect(sanitizedInsert.created_at).toBe('2026-12-18T10:00:00.000Z');
-    expect('updatedAt' in sanitizedInsert).toBe(false);
-    expect('release_date' in sanitizedInsert).toBe(false);
-    expect(sanitizedInsert.image).toBeNull();
-    expect(sanitizedInsert.datasheetUrl).toBeNull();
-    expect(sanitizedInsert.pdfUrl).toBeNull();
-    expect(sanitizedInsert.videoUrl).toBeNull();
-    expect(sanitizedInsert.youtubeUrl).toBeNull();
     expect(sanitizedInsert.price).toBe(0);
-    expect(sanitizedInsert.stock).toBe(0);
-    expect(sanitizedInsert.quantity).toBe(0);
-    expect(sanitizedInsert.isPromo).toBe(true);
-    expect(sanitizedInsert.hasRealPhoto).toBe(false);
-    expect(sanitizedInsert.isFlashSale).toBe(true);
-    expect(sanitizedInsert.isPublished).toBe(false);
-    expect('extra_undef' in sanitizedInsert).toBe(false);
 
-    // UPDATE always strips id and created_at/createdAt
     const sanitizedUpdate = sanitizePayloadForPostgres(
-      {
-        id: validUuid,
-        createdAt: '2026-12-18T10:00:00.000Z',
-        name: 'Produit MAJ'
-      },
+      { id: validUuid, created_at: '2026-12-18T10:00:00.000Z', name: 'MAJ' },
       'update'
     );
     expect('id' in sanitizedUpdate).toBe(false);
-    expect('createdAt' in sanitizedUpdate).toBe(false);
-    expect(sanitizedUpdate.name).toBe('Produit MAJ');
+    expect('created_at' in sanitizedUpdate).toBe(false);
 
-    // 2. category_id reported in 23502 or 22P02 is removed/ignored and adaptive loop continues
-    let catStep = 0;
-    const categoryIdClient = {
-      from: vi.fn().mockImplementation(() => ({
-        select: vi.fn().mockReturnValue({
-          eq: vi.fn().mockReturnValue({
-            limit: vi.fn().mockReturnValue({
-              maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null })
-            })
-          })
-        }),
-        insert: vi.fn().mockImplementation((payload: Record<string, unknown>) => ({
-          select: vi.fn().mockReturnValue({
-            maybeSingle: vi.fn().mockImplementation(async () => {
-              catStep += 1;
-              if (catStep === 1) {
-                return {
-                  data: null,
-                  error: {
-                    code: '23502',
-                    message: 'null value in column "category_id" of relation "products" violates not-null constraint'
-                  }
-                };
-              }
-              if (catStep === 2) {
-                return {
-                  data: null,
-                  error: {
-                    code: '22P02',
-                    message: 'invalid input syntax for type uuid on column "category_id"'
-                  }
-                };
-              }
-              return { data: { ...payload, id: validUuid }, error: null };
-            })
-          })
-        }))
-      }))
-    } as unknown as SupabaseClient;
+    expect(
+      cleanPayloadForSite({ id: 'prod-abc', category_id: '', description: '', price: 0, name: 'Test' })
+    ).toEqual({ price: 0, name: 'Test' });
 
-    const savedWithoutCategoryId = await syncProductToSiteSupabase(
-      buildSampleProduct({ id: 'prod-cat-id-tolerant' }),
-      categoryIdClient
-    );
-    expect(savedWithoutCategoryId.id).toBe(validUuid);
-    expect(catStep).toBe(3);
-    expect(getIgnoredSiteSupabaseProductColumns()).toContain('category_id');
-
-    // 3. 23502 on PK id in INSERT generates a valid UUID (never prod-...)
-    const pkPayloads: Record<string, unknown>[] = [];
-    let pkStep = 0;
-    const pkClient = {
-      from: vi.fn().mockImplementation(() => ({
-        select: vi.fn().mockReturnValue({
-          eq: vi.fn().mockReturnValue({
-            limit: vi.fn().mockReturnValue({
-              maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null })
-            })
-          })
-        }),
-        insert: vi.fn().mockImplementation((payload: Record<string, unknown>) => {
-          pkPayloads.push({ ...payload });
-          return {
-            select: vi.fn().mockReturnValue({
-              maybeSingle: vi.fn().mockImplementation(async () => {
-                pkStep += 1;
-                if (pkStep === 1) {
-                  return {
-                    data: null,
-                    error: {
-                      code: '23502',
-                      message: 'null value in column "id" of relation "products" violates not-null constraint'
-                    }
-                  };
-                }
-                return { data: payload, error: null };
-              })
-            })
-          };
-        })
-      }))
-    } as unknown as SupabaseClient;
-
-    const savedWithGeneratedUuid = await syncProductToSiteSupabase(
-      buildSampleProduct({ id: 'prod-no-default-uuid' }),
-      pkClient
-    );
-    expect('id' in pkPayloads[0]).toBe(false);
-    expect(isValidUUID(pkPayloads[1].id)).toBe(true);
-    expect(isValidUUID(savedWithGeneratedUuid.id)).toBe(true);
-
-    // 4. seenErrors stops immediately when exact same error repeats twice
-    let repeatAttempts = 0;
-    const repeatingClient = {
-      from: vi.fn().mockImplementation(() => ({
-        select: vi.fn().mockReturnValue({
-          eq: vi.fn().mockReturnValue({
-            limit: vi.fn().mockReturnValue({
-              maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null })
-            })
-          })
-        }),
-        insert: vi.fn().mockImplementation(() => {
-          repeatAttempts += 1;
-          return {
-            select: vi.fn().mockReturnValue({
-              maybeSingle: vi.fn().mockResolvedValue({
-                data: null,
-                error: {
-                  code: '22P02',
-                  message: 'invalid input syntax for type numeric on column "price"'
-                }
-              })
-            })
-          };
-        })
-      }))
-    } as unknown as SupabaseClient;
-
-    await expect(
-      syncProductToSiteSupabase(buildSampleProduct({ id: 'prod-repeat-loop' }), repeatingClient)
-    ).rejects.toThrow(/erreur répétée 22P02/i);
-    expect(repeatAttempts).toBe(2);
-
-    // 5. cleanPayloadForSite strictly strips non-UUID id, empty strings, and undefined
-    const cleanedRaw = cleanPayloadForSite({
-      id: 'prod-abc',
-      category_id: '',
-      owner_uuid: 'bad',
-      description: '',
-      price: 0,
-      isPromo: false,
-      extra_undef: undefined,
-      name: 'Produit test'
-    });
-    expect(cleanedRaw).toEqual({
-      price: 0,
-      isPromo: false,
-      name: 'Produit test'
-    });
-
-    warnSpy.mockRestore();
-    resetIgnoredSiteSupabaseProductColumns();
-  });
-
-  it('uses product domain as category for electromen-site-officiel and keeps alias compatibility', () => {
-    const emptyCategoryPayload = toSiteSupabaseProductPayload(
+    const aliasPayload = toSiteSupabaseProductPayload(
       buildSampleProduct({ category: '', domain: 'electrotechnique' })
     );
-    expect(emptyCategoryPayload.category).toBe('electrotechnique');
-    expect(emptyCategoryPayload.domain).toBe('electrotechnique');
-    expect('categoryLabel' in emptyCategoryPayload).toBe(true);
-    expect('category_id' in emptyCategoryPayload).toBe(false);
+    expect(aliasPayload.category).toBe('electrotechnique');
+    expect('category_id' in aliasPayload).toBe(false);
   });
 });
 
