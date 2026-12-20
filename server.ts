@@ -4674,7 +4674,7 @@ app.delete('/api/admin/operations/:id', asyncRoute(async (req: Request, res: Res
   }
 
   await addServerAuditLog(admin.name, 'archive_operation', `Archivage de l'opération "${target.title}"`, 'operation', id);
-  res.json({ success: true, message: `Opération "${target.title}" supprimée avec succès.` });
+  res.json({ success: true, deletedId: id, message: `Opération "${target.title}" supprimée avec succès.` });
 }));
 
 // Offers inside Operation
@@ -8199,10 +8199,50 @@ app.get('/api/admin/users', asyncRoute(async (req: Request, res: Response) => {
   res.json(sanitized);
 }));
 
+const recentAdminUserIdempotencyKeys = new Map<string, { at: number; response: Record<string, unknown>; status: number }>();
+
+function readValidAdminIdempotencyKey(req: Request): { ok: true; key?: string } | { ok: false; error: string } {
+  const raw = req.get('X-Idempotency-Key') ?? req.body?.idempotencyKey;
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return { ok: true };
+  }
+  const validKey = validateSafeId(String(raw).trim(), 120);
+  if (!validKey) {
+    return { ok: false, error: 'Clé X-Idempotency-Key invalide.' };
+  }
+  return { ok: true, key: validKey };
+}
+
+function pruneAdminIdempotencyCache(now = Date.now()): void {
+  const ttlMs = 15 * 60 * 1000;
+  for (const [key, entry] of recentAdminUserIdempotencyKeys.entries()) {
+    if (now - entry.at > ttlMs) {
+      recentAdminUserIdempotencyKeys.delete(key);
+    }
+  }
+  if (recentAdminUserIdempotencyKeys.size > 500) {
+    const oldestKey = recentAdminUserIdempotencyKeys.keys().next().value;
+    if (oldestKey) recentAdminUserIdempotencyKeys.delete(oldestKey);
+  }
+}
+
 app.post('/api/admin/users', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
   if (!await hasPrincipalAdminSession(req)) {
     return res.status(403).json({ success: false, error: 'Seul l’administrateur principal peut gérer les comptes administrateurs.' });
   }
+  const idemCheck = readValidAdminIdempotencyKey(req);
+  if (!idemCheck.ok) {
+    return res.status(400).json({ success: false, error: idemCheck.error });
+  }
+  const idempotencyKey = idemCheck.key ? `create:${idemCheck.key}` : undefined;
+  pruneAdminIdempotencyCache();
+  if (idempotencyKey) {
+    const cached = recentAdminUserIdempotencyKeys.get(idempotencyKey);
+    if (cached) {
+      return res.status(cached.status).json(cached.response);
+    }
+  }
+
   const actor = await getAuthenticatedAdmin(req);
   const { email, name, phone, role, password, permissions } = req.body || {};
   const cleanEmail = validateEmailInput(email);
@@ -8212,7 +8252,7 @@ app.post('/api/admin/users', sensitiveActionRateLimiter, asyncRoute(async (req: 
   if (role !== 'admin_secondaire') {
     return res.status(400).json({ success: false, error: 'Seul un rôle administrateur secondaire peut être attribué ici.' });
   }
-  if (typeof password !== 'string' || password.trim().length < 8 || password.trim().length > 128) {
+  if (typeof password !== 'string' || password.length < 8 || password.length > 128) {
     return res.status(400).json({ success: false, error: 'Le mot de passe doit comporter entre 8 et 128 caractères.' });
   }
 
@@ -8228,6 +8268,17 @@ app.post('/api/admin/users', sensitiveActionRateLimiter, asyncRoute(async (req: 
       : cleanEmail.split('@')[0];
   if (!sanitizedName) {
     return res.status(400).json({ success: false, error: 'Nom administrateur invalide.' });
+  }
+
+  const passwordCheck = validateStrongPassword(password, {
+    email: cleanEmail,
+    firstName: sanitizedName
+  });
+  if (!passwordCheck.isValid) {
+    return res.status(400).json({
+      success: false,
+      error: passwordCheck.error || 'Mot de passe trop faible. Utilisez au moins 8 caractères avec majuscule, minuscule, chiffre et caractère spécial.'
+    });
   }
 
   if (await findUserByEmail<StoredUser>(cleanEmail)) {
@@ -8253,7 +8304,7 @@ app.post('/api/admin/users', sensitiveActionRateLimiter, asyncRoute(async (req: 
   await createUser(newAdmin);
   await addServerAuditLog(actor?.name || 'Admin Principal', 'create_secondary_admin', `Création administrateur secondaire ${cleanEmail} (${resolvedPermissions.length} droit(s))`, 'system', newAdmin.id);
   broadcastDataChanged('admins');
-  return res.status(201).json({
+  const payload = {
     success: true,
     message: `Administrateur ${cleanEmail} autorisé avec succès.`,
     admin: {
@@ -8266,7 +8317,11 @@ app.post('/api/admin/users', sensitiveActionRateLimiter, asyncRoute(async (req: 
       isProtected: false,
       addedDate: newAdmin.addedDate
     }
-  });
+  };
+  if (idempotencyKey) {
+    recentAdminUserIdempotencyKeys.set(idempotencyKey, { at: Date.now(), response: payload, status: 201 });
+  }
+  return res.status(201).json(payload);
 }));
 
 app.patch('/api/admin/users/:id/permissions', asyncRoute(async (req: Request, res: Response) => {
@@ -8303,15 +8358,39 @@ app.patch('/api/admin/users/:id/password', asyncRoute(async (req: Request, res: 
   if (!await hasPrincipalAdminSession(req)) {
     return res.status(403).json({ success: false, error: 'Seul l’administrateur principal peut modifier un mot de passe administrateur.' });
   }
+  const idemCheck = readValidAdminIdempotencyKey(req);
+  if (!idemCheck.ok) {
+    return res.status(400).json({ success: false, error: idemCheck.error });
+  }
   const id = validateSafeId(req.params.id);
   if (!id) return res.status(400).json({ success: false, error: 'Identifiant invalide.' });
+
+  const idempotencyKey = idemCheck.key ? `pw:${id}:${idemCheck.key}` : undefined;
+  pruneAdminIdempotencyCache();
+  if (idempotencyKey) {
+    const cached = recentAdminUserIdempotencyKeys.get(idempotencyKey);
+    if (cached) {
+      return res.status(cached.status).json(cached.response);
+    }
+  }
+
   const { password } = req.body || {};
-  if (typeof password !== 'string' || password.trim().length < 8 || password.trim().length > 128) {
+  if (typeof password !== 'string' || password.length < 8 || password.length > 128) {
     return res.status(400).json({ success: false, error: 'Le mot de passe doit comporter entre 8 et 128 caractères.' });
   }
   const target = await findUserById<ServerAdminUser>(id);
   if (!target || target.role !== 'admin_secondaire') {
     return res.status(404).json({ success: false, error: 'Administrateur secondaire introuvable.' });
+  }
+  const passwordCheck = validateStrongPassword(password, {
+    email: target.email,
+    firstName: target.name
+  });
+  if (!passwordCheck.isValid) {
+    return res.status(400).json({
+      success: false,
+      error: passwordCheck.error || 'Mot de passe trop faible. Utilisez au moins 8 caractères avec majuscule, minuscule, chiffre et caractère spécial.'
+    });
   }
   const { hash, salt } = hashPasswordSecure(password);
   const { assignedPasswordPlainText: _legacyPassword, ...withoutLegacyPassword } = target;
@@ -8322,7 +8401,11 @@ app.patch('/api/admin/users/:id/password', asyncRoute(async (req: Request, res: 
     passwordAlgorithm: 'pbkdf2-sha512-310k'
   });
   broadcastDataChanged('admins');
-  return res.json({ success: true });
+  const payload = { success: true };
+  if (idempotencyKey) {
+    recentAdminUserIdempotencyKeys.set(idempotencyKey, { at: Date.now(), response: payload, status: 200 });
+  }
+  return res.json(payload);
 }));
 
 app.delete('/api/admin/users/:id', asyncRoute(async (req: Request, res: Response) => {
@@ -8349,7 +8432,7 @@ app.delete('/api/admin/users/:id', asyncRoute(async (req: Request, res: Response
   }
   await addServerAuditLog(actor?.name || 'Admin Principal', 'delete_secondary_admin', `Suppression du compte administrateur "${target.name}"`, 'role', id);
   broadcastDataChanged('admins');
-  res.json({ success: true, message: `Administrateur ${target.name} déplacé dans la corbeille.`, archiveId });
+  res.json({ success: true, deletedId: id, message: `Administrateur ${target.name} déplacé dans la corbeille.`, archiveId });
 }));
 
 app.post('/api/admin/change-master-password', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {

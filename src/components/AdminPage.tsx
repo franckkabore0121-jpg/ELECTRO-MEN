@@ -88,6 +88,13 @@ import {
   type PublicationDestinationFlags,
   type PublishDestinationSelection
 } from '../utils/siteSupabase.ts';
+import {
+  adminApiDelete,
+  adminApiFetch,
+  AdminApiError,
+  createIdempotencyKey,
+  markEntityDeleted
+} from '../utils/adminApi.ts';
 
 export type AdminRole = 'admin_principal' | 'admin_secondaire' | 'utilisateur';
 
@@ -907,6 +914,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [editingSecondaryAdminPass, setEditingSecondaryAdminPass] = useState<{
     user: AdminUser;
     newPass: string;
+    confirmPass?: string;
+    showPass?: boolean;
+    error?: string | null;
+    busy?: boolean;
   } | null>(null);
 
   // Confirmation modal state
@@ -1319,10 +1330,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       <span
         className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border shrink-0 whitespace-nowrap ${
           badge.label === 'Mobile + Site web'
-            ? 'bg-[#121317] text-[#EBC867] border-[#D4AF37]/60'
+            ? 'bg-[#FCEAA7]/70 text-[#4A3100] border-[#D4AF37]'
             : badge.label === 'Site web'
             ? 'bg-[#FBF7EC] text-[#7A5403] border-[#E5D29A]'
-            : 'bg-slate-100 text-slate-700 border-slate-200'
+            : 'bg-white text-slate-700 border-[#E6DEC8]'
         }`}
         title={`Publié sur : ${badge.label}`}
       >
@@ -1598,14 +1609,17 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [secondaryAdminEmailInput, setSecondaryAdminEmailInput] = useState('');
   const [secondaryAdminNameInput, setSecondaryAdminNameInput] = useState('');
   const [secondaryAdminPhoneInput, setSecondaryAdminPhoneInput] = useState('');
+  const [secondaryAdminPasswordInput, setSecondaryAdminPasswordInput] = useState('');
+  const [secondaryAdminConfirmPasswordInput, setSecondaryAdminConfirmPasswordInput] = useState('');
+  const [showSecondaryAdminPass, setShowSecondaryAdminPass] = useState(false);
+  const [showSecondaryAdminConfirmPass, setShowSecondaryAdminConfirmPass] = useState(false);
   const [isCreatingSecondaryAdmin, setIsCreatingSecondaryAdmin] = useState(false);
   const [secondaryAdminFormError, setSecondaryAdminFormError] = useState<string | null>(null);
   const [secondaryAdminFeedback, setSecondaryAdminFeedback] = useState<{
     message: string;
     email?: string;
-    tempPassword?: string;
+    tone?: 'success' | 'error';
   } | null>(null);
-  const [copiedTempPass, setCopiedTempPass] = useState(false);
 
   // Handle URL Change (Only Principal Admin)
   const handleSaveUrl = async (e: React.FormEvent) => {
@@ -3028,12 +3042,16 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     setSecondaryAdminEmailInput('');
     setSecondaryAdminNameInput('');
     setSecondaryAdminPhoneInput('');
+    setSecondaryAdminPasswordInput('');
+    setSecondaryAdminConfirmPasswordInput('');
+    setShowSecondaryAdminPass(false);
+    setShowSecondaryAdminConfirmPass(false);
     setSecondaryAdminPermissions([]);
     setSecondaryAdminFormError(null);
     setIsAddSecondaryAdminOpen(false);
   };
 
-  // Handle Secondary Admin creation
+  // Handle Secondary Admin creation (strict manual password entry — identical to mobile contract)
   const handleAddSecondaryAdminByEmail = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isPrincipal) {
@@ -3059,37 +3077,57 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       investor?.name ||
       cleanEmail.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
     const assignedPhone = secondaryAdminPhoneInput.trim() || investor?.phone || '+226 -- -- -- --';
-    const initialPass = `SEC-${Math.floor(1000 + Math.random() * 9000)}-ELM`;
+
+    if (!secondaryAdminPasswordInput) {
+      setSecondaryAdminFormError('Veuillez saisir manuellement un mot de passe pour cet administrateur secondaire.');
+      return;
+    }
+    const passwordCheck = validateStrongPassword(secondaryAdminPasswordInput, {
+      email: cleanEmail,
+      firstName: assignedName
+    });
+    if (!passwordCheck.isValid) {
+      setSecondaryAdminFormError(passwordCheck.error || INVESTOR_PASSWORD_ERROR);
+      return;
+    }
+    if (secondaryAdminPasswordInput !== secondaryAdminConfirmPasswordInput) {
+      setSecondaryAdminFormError('Les deux mots de passe ne correspondent pas.');
+      return;
+    }
 
     setIsCreatingSecondaryAdmin(true);
     setSecondaryAdminFormError(null);
 
-    let response: Response;
     let result: { success?: boolean; error?: string; admin?: AdminUser };
     try {
-      response = await fetch('/api/admin/users', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: cleanEmail,
-          name: assignedName,
-          phone: assignedPhone,
-          role: 'admin_secondaire',
-          password: initialPass,
-          permissions: secondaryAdminPermissions
-        })
-      });
-      result = await response.json();
-    } catch {
+      result = await adminApiFetch<{ success?: boolean; error?: string; admin?: AdminUser }>(
+        '/api/admin/users',
+        {
+          method: 'POST',
+          idempotencyKey: createIdempotencyKey('adm-create'),
+          body: {
+            email: cleanEmail,
+            name: assignedName,
+            phone: assignedPhone,
+            role: 'admin_secondaire',
+            password: secondaryAdminPasswordInput,
+            permissions: secondaryAdminPermissions
+          }
+        }
+      );
+    } catch (err) {
       setIsCreatingSecondaryAdmin(false);
-      setSecondaryAdminFormError('Le serveur est momentanément indisponible. Le compte administrateur n’a pas été créé.');
+      const msg =
+        err instanceof AdminApiError
+          ? `${err.message}${err.status > 0 ? ` (HTTP ${err.status})` : ''}`
+          : 'Le serveur est momentanément indisponible. Le compte administrateur n’a pas été créé.';
+      setSecondaryAdminFormError(msg);
       return;
     }
 
     setIsCreatingSecondaryAdmin(false);
 
-    if (!response.ok || !result.success || !result.admin) {
+    if (!result.success || !result.admin) {
       setSecondaryAdminFormError(result.error || 'La création du compte administrateur a échoué.');
       return;
     }
@@ -3100,14 +3138,17 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     setSecondaryAdminEmailInput('');
     setSecondaryAdminNameInput('');
     setSecondaryAdminPhoneInput('');
+    setSecondaryAdminPasswordInput('');
+    setSecondaryAdminConfirmPasswordInput('');
+    setShowSecondaryAdminPass(false);
+    setShowSecondaryAdminConfirmPass(false);
     setSecondaryAdminPermissions([]);
     setSecondaryAdminFormError(null);
     setIsAddSecondaryAdminOpen(false);
-    setCopiedTempPass(false);
     setSecondaryAdminFeedback({
-      message: `${assignedName} (${cleanEmail}) a été nommé administrateur secondaire avec ${grantedCount} droit${grantedCount > 1 ? 's' : ''}.`,
+      message: `${assignedName} (${cleanEmail}) a été nommé administrateur secondaire avec ${grantedCount} droit${grantedCount > 1 ? 's' : ''}. Le mot de passe défini manuellement n’est plus affiché par sécurité.`,
       email: cleanEmail,
-      tempPassword: initialPass
+      tone: 'success'
     });
 
     onAddAuditLog({
@@ -3170,26 +3211,48 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const handleSaveSecondaryAdminPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isPrincipal || !editingSecondaryAdminPass) return;
-    const cleanPass = editingSecondaryAdminPass.newPass.trim();
-    if (cleanPass.length < 8 || cleanPass.length > 128) {
-      alert('Le mot de passe doit comporter entre 8 et 128 caractères.');
+    const rawPass = editingSecondaryAdminPass.newPass;
+    const confirmPass = editingSecondaryAdminPass.confirmPass ?? '';
+    const passwordCheck = validateStrongPassword(rawPass, {
+      email: editingSecondaryAdminPass.user.email,
+      firstName: editingSecondaryAdminPass.user.name
+    });
+    if (!passwordCheck.isValid) {
+      setEditingSecondaryAdminPass({
+        ...editingSecondaryAdminPass,
+        error: passwordCheck.error || INVESTOR_PASSWORD_ERROR
+      });
+      return;
+    }
+    if (rawPass !== confirmPass) {
+      setEditingSecondaryAdminPass({
+        ...editingSecondaryAdminPass,
+        error: 'Les deux mots de passe ne correspondent pas.'
+      });
       return;
     }
 
+    setEditingSecondaryAdminPass({
+      ...editingSecondaryAdminPass,
+      busy: true,
+      error: null
+    });
+
     try {
-      const response = await fetch(`/api/admin/users/${encodeURIComponent(editingSecondaryAdminPass.user.id)}/password`, {
-        method: 'PATCH',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password: cleanPass })
-      });
-      const result = await response.json();
-      if (!response.ok || !result.success) {
-        alert(result.error || 'La modification du mot de passe a échoué.');
-        return;
-      }
-    } catch {
-      alert('Le serveur est momentanément indisponible. Le mot de passe n’a pas été modifié.');
+      await adminApiFetch(
+        `/api/admin/users/${encodeURIComponent(editingSecondaryAdminPass.user.id)}/password`,
+        {
+          method: 'PATCH',
+          idempotencyKey: createIdempotencyKey('adm-pw'),
+          body: { password: rawPass }
+        }
+      );
+    } catch (err) {
+      const msg =
+        err instanceof AdminApiError
+          ? `${err.message}${err.status > 0 ? ` (HTTP ${err.status})` : ''}`
+          : 'Le serveur est momentanément indisponible. Le mot de passe n’a pas été modifié.';
+      setEditingSecondaryAdminPass((prev) => (prev ? { ...prev, busy: false, error: msg } : null));
       return;
     }
 
@@ -3209,7 +3272,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   // Principal Admin deletes Secondary Admin
   const handleDeleteSecondaryAdmin = (userId: string, userName: string, userEmail: string) => {
     if (!isPrincipal) {
-      alert("Action refusée : Seul le Super-Administrateur Principal peut supprimer un compte administrateur.");
+      setSecondaryAdminFeedback({
+        message: 'Action refusée : seul l’administrateur principal peut révoquer un compte administrateur.',
+        tone: 'error'
+      });
       return;
     }
     setConfirmModal({
@@ -3218,18 +3284,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       message: `Supprimer définitivement le compte "${userName}" (${userEmail}) ? Il perdra immédiatement tout accès à l'administration.`,
       onConfirm: async () => {
         try {
-          const response = await fetch(`/api/admin/users/${encodeURIComponent(userId)}`, {
-            method: 'DELETE',
-            credentials: 'same-origin',
-            cache: 'no-store'
-          });
-          const result = await response.json().catch(() => ({}));
-          if (!response.ok || !result.success) {
-            setSecondaryAdminFeedback({
-              message: result.error || 'La suppression du compte administrateur a échoué.'
-            });
-            return;
-          }
+          await adminApiDelete(`/api/admin/users/${encodeURIComponent(userId)}`);
+          markEntityDeleted('adminUsers', userId);
 
           setAdminUsers((prev) => prev.filter((u) => u.id !== userId));
           if (expandedPermAdminId === userId) {
@@ -3245,11 +3301,17 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           });
 
           setSecondaryAdminFeedback({
-            message: `Le compte administrateur secondaire « ${userName} » (${userEmail}) a été révoqué et supprimé.`
+            message: `Le compte administrateur secondaire « ${userName} » (${userEmail}) a été révoqué et supprimé.`,
+            tone: 'success'
           });
-        } catch {
+        } catch (err) {
+          const msg =
+            err instanceof AdminApiError
+              ? `${err.message}${err.status > 0 ? ` (HTTP ${err.status})` : ''}`
+              : 'Le serveur est momentanément indisponible. Le compte administrateur n’a pas été supprimé.';
           setSecondaryAdminFeedback({
-            message: 'Le serveur est momentanément indisponible. Le compte administrateur n’a pas été supprimé.'
+            message: msg,
+            tone: 'error'
           });
         } finally {
           setConfirmModal((prev) => ({ ...prev, isOpen: false }));
@@ -3599,8 +3661,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             DESKTOP SIDEBAR NAVIGATION
             ========================================================================= */}
         <aside className="hidden lg:flex lg:w-64 shrink-0 sticky top-5 flex-col bg-white border border-[#E6DEC8] rounded-2xl shadow-[0_1px_4px_rgba(17,18,21,0.05)] overflow-hidden">
-          <div className="px-4 py-3.5 bg-[#121317] border-b border-[#D4AF37]/35 flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl border border-[#D4AF37]/70 bg-black p-0.5 flex items-center justify-center shrink-0 shadow-[0_2px_10px_rgba(212,175,55,0.2)]">
+          <div className="px-4 py-3.5 bg-[#FFFDF7] border-b border-[#E6DEC8] flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl border border-[#D4AF37] bg-white p-0.5 flex items-center justify-center shrink-0 shadow-[0_2px_10px_rgba(212,175,55,0.2)]">
               <img
                 src="/assets/aistudio/Image_1_397aca35.jpeg"
                 alt="Logo officiel ELECTRO-MEN"
@@ -3608,10 +3670,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               />
             </div>
             <div className="min-w-0">
-              <p className="font-syne text-xs font-extrabold tracking-tight text-white uppercase truncate">
-                ELECTRO<span className="text-[#E6C25A]">-MEN</span>
+              <p className="font-syne text-xs font-extrabold tracking-tight text-slate-900 uppercase truncate">
+                ELECTRO<span className="text-[#9A6F07]">-MEN</span>
               </p>
-              <p className="text-[11px] text-stone-300 truncate">{currentAdminName} · /adp012</p>
+              <p className="text-[11px] text-slate-600 truncate">{currentAdminName} · /adp012</p>
             </div>
           </div>
 
@@ -3701,7 +3763,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             {/* Compact Mobile Admin Identity Strip */}
             <div className="lg:hidden flex items-center justify-between gap-3 pb-3 border-b border-[#ECE6D6]">
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-9 h-9 rounded-xl border border-[#D4AF37] bg-[#121317] p-0.5 shrink-0 shadow-[0_2px_8px_rgba(212,175,55,0.22)]">
+                <div className="w-9 h-9 rounded-xl border border-[#D4AF37] bg-white p-0.5 shrink-0 shadow-[0_2px_8px_rgba(212,175,55,0.2)]">
                   <img
                     src="/assets/aistudio/Image_1_397aca35.jpeg"
                     alt="Logo officiel ELECTRO-MEN"
@@ -3740,7 +3802,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <span
                     className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide border whitespace-nowrap ${
                       isPrincipal
-                        ? 'bg-[#14161B] text-[#EBC867] border-[#D4AF37]/60'
+                        ? 'bg-[#FCEAA7]/75 text-[#4A3100] border-[#D4AF37]'
                         : 'bg-[#FBF7EC] text-[#7D5903] border-[#D4AF37]/60'
                     }`}
                   >
@@ -4336,7 +4398,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 {liveUsers.map((session) => {
                   const roleBadgeClass =
                     session.userRole === 'admin'
-                      ? 'bg-[#14161B] text-[#EBC867] border border-[#D4AF37]/45'
+                      ? 'bg-[#FCEAA7]/75 text-[#4A3100] border border-[#D4AF37]'
                       : session.userRole === 'investor'
                       ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                       : session.userRole === 'client'
@@ -4488,7 +4550,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     }
                     setIsAddProdOpen(nextOpen);
                   }}
-                  className="py-2 px-3.5 rounded-xl admin-gold-cta text-white font-semibold text-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                  className="py-2 px-3.5 rounded-xl admin-gold-cta text-[#3B2600] font-semibold text-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
                 >
                   <span className="material-symbols-outlined text-sm">
                     {isAddProdOpen ? 'close' : 'add'}
@@ -5219,7 +5281,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 <button
                   type="submit"
                   disabled={datasheetUploadState.isUploading}
-                  className="px-4 py-2 rounded-xl admin-gold-cta font-semibold text-white cursor-pointer transition-colors disabled:opacity-50"
+                  className="px-4 py-2 rounded-xl admin-gold-cta font-semibold text-[#3B2600] cursor-pointer transition-colors disabled:opacity-50"
                 >
                   {editingProductId ? 'Enregistrer les Modifications' : 'Publier le Produit'}
                 </button>
@@ -5358,7 +5420,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       }
                     }}
                     disabled={isExportingCatalogPdf || filteredCatalogProducts.length === 0}
-                    className="px-3 py-1.5 rounded-lg admin-gold-cta disabled:opacity-50 text-white font-semibold text-[11px] flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                    className="px-3 py-1.5 rounded-lg admin-gold-cta disabled:opacity-50 text-[#3B2600] font-semibold text-[11px] flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
                     title="Télécharger le catalogue produits actif en document PDF officiel ELECTRO-MEN"
                   >
                     <span className={`material-symbols-outlined text-sm ${isExportingCatalogPdf ? 'animate-spin' : ''}`}>
@@ -5584,7 +5646,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             <span
                               className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border whitespace-nowrap ${
                                 publicationBadge.label === 'Mobile + Site web'
-                                  ? 'bg-[#121317] text-[#EBC867] border-[#D4AF37]/60'
+                                  ? 'bg-[#FCEAA7]/70 text-[#4A3100] border-[#D4AF37]'
                                   : publicationBadge.label === 'Site web'
                                   ? 'bg-[#FBF7EC] text-[#7A5403] border-[#E5D29A]'
                                   : 'bg-slate-100 text-slate-700 border-slate-200'
@@ -5811,7 +5873,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     setIsAddCourseOpen(true);
                   }
                 }}
-                className="py-2 px-3.5 rounded-xl admin-gold-cta text-white font-semibold text-xs flex items-center gap-1.5 cursor-pointer shadow-2xs whitespace-nowrap shrink-0 transition-colors"
+                className="py-2 px-3.5 rounded-xl admin-gold-cta text-[#3B2600] font-semibold text-xs flex items-center gap-1.5 cursor-pointer shadow-2xs whitespace-nowrap shrink-0 transition-colors"
               >
                 <span className="material-symbols-outlined text-sm">
                   {isAddCourseOpen ? 'close' : 'add'}
@@ -6076,7 +6138,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     if (videoYtId) {
                       const videoIsShorts = isYouTubeShortsUrl(trimmedVideo);
                       return (
-                        <div className="relative aspect-video w-full rounded-xl overflow-hidden border border-slate-200 bg-slate-950">
+                        <div className="relative aspect-video w-full rounded-xl overflow-hidden border border-[#E6DEC8] bg-[#FAF6EA]">
                           <YouTubeCleanPlayer
                             videoId={videoYtId}
                             title={newCourseTitle.trim() || 'Vidéo de présentation'}
@@ -6089,7 +6151,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     }
                     if (trimmedVideo) {
                       return (
-                        <div className="relative aspect-video w-full rounded-xl overflow-hidden border border-slate-200 bg-slate-950">
+                        <div className="relative aspect-video w-full rounded-xl overflow-hidden border border-[#E6DEC8] bg-[#FAF6EA]">
                           <video
                             src={trimmedVideo}
                             controls
@@ -6172,7 +6234,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <button
                     type="submit"
                     disabled={isSavingCourse || (videoUploadState.isUploading && videoUploadState.target === 'course')}
-                    className="px-4 py-2 rounded-xl admin-gold-cta disabled:opacity-60 text-white font-semibold cursor-pointer shadow-2xs"
+                    className="px-4 py-2 rounded-xl admin-gold-cta disabled:opacity-60 text-[#3B2600] font-semibold cursor-pointer shadow-2xs"
                   >
                     {videoUploadState.isUploading && videoUploadState.target === 'course'
                       ? 'Envoi vidéo en cours…'
@@ -6536,7 +6598,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           </div>
 
           {rejectingEnrollment && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60">
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#2C2410]/25 backdrop-blur-xs">
               <div className="w-full max-w-md rounded-2xl bg-white border border-slate-200 p-5 space-y-4 shadow-xl text-xs">
                 <h4 className="font-syne text-sm font-bold text-slate-900">
                   Refuser l’inscription {rejectingEnrollment.reference}
@@ -6646,7 +6708,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       }
                       setIsBoutiqueFormOpen(nextOpen);
                     }}
-                    className="px-3 py-1.5 rounded-xl admin-gold-cta text-white font-semibold text-xs flex items-center gap-1 cursor-pointer shadow-2xs whitespace-nowrap transition-colors"
+                    className="px-3 py-1.5 rounded-xl admin-gold-cta text-[#3B2600] font-semibold text-xs flex items-center gap-1 cursor-pointer shadow-2xs whitespace-nowrap transition-colors"
                   >
                     <span className="material-symbols-outlined text-sm">
                       {isBoutiqueFormOpen ? 'close' : 'add'}
@@ -6882,7 +6944,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     <button
                       type="submit"
                       disabled={isSavingBoutique}
-                      className="px-3.5 py-1.5 rounded-lg admin-gold-cta text-white font-semibold cursor-pointer shadow-2xs disabled:opacity-60"
+                      className="px-3.5 py-1.5 rounded-lg admin-gold-cta text-[#3B2600] font-semibold cursor-pointer shadow-2xs disabled:opacity-60"
                     >
                       {isSavingBoutique
                         ? 'Enregistrement…'
@@ -7122,7 +7184,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 <button
                   type="submit"
                   disabled={videoUploadState.isUploading && videoUploadState.target === 'formations'}
-                  className="w-full py-2 rounded-xl admin-gold-cta disabled:opacity-60 text-xs font-semibold text-white cursor-pointer transition-colors"
+                  className="w-full py-2 rounded-xl admin-gold-cta disabled:opacity-60 text-xs font-semibold text-[#3B2600] cursor-pointer transition-colors"
                 >
                   Enregistrer le lien vidéo Formations
                 </button>
@@ -7133,7 +7195,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 const isYouTube = Boolean(p.isEmbed && p.youtubeId);
                 return (
                   <>
-                    <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-slate-950 border border-slate-200 group">
+                    <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-[#FAF6EA] border border-[#E6DEC8] group">
                       {isYouTube && p.youtubeId ? (
                         <YouTubeCleanPlayer
                           videoId={p.youtubeId}
@@ -7162,28 +7224,28 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         />
                       )}
                       {!isYouTube && (
-                        <div className="absolute top-2 right-2 z-20 px-2 py-0.5 rounded bg-slate-950/75 text-[10px] font-mono text-white flex items-center gap-1 pointer-events-none">
-                          <span className={`w-1.5 h-1.5 rounded-full ${isFormationsPlaying ? 'bg-emerald-400 animate-pulse' : 'bg-[#D4AF37]'}`}></span>
+                        <div className="absolute top-2 right-2 z-20 px-2 py-0.5 rounded bg-white/95 border border-[#D4AF37]/60 text-[10px] font-mono text-[#5C3D02] flex items-center gap-1 pointer-events-none">
+                          <span className={`w-1.5 h-1.5 rounded-full ${isFormationsPlaying ? 'bg-emerald-500 animate-pulse' : 'bg-[#D4AF37]'}`}></span>
                           <span>{isFormationsPlaying ? 'Aperçu Actif' : 'Pause'}</span>
                         </div>
                       )}
                     </div>
 
                     {!isYouTube && (
-                      <div className="p-3 rounded-xl bg-slate-900 text-white space-y-2.5">
-                        <div className="flex items-center justify-between text-xs font-bold text-[#EBC867]">
+                      <div className="p-3 rounded-xl bg-[#FFFDF7] border border-[#E6DEC8] text-slate-800 space-y-2.5">
+                        <div className="flex items-center justify-between text-xs font-bold text-[#6E4D02]">
                           <span className="flex items-center gap-1.5">
                             <span className="material-symbols-outlined text-sm">tune</span>
                             <span>Contrôle Direct Administrateur (Formations)</span>
                           </span>
-                          <span className="text-[10px] text-slate-400 font-normal">Accès exclusif Admin</span>
+                          <span className="text-[10px] text-slate-500 font-normal">Accès exclusif Admin</span>
                         </div>
 
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
                             onClick={toggleFormationsPlay}
-                            className="px-3 py-1.5 rounded-lg admin-gold-cta text-white font-semibold text-xs flex items-center gap-1 cursor-pointer transition-colors"
+                            className="px-3 py-1.5 rounded-lg admin-gold-cta text-[#3B2600] font-semibold text-xs flex items-center gap-1 cursor-pointer transition-colors"
                           >
                             <span className="material-symbols-outlined text-base">
                               {isFormationsPlaying ? 'pause' : 'play_arrow'}
@@ -7196,8 +7258,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             onClick={toggleFormationsMute}
                             className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors ${
                               isFormationsMuted
-                                ? 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
-                                : 'bg-emerald-600/30 border-emerald-500 text-emerald-300'
+                                ? 'bg-white border-[#E6DEC8] text-slate-700 hover:bg-[#FAF6EA]'
+                                : 'bg-emerald-50 border-emerald-300 text-emerald-800'
                             }`}
                           >
                             <span className="material-symbols-outlined text-base">
@@ -7206,8 +7268,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             <span>{isFormationsMuted ? 'Muet' : 'Actif'}</span>
                           </button>
 
-                          <div className="flex-1 flex items-center gap-2 pl-2 border-l border-slate-800">
-                            <span className="text-[10px] text-slate-400 font-mono">Vol:</span>
+                          <div className="flex-1 flex items-center gap-2 pl-2 border-l border-[#E6DEC8]">
+                            <span className="text-[10px] text-slate-500 font-mono">Vol:</span>
                             <input
                               type="range"
                               min="0"
@@ -7344,7 +7406,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       announcementTitle.trim().length < 2 ||
                       announcementMessage.trim().length < 5
                     }
-                    className="px-4 py-2 rounded-xl admin-gold-cta text-white font-semibold text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                    className="px-4 py-2 rounded-xl admin-gold-cta text-[#3B2600] font-semibold text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                   >
                     <span className="material-symbols-outlined text-sm">mail</span>
                     <span>{isPublishingAnnouncement ? 'Diffusion…' : 'Publier & Notifier par E-mail'}</span>
@@ -7960,7 +8022,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               )}
               {investorCreateError && <p role="alert" className="text-xs font-semibold text-red-700">{investorCreateError}</p>}
               {investorCreateMessage && <p role="status" className="text-xs font-semibold text-emerald-700">{investorCreateMessage}</p>}
-              <button type="submit" disabled={isCreatingInvestor} className="rounded-xl admin-gold-cta px-4 py-2 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer transition-colors">
+              <button type="submit" disabled={isCreatingInvestor} className="rounded-xl admin-gold-cta px-4 py-2 text-xs font-semibold text-[#3B2600] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer transition-colors">
                 {isCreatingInvestor ? 'Enregistrement…' : investorProvisioningMode === 'new' ? 'Créer le compte' : 'Activer l’accès'}
               </button>
             </form>
@@ -8276,7 +8338,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                       <button
                                         type="button"
                                         onClick={() => handleCopyText(effectiveDossierPassword, `dossier_pwd_${inv.id}`)}
-                                        className="px-2.5 py-1 rounded-lg admin-gold-cta text-white font-semibold text-[11px] cursor-pointer"
+                                        className="px-2.5 py-1 rounded-lg admin-gold-cta text-[#3B2600] font-semibold text-[11px] cursor-pointer"
                                       >
                                         {copiedKey === `dossier_pwd_${inv.id}` ? 'Copié !' : 'Copier'}
                                       </button>
@@ -8349,7 +8411,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                       <button
                                         type="submit"
                                         disabled={investorManagementLoading}
-                                        className="rounded-lg admin-gold-cta px-3 py-2 text-[11px] font-semibold text-white disabled:opacity-50 cursor-pointer"
+                                        className="rounded-lg admin-gold-cta px-3 py-2 text-[11px] font-semibold text-[#3B2600] disabled:opacity-50 cursor-pointer"
                                       >
                                         Enregistrer le mot de passe
                                       </button>
@@ -8566,7 +8628,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
                               {investorEditError && <p role="alert" className="text-xs font-semibold text-red-700">{investorEditError}</p>}
                               {investorEditMessage && <p role="status" className="text-xs font-semibold text-emerald-700">{investorEditMessage}</p>}
-                              <button type="submit" disabled={investorManagementLoading} className="rounded-lg admin-gold-cta px-3 py-2 text-[10px] font-bold text-white disabled:opacity-50">
+                              <button type="submit" disabled={investorManagementLoading} className="rounded-lg admin-gold-cta px-3 py-2 text-[10px] font-bold text-[#3B2600] disabled:opacity-50">
                                 Enregistrer les modifications
                               </button>
                             </form>
@@ -8617,7 +8679,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                 </div>
                                 {subscriptionEditError && <p role="alert" className="text-xs font-semibold text-red-700">{subscriptionEditError}</p>}
                                 <div className="flex gap-2">
-                                  <button type="submit" disabled={investorManagementLoading} className="rounded admin-gold-cta px-3 py-2 text-[10px] font-bold text-white disabled:opacity-50">Enregistrer l’historique</button>
+                                  <button type="submit" disabled={investorManagementLoading} className="rounded admin-gold-cta px-3 py-2 text-[10px] font-bold text-[#3B2600] disabled:opacity-50">Enregistrer l’historique</button>
                                   <button type="button" onClick={() => setEditingInvestorSubscription(null)} className="rounded bg-slate-200 px-3 py-2 text-[10px] font-bold text-slate-800">Annuler</button>
                                 </div>
                               </form>
@@ -8674,7 +8736,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <button
                     type="button"
                     onClick={() => setIsAddProjectOpen(!isAddProjectOpen)}
-                    className="py-2 px-3.5 rounded-xl admin-gold-cta text-white font-semibold text-xs flex items-center gap-1.5 cursor-pointer shadow-2xs whitespace-nowrap transition-colors"
+                    className="py-2 px-3.5 rounded-xl admin-gold-cta text-[#3B2600] font-semibold text-xs flex items-center gap-1.5 cursor-pointer shadow-2xs whitespace-nowrap transition-colors"
                   >
                     <span className="material-symbols-outlined text-sm">{isAddProjectOpen ? 'close' : 'add_circle'}</span>
                     <span>{isAddProjectOpen ? 'Fermer le Formulaire' : 'Nouvelle Opération de Financement'}</span>
@@ -9030,7 +9092,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <button
                     type="submit"
                     disabled={isSavingProject}
-                    className="flex-1 sm:flex-none px-5 py-2 rounded-xl admin-gold-cta font-semibold text-xs text-white shadow-2xs cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-60"
+                    className="flex-1 sm:flex-none px-5 py-2 rounded-xl admin-gold-cta font-semibold text-xs text-[#3B2600] shadow-2xs cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-60"
                   >
                     <span className="material-symbols-outlined text-sm">publish</span>
                     <span>
@@ -9128,7 +9190,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <button
                     type="button"
                     onClick={() => setIsAddProjectOpen(true)}
-                    className="px-4 py-2 rounded-xl admin-gold-cta text-white font-semibold text-xs cursor-pointer shadow-2xs"
+                    className="px-4 py-2 rounded-xl admin-gold-cta text-[#3B2600] font-semibold text-xs cursor-pointer shadow-2xs"
                   >
                     + Saisir et Publier la Première Opération
                   </button>
@@ -9453,7 +9515,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                               <button
                                 type="submit"
                                 disabled={editingOperation.uploadingPdf || editingOperation.saving}
-                                className="rounded-lg admin-gold-cta px-2 py-1.5 text-[10px] font-semibold text-white cursor-pointer disabled:opacity-50"
+                                className="rounded-lg admin-gold-cta px-2 py-1.5 text-[10px] font-semibold text-[#3B2600] cursor-pointer disabled:opacity-50"
                               >
                                 {editingOperation.saving ? 'Enregistrement…' : 'Enregistrer'}
                               </button>
@@ -9720,7 +9782,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                 setProcessingSubIds((prev) => ({ ...prev, [sub.id]: false }));
                               }
                             }}
-                            className="px-2.5 py-1 rounded admin-gold-cta text-white font-semibold text-[11px] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                            className="px-2.5 py-1 rounded admin-gold-cta text-[#3B2600] font-semibold text-[11px] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                             title="Confirmer la réception effective des fonds et valider officiellement"
                           >
                             {processingSubIds[sub.id] ? 'Validation…' : 'Valider le Paiement Reçu'}
@@ -9800,7 +9862,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#FBF7EC] border border-[#E5D29A] text-[#7A5403]">
                           {dist.sector}
                         </span>
-                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-cyan-50 border border-cyan-200 text-cyan-800">
+                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#FBF7EC] border border-[#D4AF37]/60 text-[#6E4D02]">
                           {dist.distributionMode === 'egalitaire_manuel' ? 'Égalitaire manuel' : 'Prorata parts'}
                         </span>
                         <span className="text-[10px] font-mono text-slate-500">{dist.period}</span>
@@ -9901,7 +9963,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsAddActivityOpen(!isAddActivityOpen)}
-                  className="px-3.5 py-1.5 rounded-xl admin-gold-cta text-white font-semibold text-xs flex items-center gap-1 cursor-pointer shadow-2xs whitespace-nowrap transition-colors"
+                  className="px-3.5 py-1.5 rounded-xl admin-gold-cta text-[#3B2600] font-semibold text-xs flex items-center gap-1 cursor-pointer shadow-2xs whitespace-nowrap transition-colors"
                 >
                   <span className="material-symbols-outlined text-sm">{isAddActivityOpen ? 'close' : 'add'}</span>
                   <span>{isAddActivityOpen ? 'Fermer' : 'Nouvelle Activité'}</span>
@@ -10071,7 +10133,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <button
                     type="submit"
                     disabled={isSavingActivity}
-                    className="px-4 py-1.5 rounded-lg admin-gold-cta font-semibold text-white cursor-pointer shadow-2xs disabled:opacity-60"
+                    className="px-4 py-1.5 rounded-lg admin-gold-cta font-semibold text-[#3B2600] cursor-pointer shadow-2xs disabled:opacity-60"
                   >
                     {isSavingActivity ? 'Enregistrement…' : "Publier l'Activité"}
                   </button>
@@ -10173,7 +10235,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsAddDocOpen(!isAddDocOpen)}
-                  className="px-3.5 py-1.5 rounded-xl admin-gold-cta text-white font-semibold text-xs flex items-center gap-1 cursor-pointer shadow-2xs whitespace-nowrap transition-colors"
+                  className="px-3.5 py-1.5 rounded-xl admin-gold-cta text-[#3B2600] font-semibold text-xs flex items-center gap-1 cursor-pointer shadow-2xs whitespace-nowrap transition-colors"
                 >
                   <span className="material-symbols-outlined text-sm">{isAddDocOpen ? 'close' : 'add'}</span>
                   <span>{isAddDocOpen ? 'Fermer' : 'Nouveau Document'}</span>
@@ -10320,7 +10382,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <button
                     type="submit"
                     disabled={isSavingDoc}
-                    className="px-4 py-1.5 rounded-lg admin-gold-cta font-semibold text-white cursor-pointer shadow-2xs disabled:opacity-60"
+                    className="px-4 py-1.5 rounded-lg admin-gold-cta font-semibold text-[#3B2600] cursor-pointer shadow-2xs disabled:opacity-60"
                   >
                     {isSavingDoc ? 'Enregistrement…' : 'Enregistrer le Document'}
                   </button>
@@ -10405,7 +10467,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
       {/* MODAL DE DISTRIBUTION DIRECTE DES DIVIDENDES AUX INVESTISSEURS */}
       {isDistributeModalOpen && hasPerm('manage_subscriptions') && (
-        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-fadeIn overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-[#2C2410]/25 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-fadeIn overflow-y-auto">
           <div className="w-full max-w-xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden my-auto max-h-[95vh] flex flex-col">
             {/* Header */}
             <div className="px-5 py-4 bg-white border-b border-slate-200 flex items-center justify-between shrink-0">
@@ -10779,7 +10841,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         />
                       </div>
                       <div>
-                        <span className="text-[10px] text-cyan-700 font-semibold block mb-0.5">% Prime promo</span>
+                        <span className="text-[10px] text-[#7A5403] font-semibold block mb-0.5">% Prime promo</span>
                         <input
                           type="number"
                           min={0}
@@ -10795,7 +10857,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                               Math.max(0, Math.min(100, Number(e.target.value)))
                             )
                           }
-                          className="w-full bg-white border border-cyan-400 rounded-lg p-2 text-xs font-mono font-bold text-cyan-900"
+                          className="w-full bg-white border border-[#D4AF37] rounded-lg p-2 text-xs font-mono font-bold text-[#6E4D02]"
                         />
                       </div>
                     </div>
@@ -10863,7 +10925,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                           setDistTotalProfit(nextTotal);
                           if (nextTotal > 0) setDistPromoBonusPercent(Math.round((val / nextTotal) * 10000) / 100);
                         }}
-                        className="w-full bg-cyan-50/60 border-2 border-cyan-300 rounded-xl p-2 text-sm font-mono font-bold text-cyan-950 outline-none focus:border-cyan-500 focus:bg-white"
+                        className="w-full bg-[#FAF6EA] border-2 border-[#D4AF37]/70 rounded-xl p-2 text-sm font-mono font-bold text-[#5C3D02] outline-none focus:border-[#B8860B] focus:bg-white"
                       />
                     </div>
                   </div>
@@ -10888,8 +10950,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         <div className="text-[10px] text-[#7A5403] font-bold">Gestion ({distCompanyPercent}%)</div>
                         <div className="font-mono text-sm font-extrabold text-slate-900">{companyShare.toLocaleString('fr-FR')}</div>
                       </div>
-                      <div className="p-2 rounded-lg bg-white border border-cyan-200">
-                        <div className="text-[10px] text-cyan-700 font-bold">Prime ({distPromoBonusPercent}%)</div>
+                      <div className="p-2 rounded-lg bg-white border border-[#E5D29A]">
+                        <div className="text-[10px] text-[#7A5403] font-bold">Prime ({distPromoBonusPercent}%)</div>
                         <div className="font-mono text-sm font-extrabold text-slate-900">{promoBonus.toLocaleString('fr-FR')}</div>
                       </div>
                     </div>
@@ -11447,7 +11509,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
       {/* REJECTION REASON MODAL */}
       {rejectingFundReq && hasPerm('manage_funds') && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs animate-fadeIn">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#2C2410]/25 backdrop-blur-xs animate-fadeIn">
           <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-2xl p-5 space-y-4 text-xs text-slate-800">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2.5">
@@ -11576,42 +11638,31 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
           {secondaryAdminFeedback && (
             <div
-              role="status"
-              className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-950 text-xs space-y-2"
+              role={secondaryAdminFeedback.tone === 'error' ? 'alert' : 'status'}
+              className={`p-3.5 rounded-xl border text-xs space-y-2 ${
+                secondaryAdminFeedback.tone === 'error'
+                  ? 'bg-red-50 border-red-200 text-red-950'
+                  : 'bg-[#FBF7EC] border-[#D4AF37]/70 text-[#4A3100]'
+              }`}
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-start gap-2">
-                  <span className="material-symbols-outlined text-base text-emerald-700 mt-0.5">verified_user</span>
+                  <span
+                    className={`material-symbols-outlined text-base mt-0.5 ${
+                      secondaryAdminFeedback.tone === 'error' ? 'text-red-700' : 'text-[#9A6F07]'
+                    }`}
+                  >
+                    {secondaryAdminFeedback.tone === 'error' ? 'error' : 'verified_user'}
+                  </span>
                   <div className="space-y-1">
-                    <p className="font-bold text-emerald-900">{secondaryAdminFeedback.message}</p>
-                    {secondaryAdminFeedback.tempPassword && (
-                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-emerald-800">
-                        <span>Mot de passe provisoire :</span>
-                        <code className="px-2 py-0.5 rounded bg-white border border-emerald-200 font-mono font-bold text-slate-900 select-all">
-                          {secondaryAdminFeedback.tempPassword}
-                        </code>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (secondaryAdminFeedback.tempPassword && navigator.clipboard) {
-                              void navigator.clipboard.writeText(secondaryAdminFeedback.tempPassword);
-                              setCopiedTempPass(true);
-                              setTimeout(() => setCopiedTempPass(false), 2500);
-                            }
-                          }}
-                          className="px-2 py-0.5 rounded bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-[11px] cursor-pointer whitespace-nowrap"
-                        >
-                          {copiedTempPass ? 'Copié' : 'Copier'}
-                        </button>
-                      </div>
-                    )}
+                    <p className="font-bold">{secondaryAdminFeedback.message}</p>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setSecondaryAdminFeedback(null)}
-                  className="text-emerald-700 hover:text-emerald-950 p-1 rounded cursor-pointer shrink-0"
-                  aria-label="Fermer la confirmation"
+                  className="text-slate-600 hover:text-slate-900 p-1 rounded cursor-pointer shrink-0"
+                  aria-label="Fermer la notification"
                 >
                   <span className="material-symbols-outlined text-base">close</span>
                 </button>
@@ -11621,7 +11672,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
           {/* Panneau déroulant replié par défaut : Nommer un Administrateur Secondaire */}
           {isPrincipal && (
-            <div className="rounded-xl bg-white border border-slate-200 overflow-hidden">
+            <div className="rounded-xl bg-white border border-[#E6DEC8] overflow-hidden">
               <button
                 type="button"
                 aria-expanded={isAddSecondaryAdminOpen}
@@ -11630,7 +11681,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   setIsAddSecondaryAdminOpen((prev) => !prev);
                   setSecondaryAdminFormError(null);
                 }}
-                className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left bg-white hover:bg-slate-50 transition-colors cursor-pointer"
+                className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left bg-white hover:bg-[#FFFDF7] transition-colors cursor-pointer"
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <span className="w-8 h-8 rounded-lg bg-[#FBF7EC] border border-[#E5D29A] text-[#8A6304] flex items-center justify-center shrink-0">
@@ -11641,7 +11692,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       + Nommer un administrateur secondaire
                     </span>
                     <span className="text-[11px] text-slate-500 block truncate">
-                      Créer un accès délégué avec mot de passe provisoire et droits ciblés
+                      Créer un accès délégué avec mot de passe saisi manuellement et droits ciblés
                     </span>
                   </div>
                 </div>
@@ -11735,8 +11786,84 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       </div>
                     </div>
 
+                    {/* Mot de passe manuel obligatoire (identique au mobile) */}
+                    <div className="pt-2 border-t border-[#E6DEC8] space-y-2.5">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div className="space-y-1">
+                          <label htmlFor="sec-admin-password" className="block text-[11px] font-bold text-slate-700">
+                            Mot de passe (saisie manuelle) *
+                          </label>
+                          <div className="relative">
+                            <input
+                              id="sec-admin-password"
+                              type={showSecondaryAdminPass ? 'text' : 'password'}
+                              required
+                              minLength={8}
+                              maxLength={128}
+                              autoComplete="new-password"
+                              disabled={!isAddSecondaryAdminOpen || isCreatingSecondaryAdmin}
+                              value={secondaryAdminPasswordInput}
+                              onChange={(e) => {
+                                setSecondaryAdminPasswordInput(e.target.value);
+                                if (secondaryAdminFormError) setSecondaryAdminFormError(null);
+                              }}
+                              placeholder="Définir manuellement un mot de passe fort"
+                              className="w-full bg-white border border-[#E6DEC8] rounded-lg px-3 py-2 pr-9 text-xs text-slate-900 outline-none focus:border-[#B8860B]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowSecondaryAdminPass((prev) => !prev)}
+                              aria-label={showSecondaryAdminPass ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+                              className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-800 p-1 rounded cursor-pointer"
+                            >
+                              <span className="material-symbols-outlined text-base">
+                                {showSecondaryAdminPass ? 'visibility_off' : 'visibility'}
+                              </span>
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="space-y-1">
+                          <label htmlFor="sec-admin-password-confirm" className="block text-[11px] font-bold text-slate-700">
+                            Confirmer le mot de passe *
+                          </label>
+                          <div className="relative">
+                            <input
+                              id="sec-admin-password-confirm"
+                              type={showSecondaryAdminConfirmPass ? 'text' : 'password'}
+                              required
+                              minLength={8}
+                              maxLength={128}
+                              autoComplete="new-password"
+                              disabled={!isAddSecondaryAdminOpen || isCreatingSecondaryAdmin}
+                              value={secondaryAdminConfirmPasswordInput}
+                              onChange={(e) => {
+                                setSecondaryAdminConfirmPasswordInput(e.target.value);
+                                if (secondaryAdminFormError) setSecondaryAdminFormError(null);
+                              }}
+                              placeholder="Retaper le mot de passe"
+                              className="w-full bg-white border border-[#E6DEC8] rounded-lg px-3 py-2 pr-9 text-xs text-slate-900 outline-none focus:border-[#B8860B]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowSecondaryAdminConfirmPass((prev) => !prev)}
+                              aria-label={showSecondaryAdminConfirmPass ? 'Masquer la confirmation' : 'Afficher la confirmation'}
+                              className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-800 p-1 rounded cursor-pointer"
+                            >
+                              <span className="material-symbols-outlined text-base">
+                                {showSecondaryAdminConfirmPass ? 'visibility_off' : 'visibility'}
+                              </span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                      <p className="text-[11px] text-slate-500">
+                        {INVESTOR_PASSWORD_HINT} Aucun mot de passe n’est pré-rempli ni généré automatiquement.
+                      </p>
+                    </div>
+
                     {/* Attribution des permissions par domaine */}
-                    <div className="pt-2 border-t border-slate-200 space-y-3">
+                    <div className="pt-2 border-t border-[#E6DEC8] space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <span className="text-xs font-bold text-slate-900 block">
@@ -11831,23 +11958,23 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     </div>
 
                     {/* Barre d'actions distincte */}
-                    <div className="pt-2 border-t border-slate-200 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <div className="pt-2 border-t border-[#E6DEC8] flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2">
                       <span className="text-[11px] text-slate-500">
-                        Un mot de passe provisoire sécurisé sera généré automatiquement.
+                        Le mot de passe saisi manuellement est transmis de façon sécurisée (sans trace dans l’URL ni les journaux).
                       </span>
                       <div className="flex items-center justify-end gap-2">
                         <button
                           type="button"
                           disabled={isCreatingSecondaryAdmin}
                           onClick={handleCancelSecondaryAdminForm}
-                          className="px-4 py-2 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 font-semibold text-xs cursor-pointer whitespace-nowrap"
+                          className="px-4 py-2 rounded-lg bg-white border border-[#E6DEC8] hover:bg-[#FAF6EA] text-slate-700 font-semibold text-xs cursor-pointer whitespace-nowrap"
                         >
                           Annuler
                         </button>
                         <button
                           type="submit"
                           disabled={!isAddSecondaryAdminOpen || isCreatingSecondaryAdmin}
-                          className="px-4 py-2 rounded-lg admin-gold-cta font-bold text-xs text-white cursor-pointer whitespace-nowrap shadow-2xs transition-colors"
+                          className="px-4 py-2 rounded-lg admin-gold-cta font-bold text-xs text-[#3B2600] cursor-pointer whitespace-nowrap shadow-2xs transition-colors"
                         >
                           {isCreatingSecondaryAdmin ? 'Création en cours…' : 'Nommer administrateur'}
                         </button>
@@ -11963,7 +12090,16 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             )}
                             <button
                               type="button"
-                              onClick={() => setEditingSecondaryAdminPass({ user: u, newPass: '' })}
+                              onClick={() =>
+                                setEditingSecondaryAdminPass({
+                                  user: u,
+                                  newPass: '',
+                                  confirmPass: '',
+                                  showPass: false,
+                                  error: null,
+                                  busy: false
+                                })
+                              }
                               className="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 hover:bg-slate-100 text-slate-800 font-semibold text-[11px] cursor-pointer whitespace-nowrap inline-flex items-center gap-1"
                             >
                               <span className="material-symbols-outlined text-sm">key</span>
@@ -12165,7 +12301,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     <button
                       type="submit"
                       disabled={isSavingAdminUrl}
-                      className="px-4 py-2 rounded-lg admin-gold-cta font-bold text-xs text-white cursor-pointer shrink-0 disabled:opacity-50 shadow-2xs transition-colors"
+                      className="px-4 py-2 rounded-lg admin-gold-cta font-bold text-xs text-[#3B2600] cursor-pointer shrink-0 disabled:opacity-50 shadow-2xs transition-colors"
                     >
                       {isSavingAdminUrl ? 'Enregistrement…' : "Enregistrer l'URL"}
                     </button>
@@ -12205,7 +12341,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     />
                     <button
                       type="submit"
-                      className="px-4 py-2 rounded-lg admin-gold-cta font-bold text-xs text-white cursor-pointer shrink-0 shadow-2xs transition-colors"
+                      className="px-4 py-2 rounded-lg admin-gold-cta font-bold text-xs text-[#3B2600] cursor-pointer shrink-0 shadow-2xs transition-colors"
                     >
                       Enregistrer le Domaine
                     </button>
@@ -12405,7 +12541,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               <div
                 role="dialog"
                 aria-modal="true"
-                className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+                className="fixed inset-0 z-50 flex items-center justify-center bg-[#2C2410]/25 p-4 backdrop-blur-xs"
               >
                 <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4">
                   <div className="flex items-start gap-3">
@@ -12526,7 +12662,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 type="button"
                 disabled={isExportingAuditPdf || filteredAuditLogs.length === 0}
                 onClick={() => void handleExportAuditPdf()}
-                className="py-2 px-3.5 rounded-xl admin-gold-cta disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors shadow-2xs whitespace-nowrap"
+                className="py-2 px-3.5 rounded-xl admin-gold-cta disabled:opacity-50 text-[#3B2600] font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors shadow-2xs whitespace-nowrap"
                 title="Générer et télécharger le journal d'audit officiel au format PDF"
               >
                 <span className={`material-symbols-outlined text-sm ${isExportingAuditPdf ? 'animate-spin' : ''}`}>
@@ -12726,7 +12862,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           MODAL: PRÉVISUALISATION DU PRODUIT
           ========================================================================= */}
       {previewProduct && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fadeIn">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#2C2410]/25 backdrop-blur-xs animate-fadeIn">
           <div className="w-full max-w-sm bg-white rounded-2xl shadow-2xl p-4 space-y-3 border border-slate-200">
             <div className="flex items-center justify-between border-b border-slate-100 pb-2">
               <span className="font-syne text-xs font-bold text-slate-900 uppercase">Aperçu Fiche Produit</span>
@@ -12784,7 +12920,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             <button
               type="button"
               onClick={() => setPreviewProduct(null)}
-              className="w-full py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs cursor-pointer transition-colors"
+              className="w-full py-2 rounded-xl admin-gold-cta text-[#3B2600] font-bold text-xs cursor-pointer transition-colors"
             >
               Fermer l'Aperçu
             </button>
@@ -12796,40 +12932,88 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           MODAL: MODIFIER MOT DE PASSE ADMIN SECONDAIRE
           ========================================================================= */}
       {editingSecondaryAdminPass && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fadeIn">
-          <div className="w-full max-w-sm bg-white rounded-2xl shadow-2xl p-4 space-y-3 border border-slate-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#2C2410]/25 backdrop-blur-xs animate-fadeIn">
+          <div className="w-full max-w-sm bg-white rounded-2xl shadow-xl p-4 space-y-3 border border-[#E6DEC8]">
             <h3 className="font-syne text-sm font-bold text-slate-900">
               Modifier le mot de passe de {editingSecondaryAdminPass.user.name}
             </h3>
+            <p className="text-[11px] text-slate-500">
+              Saisie manuelle obligatoire. {INVESTOR_PASSWORD_HINT}
+            </p>
+            {editingSecondaryAdminPass.error && (
+              <div role="alert" className="p-2 rounded-lg bg-red-50 border border-red-200 text-red-800 text-[11px] font-semibold">
+                {editingSecondaryAdminPass.error}
+              </div>
+            )}
             <form onSubmit={handleSaveSecondaryAdminPassword} className="space-y-3">
+              <div className="relative">
+                <input
+                  type={editingSecondaryAdminPass.showPass ? 'text' : 'password'}
+                  required
+                  minLength={8}
+                  maxLength={128}
+                  autoComplete="new-password"
+                  disabled={Boolean(editingSecondaryAdminPass.busy)}
+                  placeholder="Nouveau mot de passe fort"
+                  value={editingSecondaryAdminPass.newPass}
+                  onChange={(e) =>
+                    setEditingSecondaryAdminPass({
+                      ...editingSecondaryAdminPass,
+                      newPass: e.target.value,
+                      error: null
+                    })
+                  }
+                  className="w-full bg-[#FFFDF7] border border-[#E6DEC8] rounded-lg p-2 pr-9 text-xs text-slate-900 outline-none focus:border-[#B8860B]"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    setEditingSecondaryAdminPass({
+                      ...editingSecondaryAdminPass,
+                      showPass: !editingSecondaryAdminPass.showPass
+                    })
+                  }
+                  aria-label={editingSecondaryAdminPass.showPass ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-800 p-1 rounded cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-base">
+                    {editingSecondaryAdminPass.showPass ? 'visibility_off' : 'visibility'}
+                  </span>
+                </button>
+              </div>
               <input
-                type="text"
+                type={editingSecondaryAdminPass.showPass ? 'text' : 'password'}
                 required
                 minLength={8}
                 maxLength={128}
-                placeholder="Nouveau mot de passe (8 car. min.)"
-                value={editingSecondaryAdminPass.newPass}
+                autoComplete="new-password"
+                disabled={Boolean(editingSecondaryAdminPass.busy)}
+                placeholder="Confirmer le nouveau mot de passe"
+                value={editingSecondaryAdminPass.confirmPass ?? ''}
                 onChange={(e) =>
                   setEditingSecondaryAdminPass({
                     ...editingSecondaryAdminPass,
-                    newPass: e.target.value
+                    confirmPass: e.target.value,
+                    error: null
                   })
                 }
-                className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs font-mono font-bold text-slate-900 outline-none focus:border-[#B8860B]"
+                className="w-full bg-[#FFFDF7] border border-[#E6DEC8] rounded-lg p-2 text-xs text-slate-900 outline-none focus:border-[#B8860B]"
               />
               <div className="flex gap-2">
                 <button
                   type="button"
+                  disabled={Boolean(editingSecondaryAdminPass.busy)}
                   onClick={() => setEditingSecondaryAdminPass(null)}
-                  className="flex-1 py-1.5 rounded-lg bg-slate-100 text-slate-700 font-bold text-xs cursor-pointer"
+                  className="flex-1 py-1.5 rounded-lg bg-[#FAF6EA] border border-[#E6DEC8] text-slate-700 font-bold text-xs cursor-pointer"
                 >
                   Annuler
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 py-1.5 rounded-lg admin-gold-cta text-white font-bold text-xs cursor-pointer shadow-2xs transition-colors"
+                  disabled={Boolean(editingSecondaryAdminPass.busy)}
+                  className="flex-1 py-1.5 rounded-lg admin-gold-cta text-[#3B2600] font-bold text-xs cursor-pointer shadow-2xs transition-colors"
                 >
-                  Enregistrer
+                  {editingSecondaryAdminPass.busy ? 'Enregistrement…' : 'Enregistrer'}
                 </button>
               </div>
             </form>
@@ -12841,7 +13025,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           MODAL: CONFIRMATION GÉNÉRIQUE
           ========================================================================= */}
       {confirmModal.isOpen && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fadeIn">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-[#2C2410]/25 backdrop-blur-xs animate-fadeIn">
           <div className="w-full max-w-sm bg-white rounded-2xl shadow-2xl p-4 space-y-3 border border-slate-200">
             <h3 className="font-syne text-sm font-bold text-slate-900">{confirmModal.title}</h3>
             <p className="text-xs text-slate-600">{confirmModal.message}</p>
@@ -12879,7 +13063,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           MODAL: SUPPRESSION PRODUIT PAR DESTINATION
           ========================================================================= */}
       {deleteProductTargetModal.isOpen && deleteProductTargetModal.product && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fadeIn">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-[#2C2410]/25 backdrop-blur-xs animate-fadeIn">
           <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl p-5 space-y-3.5 border border-slate-200">
             <div className="flex items-start justify-between gap-2">
               <div>
@@ -13041,7 +13225,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           MODAL: SUPPRESSION PAR DESTINATION (BOUTIQUES, FORMATIONS, INVESTISSEMENTS)
           ========================================================================= */}
       {deleteEntityModal.isOpen && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fadeIn">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-[#2C2410]/25 backdrop-blur-xs animate-fadeIn">
           <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl p-5 space-y-3.5 border border-slate-200">
             <div className="flex items-start justify-between gap-2">
               <div>
@@ -13160,7 +13344,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
       {/* MODAL: GESTION & SUPPRESSION DES GROUPES / FAMILLES */}
       {isAddGroupModalOpen && hasPerm('manage_products') && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fadeIn">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#2C2410]/25 backdrop-blur-xs animate-fadeIn">
           <div className="w-full max-w-lg bg-white rounded-2xl shadow-2xl p-5 space-y-4 border border-slate-200 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-100 pb-2">
               <div className="flex items-center gap-2">
@@ -13319,7 +13503,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 />
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl admin-gold-cta font-bold text-white text-xs cursor-pointer shadow-2xs shrink-0 flex items-center gap-1 transition-colors"
+                  className="px-4 py-2 rounded-xl admin-gold-cta font-bold text-[#3B2600] text-xs cursor-pointer shadow-2xs shrink-0 flex items-center gap-1 transition-colors"
                 >
                   <span className="material-symbols-outlined text-sm">add</span>
                   <span>Ajouter</span>
@@ -13341,7 +13525,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       )}
       {/* MODAL: REMISE À ZÉRO TOTALE AVEC SÉCURITÉ RENFORCÉE */}
       {isTotalResetModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-950/80 backdrop-blur-md animate-fadeIn">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-[#2C2410]/25 backdrop-blur-sm animate-fadeIn">
           <div className="w-full max-w-lg bg-white border-2 border-red-500 rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[95vh]">
             <div className="p-4 bg-red-600 text-white flex items-center justify-between">
               <div className="flex items-center gap-2.5">
@@ -13384,7 +13568,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       setIsTotalResetModalOpen(false);
                       setResetSuccessMessage(null);
                     }}
-                    className="w-full py-2.5 rounded-xl bg-slate-900 text-white font-bold text-xs uppercase cursor-pointer"
+                    className="w-full py-2.5 rounded-xl admin-gold-cta text-[#3B2600] font-bold text-xs uppercase cursor-pointer"
                   >
                     Fermer la Fenêtre
                   </button>
@@ -13463,7 +13647,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     <a
                       href="/api/admin/backup"
                       download="backup-electromen-securite.json"
-                      className="px-3 py-1.5 rounded-xl admin-gold-cta text-white font-bold text-xs flex items-center gap-1 cursor-pointer shrink-0 transition-colors shadow-2xs"
+                      className="px-3 py-1.5 rounded-xl admin-gold-cta text-[#3B2600] font-bold text-xs flex items-center gap-1 cursor-pointer shrink-0 transition-colors shadow-2xs"
                     >
                       <span className="material-symbols-outlined text-sm">download</span>
                       <span>Télécharger JSON</span>

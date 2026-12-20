@@ -266,10 +266,11 @@
   }
 }
 
-/* Scoped ELECTRO-MEN Gold Command Center shell refinements (/adp012 only) */
+/* Scoped ELECTRO-MEN Light Gold Command Center shell refinements (/adp012 only) */
 .admin-command-root {
   color-scheme: light;
   accent-color: #9e7308;
+  background-color: #fffdf7;
 }
 
 .admin-command-root button:focus-visible,
@@ -287,47 +288,58 @@
 }
 
 .admin-gold-cta {
-  background: linear-gradient(135deg, #c18f0f 0%, #966804 52%, #785002 100%);
-  color: #ffffff;
-  border: 1px solid #f2d272;
+  background: linear-gradient(135deg, #fceaa7 0%, #f2ce5e 52%, #e2b432 100%);
+  color: #3b2600;
+  border: 1px solid #c99714;
   box-shadow:
-    0 3px 10px rgba(135, 95, 3, 0.26),
-    inset 0 1px 0 rgba(255, 248, 214, 0.68),
-    0 0 0 1px rgba(212, 175, 55, 0.24);
+    0 3px 10px rgba(201, 151, 20, 0.22),
+    inset 0 1px 0 rgba(255, 252, 235, 0.92),
+    0 0 0 1px rgba(212, 175, 55, 0.2);
 }
 
 .admin-gold-cta:hover:not(:disabled) {
-  background: linear-gradient(135deg, #cf9d18 0%, #a37306 52%, #825602 100%);
-  border-color: #f7dc84;
+  background: linear-gradient(135deg, #fff1ba 0%, #f6d872 52%, #e9be41 100%);
+  color: #2c1c00;
+  border-color: #b8860b;
   box-shadow:
-    0 5px 16px rgba(184, 134, 11, 0.36),
-    inset 0 1px 0 rgba(255, 250, 224, 0.8),
-    0 0 0 1px rgba(235, 200, 103, 0.34);
+    0 5px 16px rgba(212, 175, 55, 0.34),
+    inset 0 1px 0 rgba(255, 253, 242, 0.96),
+    0 0 0 1px rgba(226, 180, 50, 0.32);
 }
 
 .admin-command-root button[class*="border-slate-"][class*="rounded-"]:not(:disabled),
 .admin-command-root button[class*="border-[#E"][class*="rounded-"]:not(:disabled) {
-  border-color: #d4af37;
+  border-color: #e6dec8;
   box-shadow:
-    0 1px 3px rgba(17, 19, 23, 0.04),
-    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 1px 3px rgba(108, 82, 15, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
     0 0 0 1px rgba(212, 175, 55, 0.14);
 }
 
 .admin-command-root button[class*="border-slate-"][class*="rounded-"]:hover:not(:disabled),
 .admin-command-root button[class*="border-[#E"][class*="rounded-"]:hover:not(:disabled) {
-  border-color: #e6c25a;
+  border-color: #d4af37;
   box-shadow:
-    0 3px 10px rgba(212, 175, 55, 0.22),
-    inset 0 1px 0 rgba(255, 250, 224, 0.88),
-    0 0 0 1px rgba(229, 193, 88, 0.26);
+    0 3px 10px rgba(212, 175, 55, 0.2),
+    inset 0 1px 0 rgba(255, 250, 224, 0.9),
+    0 0 0 1px rgba(229, 193, 88, 0.28);
 }
 
-.admin-command-root button[class*="bg-slate-900"]:not(:disabled),
-.admin-command-root button[class*="bg-slate-950"]:not(:disabled),
 .admin-command-root button[class*="bg-emerald-600"]:not(:disabled) {
-  border: 1px solid #e6c25a;
+  border: 1px solid #d4af37;
   box-shadow:
-    0 2px 10px rgba(212, 175, 55, 0.22),
+    0 2px 10px rgba(212, 175, 55, 0.2),
     inset 0 1px 0 rgba(255, 248, 214, 0.45);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-command-root *,
+  .admin-command-root *::before,
+  .admin-command-root *::after,
+  .admin-gold-cta {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

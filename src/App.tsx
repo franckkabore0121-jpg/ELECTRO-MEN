@@ -125,6 +125,17 @@ import {
   fetchJsonDeduplicated
 } from './utils/requestGuard.ts';
 import { sanitizeSafeNavigationUrl } from './utils/validation.ts';
+import {
+  adminApiDelete,
+  AdminApiError,
+  buildAdminAuthHeaders,
+  clearAdminSessionToken,
+  clearAllTombstones,
+  filterTombstonedEntities,
+  markEntityDeleted,
+  reconcileTombstones,
+  setAdminSessionToken
+} from './utils/adminApi.ts';
 
 const DEFAULT_PROFILE: InvestorProfile = {
   id: '#EM-INV-4541',
@@ -363,18 +374,18 @@ export default function App() {
     if (cachedGroups) {
       applyServerGroups(cachedGroups, false);
     }
-    const cachedBoutiques = loadOfflineBoutiques();
+    const cachedBoutiques = filterTombstonedEntities('boutiques', loadOfflineBoutiques());
     if (cachedBoutiques.length > 0) {
       setMarketplaceBoutiques(cachedBoutiques);
     }
     const cachedCourses = loadOfflineCourses();
-    if (cachedCourses !== null) setCourses(cachedCourses);
+    if (cachedCourses !== null) setCourses(filterTombstonedEntities('courses', cachedCourses));
     const cachedProjects = loadOfflineProjects();
-    if (cachedProjects !== null) setProjects(cachedProjects);
+    if (cachedProjects !== null) setProjects(filterTombstonedEntities('projects', cachedProjects));
     const cachedActivities = loadOfflineActivities();
-    if (cachedActivities !== null) setInvestorActivities(cachedActivities);
+    if (cachedActivities !== null) setInvestorActivities(filterTombstonedEntities('activities', cachedActivities));
     const cachedDocuments = loadOfflineDocuments();
-    if (cachedDocuments !== null) setInvestorDocuments(cachedDocuments);
+    if (cachedDocuments !== null) setInvestorDocuments(filterTombstonedEntities('documents', cachedDocuments));
     const cachedConfig = loadOfflineConfig();
     if (cachedConfig) {
       if (cachedConfig.heroVideoUrl) setHeroVideoUrl(cachedConfig.heroVideoUrl);
@@ -384,7 +395,7 @@ export default function App() {
       if (typeof cachedConfig.isInvestmentsOpen === 'boolean') setIsInvestmentsOpen(cachedConfig.isInvestmentsOpen);
     }
 
-    const cachedProducts = loadOfflineProducts();
+    const cachedProducts = filterTombstonedEntities('products', loadOfflineProducts());
     if (cachedProducts.length > 0) {
       setProducts(cachedProducts);
       setProductsLoadError(null);
@@ -441,10 +452,13 @@ export default function App() {
         setIsInvestmentsOpen(configData.isInvestmentsOpen);
       }
       if (Array.isArray(configData.boutiques) && configData.boutiques.length > 0) {
-        const normalizedBoutiques = configData.boutiques.map((b) => ({
-          ...b,
-          name: String(b.name || '').replace(/^ELECTRO-MEN\s*/i, '').trim()
-        }));
+        const normalizedBoutiques = reconcileTombstones(
+          'boutiques',
+          configData.boutiques.map((b) => ({
+            ...b,
+            name: String(b.name || '').replace(/^ELECTRO-MEN\s*/i, '').trim()
+          }))
+        );
         setMarketplaceBoutiques(normalizedBoutiques);
         saveOfflineBoutiques(normalizedBoutiques);
       }
@@ -476,12 +490,12 @@ export default function App() {
       }
 
       if (!forceRefresh && isCatalogCacheFresh()) {
-        const cached = loadOfflineProducts();
+        const cached = filterTombstonedEntities('products', loadOfflineProducts());
         if (cached.length > 0) {
           setProducts(cached);
           const cachedGroups = loadOfflineGroups();
           if (cachedGroups) applyServerGroups(cachedGroups, false);
-          const cachedBoutiques = loadOfflineBoutiques();
+          const cachedBoutiques = filterTombstonedEntities('boutiques', loadOfflineBoutiques());
           if (cachedBoutiques.length > 0) setMarketplaceBoutiques(cachedBoutiques);
           setProductsLoadError(null);
           setIsLoadingProducts(false);
@@ -526,40 +540,55 @@ export default function App() {
             (item: unknown): item is Product =>
               Boolean(item && typeof item === 'object' && !Array.isArray(item) && typeof (item as Product).id === 'string')
           );
-          const normalizedList = validRawProducts.map(normalizeClientProduct);
+          const normalizedList = reconcileTombstones(
+            'products',
+            validRawProducts.map(normalizeClientProduct)
+          );
           setProducts(normalizedList);
           saveOfflineProducts(normalizedList);
           setProductsLoadError(null);
           applyServerGroups(data.groups);
 
           if (Array.isArray(data.operations)) {
-            const validOps = data.operations.filter(
-              (op: unknown): op is InvestmentProject =>
-                Boolean(op && typeof op === 'object' && !Array.isArray(op) && typeof (op as InvestmentProject).id === 'string')
+            const validOps = reconcileTombstones(
+              'projects',
+              data.operations.filter(
+                (op: unknown): op is InvestmentProject =>
+                  Boolean(op && typeof op === 'object' && !Array.isArray(op) && typeof (op as InvestmentProject).id === 'string')
+              )
             );
             setProjects(validOps);
             saveOfflineProjects(validOps);
           }
           if (Array.isArray(data.courses)) {
-            const validCourses = data.courses.filter(
-              (course: unknown): course is Course =>
-                Boolean(course && typeof course === 'object' && !Array.isArray(course) && typeof (course as Course).id === 'string')
+            const validCourses = reconcileTombstones(
+              'courses',
+              data.courses.filter(
+                (course: unknown): course is Course =>
+                  Boolean(course && typeof course === 'object' && !Array.isArray(course) && typeof (course as Course).id === 'string')
+              )
             );
             setCourses(validCourses);
             saveOfflineCourses(validCourses);
           }
           if (Array.isArray(data.activities)) {
-            const validActivities = data.activities.filter(
-              (act: unknown): act is InvestorActivity =>
-                Boolean(act && typeof act === 'object' && !Array.isArray(act) && typeof (act as InvestorActivity).id === 'string')
+            const validActivities = reconcileTombstones(
+              'activities',
+              data.activities.filter(
+                (act: unknown): act is InvestorActivity =>
+                  Boolean(act && typeof act === 'object' && !Array.isArray(act) && typeof (act as InvestorActivity).id === 'string')
+              )
             );
             setInvestorActivities(validActivities);
             saveOfflineActivities(validActivities);
           }
           if (Array.isArray(data.documents)) {
-            const validDocuments = data.documents.filter(
-              (doc: unknown): doc is InvestorDocument =>
-                Boolean(doc && typeof doc === 'object' && !Array.isArray(doc) && typeof (doc as InvestorDocument).id === 'string')
+            const validDocuments = reconcileTombstones(
+              'documents',
+              data.documents.filter(
+                (doc: unknown): doc is InvestorDocument =>
+                  Boolean(doc && typeof doc === 'object' && !Array.isArray(doc) && typeof (doc as InvestorDocument).id === 'string')
+              )
             );
             setInvestorDocuments(validDocuments);
             saveOfflineDocuments(validDocuments);
@@ -781,6 +810,7 @@ export default function App() {
       setMarketplaceBoutiques(next);
       saveOfflineBoutiques(next);
       await persistMobileBoutiques(next, previous);
+      markEntityDeleted('boutiques', boutiqueId);
     }
 
     if (effectiveTargets.website) {
@@ -1246,19 +1276,18 @@ export default function App() {
 
   const handleDeleteCustomOrder = async (id: string): Promise<boolean> => {
     try {
-      const response = await fetch(withNoCacheParam(`/api/admin/custom-orders/${encodeURIComponent(id)}`), {
-        method: 'DELETE',
-        ...NO_CACHE_FETCH_INIT
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok || !data.success) {
-        alert(data.error || 'Suppression impossible.');
-        return false;
-      }
+      await adminApiDelete(`/api/admin/custom-orders/${encodeURIComponent(id)}`);
+      markEntityDeleted('customOrders', id);
       setCustomOrders((prev) => prev.filter((item) => item.id !== id));
       return true;
-    } catch {
-      alert('Erreur réseau lors de la suppression de la commande.');
+    } catch (err) {
+      const msg =
+        err instanceof AdminApiError
+          ? `${err.message}${err.status > 0 ? ` (HTTP ${err.status})` : ''}`
+          : err instanceof Error
+            ? err.message
+            : 'Erreur réseau lors de la suppression de la commande.';
+      alert(msg);
       return false;
     }
   };
@@ -1396,6 +1425,7 @@ export default function App() {
         const data = await response.json();
         if (!active) return;
         if (!response.ok || !data.valid || !data.user) {
+          clearAdminSessionToken();
           setCurrentAdminRole(null);
           setCurrentAdminName('');
           setCurrentAdminPermissions([]);
@@ -2101,6 +2131,7 @@ export default function App() {
           withNoCacheParam(url),
           {
             ...NO_CACHE_FETCH_INIT,
+            headers: buildAdminAuthHeaders(NO_CACHE_FETCH_INIT.headers as Record<string, string>),
             signal,
             timeoutMs: 7500
           }
@@ -2120,16 +2151,15 @@ export default function App() {
           method: 'POST',
           cache: 'no-store',
           credentials: 'same-origin',
-          headers: {
-            'Content-Type': 'application/json',
-            'Cache-Control': 'no-cache, no-store, must-revalidate',
-            Pragma: 'no-cache'
-          },
+          headers: buildAdminAuthHeaders({
+            'Content-Type': 'application/json'
+          }),
           body: JSON.stringify({})
         });
         const data = await res.json();
         if (!active) return;
         if (!res.ok || !data.valid || !data.user) {
+          clearAdminSessionToken();
           setCurrentAdminRole(null);
           setCurrentAdminName('');
           setCurrentAdminPermissions([]);
@@ -2273,26 +2303,29 @@ export default function App() {
         hydrateFromOfflineCache();
       }
       if (adminOperationData && Array.isArray(adminOperationData.operations)) {
-        setProjects(adminOperationData.operations);
-        saveOfflineProjects(adminOperationData.operations);
+        const cleanOps = reconcileTombstones('projects', adminOperationData.operations);
+        setProjects(cleanOps);
+        saveOfflineProjects(cleanOps);
       }
 
       if (adminAuditData && Array.isArray(adminAuditData.auditLogs)) {
-        setAuditLogs(adminAuditData.auditLogs);
+        setAuditLogs(reconcileTombstones('auditLogs', adminAuditData.auditLogs));
       }
       if (adminSubscriptionsData && Array.isArray(adminSubscriptionsData.subscriptions)) {
-        setSubscriptions(adminSubscriptionsData.subscriptions);
+        setSubscriptions(reconcileTombstones('subscriptions', adminSubscriptionsData.subscriptions));
       }
       if (adminCustomOrdersData && Array.isArray(adminCustomOrdersData.orders)) {
-        setCustomOrders(adminCustomOrdersData.orders);
+        setCustomOrders(reconcileTombstones('customOrders', adminCustomOrdersData.orders));
       }
       if (adminCoursesData && Array.isArray(adminCoursesData.courses)) {
-        setAdminCoursesList(adminCoursesData.courses);
+        setAdminCoursesList(reconcileTombstones('courses', adminCoursesData.courses));
       } else if (!canReadAdminCourses) {
         setAdminCoursesList(null);
       }
       if (adminCourseEnrollmentsData && Array.isArray(adminCourseEnrollmentsData.enrollments)) {
-        setAdminCourseEnrollments(adminCourseEnrollmentsData.enrollments);
+        setAdminCourseEnrollments(
+          reconcileTombstones('courseEnrollments', adminCourseEnrollmentsData.enrollments)
+        );
       } else if (!canReadAdminCourseEnrollments) {
         setAdminCourseEnrollments([]);
       }
@@ -2310,7 +2343,9 @@ export default function App() {
 
       if (messagesData) {
         if (Array.isArray(messagesData.messages)) {
-          setInvestorMessages(messagesData.messages.map(normalizeServerMessage));
+          setInvestorMessages(
+            reconcileTombstones('messages', messagesData.messages.map(normalizeServerMessage))
+          );
         }
         if (typeof messagesData.isInvestorChatOpen === 'boolean') {
           setIsInvestorChatOpen(messagesData.isInvestorChatOpen);
@@ -2318,11 +2353,18 @@ export default function App() {
       }
 
       if (profitDistributionsData && Array.isArray(profitDistributionsData.distributions)) {
-        setProfitDistributions(profitDistributionsData.distributions.map(normalizeServerDistribution));
+        setProfitDistributions(
+          reconcileTombstones(
+            'profitDistributions',
+            profitDistributionsData.distributions.map(normalizeServerDistribution)
+          )
+        );
       }
 
       if (adminFundData) {
-        if (Array.isArray(adminFundData.fundRequests)) setFundRequests(adminFundData.fundRequests);
+        if (Array.isArray(adminFundData.fundRequests)) {
+          setFundRequests(reconcileTombstones('fundRequests', adminFundData.fundRequests));
+        }
         if (Array.isArray(adminFundData.transactions)) setTransactions(adminFundData.transactions);
       } else if (investorWalletData) {
         if (investorWalletData.wallet && currentProfile?.email) {
@@ -2854,14 +2896,8 @@ export default function App() {
 
     if (effectiveTargets.mobile) {
       try {
-        const res = await fetch(withNoCacheParam(`/api/admin/products/${encodeURIComponent(id)}`), {
-          method: 'DELETE',
-          ...NO_CACHE_FETCH_INIT
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || data.success === false) {
-          throw new Error(data.error || 'Suppression du produit refusée par le serveur.');
-        }
+        await adminApiDelete(`/api/admin/products/${encodeURIComponent(id)}`);
+        markEntityDeleted('products', id);
         setProducts((prev) => {
           const next = prev.filter((p) => p.id !== id);
           saveOfflineProducts(next);
@@ -2870,6 +2906,11 @@ export default function App() {
         setSelectedProduct((prev) => (prev?.id === id ? null : prev));
         invalidateCatalogCache();
       } catch (err) {
+        if (err instanceof AdminApiError) {
+          throw new Error(
+            `${err.message}${err.status > 0 ? ` (HTTP ${err.status})` : ''}`
+          );
+        }
         if (err instanceof Error && err.message) {
           throw err;
         }
@@ -3187,14 +3228,8 @@ export default function App() {
 
     if (effectiveTargets.mobile) {
       try {
-        const res = await fetch(withNoCacheParam(`/api/admin/courses/${encodeURIComponent(id)}`), {
-          method: 'DELETE',
-          ...NO_CACHE_FETCH_INIT
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || data.success === false) {
-          throw new Error(data.error || 'Suppression de la formation refusée par le serveur principal.');
-        }
+        await adminApiDelete(`/api/admin/courses/${encodeURIComponent(id)}`);
+        markEntityDeleted('courses', id);
         setCourses((prev) => {
           const next = prev.filter((c) => c.id !== id);
           saveOfflineCourses(next);
@@ -3203,6 +3238,9 @@ export default function App() {
         setAdminCoursesList((prev) => (prev ? prev.filter((c) => c.id !== id) : prev));
         invalidateCatalogCache();
       } catch (err) {
+        if (err instanceof AdminApiError) {
+          throw new Error(`${err.message}${err.status > 0 ? ` (HTTP ${err.status})` : ''}`);
+        }
         if (err instanceof Error && err.message) throw err;
         throw new Error('Erreur réseau lors de la suppression de la formation.');
       }
@@ -3284,20 +3322,17 @@ export default function App() {
 
   const handleAdminDeleteCourseEnrollment = async (id: string): Promise<boolean> => {
     try {
-      const res = await fetch(withNoCacheParam(`/api/admin/course-enrollments/${encodeURIComponent(id)}`), {
-        method: 'DELETE',
-        ...NO_CACHE_FETCH_INIT
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.success) {
-        alert(data.error || 'Suppression impossible.');
-        return false;
-      }
+      await adminApiDelete(`/api/admin/course-enrollments/${encodeURIComponent(id)}`);
+      markEntityDeleted('courseEnrollments', id);
       setAdminCourseEnrollments((prev) => prev.filter((e) => e.id !== id));
       setUserCourseEnrollments((prev) => prev.filter((e) => e.id !== id));
       return true;
-    } catch {
-      alert('Erreur réseau lors de la suppression de l’inscription.');
+    } catch (err) {
+      const msg =
+        err instanceof AdminApiError
+          ? `${err.message}${err.status > 0 ? ` (HTTP ${err.status})` : ''}`
+          : 'Erreur réseau lors de la suppression de l’inscription.';
+      alert(msg);
       return false;
     }
   };
@@ -3716,19 +3751,16 @@ export default function App() {
 
   const handleAdminDeleteInvestor = async (investorId: string): Promise<boolean> => {
     try {
-      const res = await fetch(withNoCacheParam(`/api/admin/investors/${encodeURIComponent(investorId)}`), {
-        method: 'DELETE',
-        ...NO_CACHE_FETCH_INIT
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || data.success === false) {
-        alert(data.error || 'Suppression de l’investisseur refusée par le serveur.');
-        return false;
-      }
+      await adminApiDelete(`/api/admin/investors/${encodeURIComponent(investorId)}`);
+      markEntityDeleted('investors', investorId);
       setRegisteredInvestors((prev) => prev.filter((inv) => inv.id !== investorId));
       return true;
-    } catch {
-      alert('Erreur réseau lors de la suppression de l’investisseur.');
+    } catch (err) {
+      const msg =
+        err instanceof AdminApiError
+          ? `${err.message}${err.status > 0 ? ` (HTTP ${err.status})` : ''}`
+          : 'Erreur réseau lors de la suppression de l’investisseur.';
+      alert(msg);
       return false;
     }
   };
@@ -3872,38 +3904,32 @@ export default function App() {
 
   const handleAdminDeleteSubscription = async (subId: string): Promise<boolean> => {
     try {
-      const res = await fetch(withNoCacheParam(`/api/admin/subscriptions/${encodeURIComponent(subId)}`), {
-        method: 'DELETE',
-        ...NO_CACHE_FETCH_INIT
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || data.success === false) {
-        alert(data.error || 'Suppression de la souscription refusée.');
-        return false;
-      }
+      await adminApiDelete(`/api/admin/subscriptions/${encodeURIComponent(subId)}`);
+      markEntityDeleted('subscriptions', subId);
       setSubscriptions((prev) => prev.filter((s) => s.id !== subId));
       return true;
-    } catch {
-      alert('Erreur réseau lors de la suppression de la souscription.');
+    } catch (err) {
+      const msg =
+        err instanceof AdminApiError
+          ? `${err.message}${err.status > 0 ? ` (HTTP ${err.status})` : ''}`
+          : 'Erreur réseau lors de la suppression de la souscription.';
+      alert(msg);
       return false;
     }
   };
 
   const handleAdminDeleteFundRequest = async (reqId: string): Promise<boolean> => {
     try {
-      const res = await fetch(withNoCacheParam(`/api/admin/fund-requests/${encodeURIComponent(reqId)}`), {
-        method: 'DELETE',
-        ...NO_CACHE_FETCH_INIT
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || data.success === false) {
-        alert(data.error || 'Suppression de la demande refusée.');
-        return false;
-      }
+      await adminApiDelete(`/api/admin/fund-requests/${encodeURIComponent(reqId)}`);
+      markEntityDeleted('fundRequests', reqId);
       setFundRequests((prev) => prev.filter((r) => r.id !== reqId));
       return true;
-    } catch {
-      alert('Erreur réseau lors de la suppression de la demande.');
+    } catch (err) {
+      const msg =
+        err instanceof AdminApiError
+          ? `${err.message}${err.status > 0 ? ` (HTTP ${err.status})` : ''}`
+          : 'Erreur réseau lors de la suppression de la demande.';
+      alert(msg);
       return false;
     }
   };
@@ -3927,14 +3953,8 @@ export default function App() {
 
     if (effectiveTargets.mobile) {
       try {
-        const res = await fetch(withNoCacheParam(`/api/admin/operations/${encodeURIComponent(projectId)}`), {
-          method: 'DELETE',
-          ...NO_CACHE_FETCH_INIT
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || data.success === false) {
-          throw new Error(data.error || 'Suppression de l’opération refusée.');
-        }
+        await adminApiDelete(`/api/admin/operations/${encodeURIComponent(projectId)}`);
+        markEntityDeleted('projects', projectId);
         setProjects((prev) => {
           const next = prev.filter((p) => p.id !== projectId);
           saveOfflineProjects(next);
@@ -3942,6 +3962,9 @@ export default function App() {
         });
         invalidateCatalogCache();
       } catch (err) {
+        if (err instanceof AdminApiError) {
+          throw new Error(`${err.message}${err.status > 0 ? ` (HTTP ${err.status})` : ''}`);
+        }
         if (err instanceof Error && err.message) throw err;
         throw new Error('Erreur réseau lors de la suppression de l’opération.');
       }
@@ -3957,38 +3980,32 @@ export default function App() {
 
   const handleAdminDeleteProfitDistribution = async (distId: string): Promise<boolean> => {
     try {
-      const res = await fetch(withNoCacheParam(`/api/admin/profit-distributions/${encodeURIComponent(distId)}`), {
-        method: 'DELETE',
-        ...NO_CACHE_FETCH_INIT
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || data.success === false) {
-        alert(data.error || 'Suppression de la distribution refusée.');
-        return false;
-      }
+      await adminApiDelete(`/api/admin/profit-distributions/${encodeURIComponent(distId)}`);
+      markEntityDeleted('profitDistributions', distId);
       setProfitDistributions((prev) => prev.filter((d) => d.id !== distId));
       return true;
-    } catch {
-      alert('Erreur réseau lors de la suppression de la distribution.');
+    } catch (err) {
+      const msg =
+        err instanceof AdminApiError
+          ? `${err.message}${err.status > 0 ? ` (HTTP ${err.status})` : ''}`
+          : 'Erreur réseau lors de la suppression de la distribution.';
+      alert(msg);
       return false;
     }
   };
 
   const handleAdminDeleteInvestorMessage = async (msgId: string): Promise<boolean> => {
     try {
-      const res = await fetch(withNoCacheParam(`/api/admin/messages/${encodeURIComponent(msgId)}`), {
-        method: 'DELETE',
-        ...NO_CACHE_FETCH_INIT
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || data.success === false) {
-        alert(data.error || 'Suppression du message refusée.');
-        return false;
-      }
+      await adminApiDelete(`/api/admin/messages/${encodeURIComponent(msgId)}`);
+      markEntityDeleted('messages', msgId);
       setInvestorMessages((prev) => prev.filter((m) => m.id !== msgId));
       return true;
-    } catch {
-      alert('Erreur réseau lors de la suppression du message.');
+    } catch (err) {
+      const msg =
+        err instanceof AdminApiError
+          ? `${err.message}${err.status > 0 ? ` (HTTP ${err.status})` : ''}`
+          : 'Erreur réseau lors de la suppression du message.';
+      alert(msg);
       return false;
     }
   };
@@ -4145,41 +4162,34 @@ export default function App() {
   // Audit Logs Deletion Handlers
   const handleAdminDeleteAuditLog = async (logId: string): Promise<boolean> => {
     try {
-      const res = await fetch(withNoCacheParam(`/api/admin/audit-logs/${encodeURIComponent(logId)}`), {
-        method: 'DELETE',
-        ...NO_CACHE_FETCH_INIT
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || data.success === false) {
-        alert(data.error || 'Suppression de la ligne d’audit refusée.');
-        return false;
-      }
+      await adminApiDelete(`/api/admin/audit-logs/${encodeURIComponent(logId)}`);
+      markEntityDeleted('auditLogs', logId);
       setAuditLogs((prev) => prev.filter((l) => l.id !== logId));
       return true;
-    } catch {
-      alert('Erreur réseau lors de la suppression de l’audit.');
+    } catch (err) {
+      const msg =
+        err instanceof AdminApiError
+          ? `${err.message}${err.status > 0 ? ` (HTTP ${err.status})` : ''}`
+          : 'Erreur réseau lors de la suppression de l’audit.';
+      alert(msg);
       return false;
     }
   };
 
   const handleAdminClearAuditLogs = async (): Promise<boolean> => {
     try {
-      const res = await fetch(withNoCacheParam('/api/admin/audit-logs'), {
-        method: 'DELETE',
-        ...NO_CACHE_FETCH_INIT
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || data.success === false) {
-        alert(data.error || 'Suppression du journal d’audit refusée.');
-        return false;
-      }
+      await adminApiDelete('/api/admin/audit-logs');
       setAuditLogs([]);
       try {
         localStorage.removeItem('electromen_audit_logs');
       } catch {}
       return true;
-    } catch {
-      alert('Erreur réseau lors de la purge de l’audit.');
+    } catch (err) {
+      const msg =
+        err instanceof AdminApiError
+          ? `${err.message}${err.status > 0 ? ` (HTTP ${err.status})` : ''}`
+          : 'Erreur réseau lors de la purge de l’audit.';
+      alert(msg);
       return false;
     }
   };
@@ -4275,14 +4285,8 @@ export default function App() {
 
     if (effectiveTargets.mobile) {
       try {
-        const res = await fetch(withNoCacheParam(`/api/admin/activities/${encodeURIComponent(actId)}`), {
-          method: 'DELETE',
-          ...NO_CACHE_FETCH_INIT
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || data.success === false) {
-          throw new Error(data.error || 'Suppression de l’activité refusée.');
-        }
+        await adminApiDelete(`/api/admin/activities/${encodeURIComponent(actId)}`);
+        markEntityDeleted('activities', actId);
         setInvestorActivities((prev) => {
           const next = prev.filter((a) => a.id !== actId);
           saveOfflineActivities(next);
@@ -4290,6 +4294,9 @@ export default function App() {
         });
         invalidateCatalogCache();
       } catch (err) {
+        if (err instanceof AdminApiError) {
+          throw new Error(`${err.message}${err.status > 0 ? ` (HTTP ${err.status})` : ''}`);
+        }
         if (err instanceof Error && err.message) throw err;
         throw new Error('Erreur réseau lors de la suppression de l’activité.');
       }
@@ -4393,14 +4400,8 @@ export default function App() {
 
     if (effectiveTargets.mobile) {
       try {
-        const res = await fetch(withNoCacheParam(`/api/admin/documents/${encodeURIComponent(docId)}`), {
-          method: 'DELETE',
-          ...NO_CACHE_FETCH_INIT
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || data.success === false) {
-          throw new Error(data.error || 'Suppression du document refusée.');
-        }
+        await adminApiDelete(`/api/admin/documents/${encodeURIComponent(docId)}`);
+        markEntityDeleted('documents', docId);
         setInvestorDocuments((prev) => {
           const next = prev.filter((d) => d.id !== docId);
           saveOfflineDocuments(next);
@@ -4408,6 +4409,9 @@ export default function App() {
         });
         invalidateCatalogCache();
       } catch (err) {
+        if (err instanceof AdminApiError) {
+          throw new Error(`${err.message}${err.status > 0 ? ` (HTTP ${err.status})` : ''}`);
+        }
         if (err instanceof Error && err.message) throw err;
         throw new Error('Erreur réseau lors de la suppression du document.');
       }
@@ -4431,6 +4435,7 @@ export default function App() {
       });
     } catch {}
 
+    clearAllTombstones();
     invalidateCatalogCache();
     saveOfflineProducts([]);
     saveOfflineProjects([]);
@@ -4475,6 +4480,7 @@ export default function App() {
         credentials: 'same-origin'
       });
       if (!response.ok) throw new Error('Déconnexion refusée');
+      clearAdminSessionToken();
       setCurrentAdminRole(null);
       setCurrentAdminName('');
       setCurrentAdminPermissions([]);
@@ -4666,7 +4672,7 @@ export default function App() {
         body: JSON.stringify(payload)
       });
       const rawText = await res.text().catch(() => '');
-      let data: { success?: boolean; user?: any; customAdminUrl?: string; adminUrlVersion?: number; error?: string } | null = null;
+      let data: { success?: boolean; user?: any; token?: string; customAdminUrl?: string; adminUrlVersion?: number; error?: string } | null = null;
       if (rawText) {
         try {
           data = JSON.parse(rawText);
@@ -4684,6 +4690,9 @@ export default function App() {
                 : 'Identifiants administrateur incorrects.')
         );
         return;
+      }
+      if (data.token) {
+        setAdminSessionToken(data.token);
       }
       setCurrentAdminRole(data.user.role);
       setCurrentAdminName(data.user.name);
