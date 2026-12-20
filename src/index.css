@@ -221,6 +221,35 @@
               color 180ms ease;
 }
 
+/* Frameless ultra-sharp product image reveal & hover float */
+.product-img-reveal {
+  opacity: 0;
+  transform: scale(0.965);
+  transition: opacity 420ms cubic-bezier(0.22, 1, 0.36, 1),
+              transform 500ms cubic-bezier(0.22, 1, 0.36, 1),
+              filter 420ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, transform;
+}
+
+.product-img-reveal.is-loaded {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.product-img-stage {
+  background-color: transparent;
+}
+
+.product-img-stage .product-img-reveal.is-loaded {
+  filter: drop-shadow(0 6px 14px rgba(44, 36, 16, 0.08));
+}
+
+.group:hover .product-img-stage .product-img-reveal.is-loaded,
+.product-img-stage:hover .product-img-reveal.is-loaded {
+  transform: translateY(-2px) scale(1.05);
+  filter: drop-shadow(0 12px 20px rgba(184, 134, 11, 0.18));
+}
+
 @media (prefers-reduced-motion: reduce) {
   button,
   .btn-gold-prestige,
@@ -228,7 +257,8 @@
   .btn-gold-obsidian,
   .btn-gold-whatsapp,
   .boutique-card-hover,
-  .boutique-filter-chip {
+  .boutique-filter-chip,
+  .product-img-reveal {
     transition-duration: 0.01ms;
   }
 
@@ -238,11 +268,19 @@
     transform: none;
   }
 
+  .product-img-reveal {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+
   .btn-gold-prestige:hover:not(:disabled),
   .btn-gold-secondary:hover:not(:disabled),
   .btn-gold-obsidian:hover:not(:disabled),
   .btn-gold-whatsapp:hover:not(:disabled),
   .boutique-card-hover:hover,
+  .group:hover .product-img-stage .product-img-reveal.is-loaded,
+  .product-img-stage:hover .product-img-reveal.is-loaded,
   button:active:not(:disabled),
   .btn-gold-prestige:active:not(:disabled) {
     transform: none;

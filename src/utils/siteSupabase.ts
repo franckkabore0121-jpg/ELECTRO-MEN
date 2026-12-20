@@ -897,7 +897,12 @@ export function normalizeSiteSupabaseProductRow(raw: unknown): Product | null {
 
   const product: Product = {
     id,
-    ref: typeof rawRefValue === 'string' && rawRefValue.trim() ? rawRefValue.trim() : id.toUpperCase(),
+    ref:
+      typeof rawRefValue === 'string' &&
+      rawRefValue.trim() &&
+      rawRefValue.trim().toUpperCase() !== 'SKU-ND'
+        ? rawRefValue.trim()
+        : '',
     name,
     ...(typeof source.brand === 'string' && source.brand.trim() ? { brand: source.brand.trim() } : {}),
     ...(typeof source.badge === 'string' && source.badge.trim() ? { badge: source.badge.trim() } : {}),

@@ -8,7 +8,7 @@ import {
   getStockStatusLabel
 } from '../data/mockData.ts';
 import { buildBoutiqueWhatsAppUrl } from '../utils/whatsapp.ts';
-import { formatProductTitle } from '../utils/productFormat.ts';
+import { formatProductTitle, getRealProductRef } from '../utils/productFormat.ts';
 import { useDebouncedValue } from '../utils/requestGuard.ts';
 import { ProductImage } from './ProductImage.tsx';
 
@@ -386,11 +386,11 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
                     className="relative w-36 sm:w-44 shrink-0 rounded-2xl bg-white border border-[#E6DEC8] hover:border-[#D4AF37] p-2.5 shadow-2xs hover:shadow-md transition-all flex flex-col justify-between group cursor-pointer"
                   >
                     <div className="space-y-1.5">
-                      <div className="aspect-square rounded-xl overflow-hidden bg-slate-50 border border-[#ECE6D6] p-2 flex items-center justify-center">
+                      <div className="aspect-square overflow-hidden flex items-center justify-center product-img-stage">
                         <ProductImage
                           product={p}
                           alt={displayTitle}
-                          className="max-h-full max-w-full object-contain group-hover:scale-105 transition-transform"
+                          className="max-h-full max-w-full object-contain"
                         />
                       </div>
 
@@ -537,20 +537,20 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
                   className="rounded-2xl bg-white border border-[#E6DEC8] hover:border-[#D4AF37] p-2.5 sm:p-3 shadow-2xs hover:shadow-md transition-all duration-200 flex flex-col justify-between group"
                 >
                   <div className="space-y-2">
-                    {/* Image avec Badge & Drapeau */}
+                    {/* Image libre sans cadre */}
                     <div
                       onClick={() => onSelectProduct(p)}
-                      className="aspect-square rounded-xl overflow-hidden bg-slate-50 border border-[#ECE6D6] p-2 flex items-center justify-center cursor-pointer relative"
+                      className="aspect-square overflow-hidden flex items-center justify-center cursor-pointer relative product-img-stage"
                     >
                       <ProductImage
                         product={p}
                         alt={displayTitle}
-                        className="max-h-full max-w-full object-contain group-hover:scale-105 transition-transform"
+                        className="max-h-full max-w-full object-contain"
                       />
 
-                      {/* Badges sur l'image */}
+                      {/* Badges sur l'image (uniquement si définis par l'admin) */}
                       {p.isFeaturedOnHome || p.isPremium ? (
-                        <span className="absolute top-1 left-1 text-[7.5px] font-bold text-slate-950 bg-[#d4af37] px-1 py-0.5 rounded shadow-2xs uppercase">
+                        <span className="absolute top-1 left-1 text-[7.5px] font-bold text-[#2E1E00] bg-[#d4af37] px-1 py-0.5 rounded shadow-2xs uppercase">
                           👑 Premium
                         </span>
                       ) : p.isPromo ? (
@@ -561,11 +561,11 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
                         <span className="absolute top-1 left-1 text-[7.5px] font-extrabold text-[#2E1E00] bg-[#F2D272] border border-[#D4AF37] px-1 py-0.5 rounded shadow-2xs uppercase">
                           ⚡ Neuf
                         </span>
-                      ) : (
-                        <span className="absolute top-1 left-1 text-[7.5px] font-mono font-bold text-slate-700 bg-white/95 px-1 py-0.2 rounded border border-slate-200 uppercase shadow-2xs">
-                          {p.domain === 'electronique' ? 'Électro' : p.domain === 'electrotechnique' ? 'Électrotech' : 'Info'}
+                      ) : p.badge?.trim() ? (
+                        <span className="absolute top-1 left-1 text-[7.5px] font-bold text-[#3B2600] bg-[#FAF7EE] px-1 py-0.5 rounded uppercase shadow-2xs">
+                          {p.badge.trim()}
                         </span>
-                      )}
+                      ) : null}
 
                       {/* Badge pourcentage de réduction si prix barré supérieur */}
                       {safeOldPrice > safePrice && safeOldPrice > 0 && (
@@ -833,18 +833,19 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
                     className="py-2.5 flex items-center justify-between gap-3 hover:bg-slate-50 px-2 rounded-lg transition-colors"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <div className="w-9 h-9 rounded-lg bg-slate-100 border border-slate-200 overflow-hidden shrink-0 flex items-center justify-center">
+                      <div className="w-9 h-9 overflow-hidden shrink-0 flex items-center justify-center product-img-stage">
                         <ProductImage
                           product={prod}
                           alt={displayTitle}
                           compact
-                          className="w-full h-full object-cover"
+                          className="w-full h-full object-contain"
                         />
                       </div>
                       <div className="min-w-0">
                         <div className="font-bold text-xs text-slate-900 truncate">{displayTitle}</div>
                         <div className="text-[10px] text-slate-500 font-mono tabular-nums">
-                          {prod.ref} · {Number(prod.price || 0).toLocaleString('fr-FR')} FCFA
+                          {getRealProductRef(prod.ref) ? `${getRealProductRef(prod.ref)} · ` : ''}
+                          {Number(prod.price || 0).toLocaleString('fr-FR')} FCFA
                         </div>
                       </div>
                     </div>

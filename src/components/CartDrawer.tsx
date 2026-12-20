@@ -5,7 +5,7 @@ import {
   DeliveryZone,
   DELIVERY_ZONES
 } from '../data/mockData.ts';
-import { formatProductTitle } from '../utils/productFormat.ts';
+import { formatProductTitle, getRealProductRef } from '../utils/productFormat.ts';
 import { ProductImage } from './ProductImage.tsx';
 
 interface CartDrawerProps {
@@ -151,7 +151,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       if (!it?.product) return;
       const unitPrice = Number(it.product.price) || 0;
       const qty = Math.max(1, Number(it.quantity) || 1);
-      orderText += `${idx + 1}. ${formatProductTitle(it.product.name)} (Réf: ${it.product.ref})\n   Qté: ${qty} × ${unitPrice.toLocaleString('fr-FR')} F = ${(unitPrice * qty).toLocaleString('fr-FR')} FCFA\n`;
+      const itemRef = getRealProductRef(it.product.ref);
+      orderText += `${idx + 1}. ${formatProductTitle(it.product.name)}${itemRef ? ` (Réf: ${itemRef})` : ''}\n   Qté: ${qty} × ${unitPrice.toLocaleString('fr-FR')} F = ${(unitPrice * qty).toLocaleString('fr-FR')} FCFA\n`;
     });
 
     orderText += `\n*RÉCAPITULATIF FINANCIER :*\n`;
@@ -382,7 +383,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                     key={it.product.id}
                     className="p-3 rounded-xl bg-slate-50 border border-[#E6DEC8] flex gap-3 items-center justify-between shadow-xs"
                   >
-                    <div className="w-13 h-13 rounded-lg bg-white border border-slate-200 p-1 flex items-center justify-center shrink-0 overflow-hidden">
+                    <div className="w-13 h-13 flex items-center justify-center shrink-0 overflow-hidden product-img-stage">
                       <ProductImage
                         product={it.product}
                         alt={displayTitle}
@@ -395,9 +396,11 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                       <h4 className="text-xs text-slate-900 font-bold truncate">
                         {displayTitle}
                       </h4>
-                      <p className="text-[10px] text-slate-500 font-mono">
-                        RÉF : {it.product.ref}
-                      </p>
+                      {getRealProductRef(it.product.ref) && (
+                        <p className="text-[10px] text-slate-500 font-mono">
+                          RÉF : {getRealProductRef(it.product.ref)}
+                        </p>
+                      )}
                       <span className="text-xs text-[#9A6F07] font-extrabold tabular-nums">
                         {unitPrice.toLocaleString('fr-FR')} FCFA
                       </span>

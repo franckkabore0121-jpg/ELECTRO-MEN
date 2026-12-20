@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { PROJECTS, Product, Course, InvestmentProject } from '../data/mockData.ts';
-import { formatProductTitle } from '../utils/productFormat.ts';
+import { formatProductTitle, getRealProductRef } from '../utils/productFormat.ts';
 import { ProductImage } from './ProductImage.tsx';
 
 interface SearchModalProps {
@@ -203,7 +203,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                       className="p-3 rounded-xl bg-slate-50 border border-slate-200 hover:border-amber-400 hover:shadow-xs flex items-center justify-between cursor-pointer group transition-all"
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-11 h-11 rounded-lg bg-white border border-slate-200 p-1 flex items-center justify-center shrink-0 overflow-hidden">
+                        <div className="w-11 h-11 flex items-center justify-center shrink-0 overflow-hidden product-img-stage">
                           <ProductImage
                             product={p}
                             alt={displayTitle}
@@ -222,7 +222,9 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                             }`}>
                               {isElectrotech ? 'Électrotechnique' : isInfo ? 'Informatique' : 'Électronique'}
                             </span>
-                            <span className="text-[10px] text-slate-400 font-mono">RÉF : {p.ref}</span>
+                            {getRealProductRef(p.ref) && (
+                              <span className="text-[10px] text-slate-400 font-mono">RÉF : {getRealProductRef(p.ref)}</span>
+                            )}
                           </div>
                           <h4 className="text-[13px] text-slate-900 font-bold group-hover:text-amber-700 transition-colors truncate">
                             {displayTitle}

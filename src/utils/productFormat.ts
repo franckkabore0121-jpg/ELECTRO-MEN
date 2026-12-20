@@ -123,6 +123,17 @@ export function withNoCacheParam(url: string, timestamp: number = Date.now()): s
   return hash ? `${busted}#${hash}` : busted;
 }
 
+export function getRealProductRef(ref: unknown): string {
+  if (typeof ref !== 'string') return '';
+  const trimmed = ref.trim();
+  if (!trimmed) return '';
+  const upper = trimmed.toUpperCase();
+  if (upper === 'SKU-ND' || upper === 'N/A' || upper === 'NA' || trimmed === '-' || trimmed === '—') {
+    return '';
+  }
+  return trimmed;
+}
+
 export function formatProductTitle(rawTitle: unknown): string {
   if (rawTitle === null || rawTitle === undefined) return '';
   const collapsed = String(rawTitle).replace(/\s+/g, ' ').trim();

@@ -2828,7 +2828,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       id: targetId,
       name: formattedName,
       brand: newProdBrand.trim() || undefined,
-      ref: newProdRef.trim() || targetId.toUpperCase(),
+      ref: newProdRef.trim(),
       domain: newProdDomain,
       subGroup: subGroupKey,
       category: categoryKey,
@@ -5688,8 +5688,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                           </div>
 
                           <div className="text-[11px] text-slate-500 mt-1 flex flex-wrap items-center gap-2">
-                            <span className="font-mono text-slate-700 font-semibold">{prod.ref}</span>
-                            <span>•</span>
+                            {prod.ref?.trim() && (
+                              <>
+                                <span className="font-mono text-slate-700 font-semibold">{prod.ref.trim()}</span>
+                                <span>•</span>
+                              </>
+                            )}
                             <span className="font-bold text-[#8A6304] tabular-nums">
                               {Number(prod.price || 0).toLocaleString('fr-FR')} FCFA
                             </span>
@@ -13072,8 +13076,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   Produit :{' '}
                   <span className="font-bold text-slate-900">
                     {formatProductTitle(deleteProductTargetModal.product.name)}
-                  </span>{' '}
-                  ({deleteProductTargetModal.product.ref})
+                  </span>
+                  {deleteProductTargetModal.product.ref?.trim() ? ` (${deleteProductTargetModal.product.ref.trim()})` : ''}
                 </p>
               </div>
               <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#FBF7EC] text-[#7A5403] border border-[#E5D29A] text-[10px] font-bold shrink-0">

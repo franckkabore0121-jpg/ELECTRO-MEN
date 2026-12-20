@@ -1263,10 +1263,7 @@ export function parseAndValidateProductsCsv(
         : undefined;
     const generatedId =
       matchedExisting?.id || safePreferredId || `prod-${Date.now()}-${itemIndex}-${Math.floor(100 + Math.random() * 900)}`;
-    const effectiveRef =
-      rawRef ||
-      matchedExisting?.ref ||
-      `ELM-${Date.now().toString().slice(-5)}-${String(itemIndex).padStart(2, '0')}`;
+    const effectiveRef = rawRef || matchedExisting?.ref || '';
 
     const product: Product = {
       id: generatedId,

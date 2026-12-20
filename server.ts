@@ -5105,14 +5105,14 @@ app.post('/api/admin/products', asyncRoute(async (req: Request, res: Response) =
     ...(cleanPrice !== undefined && cleanPrice !== null ? { price: cleanPrice } : {}),
     ...(cleanStock !== undefined && cleanStock !== null ? { stock: cleanStock } : {}),
     id: (typeof prod.id === 'string' && validateSafeId(prod.id)) || `prod-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
-    ref: sanitizePlainText(prod.ref, { maxLength: 60 }) || `ELM-${Date.now().toString().slice(-6)}`,
+    ref: sanitizePlainText(prod.ref, { maxLength: 60 }) || '',
     createdAt: nowIso,
     updatedAt: nowIso
   }) || {
     ...prod,
     name: cleanName,
     id: (typeof prod.id === 'string' && validateSafeId(prod.id)) || `prod-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
-    ref: sanitizePlainText(prod.ref, { maxLength: 60 }) || `ELM-${Date.now().toString().slice(-6)}`,
+    ref: sanitizePlainText(prod.ref, { maxLength: 60 }) || '',
     createdAt: nowIso,
     updatedAt: nowIso
   };
@@ -5279,7 +5279,7 @@ app.post('/api/admin/products/bulk-csv', uploadAndImportRateLimiter, asyncRoute(
     const basePayload: Record<string, unknown> = {
       name: cleanName,
       ...(cleanBrand ? { brand: cleanBrand } : {}),
-      ref: cleanRefInput || `ELM-${Date.now().toString().slice(-5)}-${i + 1}`,
+      ref: cleanRefInput,
       domain: cleanDomain,
       category: cleanCategory,
       ...(cleanCategoryLabel ? { categoryLabel: cleanCategoryLabel } : {}),
@@ -9183,7 +9183,7 @@ app.post('/api/cart-orders', sensitiveActionRateLimiter, asyncRoute(async (req: 
       return res.status(404).json({ success: false, error: 'Un article du panier est introuvable dans le catalogue.' });
     }
     const title = typeof product.name === 'string' && product.name ? product.name : 'Article ELECTRO-MEN';
-    const ref = typeof product.ref === 'string' ? product.ref : productId;
+    const ref = typeof product.ref === 'string' ? product.ref.trim() : '';
     const unitPrice = typeof product.price === 'number' && Number.isFinite(product.price) ? Math.max(0, product.price) : 0;
     const dom = typeof product.domain === 'string' ? product.domain : 'autre';
     resolvedLines.push({ title, ref, quantity, unitPrice, domain: dom });
@@ -9197,13 +9197,13 @@ app.post('/api/cart-orders', sensitiveActionRateLimiter, asyncRoute(async (req: 
     : (allowedDomains.has(resolvedLines[0].domain) ? (resolvedLines[0].domain as ServerCustomOrder['domain']) : 'autre');
 
   const itemsSummary = resolvedLines.length === 1
-    ? `${resolvedLines[0].title} (${resolvedLines[0].ref})`
+    ? `${resolvedLines[0].title}${resolvedLines[0].ref ? ` (${resolvedLines[0].ref})` : ''}`
     : `${resolvedLines[0].title} et ${resolvedLines.length - 1} autre(s) article(s)`;
   const description = [
     `Livraison : ${deliveryAddress}`,
     ...resolvedLines.map(
       (line, index) =>
-        `${index + 1}. ${line.title} (Réf: ${line.ref}) — Qté: ${line.quantity} × ${line.unitPrice.toLocaleString('fr-FR')} FCFA`
+        `${index + 1}. ${line.title}${line.ref ? ` (Réf: ${line.ref})` : ''} — Qté: ${line.quantity} × ${line.unitPrice.toLocaleString('fr-FR')} FCFA`
     )
   ].join('\n');
 

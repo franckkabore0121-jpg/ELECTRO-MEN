@@ -4,6 +4,7 @@ import { openBoutiqueWhatsAppBuy, getBoutiqueContact } from '../utils/whatsapp.t
 import {
   collectRealProductSpecs,
   formatProductTitle,
+  getRealProductRef,
   resolveProductDatasheetUrl,
   resolveProductImageUrl
 } from '../utils/productFormat.ts';
@@ -35,6 +36,9 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const safeOldPrice = typeof product.oldPrice === 'number' ? product.oldPrice : 0;
   const stockStatus = getProductStockStatus(product);
   const displayTitle = formatProductTitle(product.name);
+  const realRef = getRealProductRef(product.ref);
+  const realBrand = typeof product.brand === 'string' ? product.brand.trim() : '';
+  const realBadge = typeof product.badge === 'string' ? product.badge.trim() : '';
   const resolvedImage = resolveProductImageUrl(product);
   const normalizedProduct =
     displayTitle !== product.name ? { ...product, name: displayTitle } : product;
@@ -53,13 +57,14 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
         ? WHATSAPP_CONTACTS.electrotechnique
         : WHATSAPP_CONTACTS.electronique;
 
+    const refSegment = realRef ? `Réf: ${realRef}, ` : '';
     let text = '';
     if (stockStatus === 'on_order') {
-      text = `Bonjour ELECTRO-MEN, je souhaite passer commande sur approvisionnement pour : ${displayTitle} (Réf: ${product.ref}, Qté: ${quantity}) au prix de ${(safePrice * quantity).toLocaleString('fr-FR')} FCFA. Merci de me confirmer le délai de disponibilité.`;
+      text = `Bonjour ELECTRO-MEN, je souhaite passer commande sur approvisionnement pour : ${displayTitle} (${refSegment}Qté: ${quantity}) au prix de ${(safePrice * quantity).toLocaleString('fr-FR')} FCFA. Merci de me confirmer le délai de disponibilité.`;
     } else if (stockStatus === 'out_of_stock') {
-      text = `Bonjour ELECTRO-MEN, je souhaite être alerté du réapprovisionnement pour le composant en rupture : ${displayTitle} (Réf: ${product.ref}).`;
+      text = `Bonjour ELECTRO-MEN, je souhaite être alerté du réapprovisionnement pour le composant en rupture : ${displayTitle}${realRef ? ` (Réf: ${realRef})` : ''}.`;
     } else {
-      text = `Bonjour ELECTRO-MEN, je souhaite commander : ${displayTitle} (Réf: ${product.ref}, Qté: ${quantity}) au prix de ${(safePrice * quantity).toLocaleString('fr-FR')} FCFA.`;
+      text = `Bonjour ELECTRO-MEN, je souhaite commander : ${displayTitle} (${refSegment}Qté: ${quantity}) au prix de ${(safePrice * quantity).toLocaleString('fr-FR')} FCFA.`;
     }
 
     const cleanNumber = contact.number.replace('+', '').trim();
@@ -69,7 +74,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const handleShare = () => {
     const shareUrl = `${window.location.origin}${window.location.pathname}?prod=${encodeURIComponent(product.id)}`;
     const shareTitle = `ELECTRO-MEN | ${displayTitle}`;
-    const shareText = `Découvrez ${displayTitle} (Réf: ${product.ref}) sur ELECTRO-MEN au prix de ${safePrice.toLocaleString('fr-FR')} FCFA.`;
+    const shareText = `Découvrez ${displayTitle}${realRef ? ` (Réf: ${realRef})` : ''} sur ELECTRO-MEN au prix de ${safePrice.toLocaleString('fr-FR')} FCFA.`;
 
     if (navigator.share) {
       navigator
@@ -117,13 +122,15 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
         )}
 
         {/* Header */}
-        <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-white">
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-[#7A5403] bg-[#FBF7EC] px-2.5 py-0.5 rounded-lg border border-[#E5D29A] font-mono font-bold">
-              RÉF : {product.ref}
-            </span>
-            {product.brand && (
-              <span className="text-xs text-slate-500 font-semibold">{product.brand}</span>
+        <div className="p-4 border-b border-[#ECE6D6] flex items-center justify-between bg-white">
+          <div className="flex items-center gap-2 min-w-0">
+            {realRef && (
+              <span className="text-xs text-[#7A5403] bg-[#FBF7EC] px-2.5 py-0.5 rounded-lg border border-[#E5D29A] font-mono font-bold truncate">
+                RÉF : {realRef}
+              </span>
+            )}
+            {realBrand && (
+              <span className="text-xs text-slate-600 font-semibold truncate">{realBrand}</span>
             )}
           </div>
 
@@ -147,19 +154,19 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
         {/* Content */}
         <div className="p-5 overflow-y-auto no-scrollbar space-y-4">
-          {/* Image / Video Showcase */}
-          <div className="relative bg-slate-50 p-4 rounded-2xl border border-slate-200 flex items-center justify-center min-h-[200px] overflow-hidden">
-            {normalizedProduct.badge && (
+          {/* Image / Video Showcase — frameless on pure white/ivory surface */}
+          <div className="relative bg-white flex items-center justify-center min-h-[210px] overflow-visible group product-img-stage">
+            {realBadge && (
               <span
-                className={`absolute top-2 left-2 px-2.5 py-0.5 rounded-full text-[10px] font-bold z-10 ${
+                className={`absolute top-1 left-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold z-10 ${
                   normalizedProduct.badgeStyle === 'gold'
-                    ? 'bg-amber-500 text-slate-950 font-extrabold'
+                    ? 'bg-[#F2D272] text-[#2E1E00] font-extrabold'
                     : normalizedProduct.badgeStyle === 'cyan'
-                    ? 'bg-[#F5E8C3] text-[#7A5403] border border-[#D4AF37]/60'
-                    : 'bg-slate-200 text-slate-800'
+                    ? 'bg-[#F5E8C3] text-[#7A5403]'
+                    : 'bg-[#FAF7EE] text-[#3B2600]'
                 }`}
               >
-                {normalizedProduct.badge}
+                {realBadge}
               </span>
             )}
 
@@ -222,12 +229,12 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 );
               })()
             ) : (
-              <div className="w-full h-48 flex items-center justify-center">
+              <div className="w-full h-56 flex items-center justify-center">
                 <ProductImage
                   product={product}
                   alt={displayTitle}
                   loading="eager"
-                  className="max-h-48 max-w-full object-contain"
+                  className="max-h-56 w-auto max-w-full object-contain"
                   fallbackLabel={hasReal ? 'ELECTRO-MEN' : 'Image non renseignée'}
                 />
               </div>

@@ -313,10 +313,10 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
         className="boutique-stagger-item boutique-card-hover group min-w-0 overflow-hidden bg-white rounded-xl sm:rounded-2xl border border-[#E6DEC8] p-1.5 sm:p-2.5 flex flex-col justify-between cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4AF37]"
       >
         <div>
-          {/* Image carrée légèrement arrondie */}
-          <div className="relative aspect-square w-full rounded-lg sm:rounded-xl bg-[#FAF7EE] border border-[#ECE6D6] overflow-hidden flex items-center justify-center p-1.5 sm:p-2">
+          {/* Image libre sans cadre sur fond blanc pur */}
+          <div className="relative aspect-square w-full overflow-hidden flex items-center justify-center product-img-stage">
             {showPromoBadge && (
-              <span className="absolute top-1.5 left-1.5 z-10 px-1.5 py-0.5 rounded-md bg-rose-600 text-white text-[9px] font-extrabold tracking-wide shadow-2xs">
+              <span className="absolute top-1 left-1 z-10 px-1.5 py-0.5 rounded-md bg-rose-600 text-white text-[9px] font-extrabold tracking-wide shadow-2xs">
                 PROMO
               </span>
             )}
@@ -324,7 +324,7 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
             <ProductImage
               product={prod}
               alt={displayTitle}
-              className="w-full h-full object-contain group-hover:scale-105 transition-transform duration-200"
+              className="w-full h-full object-contain"
             />
 
             {!isOut && (

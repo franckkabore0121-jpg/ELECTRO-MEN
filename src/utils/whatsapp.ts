@@ -1,5 +1,5 @@
 import { Product, WHATSAPP_CONTACTS, getProductStockStatus } from '../data/mockData.ts';
-import { formatProductTitle } from './productFormat.ts';
+import { formatProductTitle, getRealProductRef } from './productFormat.ts';
 
 export interface BoutiqueContactInfo {
   number: string;
@@ -63,15 +63,16 @@ export function buildBoutiqueWhatsAppUrl(product: Product, quantity = 1): string
       ? 'DEMANDE DE RÉAPPROVISIONNEMENT'
       : 'ACHAT DIRECT PRODUIT';
 
+  const realRef = getRealProductRef(product.ref);
   const lines = [
     `*ELECTRO-MEN • ${contact.boutiqueName.toUpperCase()}*`,
     `Demande : *${actionHeader}*`,
     ``,
     `Bonjour ${contact.service}, je souhaite acquérir l'article suivant :`,
     `• *Produit :* ${formatProductTitle(product.name)}`,
-    `• *Réf :* ${product.ref}`,
-    product.brand ? `• *Marque :* ${product.brand}` : null,
-    product.categoryLabel ? `• *Catégorie :* ${product.categoryLabel}` : null,
+    realRef ? `• *Réf :* ${realRef}` : null,
+    product.brand?.trim() ? `• *Marque :* ${product.brand.trim()}` : null,
+    product.categoryLabel?.trim() ? `• *Catégorie :* ${product.categoryLabel.trim()}` : null,
     `• *Quantité souhaitée :* ${quantity}`,
     `• *Prix unitaire :* ${unitPrice} FCFA`,
     quantity > 1 ? `• *Montant total :* ${totalPrice} FCFA` : null,

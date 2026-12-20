@@ -168,8 +168,7 @@ function buildNormalizedProductFromFields(
   const cleanImage = (fields.imageUrl || '').trim();
   const cleanDatasheetUrl = sanitizeSafeNavigationUrl(fields.datasheetUrl) || undefined;
   const cleanName = formatProductTitle(fields.name) || fields.name.trim();
-  const effectiveRef =
-    fields.ref?.trim() || `ELM-${String(nowStamp).slice(-5)}-${String(fields.index + 1).padStart(2, '0')}`;
+  const effectiveRef = fields.ref?.trim() || '';
 
   return {
     id: `prod-${nowStamp}-${fields.index}-${Math.floor(100 + Math.random() * 900)}`,
