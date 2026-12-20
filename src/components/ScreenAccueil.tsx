@@ -558,7 +558,7 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
                           🏷️ Promo
                         </span>
                       ) : p.isNew || p.isNewArrival ? (
-                        <span className="absolute top-1 left-1 text-[7.5px] font-bold text-white bg-slate-900 px-1 py-0.5 rounded shadow-2xs uppercase">
+                        <span className="absolute top-1 left-1 text-[7.5px] font-extrabold text-[#2E1E00] bg-[#F2D272] border border-[#D4AF37] px-1 py-0.5 rounded shadow-2xs uppercase">
                           ⚡ Neuf
                         </span>
                       ) : (
@@ -710,7 +710,7 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
           onClick={() => setViewMode('grid')}
           aria-label="Affichage Grille"
           className={`p-1.5 rounded-full cursor-pointer transition-all ${
-            viewMode === 'grid' ? 'bg-slate-900 text-[#E6C25A] border border-[#D4AF37]' : 'text-slate-600 hover:text-slate-900'
+            viewMode === 'grid' ? 'btn-gold-prestige' : 'text-[#7A5403] hover:text-[#2E1E00]'
           }`}
           title="Affichage 2 colonnes"
         >
@@ -722,7 +722,7 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
           onClick={() => setViewMode('list')}
           aria-label="Affichage Liste"
           className={`p-1.5 rounded-full cursor-pointer transition-all ${
-            viewMode === 'list' ? 'bg-slate-900 text-[#E6C25A] border border-[#D4AF37]' : 'text-slate-600 hover:text-slate-900'
+            viewMode === 'list' ? 'btn-gold-prestige' : 'text-[#7A5403] hover:text-[#2E1E00]'
           }`}
           title="Affichage Liste"
         >
@@ -754,7 +754,7 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
             aria-label="Facebook Officiel"
             className="btn-gold-secondary flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold"
           >
-            <svg className="w-3.5 h-3.5 fill-current text-blue-600" viewBox="0 0 24 24">
+            <svg className="w-3.5 h-3.5 fill-current text-[#B8860B]" viewBox="0 0 24 24">
               <path d="M22 12c0-5.52-4.48-10-10-10S2 6.48 2 12c0 4.84 3.44 8.87 8 9.8V15H8v-3h2V9.5C10 7.57 11.57 6 13.5 6H16v3h-2c-.55 0-1 .45-1 1v2h3v3h-3v6.95C18.05 21.45 22 17.19 22 12z" />
             </svg>
             <span>Facebook Officiel</span>

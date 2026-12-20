@@ -1385,6 +1385,7 @@ export interface AdminConfig {
   isInvestorChatOpen?: boolean;
   isInvestmentsOpen?: boolean;
   boutiques?: Array<Record<string, unknown>>;
+  deletedProductIds?: string[];
   masterPasswordHash: string;
   masterPasswordHint: string;
   admins: ServerAdminUser[];
@@ -1525,6 +1526,7 @@ const DEFAULT_CONFIG: AdminConfig = {
   isMaintenanceMode: false,
   isInvestorChatOpen: true,
   isInvestmentsOpen: true,
+  deletedProductIds: [],
   masterPasswordHash: '',
   masterPasswordHint: '',
   admins: [],
@@ -4959,9 +4961,15 @@ app.get('/api/catalog-bootstrap', publicCatalogRateLimiter, asyncRoute(async (re
     getAuthenticatedAdmin(req)
   ]);
 
+  const deletedProductIdSet = new Set(
+    Array.isArray(config.deletedProductIds)
+      ? config.deletedProductIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+      : []
+  );
   const products = rawProducts
     .map(normalizeProductRecord)
-    .filter((item): item is Record<string, unknown> => Boolean(item));
+    .filter((item): item is Record<string, unknown> => Boolean(item))
+    .filter((item) => !deletedProductIdSet.has(String(item.id || '')));
 
   const inventories = new Map(inventoriesList.map((item) => [item.operationId, item]));
   const publishedOps = operations
@@ -4980,6 +4988,7 @@ app.get('/api/catalog-bootstrap', publicCatalogRateLimiter, asyncRoute(async (re
   res.json({
     success: true,
     products,
+    deletedProductIds: Array.from(deletedProductIdSet),
     groups: storedGroups,
     operations: publishedOps,
     courses: courses.map(sanitizeCourseForPublic),
@@ -5004,14 +5013,21 @@ app.get('/api/catalog-bootstrap', publicCatalogRateLimiter, asyncRoute(async (re
 
 app.get('/api/products', publicCatalogRateLimiter, asyncRoute(async (req: Request, res: Response) => {
   applyNoCacheHeaders(res);
-  const [rawProducts, storedGroups] = await Promise.all([
+  const [rawProducts, storedGroups, config] = await Promise.all([
     readJson<any[]>(PRODUCTS_FILE, []),
-    readJson<Record<string, unknown>>(GROUPS_FILE, {})
+    readJson<Record<string, unknown>>(GROUPS_FILE, {}),
+    loadConfig()
   ]);
+  const deletedProductIdSet = new Set(
+    Array.isArray(config.deletedProductIds)
+      ? config.deletedProductIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+      : []
+  );
   const domainFilter = normalizeTokenText(req.query.domain);
   const products = rawProducts
     .map(normalizeProductRecord)
     .filter((item): item is Record<string, unknown> => Boolean(item))
+    .filter((item) => !deletedProductIdSet.has(String(item.id || '')))
     .filter((item) => !domainFilter || item.domain === domainFilter);
   res.json({ success: true, products, groups: storedGroups });
 }));
@@ -5103,6 +5119,12 @@ app.post('/api/admin/products', asyncRoute(async (req: Request, res: Response) =
 
   products.unshift(newProd);
   await writeJson(PRODUCTS_FILE, products);
+  const configAfterCreate = await loadConfig();
+  const createdId = String(newProd.id || '');
+  if (createdId && Array.isArray(configAfterCreate.deletedProductIds) && configAfterCreate.deletedProductIds.includes(createdId)) {
+    configAfterCreate.deletedProductIds = configAfterCreate.deletedProductIds.filter((item) => item !== createdId);
+    await saveConfig(configAfterCreate);
+  }
   await addServerAuditLog(admin.name, 'create_product', `Ajout du produit "${newProd.name}" (${newProd.ref})`, 'product', String(newProd.id));
   broadcastDataChanged('products');
   res.status(201).json({ success: true, product: newProd });
@@ -5536,6 +5558,12 @@ app.delete('/api/admin/products/:id', asyncRoute(async (req: Request, res: Respo
 
   try {
     await writeJson(PRODUCTS_FILE, filtered);
+    const configAfterDelete = await loadConfig();
+    const nextDeletedIds = Array.from(
+      new Set([...(Array.isArray(configAfterDelete.deletedProductIds) ? configAfterDelete.deletedProductIds : []), id])
+    );
+    configAfterDelete.deletedProductIds = nextDeletedIds;
+    await saveConfig(configAfterDelete);
   } catch (error) {
     await deleteArchiveRecord(archiveId);
     throw error;

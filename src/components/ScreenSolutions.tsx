@@ -267,7 +267,7 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
           Formations ELECTRO-MEN
         </h1>
 
-        <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-slate-950 border border-slate-200">
+        <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-[#FAF7EE] border border-[#E6DEC8]">
           {mainParsed.isEmbed && mainParsed.youtubeId ? (
             <YouTubeCleanPlayer
               videoId={mainParsed.youtubeId}
@@ -293,13 +293,13 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
               preload="metadata"
               controlsList="nodownload"
               onError={handleMainVideoError}
-              className="w-full h-full object-cover bg-slate-950"
+              className="w-full h-full object-cover bg-[#FAF7EE]"
             >
               <source src={mainVideoSrc} type={mainParsed.mimeHint} />
             </video>
           ) : (
-            <div className="w-full h-full flex flex-col items-center justify-center gap-3 bg-slate-900 text-white p-4 text-center">
-              <span className="material-symbols-outlined text-3xl text-amber-400">movie</span>
+            <div className="w-full h-full flex flex-col items-center justify-center gap-3 bg-[#FFFDF7] text-[#3B2600] p-4 text-center">
+              <span className="material-symbols-outlined text-3xl text-[#B8860B]">movie</span>
               <button
                 type="button"
                 onClick={() => {
@@ -370,7 +370,7 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
                         : 'border-[#E6DEC8] hover:border-[#D4AF37]'
                     }`}
                   >
-                    <div className="aspect-video w-full bg-slate-950 overflow-hidden relative">
+                    <div className="aspect-video w-full bg-[#FAF7EE] overflow-hidden relative">
                       {cleanPosterUrl ? (
                         <img
                           src={cleanPosterUrl}
@@ -458,7 +458,7 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
               <span className="text-[11px] font-semibold text-slate-600 block">
                 Vidéo de présentation
               </span>
-              <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-slate-950 border border-slate-200">
+              <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-[#FAF7EE] border border-[#E6DEC8]">
                 {(() => {
                   if (selectedExcerpt.hasVideo) {
                     if (selectedExcerpt.isEmbed && selectedExcerpt.youtubeId) {
@@ -492,7 +492,7 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
                         playsInline
                         preload="metadata"
                         controlsList="nodownload"
-                        className="w-full h-full object-cover bg-slate-950"
+                        className="w-full h-full object-cover bg-[#FAF7EE]"
                       >
                         <source src={selectedExcerpt.cleanUrl} type={selectedExcerpt.mimeHint} />
                       </video>

@@ -310,11 +310,11 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
         }}
         role="button"
         tabIndex={0}
-        className="group min-w-0 overflow-hidden bg-white rounded-xl sm:rounded-2xl border border-[#E6DEC8] hover:border-[#D4AF37] hover:shadow-md p-1.5 sm:p-2.5 flex flex-col justify-between cursor-pointer transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4AF37]"
+        className="boutique-stagger-item boutique-card-hover group min-w-0 overflow-hidden bg-white rounded-xl sm:rounded-2xl border border-[#E6DEC8] p-1.5 sm:p-2.5 flex flex-col justify-between cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4AF37]"
       >
         <div>
           {/* Image carrée légèrement arrondie */}
-          <div className="relative aspect-square w-full rounded-lg sm:rounded-xl bg-slate-50 border border-[#ECE6D6] overflow-hidden flex items-center justify-center p-1.5 sm:p-2">
+          <div className="relative aspect-square w-full rounded-lg sm:rounded-xl bg-[#FAF7EE] border border-[#ECE6D6] overflow-hidden flex items-center justify-center p-1.5 sm:p-2">
             {showPromoBadge && (
               <span className="absolute top-1.5 left-1.5 z-10 px-1.5 py-0.5 rounded-md bg-rose-600 text-white text-[9px] font-extrabold tracking-wide shadow-2xs">
                 PROMO
@@ -397,9 +397,9 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
         <div
           role="status"
           aria-live="polite"
-          className="fixed top-20 right-4 z-50 bg-slate-900 text-white px-4 py-2.5 rounded-xl shadow-xl flex items-center gap-2 text-xs font-semibold"
+          className="fixed top-20 right-4 z-50 bg-[#FFFDF7] text-[#3B2600] border border-[#D4AF37] px-4 py-2.5 rounded-xl shadow-[0_8px_24px_rgba(184,134,11,0.22)] flex items-center gap-2 text-xs font-bold"
         >
-          <span className="material-symbols-outlined text-emerald-400 text-base">
+          <span className="material-symbols-outlined text-[#B8860B] text-base">
             check_circle
           </span>
           <span>{toastMessage}</span>
@@ -618,10 +618,10 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
               type="button"
               onClick={() => setSelectedGroup(cat.id)}
               aria-pressed={isActive}
-              className={`px-3.5 py-2 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`boutique-filter-chip px-3.5 py-2 rounded-full text-xs whitespace-nowrap shrink-0 cursor-pointer ${
                 isActive
-                  ? 'btn-gold-obsidian'
-                  : 'btn-gold-secondary'
+                  ? 'btn-gold-prestige'
+                  : 'btn-gold-secondary font-semibold'
               }`}
             >
               {cat.label}
@@ -761,7 +761,7 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
       {/* Modal Infos Boutique */}
       {isInfoOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs animate-fadeIn"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#2C2410]/25 backdrop-blur-xs animate-fadeIn"
           onClick={() => setIsInfoOpen(false)}
         >
           <div

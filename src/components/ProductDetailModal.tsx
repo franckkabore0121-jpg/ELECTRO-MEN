@@ -107,11 +107,11 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const hasReal = Boolean(resolvedImage);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-950/60 backdrop-blur-sm animate-fadeIn text-slate-900 font-sans">
-      <div className="w-full max-w-lg bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-[#2C2410]/25 backdrop-blur-sm animate-fadeIn text-slate-900 font-sans">
+      <div className="w-full max-w-lg bg-white border border-[#E6DEC8] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Toast Share Notification */}
         {shareToast && (
-          <div className="absolute top-4 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white px-4 py-2 rounded-xl text-xs font-semibold shadow-lg">
+          <div className="absolute top-4 left-1/2 -translate-x-1/2 z-50 bg-[#FFFDF7] text-[#3B2600] border border-[#D4AF37] px-4 py-2 rounded-xl text-xs font-bold shadow-lg">
             {shareToast}
           </div>
         )}
@@ -176,7 +176,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               <button
                 type="button"
                 onClick={handleShareFacebook}
-                className="w-7 h-7 rounded-full bg-[#1877F2] text-white flex items-center justify-center shadow-xs hover:scale-105 active:scale-95 transition-transform"
+                className="btn-gold-prestige w-7 h-7 rounded-full flex items-center justify-center shadow-xs hover:scale-105 active:scale-95 transition-transform"
                 title="Partager sur Facebook"
               >
                 <span className="text-[12px] font-black">f</span>

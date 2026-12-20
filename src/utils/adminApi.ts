@@ -284,9 +284,32 @@ export function filterTombstonedEntities<T extends { id: string }>(
   return list.filter((item) => !item || !deleted.has(String(item.id)));
 }
 
+export function syncDeletedEntityIds(type: TombstoneEntityType, ids: unknown): void {
+  if (!Array.isArray(ids) || ids.length === 0) return;
+  const cleanIds = ids
+    .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+    .map((id) => id.trim());
+  if (cleanIds.length === 0) return;
+  const map = { ...readTombstones() };
+  const current = new Set(map[type] || []);
+  let changed = false;
+  for (const id of cleanIds) {
+    if (!current.has(id)) {
+      current.add(id);
+      changed = true;
+    }
+  }
+  if (changed) {
+    map[type] = Array.from(current);
+    persistTombstones(map);
+  }
+}
+
 /**
  * Prevents catalog-bootstrap, polling or SSE from reinjecting deleted entities.
- * Each tombstone is purged ONLY once the server list confirms that the ID is absent.
+ * For products/projects/courses/boutiques/activities/documents, tombstones stay sticky
+ * until explicitly removed via unmarkEntityDeleted (e.g. admin recreate) so deleted
+ * default/mock/local items never reappear after reload or offline hydration.
  */
 export function reconcileTombstones<T extends { id: string }>(
   type: TombstoneEntityType,
@@ -299,13 +322,25 @@ export function reconcileTombstones<T extends { id: string }>(
     return serverList;
   }
 
+  const keepSticky =
+    type === 'products' ||
+    type === 'projects' ||
+    type === 'courses' ||
+    type === 'boutiques' ||
+    type === 'activities' ||
+    type === 'documents';
+
+  if (keepSticky) {
+    const activeTombstones = new Set(current);
+    return serverList.filter((item) => !item || !activeTombstones.has(item.id));
+  }
+
   const serverIds = new Set(
     serverList
       .filter((item): item is T => Boolean(item && typeof item.id === 'string'))
       .map((item) => item.id)
   );
 
-  // Keep only IDs still echoed by a stale server response; purge IDs confirmed absent
   const remaining = current.filter((id) => serverIds.has(id));
   if (remaining.length !== current.length) {
     const nextMap: TombstoneMap = { ...map };

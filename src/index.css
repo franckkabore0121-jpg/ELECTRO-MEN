@@ -71,28 +71,29 @@
   background-position: 0 0, 12px 12px;
 }
 
-/* Prestige Gold Metallic Primary Button */
+/* Luminous Bright Gold Metallic Primary Button */
 .btn-gold-prestige {
-  background: linear-gradient(135deg, #c99714 0%, #9b6c05 52%, #7d5402 100%);
-  color: #ffffff;
-  font-weight: 700;
+  background: linear-gradient(135deg, #f2d272 0%, #d4af37 52%, #b8860b 100%);
+  color: #2e1e00;
+  font-weight: 800;
   border-radius: 0.75rem;
-  border: 1px solid #f2d272;
+  border: 1px solid #fbe9a6;
   box-shadow:
-    0 4px 14px rgba(184, 134, 11, 0.28),
-    inset 0 1px 0 rgba(255, 249, 224, 0.72),
-    0 0 0 1px rgba(212, 175, 55, 0.22);
-  transition: all 200ms ease;
+    0 4px 14px rgba(212, 175, 55, 0.34),
+    inset 0 1px 0 rgba(255, 253, 240, 0.92),
+    0 0 0 1px rgba(212, 175, 55, 0.24);
+  transition: transform 200ms ease, box-shadow 220ms ease, background 220ms ease, border-color 220ms ease;
 }
 
 .btn-gold-prestige:hover:not(:disabled) {
-  background: linear-gradient(135deg, #d7a61c 0%, #a87606 52%, #865a02 100%);
-  border-color: #f7dc84;
+  background: linear-gradient(135deg, #fae08a 0%, #e1bc45 52%, #c49212 100%);
+  border-color: #fff2be;
   box-shadow:
-    0 6px 20px rgba(212, 175, 55, 0.4),
-    inset 0 1px 0 rgba(255, 250, 224, 0.85),
-    0 0 0 1px rgba(230, 194, 90, 0.35);
-  filter: brightness(1.03);
+    0 7px 22px rgba(212, 175, 55, 0.48),
+    inset 0 1px 0 rgba(255, 254, 245, 0.98),
+    0 0 0 1px rgba(242, 210, 114, 0.55);
+  filter: brightness(1.02);
+  transform: translateY(-1px);
 }
 
 .btn-gold-prestige:focus-visible {
@@ -112,45 +113,48 @@
 
 /* Luminous Metallic Gold Secondary Button */
 .btn-gold-secondary {
-  background: linear-gradient(180deg, #ffffff 0%, #fcf8ec 100%);
-  color: #1e293b;
-  border: 1px solid #d4af37;
+  background: linear-gradient(180deg, #ffffff 0%, #faf7ee 100%);
+  color: #3b2600;
+  border: 1px solid #e6dec8;
   box-shadow:
-    0 1px 3px rgba(17, 19, 23, 0.05),
-    inset 0 1px 0 rgba(255, 255, 255, 0.96),
-    0 0 0 1px rgba(212, 175, 55, 0.14);
-  transition: all 200ms ease;
+    0 1px 3px rgba(184, 134, 11, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    0 0 0 1px rgba(212, 175, 55, 0.12);
+  transition: transform 200ms ease, box-shadow 220ms ease, background 220ms ease, border-color 220ms ease;
 }
 
 .btn-gold-secondary:hover:not(:disabled) {
-  background: linear-gradient(180deg, #fffdf7 0%, #f8eed1 100%);
-  color: #0f172a;
-  border-color: #e6c25a;
+  background: linear-gradient(180deg, #fffdf7 0%, #f6ebca 100%);
+  color: #2e1e00;
+  border-color: #d4af37;
   box-shadow:
-    0 4px 12px rgba(212, 175, 55, 0.24),
-    inset 0 1px 0 rgba(255, 250, 224, 0.92),
-    0 0 0 1px rgba(229, 193, 88, 0.28);
+    0 5px 14px rgba(212, 175, 55, 0.28),
+    inset 0 1px 0 rgba(255, 252, 235, 0.96),
+    0 0 0 1px rgba(242, 210, 114, 0.38);
+  transform: translateY(-1px);
 }
 
-/* Obsidian Dark Button with Shiny Metallic Gold Rim */
+/* Active Bright Champagne-Gold Button (Zero Dark Background) */
 .btn-gold-obsidian {
-  background: linear-gradient(180deg, #1b1e24 0%, #101216 100%);
-  color: #ffffff;
-  border: 1px solid #e6c25a;
+  background: linear-gradient(135deg, #f2d272 0%, #d4af37 52%, #b8860b 100%);
+  color: #2e1e00;
+  font-weight: 800;
+  border: 1px solid #fbe9a6;
   box-shadow:
-    0 3px 12px rgba(17, 19, 23, 0.18),
-    inset 0 1px 0 rgba(255, 244, 194, 0.35),
-    0 0 0 1px rgba(212, 175, 55, 0.22);
-  transition: all 200ms ease;
+    0 4px 14px rgba(212, 175, 55, 0.34),
+    inset 0 1px 0 rgba(255, 253, 240, 0.92),
+    0 0 0 1px rgba(212, 175, 55, 0.25);
+  transition: transform 200ms ease, box-shadow 220ms ease, background 220ms ease, border-color 220ms ease;
 }
 
 .btn-gold-obsidian:hover:not(:disabled) {
-  background: linear-gradient(180deg, #242830 0%, #14171c 100%);
-  border-color: #f5d87e;
+  background: linear-gradient(135deg, #fae08a 0%, #e1bc45 52%, #c49212 100%);
+  border-color: #fff2be;
   box-shadow:
-    0 5px 16px rgba(212, 175, 55, 0.3),
-    inset 0 1px 0 rgba(255, 248, 214, 0.5),
-    0 0 0 1px rgba(235, 200, 103, 0.34);
+    0 7px 20px rgba(212, 175, 55, 0.45),
+    inset 0 1px 0 rgba(255, 254, 245, 0.98),
+    0 0 0 1px rgba(242, 210, 114, 0.5);
+  transform: translateY(-1px);
 }
 
 /* WhatsApp Action Button Framed with Shiny Gold Rim */
@@ -162,16 +166,59 @@
     0 3px 10px rgba(37, 211, 102, 0.2),
     0 0 0 1px rgba(212, 175, 55, 0.28),
     inset 0 1px 0 rgba(255, 248, 214, 0.55);
-  transition: all 200ms ease;
+  transition: transform 200ms ease, box-shadow 220ms ease, background 220ms ease, border-color 220ms ease;
 }
 
 .btn-gold-whatsapp:hover:not(:disabled) {
   background: linear-gradient(180deg, #22c55e 0%, #189546 100%);
   border-color: #f5d87e;
   box-shadow:
-    0 5px 14px rgba(212, 175, 55, 0.3),
-    0 0 0 1px rgba(235, 200, 103, 0.42),
+    0 5px 14px rgba(212, 175, 55, 0.34),
+    0 0 0 1px rgba(235, 200, 103, 0.45),
     inset 0 1px 0 rgba(255, 250, 224, 0.72);
+  transform: translateY(-1px);
+}
+
+/* Smooth staggered entrance & luminous hover elevation for Boutiques */
+@keyframes boutiqueFadeLift {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.boutique-stagger-item {
+  opacity: 0;
+  animation: boutiqueFadeLift 460ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.boutique-card-hover {
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+              box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1),
+              border-color 220ms ease,
+              background-color 220ms ease;
+}
+
+.boutique-card-hover:hover {
+  transform: translateY(-4px);
+  border-color: #d4af37;
+  background-color: #fffdf7;
+  box-shadow:
+    0 10px 26px rgba(184, 134, 11, 0.16),
+    0 2px 8px rgba(212, 175, 55, 0.14),
+    inset 0 1px 0 rgba(255, 251, 232, 0.9);
+}
+
+.boutique-filter-chip {
+  transition: transform 180ms ease,
+              background 220ms ease,
+              border-color 200ms ease,
+              box-shadow 220ms ease,
+              color 180ms ease;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -179,10 +226,23 @@
   .btn-gold-prestige,
   .btn-gold-secondary,
   .btn-gold-obsidian,
-  .btn-gold-whatsapp {
+  .btn-gold-whatsapp,
+  .boutique-card-hover,
+  .boutique-filter-chip {
     transition-duration: 0.01ms;
   }
 
+  .boutique-stagger-item {
+    opacity: 1;
+    animation: none;
+    transform: none;
+  }
+
+  .btn-gold-prestige:hover:not(:disabled),
+  .btn-gold-secondary:hover:not(:disabled),
+  .btn-gold-obsidian:hover:not(:disabled),
+  .btn-gold-whatsapp:hover:not(:disabled),
+  .boutique-card-hover:hover,
   button:active:not(:disabled),
   .btn-gold-prestige:active:not(:disabled) {
     transform: none;

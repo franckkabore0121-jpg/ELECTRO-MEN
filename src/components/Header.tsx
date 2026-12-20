@@ -125,7 +125,7 @@ export const Header: React.FC<HeaderProps> = ({
             aria-label="Accueil ELECTRO-MEN"
           >
             {/* Ancien Logo d'origine */}
-            <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl overflow-hidden border-2 border-[#d4af37] bg-slate-900 p-0.5 shadow-md flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+            <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl overflow-hidden border-2 border-[#d4af37] bg-[#FFFDF7] p-0.5 shadow-md flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
               <img
                 src="/assets/aistudio/Image_1_397aca35.jpeg"
                 alt="Logo ELECTRO-MEN"
@@ -394,11 +394,11 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* MODAL À PROPOS D'ELECTRO-MEN */}
       {aboutModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fadeIn">
-          <div className="w-full max-w-lg rounded-3xl bg-white border border-slate-200 shadow-2xl p-6 sm:p-8 space-y-6 animate-scaleUp">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#2C2410]/25 backdrop-blur-sm animate-fadeIn">
+          <div className="w-full max-w-lg rounded-3xl bg-white border border-[#E6DEC8] shadow-2xl p-6 sm:p-8 space-y-6 animate-scaleUp">
             <div className="flex items-start justify-between gap-4 border-b border-slate-100 pb-4">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl overflow-hidden border border-[#d4af37] bg-slate-900 p-0.5">
+                <div className="w-10 h-10 rounded-xl overflow-hidden border border-[#d4af37] bg-[#FFFDF7] p-0.5">
                   <img
                     src="/assets/aistudio/Image_1_397aca35.jpeg"
                     alt="Logo ELECTRO-MEN"

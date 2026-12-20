@@ -2941,7 +2941,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                           </div>
                           <div className="flex flex-col items-end gap-1">
                             {act.badge && (
-                              <span className="px-2.5 py-0.5 rounded-full bg-slate-900 text-amber-300 text-[10px] font-bold">
+                              <span className="px-2.5 py-0.5 rounded-full bg-[#F5E8C3] text-[#3B2600] border border-[#D4AF37] text-[10px] font-bold">
                                 {act.badge}
                               </span>
                             )}
@@ -3182,7 +3182,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                           <div
                             className={`p-3 rounded-2xl max-w-sm sm:max-w-md text-xs leading-relaxed shadow-xs space-y-2 ${
                               isMe
-                                ? 'bg-slate-900 text-white rounded-tr-none'
+                                ? 'bg-gradient-to-br from-[#FBF1CE] to-[#F2D272] text-[#2E1E00] border border-[#D4AF37] rounded-tr-none font-medium'
                                 : msg.isOfficial
                                 ? 'bg-amber-100 text-amber-950 border border-amber-300 rounded-tl-none font-medium'
                                 : 'bg-white text-slate-800 border border-slate-200 rounded-tl-none'
@@ -3232,17 +3232,17 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
           MODAL DE CONSULTATION DU RÈGLEMENT OFFICIEL EN PDF (LECTEUR INTÉGRÉ)
           ========================================================================= */}
       {isPdfRulesModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-950/70 backdrop-blur-sm animate-fadeIn">
-          <div className="w-full max-w-4xl h-[90vh] bg-white rounded-2xl shadow-2xl flex flex-col overflow-hidden border-2 border-amber-400">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-[#2C2410]/25 backdrop-blur-sm animate-fadeIn">
+          <div className="w-full max-w-4xl h-[90vh] bg-white rounded-2xl shadow-2xl flex flex-col overflow-hidden border-2 border-[#D4AF37]">
             {/* Header du modal */}
-            <div className="p-4 bg-slate-900 text-white flex items-center justify-between">
+            <div className="p-4 bg-[#FAF7EE] text-[#2E1E00] border-b border-[#E6DEC8] flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <span className="material-symbols-outlined text-amber-400 text-2xl">menu_book</span>
+                <span className="material-symbols-outlined text-[#B8860B] text-2xl">menu_book</span>
                 <div>
-                  <h3 className="font-syne text-sm sm:text-base font-bold text-white">
+                  <h3 className="font-syne text-sm sm:text-base font-bold text-[#2E1E00]">
                     Règles Officielles du Groupe d'Investissement ELECTRO-MEN
                   </h3>
-                  <span className="text-[11px] text-slate-300">
+                  <span className="text-[11px] text-[#7A5403]">
                     Document de référence officiel (11 pages) • Signé M. PARE Badra Aliyou Haidara
                   </span>
                 </div>
@@ -3252,7 +3252,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                 <a
                   href="/assets/aistudio/Note_Regle_f4d3053f.pdf"
                   download="Regles_Officielles_ELECTRO-MEN.pdf"
-                  className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold flex items-center gap-1.5"
+                  className="btn-gold-prestige px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5"
                 >
                   <span className="material-symbols-outlined text-sm">download</span>
                   <span className="hidden sm:inline">Télécharger</span>
@@ -3260,7 +3260,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsPdfRulesModalOpen(false)}
-                  className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
+                  className="btn-gold-secondary w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer"
                 >
                   <span className="material-symbols-outlined text-base">close</span>
                 </button>
@@ -3281,17 +3281,17 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
 
       {/* MODAL RÉFÉRENCES DU COMPTE INVESTISSEUR */}
       {showAccountModal && activeInvestor && (
-        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl overflow-hidden border-2 border-amber-400">
-            <div className="p-4 bg-slate-900 text-white flex items-center justify-between">
+        <div className="fixed inset-0 z-50 bg-[#2C2410]/25 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl overflow-hidden border-2 border-[#D4AF37]">
+            <div className="p-4 bg-[#FAF7EE] text-[#2E1E00] border-b border-[#E6DEC8] flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-amber-400 text-xl">badge</span>
-                <h3 className="font-syne font-bold text-sm text-white">Références de Votre Compte</h3>
+                <span className="material-symbols-outlined text-[#B8860B] text-xl">badge</span>
+                <h3 className="font-syne font-bold text-sm text-[#2E1E00]">Références de Votre Compte</h3>
               </div>
               <button
                 type="button"
                 onClick={() => setShowAccountModal(false)}
-                className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
+                className="btn-gold-secondary w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer"
               >
                 <span className="material-symbols-outlined text-base">close</span>
               </button>
@@ -3371,7 +3371,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
 
       {showLegalModal && (
         <div
-          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[#2C2410]/25 backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => setShowLegalModal(null)}
         >
           <div
@@ -3446,7 +3446,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
 
         return (
           <div
-            className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+            className="fixed inset-0 z-50 bg-[#2C2410]/25 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
             onClick={() => !clauseSubmitting && setClauseModalTarget(null)}
           >
             <div

@@ -97,7 +97,7 @@ export const BoutiquesDirectory: React.FC<BoutiquesDirectoryProps> = ({
 
       {/* GRILLE 2 COLONNES SUR MOBILE */}
       <div className="grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4">
-        {safeBoutiques.map((b) => {
+        {safeBoutiques.map((b, idx) => {
           const isSelected = currentBoutique === b.category;
           const cleanName = String(b.name || '').replace(/^ELECTRO-MEN\s*/i, '').trim();
 
@@ -105,10 +105,11 @@ export const BoutiquesDirectory: React.FC<BoutiquesDirectoryProps> = ({
             <div
               key={b.id}
               onClick={() => onSelectBoutique(b.tabId)}
-              className={`group relative rounded-2xl bg-white p-3.5 sm:p-5 flex flex-col justify-between text-center cursor-pointer transition-all duration-200 active:scale-95 ${
+              style={{ animationDelay: `${Math.min(idx * 75, 360)}ms` }}
+              className={`boutique-stagger-item boutique-card-hover group relative rounded-2xl p-3.5 sm:p-5 flex flex-col justify-between text-center cursor-pointer active:scale-95 ${
                 isSelected
-                  ? 'border-2 border-[#D4AF37] shadow-[0_4px_16px_rgba(212,175,55,0.2)] bg-[#FBF7EC]/30'
-                  : 'border border-[#E6DEC8] shadow-2xs hover:shadow-md hover:border-[#D4AF37]'
+                  ? 'border-2 border-[#D4AF37] shadow-[0_8px_22px_rgba(212,175,55,0.22)] bg-[#FFFDF7]'
+                  : 'border border-[#E6DEC8] shadow-[0_2px_10px_rgba(184,134,11,0.06)] bg-white'
               }`}
             >
               {/* Drapeau Pays dans le coin supérieur (défini par l'administrateur, strictement en lecture seule pour les clients) */}
@@ -155,16 +156,16 @@ export const BoutiquesDirectory: React.FC<BoutiquesDirectoryProps> = ({
               {/* Logo / Image de profil de la boutique */}
               <div className="my-1.5 flex justify-center">
                 <div
-                  className={`w-14 h-14 sm:w-16 sm:h-16 rounded-2xl p-1 flex items-center justify-center overflow-hidden shadow-2xs transition-transform group-hover:scale-105 ${
+                  className={`w-14 h-14 sm:w-16 sm:h-16 rounded-2xl p-1.5 flex items-center justify-center overflow-hidden shadow-2xs transition-transform duration-200 group-hover:scale-105 ${
                     isSelected
-                      ? 'bg-white border-2 border-[#d4af37]'
-                      : 'bg-slate-50 border border-slate-200'
+                      ? 'bg-[#FFFDF7] border-2 border-[#d4af37]'
+                      : 'bg-[#FAF7EE] border border-[#E6DEC8]'
                   }`}
                 >
                   <img
                     src={b.logoUrl || '/assets/aistudio/Image_1_397aca35.jpeg'}
                     alt={cleanName}
-                    className="w-full h-full object-cover rounded-xl"
+                    className="w-full h-full object-contain rounded-xl"
                     onError={(e) => {
                       (e.target as HTMLImageElement).src =
                         '/assets/aistudio/Image_1_397aca35.jpeg';
@@ -207,7 +208,7 @@ export const BoutiquesDirectory: React.FC<BoutiquesDirectoryProps> = ({
           ========================================================================= */}
       {isAdmin && editingBoutique && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs animate-fadeIn"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#2C2410]/25 backdrop-blur-xs animate-fadeIn"
           onClick={() => setEditingBoutique(null)}
         >
           <div

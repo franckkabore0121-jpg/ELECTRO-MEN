@@ -134,7 +134,9 @@ import {
   filterTombstonedEntities,
   markEntityDeleted,
   reconcileTombstones,
-  setAdminSessionToken
+  setAdminSessionToken,
+  syncDeletedEntityIds,
+  unmarkEntityDeleted
 } from './utils/adminApi.ts';
 
 const DEFAULT_PROFILE: InvestorProfile = {
@@ -248,7 +250,9 @@ export default function App() {
   }, [currentProfile]);
 
   // Catalog Products state loaded from 10-min local cache first, then PostgreSQL Neon with degraded fallback
-  const [products, setProducts] = useState<Product[]>(() => loadOfflineProducts());
+  const [products, setProducts] = useState<Product[]>(() =>
+    filterTombstonedEntities('products', loadOfflineProducts())
+  );
   const [siteProducts, setSiteProducts] = useState<Product[]>([]);
   const [siteBoutiques, setSiteBoutiques] = useState<MarketplaceBoutique[]>([]);
   const [siteCourses, setSiteCourses] = useState<Course[]>([]);
@@ -305,32 +309,32 @@ export default function App() {
     if (!catalogMountedRef.current) return;
 
     if (prodRes.status === 'fulfilled') {
-      setSiteProducts(prodRes.value);
+      setSiteProducts(filterTombstonedEntities('products', prodRes.value));
     } else {
       console.warn('Impossible de charger les produits du site officiel (siteSupabase) :', prodRes.reason);
     }
     if (boutiquesRes.status === 'fulfilled') {
-      setSiteBoutiques(boutiquesRes.value);
+      setSiteBoutiques(filterTombstonedEntities('boutiques', boutiquesRes.value));
     } else {
       console.warn('Impossible de charger les boutiques du site officiel (siteSupabase) :', boutiquesRes.reason);
     }
     if (coursesRes.status === 'fulfilled') {
-      setSiteCourses(coursesRes.value);
+      setSiteCourses(filterTombstonedEntities('courses', coursesRes.value));
     } else {
       console.warn('Impossible de charger les formations du site officiel (siteSupabase) :', coursesRes.reason);
     }
     if (opsRes.status === 'fulfilled') {
-      setSiteProjects(opsRes.value);
+      setSiteProjects(filterTombstonedEntities('projects', opsRes.value));
     } else {
       console.warn('Impossible de charger les opérations du site officiel (siteSupabase) :', opsRes.reason);
     }
     if (activitiesRes.status === 'fulfilled') {
-      setSiteActivities(activitiesRes.value);
+      setSiteActivities(filterTombstonedEntities('activities', activitiesRes.value));
     } else {
       console.warn('Impossible de charger les activités du site officiel (siteSupabase) :', activitiesRes.reason);
     }
     if (docsRes.status === 'fulfilled') {
-      setSiteDocuments(docsRes.value);
+      setSiteDocuments(filterTombstonedEntities('documents', docsRes.value));
     } else {
       console.warn('Impossible de charger les documents du site officiel (siteSupabase) :', docsRes.reason);
     }
@@ -509,6 +513,7 @@ export default function App() {
       try {
         const data = await fetchJsonDeduplicated<{
           products?: Product[];
+          deletedProductIds?: string[];
           groups?: Partial<Record<'electronique' | 'electrotechnique' | 'informatique', CategoryGroup[]>>;
           operations?: InvestmentProject[];
           courses?: Course[];
@@ -534,6 +539,10 @@ export default function App() {
         );
 
         if (!catalogMountedRef.current) return;
+
+        if (data && Array.isArray(data.deletedProductIds)) {
+          syncDeletedEntityIds('products', data.deletedProductIds);
+        }
 
         if (data && Array.isArray(data.products)) {
           const validRawProducts = data.products.filter(
@@ -652,12 +661,12 @@ export default function App() {
   // Courses state with Admin mutability + offline snapshot persistence
   const [courses, setCourses] = useState<Course[]>(() => {
     const cached = loadOfflineCourses();
-    if (cached !== null) return cached;
+    if (cached !== null) return filterTombstonedEntities('courses', cached);
     try {
       const saved = localStorage.getItem('electromen_courses');
       if (saved !== null) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
+        if (Array.isArray(parsed)) return filterTombstonedEntities('courses', parsed);
       }
     } catch {
       // fallback
@@ -677,17 +686,17 @@ export default function App() {
   // Investment Projects state with Admin mutability
   const [projects, setProjects] = useState<InvestmentProject[]>(() => {
     const cached = loadOfflineProjects();
-    if (cached !== null) return cached;
+    if (cached !== null) return filterTombstonedEntities('projects', cached);
     try {
       const saved = localStorage.getItem('electromen_projects');
       if (saved !== null) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
+        if (Array.isArray(parsed)) return filterTombstonedEntities('projects', parsed);
       }
     } catch {
       // fallback
     }
-    return PROJECTS;
+    return filterTombstonedEntities('projects', PROJECTS);
   });
 
   useEffect(() => {
@@ -701,9 +710,9 @@ export default function App() {
 
   // Marketplace Boutiques state synced from PostgreSQL config with offline cache fallback
   const [marketplaceBoutiques, setMarketplaceBoutiques] = useState<MarketplaceBoutique[]>(() => {
-    const cached = loadOfflineBoutiques();
+    const cached = filterTombstonedEntities('boutiques', loadOfflineBoutiques());
     if (cached.length > 0) return cached;
-    return MARKETPLACE_BOUTIQUES;
+    return filterTombstonedEntities('boutiques', MARKETPLACE_BOUTIQUES);
   });
 
   const persistMobileBoutiques = async (
@@ -815,6 +824,7 @@ export default function App() {
 
     if (effectiveTargets.website) {
       await deleteBoutiqueFromSiteSupabase(boutiqueId);
+      markEntityDeleted('boutiques', boutiqueId);
       setSiteBoutiques((prev) => prev.filter((b) => b.id !== boutiqueId));
     }
 
@@ -2061,12 +2071,12 @@ export default function App() {
   // Investor Activities & Documents hydrated from offline snapshot
   const [investorActivities, setInvestorActivities] = useState<InvestorActivity[]>(() => {
     const cached = loadOfflineActivities();
-    if (cached) return cached;
+    if (cached) return filterTombstonedEntities('activities', cached);
     try {
       const saved = localStorage.getItem('electromen_investor_activities');
-      if (saved) return JSON.parse(saved);
+      if (saved) return filterTombstonedEntities('activities', JSON.parse(saved));
     } catch {}
-    return INITIAL_INVESTOR_ACTIVITIES;
+    return filterTombstonedEntities('activities', INITIAL_INVESTOR_ACTIVITIES);
   });
 
   useEffect(() => {
@@ -2078,12 +2088,12 @@ export default function App() {
 
   const [investorDocuments, setInvestorDocuments] = useState<InvestorDocument[]>(() => {
     const cached = loadOfflineDocuments();
-    if (cached) return cached;
+    if (cached) return filterTombstonedEntities('documents', cached);
     try {
       const saved = localStorage.getItem('electromen_investor_documents');
-      if (saved) return JSON.parse(saved);
+      if (saved) return filterTombstonedEntities('documents', JSON.parse(saved));
     } catch {}
-    return INITIAL_INVESTOR_DOCUMENTS;
+    return filterTombstonedEntities('documents', INITIAL_INVESTOR_DOCUMENTS);
   });
 
   useEffect(() => {
@@ -2806,6 +2816,7 @@ export default function App() {
             publishedOnWebsite: effectiveTargets.website
           });
           persistedProduct = normalizedServer;
+          unmarkEntityDeleted('products', normalizedServer.id);
           setProducts((prev) => {
             const next = [
               normalizedServer,
@@ -2928,6 +2939,10 @@ export default function App() {
           slug: refProduct ? buildProductSlug(refProduct.name, refProduct.ref, refProduct.id) : undefined,
           name: refProduct?.name
         });
+        markEntityDeleted('products', id);
+        if (websiteTargetForDelete?.id) {
+          markEntityDeleted('products', websiteTargetForDelete.id);
+        }
         setSiteProducts((prev) =>
           prev.filter(
             (p) =>
@@ -3248,6 +3263,7 @@ export default function App() {
 
     if (effectiveTargets.website) {
       await deleteCourseFromSiteSupabase(id);
+      markEntityDeleted('courses', id);
       setSiteCourses((prev) => prev.filter((c) => c.id !== id));
     }
 
@@ -3972,6 +3988,7 @@ export default function App() {
 
     if (effectiveTargets.website) {
       await deleteOperationFromSiteSupabase(projectId);
+      markEntityDeleted('projects', projectId);
       setSiteProjects((prev) => prev.filter((p) => p.id !== projectId));
     }
 
@@ -4304,6 +4321,7 @@ export default function App() {
 
     if (effectiveTargets.website) {
       await deleteActivityFromSiteSupabase(actId);
+      markEntityDeleted('activities', actId);
       setSiteActivities((prev) => prev.filter((a) => a.id !== actId));
     }
 
@@ -4419,6 +4437,7 @@ export default function App() {
 
     if (effectiveTargets.website) {
       await deleteDocumentFromSiteSupabase(docId);
+      markEntityDeleted('documents', docId);
       setSiteDocuments((prev) => prev.filter((d) => d.id !== docId));
     }
 

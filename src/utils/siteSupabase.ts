@@ -2027,18 +2027,28 @@ export async function deleteProductFromSiteSupabase(
     }
 
     if (!targetUuid) {
-      console.warn(
-        `[siteSupabase] Suppression ignorée : aucun identifiant UUID valide trouvé pour le produit « ${productId} »${hint?.sku || hint?.ref ? ` (sku: ${hint?.sku ?? hint?.ref})` : ''}.`
+      throw new SiteSupabaseError(
+        `Suppression refusée sur siteSupabase (404) : aucun identifiant UUID correspondant trouvé pour le produit « ${productId} »${hint?.sku || hint?.ref ? ` (sku : ${hint?.sku ?? hint?.ref})` : ''}.`,
+        { code: '404' }
       );
-      return;
     }
 
-    const { error } = await resolvedClient.from('products').delete().eq('id', targetUuid);
+    const { data: deletedRows, error } = await resolvedClient
+      .from('products')
+      .delete()
+      .eq('id', targetUuid)
+      .select('id');
     if (error) {
       throw formatSiteSupabaseError(
         'Erreur suppression produit sur le site officiel (siteSupabase)',
         error,
         { operation: 'delete' }
+      );
+    }
+    if (!Array.isArray(deletedRows) || deletedRows.length === 0) {
+      throw new SiteSupabaseError(
+        `Suppression refusée par le site officiel (403/404) : aucune ligne supprimée pour le produit « ${productId} » (vérifiez les droits RLS ou l’existence sur siteSupabase).`,
+        { code: '403' }
       );
     }
     markSiteProductSyncedLocally(
@@ -2291,9 +2301,19 @@ export async function deleteBoutiqueFromSiteSupabase(
 ): Promise<void> {
   const resolvedClient = assertSiteClient(client);
   try {
-    const { error } = await resolvedClient.from('boutiques').delete().eq('id', boutiqueId);
+    const { data: deletedRows, error } = await resolvedClient
+      .from('boutiques')
+      .delete()
+      .eq('id', boutiqueId)
+      .select('id');
     if (error) {
       throw formatSiteSupabaseError('Erreur suppression boutique sur le site officiel (siteSupabase)', error);
+    }
+    if (!Array.isArray(deletedRows) || deletedRows.length === 0) {
+      throw new SiteSupabaseError(
+        `Suppression refusée par le site officiel (403/404) : boutique « ${boutiqueId} » non supprimée.`,
+        { code: '403' }
+      );
     }
   } catch (err) {
     if (err instanceof SiteSupabaseError) throw err;
@@ -2451,9 +2471,19 @@ export async function deleteCourseFromSiteSupabase(
 ): Promise<void> {
   const resolvedClient = assertSiteClient(client);
   try {
-    const { error } = await resolvedClient.from('courses').delete().eq('id', courseId);
+    const { data: deletedRows, error } = await resolvedClient
+      .from('courses')
+      .delete()
+      .eq('id', courseId)
+      .select('id');
     if (error) {
       throw formatSiteSupabaseError('Erreur suppression formation sur le site officiel (siteSupabase)', error);
+    }
+    if (!Array.isArray(deletedRows) || deletedRows.length === 0) {
+      throw new SiteSupabaseError(
+        `Suppression refusée par le site officiel (403/404) : formation « ${courseId} » non supprimée.`,
+        { code: '403' }
+      );
     }
   } catch (err) {
     if (err instanceof SiteSupabaseError) throw err;
@@ -2670,14 +2700,21 @@ export async function deleteOperationFromSiteSupabase(
 ): Promise<void> {
   const resolvedClient = assertSiteClient(client);
   try {
-    const { error } = await resolvedClient
+    const { data: deletedRows, error } = await resolvedClient
       .from('investment_operations')
       .delete()
-      .eq('id', projectId);
+      .eq('id', projectId)
+      .select('id');
     if (error) {
       throw formatSiteSupabaseError(
         'Erreur suppression opération d’investissement sur le site officiel (siteSupabase)',
         error
+      );
+    }
+    if (!Array.isArray(deletedRows) || deletedRows.length === 0) {
+      throw new SiteSupabaseError(
+        `Suppression refusée par le site officiel (403/404) : opération « ${projectId} » non supprimée.`,
+        { code: '403' }
       );
     }
   } catch (err) {
@@ -2787,14 +2824,21 @@ export async function deleteActivityFromSiteSupabase(
 ): Promise<void> {
   const resolvedClient = assertSiteClient(client);
   try {
-    const { error } = await resolvedClient
+    const { data: deletedRows, error } = await resolvedClient
       .from('investor_activities')
       .delete()
-      .eq('id', activityId);
+      .eq('id', activityId)
+      .select('id');
     if (error) {
       throw formatSiteSupabaseError(
         'Erreur suppression activité investisseur sur le site officiel (siteSupabase)',
         error
+      );
+    }
+    if (!Array.isArray(deletedRows) || deletedRows.length === 0) {
+      throw new SiteSupabaseError(
+        `Suppression refusée par le site officiel (403/404) : activité « ${activityId} » non supprimée.`,
+        { code: '403' }
       );
     }
   } catch (err) {
@@ -2900,14 +2944,21 @@ export async function deleteDocumentFromSiteSupabase(
 ): Promise<void> {
   const resolvedClient = assertSiteClient(client);
   try {
-    const { error } = await resolvedClient
+    const { data: deletedRows, error } = await resolvedClient
       .from('investor_documents')
       .delete()
-      .eq('id', docId);
+      .eq('id', docId)
+      .select('id');
     if (error) {
       throw formatSiteSupabaseError(
         'Erreur suppression document investisseur sur le site officiel (siteSupabase)',
         error
+      );
+    }
+    if (!Array.isArray(deletedRows) || deletedRows.length === 0) {
+      throw new SiteSupabaseError(
+        `Suppression refusée par le site officiel (403/404) : document « ${docId} » non supprimé.`,
+        { code: '403' }
       );
     }
   } catch (err) {

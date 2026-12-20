@@ -59,15 +59,15 @@ export const SearchModal: React.FC<SearchModalProps> = ({
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-16 px-4 bg-slate-950/60 backdrop-blur-sm animate-fadeIn">
-      <div className="w-full max-w-xl bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[82vh]">
+    <div className="fixed inset-0 z-50 flex items-start justify-center pt-16 px-4 bg-[#2C2410]/25 backdrop-blur-sm animate-fadeIn">
+      <div className="w-full max-w-xl bg-white border border-[#E6DEC8] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[82vh]">
         {/* Banner Recherche Globale Simultanée */}
-        <div className="bg-gradient-to-r from-amber-500 via-amber-400 to-cyan-500 px-4 py-2 text-slate-950 font-bold text-[11px] flex items-center justify-between">
+        <div className="bg-gradient-to-r from-[#F2D272] via-[#E5C158] to-[#D4AF37] px-4 py-2 text-[#2E1E00] font-bold text-[11px] flex items-center justify-between border-b border-[#E6DEC8]">
           <div className="flex items-center gap-1.5">
             <span className="material-symbols-outlined text-sm">travel_explore</span>
             <span>Moteur de Recherche Simultané (Électronique &amp; Électrotechnique)</span>
           </div>
-          <span className="bg-slate-950/20 px-2 py-0.5 rounded-full text-[10px] font-mono">
+          <span className="bg-[#FFFDF7]/80 border border-[#B8860B]/25 text-[#3B2600] px-2 py-0.5 rounded-full text-[10px] font-mono">
             {products.length} références indexées
           </span>
         </div>
@@ -100,15 +100,15 @@ export const SearchModal: React.FC<SearchModalProps> = ({
         </div>
 
         {/* Scope Filter Chips */}
-        <div className="px-4 py-2 bg-slate-50 border-b border-slate-100 flex items-center gap-2 overflow-x-auto no-scrollbar text-xs">
-          <span className="text-[11px] text-slate-400 font-semibold uppercase shrink-0">Périmètre :</span>
+        <div className="px-4 py-2 bg-[#FAF7EE] border-b border-[#E6DEC8] flex items-center gap-2 overflow-x-auto no-scrollbar text-xs">
+          <span className="text-[11px] text-[#7A5403] font-semibold uppercase shrink-0">Périmètre :</span>
           <button
             type="button"
             onClick={() => setFilterCatalog('all')}
-            className={`py-1 px-2.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
+            className={`py-1 px-2.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-all ${
               filterCatalog === 'all'
-                ? 'bg-slate-900 text-white'
-                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                ? 'btn-gold-prestige'
+                : 'btn-gold-secondary'
             }`}
           >
             Tous les Catalogues ({matchingProducts.length})
@@ -117,10 +117,10 @@ export const SearchModal: React.FC<SearchModalProps> = ({
           <button
             type="button"
             onClick={() => setFilterCatalog('informatique')}
-            className={`py-1 px-2.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
+            className={`py-1 px-2.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-all ${
               filterCatalog === 'informatique'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                ? 'btn-gold-prestige'
+                : 'btn-gold-secondary'
             }`}
           >
             💻 Informatique
@@ -129,10 +129,10 @@ export const SearchModal: React.FC<SearchModalProps> = ({
           <button
             type="button"
             onClick={() => setFilterCatalog('electronique')}
-            className={`py-1 px-2.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
+            className={`py-1 px-2.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-all ${
               filterCatalog === 'electronique'
-                ? 'bg-amber-500 text-slate-950 shadow-xs'
-                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                ? 'btn-gold-prestige'
+                : 'btn-gold-secondary'
             }`}
           >
             ⚡ Électronique
@@ -141,10 +141,10 @@ export const SearchModal: React.FC<SearchModalProps> = ({
           <button
             type="button"
             onClick={() => setFilterCatalog('electrotechnique')}
-            className={`py-1 px-2.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
+            className={`py-1 px-2.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-all ${
               filterCatalog === 'electrotechnique'
-                ? 'bg-cyan-700 text-white shadow-xs'
-                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                ? 'btn-gold-prestige'
+                : 'btn-gold-secondary'
             }`}
           >
             🏭 Électrotechnique
@@ -213,12 +213,12 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                         </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
-                            <span className={`text-[9px] px-1.5 py-0.2 rounded font-extrabold uppercase ${
+                            <span className={`text-[9px] px-1.5 py-0.2 rounded font-extrabold uppercase border ${
                               isElectrotech
-                                ? 'bg-cyan-100 text-cyan-800 border border-cyan-200'
+                                ? 'bg-[#FAF7EE] text-[#7A5403] border-[#E6DEC8]'
                                 : isInfo
-                                ? 'bg-blue-100 text-blue-800 border border-blue-200'
-                                : 'bg-amber-100 text-amber-900 border border-amber-200'
+                                ? 'bg-[#FFFDF7] text-[#8A6304] border-[#D4AF37]/60'
+                                : 'bg-[#F5E8C3] text-[#3B2600] border-[#D4AF37]'
                             }`}>
                               {isElectrotech ? 'Électrotechnique' : isInfo ? 'Informatique' : 'Électronique'}
                             </span>
@@ -240,7 +240,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                               onClose();
                               onNavigateToShop(p.domain);
                             }}
-                            className="text-[10px] text-cyan-700 hover:underline font-bold block"
+                            className="text-[10px] text-[#9A6F07] hover:underline font-bold block"
                           >
                             Aller au rayon &rarr;
                           </span>
@@ -256,7 +256,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({
           {/* Courses */}
           {matchingCourses.length > 0 && (
             <div className="space-y-2 pt-2 border-t border-slate-100">
-              <span className="text-[11px] text-cyan-800 font-bold uppercase tracking-wider block">
+              <span className="text-[11px] text-[#8A6304] font-bold uppercase tracking-wider block">
                 Formations &amp; Ateliers ({matchingCourses.length})
               </span>
               <div className="space-y-2">
@@ -267,17 +267,17 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                       onSelectCourse(c);
                       onClose();
                     }}
-                    className="p-3 rounded-xl bg-slate-50 border border-slate-200 hover:border-cyan-400 flex items-center justify-between cursor-pointer group transition-all"
+                    className="p-3 rounded-xl bg-[#FAF7EE] border border-[#E6DEC8] hover:border-[#D4AF37] flex items-center justify-between cursor-pointer group transition-all"
                   >
                     <div>
-                      <h4 className="text-[13px] text-slate-900 font-bold group-hover:text-cyan-700 transition-colors">
+                      <h4 className="text-[13px] text-slate-900 font-bold group-hover:text-[#9A6F07] transition-colors">
                         {c.title}
                       </h4>
                       <span className="text-[11px] text-slate-500">
                         {[c.category, c.duration].filter(Boolean).join(' • ') || 'Formation'}
                       </span>
                     </div>
-                    <span className="font-syne text-[14px] text-cyan-700 font-extrabold shrink-0">
+                    <span className="font-syne text-[14px] text-[#8A6304] font-extrabold shrink-0">
                       {c.isFree || c.price === 0
                         ? 'Gratuit'
                         : typeof c.price === 'number' && Number.isFinite(c.price)
@@ -314,7 +314,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                         {pr.category} • Rendement : {pr.yield}
                       </span>
                     </div>
-                    <span className="text-[12px] text-cyan-700 font-extrabold shrink-0">
+                    <span className="text-[12px] text-[#8A6304] font-extrabold shrink-0">
                       {pr.percent}% financé
                     </span>
                   </div>

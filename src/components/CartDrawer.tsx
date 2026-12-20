@@ -204,8 +204,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/60 backdrop-blur-sm animate-fadeIn text-slate-900 font-sans">
-      <div className="w-full max-w-md bg-white border-l border-slate-200 h-full flex flex-col justify-between overflow-y-auto no-scrollbar shadow-2xl">
+    <div className="fixed inset-0 z-50 flex justify-end bg-[#2C2410]/25 backdrop-blur-sm animate-fadeIn text-slate-900 font-sans">
+      <div className="w-full max-w-md bg-white border-l border-[#E6DEC8] h-full flex flex-col justify-between overflow-y-auto no-scrollbar shadow-2xl">
         {/* Header */}
         <div className="p-4 border-b border-[#ECE6D6] flex items-center justify-between sticky top-0 bg-white/95 backdrop-blur-md z-10">
           <div className="flex items-center gap-2">
