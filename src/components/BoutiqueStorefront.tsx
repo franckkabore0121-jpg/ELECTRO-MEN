@@ -288,7 +288,7 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
 
   const isFilteredView = selectedGroup !== 'all' || searchQuery.trim().length > 0;
 
-  const renderProductCard = (prod: Product) => {
+  const renderProductCard = (prod: Product, idx = 0) => {
     const stockStatus = getProductStockStatus(prod);
     const isOut = stockStatus === 'out_of_stock';
     const isOnOrder = stockStatus === 'on_order';
@@ -310,11 +310,12 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
         }}
         role="button"
         tabIndex={0}
+        style={{ animationDelay: `${Math.min(idx * 45, 320)}ms` }}
         className="boutique-stagger-item boutique-card-hover group min-w-0 overflow-hidden bg-white rounded-xl sm:rounded-2xl border border-[#E6DEC8] p-1.5 sm:p-2.5 flex flex-col justify-between cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4AF37]"
       >
         <div>
           {/* Image libre sans cadre sur fond blanc pur */}
-          <div className="relative aspect-square w-full overflow-hidden flex items-center justify-center product-img-stage">
+          <div className="relative aspect-square w-full overflow-hidden flex items-center justify-center product-img-stage bg-white p-2 sm:p-2.5">
             {showPromoBadge && (
               <span className="absolute top-1 left-1 z-10 px-1.5 py-0.5 rounded-md bg-rose-600 text-white text-[9px] font-extrabold tracking-wide shadow-2xs">
                 PROMO
@@ -448,7 +449,7 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
           {/* Gauche : Logo + Drapeau + Nom unique de la boutique + Coordonnées/Localisation */}
           <div className="flex items-start gap-3 sm:gap-3.5 min-w-0 flex-1">
             <div className="relative shrink-0">
-              <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl overflow-hidden border border-[#D4AF37]/70 bg-slate-50 flex items-center justify-center shadow-2xs">
+              <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl overflow-hidden bg-white flex items-center justify-center shadow-[0_4px_14px_rgba(44,36,16,0.07)]">
                 {!logoLoadError ? (
                   <img
                     src={logoUrl}
@@ -531,7 +532,7 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
             >
               <span className="material-symbols-outlined text-[18px]">shopping_cart</span>
               {cartCount > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#D4AF37] text-slate-950 text-[10px] font-extrabold font-mono tabular-nums flex items-center justify-center border border-[#FFF4C4]">
+                <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#F4D268] text-[#2E1E00] text-[10px] font-extrabold font-mono tabular-nums flex items-center justify-center border border-[#FFF5C8]">
                   {cartCount > 99 ? '99+' : cartCount}
                 </span>
               )}
@@ -592,7 +593,7 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={searchPlaceholder}
-              className="w-full bg-slate-50 focus:bg-white border border-[#DEC98A] focus:border-[#C89B2B] rounded-xl py-2.5 pl-10 pr-9 text-xs sm:text-sm text-slate-900 outline-none transition-colors"
+              className="w-full bg-white border border-[#DEC98A] focus:border-[#C89B2B] rounded-xl py-2.5 pl-10 pr-9 text-xs sm:text-sm text-slate-900 outline-none transition-colors"
             />
             {searchQuery && (
               <button
@@ -770,7 +771,7 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
           >
             <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-11 h-11 rounded-full overflow-hidden border border-slate-200 bg-slate-50 shrink-0 flex items-center justify-center">
+                <div className="w-11 h-11 rounded-full overflow-hidden bg-white shadow-[0_4px_12px_rgba(44,36,16,0.08)] shrink-0 flex items-center justify-center">
                   {!logoLoadError ? (
                     <img
                       src={logoUrl}
@@ -796,7 +797,7 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
                 type="button"
                 onClick={() => setIsInfoOpen(false)}
                 aria-label="Fermer"
-                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer"
+                className="btn-gold-secondary w-8 h-8 rounded-full text-slate-700 flex items-center justify-center cursor-pointer"
               >
                 <span className="material-symbols-outlined text-base">close</span>
               </button>

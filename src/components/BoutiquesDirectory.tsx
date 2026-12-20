@@ -119,7 +119,7 @@ export const BoutiquesDirectory: React.FC<BoutiquesDirectoryProps> = ({
                     type="button"
                     onClick={(e) => openFlagModal(e, b)}
                     title={b.flag ? `Modifier le drapeau (${b.country || ''})` : "Ajouter le drapeau de cette boutique"}
-                    className="group/flag inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer border border-dashed border-slate-300 hover:border-[#d4af37]"
+                    className="group/flag inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg hover:bg-[#FFFDF7] transition-colors cursor-pointer border border-dashed border-[#E6DEC8] hover:border-[#d4af37]"
                   >
                     {b.flag ? (
                       <>
@@ -138,7 +138,7 @@ export const BoutiquesDirectory: React.FC<BoutiquesDirectoryProps> = ({
                 ) : (
                   b.flag ? (
                     <span
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-50 border border-slate-200/80 text-sm sm:text-base leading-none select-none"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white border border-[#E6DEC8] text-sm sm:text-base leading-none select-none"
                       title={b.country || 'Pays de la boutique'}
                       aria-label={b.country ? `Pays : ${b.country}` : 'Drapeau de la boutique'}
                     >
@@ -153,13 +153,13 @@ export const BoutiquesDirectory: React.FC<BoutiquesDirectoryProps> = ({
                 )}
               </div>
 
-              {/* Logo / Image de profil de la boutique */}
+              {/* Logo / Image de profil de la boutique — libre sur fond blanc pur */}
               <div className="my-1.5 flex justify-center">
                 <div
-                  className={`w-14 h-14 sm:w-16 sm:h-16 rounded-2xl p-1.5 flex items-center justify-center overflow-hidden shadow-2xs transition-transform duration-200 group-hover:scale-105 ${
+                  className={`w-14 h-14 sm:w-16 sm:h-16 rounded-2xl p-1.5 bg-white flex items-center justify-center overflow-hidden transition-transform duration-200 group-hover:scale-105 ${
                     isSelected
-                      ? 'bg-[#FFFDF7] border-2 border-[#d4af37]'
-                      : 'bg-[#FAF7EE] border border-[#E6DEC8]'
+                      ? 'shadow-[0_8px_22px_rgba(212,175,55,0.28)]'
+                      : 'shadow-[0_6px_18px_rgba(44,36,16,0.06)]'
                   }`}
                 >
                   <img
@@ -230,7 +230,7 @@ export const BoutiquesDirectory: React.FC<BoutiquesDirectoryProps> = ({
               <button
                 type="button"
                 onClick={() => setEditingBoutique(null)}
-                className="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center cursor-pointer transition-colors"
+                className="btn-gold-secondary w-7 h-7 rounded-full text-slate-600 flex items-center justify-center cursor-pointer"
               >
                 <span className="material-symbols-outlined text-base">close</span>
               </button>
@@ -241,7 +241,7 @@ export const BoutiquesDirectory: React.FC<BoutiquesDirectoryProps> = ({
               <label className="text-[11px] font-mono font-bold text-slate-600 uppercase">
                 Choisir un drapeau :
               </label>
-              <div className="grid grid-cols-4 sm:grid-cols-4 gap-2 max-h-48 overflow-y-auto p-1 border border-slate-100 rounded-xl bg-slate-50/50">
+              <div className="grid grid-cols-4 sm:grid-cols-4 gap-2 max-h-48 overflow-y-auto p-1 border border-[#E6DEC8] rounded-xl bg-white">
                 {PRESET_FLAGS.map((item) => (
                   <button
                     key={item.name}

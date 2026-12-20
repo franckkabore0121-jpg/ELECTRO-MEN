@@ -270,15 +270,15 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
                     className={`w-full flex items-center justify-between p-2 rounded-xl text-left transition-all cursor-pointer ${
                       isSelected
                         ? 'bg-amber-50/80 border border-amber-200 text-slate-950 font-bold'
-                        : 'hover:bg-slate-50 text-slate-700'
+                        : 'hover:bg-[#FFFDF7] text-slate-700'
                     }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <div
                         className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
                           isSelected
-                            ? 'bg-[#d4af37] text-slate-950'
-                            : 'bg-slate-100 text-slate-600'
+                            ? 'bg-[#d4af37] text-[#2E1E00]'
+                            : 'bg-white border border-[#E6DEC8] text-[#7A5403]'
                         }`}
                       >
                         <span className="material-symbols-outlined text-sm">
@@ -368,7 +368,7 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
           </div>
 
           {flashSaleProducts.length === 0 ? (
-            <div className="py-4 text-center text-xs text-slate-400 rounded-xl bg-slate-50 border border-slate-100">
+            <div className="py-4 text-center text-xs text-slate-400 rounded-xl bg-white border border-[#E6DEC8]">
               Aucun produit configuré en Vente Flash pour le moment.
             </div>
           ) : (
@@ -383,10 +383,10 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
                   <div
                     key={`${p.id}-flash-${idx}`}
                     onClick={() => onSelectProduct(p)}
-                    className="relative w-36 sm:w-44 shrink-0 rounded-2xl bg-white border border-[#E6DEC8] hover:border-[#D4AF37] p-2.5 shadow-2xs hover:shadow-md transition-all flex flex-col justify-between group cursor-pointer"
+                    className="boutique-card-hover relative w-36 sm:w-44 shrink-0 rounded-2xl bg-white border border-[#E6DEC8] p-2.5 shadow-[0_2px_10px_rgba(184,134,11,0.06)] flex flex-col justify-between group cursor-pointer"
                   >
                     <div className="space-y-1.5">
-                      <div className="aspect-square overflow-hidden flex items-center justify-center product-img-stage">
+                      <div className="aspect-square overflow-hidden flex items-center justify-center product-img-stage bg-white p-1.5">
                         <ProductImage
                           product={p}
                           alt={displayTitle}
@@ -424,9 +424,10 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
         <button
           type="button"
           onClick={() => setQuickFilter('all')}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 ${
+          aria-pressed={quickFilter === 'all'}
+          className={`boutique-filter-chip px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 ${
             quickFilter === 'all'
-              ? 'btn-gold-obsidian'
+              ? 'btn-gold-prestige font-extrabold'
               : 'btn-gold-secondary'
           }`}
         >
@@ -436,7 +437,8 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
         <button
           type="button"
           onClick={() => setQuickFilter('featured')}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
+          aria-pressed={quickFilter === 'featured'}
+          className={`boutique-filter-chip px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
             quickFilter === 'featured'
               ? 'btn-gold-prestige font-extrabold'
               : 'btn-gold-secondary'
@@ -448,7 +450,8 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
         <button
           type="button"
           onClick={() => setQuickFilter('promos')}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
+          aria-pressed={quickFilter === 'promos'}
+          className={`boutique-filter-chip px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
             quickFilter === 'promos'
               ? 'btn-gold-prestige font-extrabold'
               : 'btn-gold-secondary'
@@ -460,9 +463,10 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
         <button
           type="button"
           onClick={() => setQuickFilter('new')}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
+          aria-pressed={quickFilter === 'new'}
+          className={`boutique-filter-chip px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
             quickFilter === 'new'
-              ? 'btn-gold-obsidian font-extrabold'
+              ? 'btn-gold-prestige font-extrabold'
               : 'btn-gold-secondary'
           }`}
         >
@@ -478,7 +482,7 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
           ========================================================================= */}
       <section className="space-y-3">
         {isLoadingProducts && displayedProducts.length === 0 ? (
-          <div className="p-8 text-center rounded-2xl bg-slate-50 border border-slate-200 space-y-2" role="status" aria-live="polite">
+          <div className="p-8 text-center rounded-2xl bg-white border border-[#E6DEC8] space-y-2" role="status" aria-live="polite">
             <span className="material-symbols-outlined text-3xl text-amber-600 animate-spin inline-block">progress_activity</span>
             <h4 className="font-syne text-xs sm:text-sm font-bold text-slate-800">
               Chargement instantané du catalogue produits...
@@ -506,7 +510,7 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
             )}
           </div>
         ) : displayedProducts.length === 0 ? (
-          <div className="p-8 text-center rounded-2xl bg-slate-50 border border-slate-200 space-y-1">
+          <div className="p-8 text-center rounded-2xl bg-white border border-[#E6DEC8] space-y-1">
             <span className="material-symbols-outlined text-2xl text-slate-400">inventory_2</span>
             <h4 className="font-syne text-xs font-bold text-slate-800">
               Aucun produit ne correspond aux filtres
@@ -524,7 +528,7 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
                 : 'space-y-2.5'
             }
           >
-            {displayedProducts.map((p) => {
+            {displayedProducts.map((p, idx) => {
               const stockStatus = getProductStockStatus(p);
               const canBuy = stockStatus === 'in_stock' || stockStatus === 'on_order';
               const displayTitle = formatProductTitle(p.name);
@@ -534,13 +538,14 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
               return (
                 <div
                   key={p.id}
-                  className="rounded-2xl bg-white border border-[#E6DEC8] hover:border-[#D4AF37] p-2.5 sm:p-3 shadow-2xs hover:shadow-md transition-all duration-200 flex flex-col justify-between group"
+                  style={{ animationDelay: `${Math.min(idx * 45, 320)}ms` }}
+                  className="boutique-stagger-item boutique-card-hover rounded-2xl bg-white border border-[#E6DEC8] p-2.5 sm:p-3 shadow-[0_2px_10px_rgba(184,134,11,0.06)] flex flex-col justify-between group"
                 >
                   <div className="space-y-2">
-                    {/* Image libre sans cadre */}
+                    {/* Image libre sans cadre sur fond blanc pur */}
                     <div
                       onClick={() => onSelectProduct(p)}
-                      className="aspect-square overflow-hidden flex items-center justify-center cursor-pointer relative product-img-stage"
+                      className="aspect-square overflow-hidden flex items-center justify-center cursor-pointer relative product-img-stage bg-white p-2 sm:p-2.5"
                     >
                       <ProductImage
                         product={p}
@@ -562,7 +567,7 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
                           ⚡ Neuf
                         </span>
                       ) : p.badge?.trim() ? (
-                        <span className="absolute top-1 left-1 text-[7.5px] font-bold text-[#3B2600] bg-[#FAF7EE] px-1 py-0.5 rounded uppercase shadow-2xs">
+                        <span className="absolute top-1 left-1 text-[7.5px] font-bold text-[#3B2600] bg-white border border-[#E6DEC8] px-1 py-0.5 rounded uppercase shadow-2xs">
                           {p.badge.trim()}
                         </span>
                       ) : null}
@@ -607,7 +612,7 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
                           stockStatus === 'in_stock'
                             ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                             : stockStatus === 'out_of_stock'
-                            ? 'bg-slate-100 text-slate-600 border border-slate-200'
+                            ? 'bg-white text-slate-600 border border-slate-200'
                             : 'bg-amber-50 text-amber-800 border border-amber-200'
                         }`}
                       >
@@ -637,7 +642,7 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
                         if (canBuy) onAddToCart(p);
                       }}
                       disabled={!canBuy}
-                      className="btn-gold-secondary shrink-0 w-9 h-9 rounded-xl text-[#8A6304] disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400 disabled:shadow-none flex items-center justify-center cursor-pointer active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2"
+                      className="btn-gold-secondary shrink-0 w-9 h-9 rounded-xl text-[#8A6304] disabled:border-slate-200 disabled:bg-white disabled:text-slate-400 disabled:shadow-none flex items-center justify-center cursor-pointer active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2"
                       title={canBuy ? 'Ajouter au panier' : 'Produit indisponible'}
                       aria-label={canBuy ? `Ajouter ${displayTitle} au panier` : `${displayTitle} indisponible`}
                     >
@@ -654,7 +659,7 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
       {/* =========================================================================
           6. SECTION FORMATIONS TECHNIQUES ET SPÉCIALISÉES (FORMAT COMPACT)
           ========================================================================= */}
-      <section className="rounded-xl bg-slate-50 border border-slate-200 p-3 sm:p-4 space-y-2">
+      <section className="rounded-xl bg-white border border-[#E6DEC8] p-3 sm:p-4 space-y-2 shadow-[0_2px_10px_rgba(184,134,11,0.05)]">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <span className="material-symbols-outlined text-sm text-[#b48c1e]">school</span>
@@ -796,8 +801,8 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
           MODAL DE SÉLECTION RAPIDE DES PRODUITS VENTE FLASH (ADMINISTRATEUR)
           ========================================================================= */}
       {isFlashManagerOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm animate-fadeIn">
-          <div className="w-full max-w-xl rounded-2xl bg-white border border-slate-200 shadow-xl p-5 sm:p-6 space-y-4 max-h-[85vh] flex flex-col animate-scaleUp">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#2C2410]/20 backdrop-blur-sm animate-fadeIn">
+          <div className="w-full max-w-xl rounded-2xl bg-white border border-[#E6DEC8] shadow-xl p-5 sm:p-6 space-y-4 max-h-[85vh] flex flex-col animate-scaleUp">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2">
                 <span className="material-symbols-outlined text-[#d4af37] text-xl">bolt</span>
@@ -813,7 +818,7 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
               <button
                 type="button"
                 onClick={() => setIsFlashManagerOpen(false)}
-                className="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center cursor-pointer transition-colors"
+                className="btn-gold-secondary w-7 h-7 rounded-full text-slate-600 flex items-center justify-center cursor-pointer"
               >
                 <span className="material-symbols-outlined text-base">close</span>
               </button>
@@ -830,10 +835,10 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
                   return (
                   <div
                     key={prod.id}
-                    className="py-2.5 flex items-center justify-between gap-3 hover:bg-slate-50 px-2 rounded-lg transition-colors"
+                    className="py-2.5 flex items-center justify-between gap-3 hover:bg-[#FFFDF7] px-2 rounded-lg transition-colors"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <div className="w-9 h-9 overflow-hidden shrink-0 flex items-center justify-center product-img-stage">
+                      <div className="w-9 h-9 overflow-hidden shrink-0 flex items-center justify-center product-img-stage bg-white p-0.5">
                         <ProductImage
                           product={prod}
                           alt={displayTitle}

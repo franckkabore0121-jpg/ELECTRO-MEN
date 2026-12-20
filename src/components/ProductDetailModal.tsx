@@ -154,8 +154,8 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
         {/* Content */}
         <div className="p-5 overflow-y-auto no-scrollbar space-y-4">
-          {/* Image / Video Showcase — frameless on pure white/ivory surface */}
-          <div className="relative bg-white flex items-center justify-center min-h-[210px] overflow-visible group product-img-stage">
+          {/* Image / Video Showcase — frameless on pure white surface */}
+          <div className="relative bg-white flex items-center justify-center min-h-[220px] p-2 overflow-visible group product-img-stage">
             {realBadge && (
               <span
                 className={`absolute top-1 left-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold z-10 ${
@@ -163,7 +163,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                     ? 'bg-[#F2D272] text-[#2E1E00] font-extrabold'
                     : normalizedProduct.badgeStyle === 'cyan'
                     ? 'bg-[#F5E8C3] text-[#7A5403]'
-                    : 'bg-[#FAF7EE] text-[#3B2600]'
+                    : 'bg-white border border-[#E6DEC8] text-[#3B2600]'
                 }`}
               >
                 {realBadge}
@@ -205,7 +205,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 if (ytId) {
                   const ytShorts = isYouTubeShortsUrl(product.videoUrl);
                   return (
-                    <div className="relative w-full aspect-video bg-black rounded-xl overflow-hidden">
+                    <div className="relative w-full aspect-video bg-white rounded-xl overflow-hidden">
                       <YouTubeCleanPlayer
                         videoId={ytId}
                         title={displayTitle}
@@ -217,7 +217,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   );
                 }
                 return (
-                  <div className="w-full h-48 bg-black rounded-xl overflow-hidden select-none">
+                  <div className="w-full h-48 bg-white rounded-xl overflow-hidden select-none">
                     <video
                       src={product.videoUrl}
                       autoPlay
@@ -229,7 +229,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 );
               })()
             ) : (
-              <div className="w-full h-56 flex items-center justify-center">
+              <div className="w-full h-56 bg-white p-2 flex items-center justify-center">
                 <ProductImage
                   product={product}
                   alt={displayTitle}
@@ -296,7 +296,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
           </div>
 
           {/* Price */}
-          <div className="p-3.5 rounded-xl bg-[#FAF7EE] border border-[#E6DEC8] flex items-center justify-between">
+          <div className="p-3.5 rounded-xl bg-white border border-[#E6DEC8] flex items-center justify-between shadow-[0_2px_10px_rgba(184,134,11,0.05)]">
             <div>
               <span className="text-[10px] text-slate-500 uppercase font-bold block">Prix unitaire TTC</span>
               <div className="flex items-baseline gap-2">
@@ -421,7 +421,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 <button
                   type="button"
                   disabled
-                  className="flex-1 py-2.5 rounded-xl bg-slate-200 text-slate-500 font-bold text-xs flex items-center justify-center gap-1.5 cursor-not-allowed opacity-80"
+                  className="flex-1 py-2.5 rounded-xl bg-white border border-slate-200 text-slate-400 font-bold text-xs flex items-center justify-center gap-1.5 cursor-not-allowed opacity-80"
                 >
                   <span className="material-symbols-outlined text-base">block</span>
                   <span>Indisponible en stock</span>

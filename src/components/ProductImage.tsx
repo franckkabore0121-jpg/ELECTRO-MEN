@@ -86,7 +86,7 @@ export const ProductImage: React.FC<ProductImageProps> = ({
       <div
         role="img"
         aria-label={effectiveAlt}
-        className={`w-full h-full flex flex-col items-center justify-center bg-[#FAF7EE] text-[#B8860B] select-none ${fallbackClassName}`}
+        className={`w-full h-full flex flex-col items-center justify-center bg-white text-[#B8860B] select-none ${fallbackClassName}`}
       >
         <span className="material-symbols-outlined text-base sm:text-lg leading-none">
           {iconName}
@@ -99,9 +99,9 @@ export const ProductImage: React.FC<ProductImageProps> = ({
     <div
       role="img"
       aria-label={effectiveAlt}
-      className={`w-full h-full flex flex-col items-center justify-center text-center p-2.5 bg-[#FAF7EE]/70 select-none ${fallbackClassName}`}
+      className={`w-full h-full flex flex-col items-center justify-center text-center p-2.5 bg-white select-none ${fallbackClassName}`}
     >
-      <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-[#FFFDF7] flex items-center justify-center text-[#B8860B] shadow-[0_6px_18px_rgba(184,134,11,0.12)]">
+      <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-white flex items-center justify-center text-[#B8860B] shadow-[0_6px_18px_rgba(184,134,11,0.12)]">
         <span className="material-symbols-outlined text-xl sm:text-2xl">{iconName}</span>
       </div>
       {fallbackLabel && (
