@@ -2932,7 +2932,7 @@ export default function App() {
     if (effectiveTargets.website) {
       try {
         const refProduct = websiteTargetForDelete ?? mobileTargetForDelete;
-        await deleteProductFromSiteSupabase(id, undefined, {
+        const deleteResult = await deleteProductFromSiteSupabase(id, undefined, {
           websiteId: websiteTargetForDelete?.id,
           sku: refProduct?.ref || refProduct?.id,
           ref: refProduct?.ref,
@@ -2951,6 +2951,21 @@ export default function App() {
               (!targetSku || targetSku === 'SKU-ND' || normalizeSiteProductSku(p.ref || p.id) !== targetSku)
           )
         );
+        if (!effectiveTargets.mobile) {
+          setProducts((prev) => {
+            const next = prev.filter((p) => p.id !== id);
+            if (next.length !== prev.length) {
+              saveOfflineProducts(next);
+            }
+            return next;
+          });
+        }
+        if (deleteResult.alreadyAbsent) {
+          setSyncToast({
+            kind: 'success',
+            message: 'Produit déjà absent sur le site officiel'
+          });
+        }
       } catch (err) {
         const codePrefix =
           err instanceof SiteSupabaseError && err.code ? `[${err.code}] ` : '';

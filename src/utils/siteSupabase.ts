@@ -2015,14 +2015,24 @@ export async function syncProductToSiteSupabase(
 
 export const saveProductToSiteSupabase = syncProductToSiteSupabase;
 
+export interface SiteProductDeleteResult {
+  deleted: boolean;
+  alreadyAbsent: boolean;
+  deletedBy?: 'id' | 'sku';
+  message: string;
+}
+
 export async function deleteProductFromSiteSupabase(
   productId: string,
   client: SupabaseClient | null = siteSupabase,
   hint?: SiteProductLookupHint
-): Promise<void> {
+): Promise<SiteProductDeleteResult> {
   const resolvedClient = assertSiteClient(client);
   try {
     let targetUuid: string | null = isValidUUID(productId) ? productId.trim() : null;
+    if (!targetUuid && isValidUUID(hint?.websiteId)) {
+      targetUuid = hint!.websiteId!.trim();
+    }
     if (!targetUuid) {
       targetUuid = await findExistingSiteProductId(resolvedClient, {
         websiteId: hint?.websiteId,
@@ -2031,31 +2041,74 @@ export async function deleteProductFromSiteSupabase(
       });
     }
 
-    if (!targetUuid) {
-      throw new SiteSupabaseError(
-        `Suppression refusée sur siteSupabase (404) : aucun identifiant UUID correspondant trouvé pour le produit « ${productId} »${hint?.sku || hint?.ref ? ` (sku : ${hint?.sku ?? hint?.ref})` : ''}.`,
-        { code: '404' }
-      );
+    const rawSkuCandidate =
+      typeof hint?.sku === 'string' && hint.sku.trim()
+        ? hint.sku.trim()
+        : typeof hint?.ref === 'string' && hint.ref.trim()
+        ? hint.ref.trim()
+        : '';
+    const normalizedSkuCandidate = rawSkuCandidate
+      ? normalizeSiteProductSku(rawSkuCandidate)
+      : '';
+    const validSkuCandidate =
+      normalizedSkuCandidate && normalizedSkuCandidate !== 'SKU-ND'
+        ? normalizedSkuCandidate
+        : '';
+
+    let deletedBy: 'id' | 'sku' | undefined;
+
+    if (targetUuid) {
+      const { data: deletedRows, error } = await resolvedClient
+        .from('products')
+        .delete()
+        .eq('id', targetUuid)
+        .select('id');
+      if (error) {
+        throw formatSiteSupabaseError(
+          'Erreur suppression produit sur le site officiel (siteSupabase)',
+          error,
+          { operation: 'delete' }
+        );
+      }
+      if (Array.isArray(deletedRows) && deletedRows.length > 0) {
+        deletedBy = 'id';
+      }
     }
 
-    const { data: deletedRows, error } = await resolvedClient
-      .from('products')
-      .delete()
-      .eq('id', targetUuid)
-      .select('id');
-    if (error) {
-      throw formatSiteSupabaseError(
-        'Erreur suppression produit sur le site officiel (siteSupabase)',
-        error,
-        { operation: 'delete' }
-      );
+    if (!deletedBy && validSkuCandidate) {
+      const { data: deletedBySku, error: skuError } = await resolvedClient
+        .from('products')
+        .delete()
+        .eq('sku', validSkuCandidate)
+        .select('id');
+      if (skuError) {
+        throw formatSiteSupabaseError(
+          'Erreur suppression produit par SKU sur le site officiel (siteSupabase)',
+          skuError,
+          { operation: 'delete' }
+        );
+      }
+      if (Array.isArray(deletedBySku) && deletedBySku.length > 0) {
+        deletedBy = 'sku';
+      } else if (rawSkuCandidate && rawSkuCandidate !== validSkuCandidate) {
+        const { data: deletedByRawSku, error: rawSkuError } = await resolvedClient
+          .from('products')
+          .delete()
+          .eq('sku', rawSkuCandidate)
+          .select('id');
+        if (rawSkuError) {
+          throw formatSiteSupabaseError(
+            'Erreur suppression produit par SKU sur le site officiel (siteSupabase)',
+            rawSkuError,
+            { operation: 'delete' }
+          );
+        }
+        if (Array.isArray(deletedByRawSku) && deletedByRawSku.length > 0) {
+          deletedBy = 'sku';
+        }
+      }
     }
-    if (!Array.isArray(deletedRows) || deletedRows.length === 0) {
-      throw new SiteSupabaseError(
-        `Suppression refusée par le site officiel (403/404) : aucune ligne supprimée pour le produit « ${productId} » (vérifiez les droits RLS ou l’existence sur siteSupabase).`,
-        { code: '403' }
-      );
-    }
+
     markSiteProductSyncedLocally(
       {
         id: productId,
@@ -2064,7 +2117,7 @@ export async function deleteProductFromSiteSupabase(
       },
       false
     );
-    if (targetUuid !== productId) {
+    if (targetUuid && targetUuid !== productId) {
       markSiteProductSyncedLocally(
         {
           id: targetUuid,
@@ -2074,6 +2127,21 @@ export async function deleteProductFromSiteSupabase(
         false
       );
     }
+
+    if (deletedBy) {
+      return {
+        deleted: true,
+        alreadyAbsent: false,
+        deletedBy,
+        message: `Produit supprimé du site officiel (${deletedBy === 'sku' ? 'par SKU' : 'par ID'}).`
+      };
+    }
+
+    return {
+      deleted: false,
+      alreadyAbsent: true,
+      message: 'Produit déjà absent sur le site officiel'
+    };
   } catch (err) {
     if (err instanceof SiteSupabaseError) {
       throw err;
