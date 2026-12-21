@@ -81,6 +81,43 @@ export interface CourseModule {
   completed?: boolean;
 }
 
+export type AcademyActionType = 'enroll' | 'payment' | 'external' | 'whatsapp' | 'form';
+
+export interface AcademyButtonConfig {
+  enabled: boolean;
+  label: string;
+  actionType: AcademyActionType;
+  targetUrl?: string;
+  whatsappMessage?: string;
+}
+
+export type AcademyHeroAnimation = 'floating' | 'parallax' | 'gold-shimmer' | 'none';
+
+export interface AcademyConfig {
+  heroTitle: string;
+  heroSubtitle: string;
+  heroImageUrl?: string;
+  heroAnimation: AcademyHeroAnimation;
+  heroCta?: AcademyButtonConfig;
+  formationsVideoUrl?: string;
+  updatedBy?: string;
+  updatedAt?: string;
+}
+
+export const DEFAULT_ACADEMY_CONFIG: AcademyConfig = {
+  heroTitle: 'ELECTRO-MEN ACADÉMIQUE',
+  heroSubtitle: 'Formation pratique : apprendre avec des livrables et des compétences concrètes.',
+  heroImageUrl: '',
+  heroAnimation: 'gold-shimmer',
+  heroCta: {
+    enabled: false,
+    label: 'Découvrir nos formations',
+    actionType: 'enroll',
+    targetUrl: '',
+    whatsappMessage: 'Bonjour ELECTRO-MEN, je souhaite des informations sur vos formations.'
+  }
+};
+
 export interface Course {
   id: string;
   title: string;
@@ -91,10 +128,14 @@ export interface Course {
   coursesCount?: number;
   rating?: number;
   price?: number;
+  currency?: string;
   isFree?: boolean;
   badge?: string;
+  summary?: string;
   description?: string;
   pedagogicalObjectives?: string[];
+  prerequisites?: string[];
+  deliverables?: string[];
   features?: string[];
   instructor?: string;
   hasHardwareKit?: boolean;
@@ -106,11 +147,16 @@ export interface Course {
   hasAccessUrl?: boolean;
   pdfUrl?: string;
   pdfTitle?: string;
+  cta?: AcademyButtonConfig;
   syllabus: CourseModule[];
+  displayOrder?: number;
+  isActive?: boolean;
   status?: 'draft' | 'published' | 'suspended' | 'archived';
   isPublished?: boolean;
   publishedOnMobile?: boolean;
   publishedOnWebsite?: boolean;
+  updatedBy?: string;
+  updatedAt?: string;
 }
 
 export type CourseEnrollmentStatus = 'En attente' | 'Confirmé' | 'Refusé';

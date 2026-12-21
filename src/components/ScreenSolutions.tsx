@@ -1,5 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Course, CourseEnrollment } from '../data/mockData.ts';
+import {
+  AcademyButtonConfig,
+  AcademyConfig,
+  Course,
+  CourseEnrollment,
+  DEFAULT_ACADEMY_CONFIG,
+  WHATSAPP_CONTACTS
+} from '../data/mockData.ts';
 import { extractYouTubeVideoId, isYouTubeShortsUrl } from '../utils/youtube.ts';
 import { sanitizeSafeNavigationUrl } from '../utils/validation.ts';
 import { YouTubeCleanPlayer } from './YouTubeCleanPlayer.tsx';
@@ -7,6 +14,7 @@ import { YouTubeCleanPlayer } from './YouTubeCleanPlayer.tsx';
 interface ScreenSolutionsProps {
   courses?: Course[];
   formationsVideoUrl?: string;
+  academyConfig?: AcademyConfig;
   enrollments?: CourseEnrollment[];
   onOpenEnrollModal: (course: Course) => void;
   onRefreshEnrollments?: () => Promise<void> | void;
@@ -102,7 +110,8 @@ function getLatestEnrollmentForCourse(
 function formatCoursePrice(course: Course): string {
   if (course.isFree || course.price === 0) return 'Gratuit';
   if (typeof course.price === 'number' && Number.isFinite(course.price) && course.price > 0) {
-    return `${course.price.toLocaleString('fr-FR')} FCFA`;
+    const currency = course.currency?.trim() || 'FCFA';
+    return `${course.price.toLocaleString('fr-FR')} ${currency}`;
   }
   return '—';
 }
@@ -115,20 +124,33 @@ function formatCoursesCount(course: Course): string {
   return '—';
 }
 
+function buildWhatsAppUrl(message: string): string {
+  const digits = WHATSAPP_CONTACTS.general.number.replace(/[^\d]/g, '');
+  const text = encodeURIComponent(message || 'Bonjour ELECTRO-MEN, je souhaite des informations sur vos formations.');
+  return `https://wa.me/${digits}?text=${text}`;
+}
+
 export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
   courses = [],
   formationsVideoUrl = DEFAULT_MAIN_VIDEO,
+  academyConfig,
   enrollments = [],
   onOpenEnrollModal,
   onRefreshEnrollments
 }) => {
+  const resolvedHero = useMemo<AcademyConfig>(() => ({
+    ...DEFAULT_ACADEMY_CONFIG,
+    ...(academyConfig || {})
+  }), [academyConfig]);
+
+  const effectiveMainVideoUrl = resolvedHero.formationsVideoUrl?.trim() || formationsVideoUrl || DEFAULT_MAIN_VIDEO;
   const safeCourses = useMemo(() => (Array.isArray(courses) ? courses : []), [courses]);
   const safeEnrollments = useMemo(
     () => (Array.isArray(enrollments) ? enrollments : []),
     [enrollments]
   );
 
-  const mainParsed = useMemo(() => parseVideoSource(formationsVideoUrl), [formationsVideoUrl]);
+  const mainParsed = useMemo(() => parseVideoSource(effectiveMainVideoUrl), [effectiveMainVideoUrl]);
   const [mainVideoSrc, setMainVideoSrc] = useState<string>(mainParsed.cleanUrl);
   const [mainVideoError, setMainVideoError] = useState(false);
 
@@ -139,13 +161,32 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
 
   const publishedCourses = useMemo(
     () =>
-      safeCourses.filter(
-        (c) =>
-          c &&
-          (!c.status || c.status === 'published') &&
-          (c as { isPublished?: boolean }).isPublished !== false
-      ),
+      safeCourses
+        .filter(
+          (c) =>
+            c &&
+            (!c.status || c.status === 'published') &&
+            (c as { isPublished?: boolean }).isPublished !== false &&
+            c.isActive !== false
+        )
+        .sort((a, b) => {
+          const orderA = typeof a.displayOrder === 'number' && Number.isFinite(a.displayOrder) ? a.displayOrder : 9999;
+          const orderB = typeof b.displayOrder === 'number' && Number.isFinite(b.displayOrder) ? b.displayOrder : 9999;
+          return orderA - orderB;
+        }),
     [safeCourses]
+  );
+
+  const [domainFilter, setDomainFilter] = useState<'all' | 'informatique' | 'electronique' | 'electrotechnique'>('all');
+  const [expandedSyllabusCourseId, setExpandedSyllabusCourseId] = useState<string | null>(null);
+  const catalogSectionRef = useRef<HTMLElement | null>(null);
+
+  const filteredCatalogCourses = useMemo(
+    () =>
+      domainFilter === 'all'
+        ? publishedCourses
+        : publishedCourses.filter((c) => c.domain === domainFilter),
+    [publishedCourses, domainFilter]
   );
 
   // Marquee pause state (hover + finger touch) & strictly click-driven excerpt selection
@@ -257,15 +298,118 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
     return list;
   }, [publishedCourses, safeEnrollments]);
 
+  const handleConfiguredCtaClick = (
+    cta: AcademyButtonConfig | undefined,
+    course?: Course
+  ) => {
+    if (!cta || !cta.enabled) {
+      if (course) {
+        onOpenEnrollModal(course);
+      } else {
+        catalogSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+      return;
+    }
+
+    if (cta.actionType === 'whatsapp') {
+      const msg =
+        cta.whatsappMessage?.trim() ||
+        (course
+          ? `Bonjour ELECTRO-MEN, je souhaite des informations sur la formation « ${course.title} ».`
+          : 'Bonjour ELECTRO-MEN, je souhaite des informations sur vos formations.');
+      const url = buildWhatsAppUrl(msg);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.target = '_blank';
+      anchor.rel = 'noopener noreferrer';
+      anchor.click();
+      return;
+    }
+
+    if (cta.actionType === 'external' || cta.actionType === 'form' || (cta.actionType === 'payment' && cta.targetUrl?.trim())) {
+      const safeUrl = sanitizeSafeNavigationUrl(cta.targetUrl);
+      if (safeUrl) {
+        const anchor = document.createElement('a');
+        anchor.href = safeUrl;
+        anchor.target = '_blank';
+        anchor.rel = 'noopener noreferrer';
+        anchor.click();
+        return;
+      }
+    }
+
+    if (course) {
+      onOpenEnrollModal(course);
+    } else {
+      catalogSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  const heroImageClean =
+    resolvedHero.heroImageUrl?.trim() && !extractYouTubeVideoId(resolvedHero.heroImageUrl)
+      ? resolvedHero.heroImageUrl.trim()
+      : '';
+  const heroContainerAnimClass =
+    resolvedHero.heroAnimation === 'gold-shimmer' ? 'academy-hero-gold-shimmer' : '';
+  const heroImgAnimClass =
+    resolvedHero.heroAnimation === 'floating'
+      ? 'academy-hero-floating'
+      : resolvedHero.heroAnimation === 'parallax'
+      ? 'academy-hero-parallax'
+      : '';
+
   return (
-    <div className="max-w-5xl mx-auto space-y-6 pb-14 text-slate-900 font-sans animate-fadeIn">
+    <div className="max-w-5xl mx-auto space-y-6 pb-14 text-[#2C1C00] font-sans animate-fadeIn">
       {/* =====================================================================
-          1. HAUT DE PAGE : VIDÉO PRINCIPALE CONSERVÉE
+          0. HERO CONFIGURABLE (PILOTÉ DEPUIS L'ESPACE ADMIN)
           ===================================================================== */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 shadow-xs space-y-4">
-        <h1 className="font-syne text-xl sm:text-2xl font-bold text-slate-950 tracking-tight">
-          Formations ELECTRO-MEN
-        </h1>
+      <section
+        className={`rounded-2xl border border-[#E6DEC8] bg-white p-5 sm:p-7 shadow-xs flex flex-col md:flex-row items-center gap-5 ${heroContainerAnimClass}`}
+      >
+        <div className="flex-1 min-w-0 space-y-2.5 text-center md:text-left">
+          <h1 className="font-syne text-xl sm:text-2xl md:text-3xl font-bold text-[#2C1C00] tracking-tight">
+            {resolvedHero.heroTitle || DEFAULT_ACADEMY_CONFIG.heroTitle}
+          </h1>
+          {resolvedHero.heroSubtitle && (
+            <p className="text-sm sm:text-[15px] text-[#5E4E2B] leading-relaxed max-w-2xl mx-auto md:mx-0">
+              {resolvedHero.heroSubtitle}
+            </p>
+          )}
+          {resolvedHero.heroCta?.enabled && (
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => handleConfiguredCtaClick(resolvedHero.heroCta)}
+                className="btn-gold-prestige px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+              >
+                <span>{resolvedHero.heroCta.label || 'Découvrir nos formations'}</span>
+                <span className="material-symbols-outlined text-base">arrow_forward</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {heroImageClean && (
+          <div className="w-full md:w-64 lg:w-72 aspect-[16/10] rounded-2xl bg-white overflow-hidden shrink-0 flex items-center justify-center">
+            <img
+              src={heroImageClean}
+              alt={resolvedHero.heroTitle || 'ELECTRO-MEN Académique'}
+              referrerPolicy="no-referrer"
+              className={`w-full h-full object-contain ${heroImgAnimClass}`}
+            />
+          </div>
+        )}
+      </section>
+
+      {/* =====================================================================
+          1. VIDÉO PRINCIPALE CONSERVÉE
+          ===================================================================== */}
+      <section className="rounded-2xl border border-[#E6DEC8] bg-white p-4 sm:p-6 shadow-xs space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="font-syne text-base sm:text-lg font-bold text-[#2C1C00] tracking-tight">
+            Présentation vidéo
+          </h2>
+        </div>
 
         <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-[#FAF7EE] border border-[#E6DEC8]">
           {mainParsed.isEmbed && mainParsed.youtubeId ? (
@@ -633,10 +777,10 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
               <div className="flex items-center justify-end">
                 <button
                   type="button"
-                  onClick={() => onOpenEnrollModal(selectedCourse)}
+                  onClick={() => handleConfiguredCtaClick(selectedCourse.cta, selectedCourse)}
                   className="px-4 py-2 rounded-lg btn-gold-prestige text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 >
-                  <span>S’inscrire</span>
+                  <span>{selectedCourse.cta?.enabled && selectedCourse.cta.label ? selectedCourse.cta.label : 'S’inscrire'}</span>
                 </button>
               </div>
             )}
@@ -644,6 +788,245 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
         </section>
         );
       })()}
+
+      {/* =====================================================================
+          3B. CATALOGUE STRUCTURÉ DES FORMATIONS (FILTRES & PROGRAMME)
+          ===================================================================== */}
+      {publishedCourses.length > 0 && (
+        <section
+          ref={catalogSectionRef}
+          aria-label="Catalogue des formations"
+          className="rounded-2xl border border-[#E6DEC8] bg-white p-4 sm:p-6 shadow-xs space-y-4"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="font-syne text-base sm:text-lg font-bold text-[#2C1C00]">
+                Nos programmes de formation
+              </h2>
+              <p className="text-xs text-[#6B5A34]">
+                Parcourez le programme détaillé, les prérequis et les livrables de chaque formation.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'all', label: 'Tous' },
+                  { id: 'informatique', label: 'Informatique' },
+                  { id: 'electronique', label: 'Électronique' },
+                  { id: 'electrotechnique', label: 'Électrotechnique' }
+                ] as const
+              ).map((dom) => {
+                const count =
+                  dom.id === 'all'
+                    ? publishedCourses.length
+                    : publishedCourses.filter((c) => c.domain === dom.id).length;
+                const active = domainFilter === dom.id;
+                return (
+                  <button
+                    key={dom.id}
+                    type="button"
+                    onClick={() => setDomainFilter(dom.id)}
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer whitespace-nowrap transition-colors tabular-nums ${
+                      active
+                        ? 'btn-gold-prestige'
+                        : 'bg-[#FFFDF7] border border-[#E6DEC8] text-[#5E4E2B] hover:bg-[#FFF5D6]'
+                    }`}
+                  >
+                    {dom.label} ({count})
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {filteredCatalogCourses.length === 0 ? (
+            <p className="text-xs text-[#6B5A34] text-center py-6">
+              Aucune formation active dans ce domaine pour le moment.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {filteredCatalogCourses.map((course) => {
+                const posterUrl =
+                  course.imageUrl?.trim() && !extractYouTubeVideoId(course.imageUrl)
+                    ? course.imageUrl.trim()
+                    : '';
+                const courseEnr = getLatestEnrollmentForCourse(safeEnrollments, course.id);
+                const isSyllabusOpen = expandedSyllabusCourseId === course.id;
+                const domainLabel =
+                  course.domain === 'electronique'
+                    ? 'Électronique'
+                    : course.domain === 'electrotechnique'
+                    ? 'Électrotechnique'
+                    : 'Informatique';
+                const prereqs = Array.isArray(course.prerequisites) ? course.prerequisites.filter(Boolean) : [];
+                const deliverables = Array.isArray(course.deliverables) ? course.deliverables.filter(Boolean) : [];
+                const syllabusList = Array.isArray(course.syllabus) ? course.syllabus.filter(Boolean) : [];
+
+                return (
+                  <article
+                    key={course.id}
+                    className="rounded-2xl border border-[#E6DEC8] bg-white overflow-hidden flex flex-col justify-between shadow-2xs hover:border-[#D4AF37] transition-colors"
+                  >
+                    <div>
+                      <div className="aspect-[16/9] w-full bg-white flex items-center justify-center overflow-hidden">
+                        {posterUrl ? (
+                          <img
+                            src={posterUrl}
+                            alt={course.title}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-contain"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center bg-[#FAF7EE] text-[#B8860B]">
+                            <span className="material-symbols-outlined text-4xl">school</span>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="p-4 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="px-2 py-0.5 rounded bg-[#FFF6D6] border border-[#E5D29A] text-[#7A5403] text-[10px] font-bold">
+                            {domainLabel}
+                          </span>
+                          <span
+                            className={`text-xs font-bold tabular-nums ${
+                              course.isFree || course.price === 0 ? 'text-emerald-700' : 'text-[#2C1C00]'
+                            }`}
+                          >
+                            {formatCoursePrice(course)}
+                          </span>
+                        </div>
+
+                        <h3 className="font-syne text-sm sm:text-base font-bold text-[#2C1C00] leading-snug">
+                          {course.title}
+                        </h3>
+
+                        {(course.summary || course.description) && (
+                          <p className="text-xs text-[#5E4E2B] leading-relaxed line-clamp-3">
+                            {course.summary || course.description}
+                          </p>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#6B5A34]">
+                          {course.level && (
+                            <span className="inline-flex items-center gap-1">
+                              <span className="material-symbols-outlined text-xs text-[#9A6F07]">signal_cellular_alt</span>
+                              {course.level}
+                            </span>
+                          )}
+                          {course.duration && (
+                            <span className="inline-flex items-center gap-1">
+                              <span className="material-symbols-outlined text-xs text-[#9A6F07]">schedule</span>
+                              {course.duration}
+                            </span>
+                          )}
+                          {(course.coursesCount || course.modulesCount || syllabusList.length > 0) && (
+                            <span className="inline-flex items-center gap-1">
+                              <span className="material-symbols-outlined text-xs text-[#9A6F07]">menu_book</span>
+                              {course.coursesCount || course.modulesCount || syllabusList.length} module(s)
+                            </span>
+                          )}
+                        </div>
+
+                        {(prereqs.length > 0 || deliverables.length > 0) && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-[11px]">
+                            {prereqs.length > 0 && (
+                              <div className="p-2.5 rounded-xl bg-[#FFFDF7] border border-[#EFE7D0]">
+                                <span className="font-bold text-[#3B2600] block mb-1">Prérequis</span>
+                                <ul className="space-y-0.5 text-[#5E4E2B] list-disc pl-4">
+                                  {prereqs.slice(0, 3).map((p, i) => (
+                                    <li key={i}>{p}</li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+                            {deliverables.length > 0 && (
+                              <div className="p-2.5 rounded-xl bg-[#FFFDF7] border border-[#EFE7D0]">
+                                <span className="font-bold text-[#3B2600] block mb-1">Livrables</span>
+                                <ul className="space-y-0.5 text-[#5E4E2B] list-disc pl-4">
+                                  {deliverables.slice(0, 3).map((d, i) => (
+                                    <li key={i}>{d}</li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {syllabusList.length > 0 && (
+                          <div className="pt-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedSyllabusCourseId(isSyllabusOpen ? null : course.id)
+                              }
+                              className="text-[11px] font-semibold text-[#8A6304] hover:text-[#5E4100] inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <span className="material-symbols-outlined text-sm">
+                                {isSyllabusOpen ? 'expand_less' : 'expand_more'}
+                              </span>
+                              <span>
+                                {isSyllabusOpen
+                                  ? 'Masquer le programme'
+                                  : `Voir le programme (${syllabusList.length} module${syllabusList.length > 1 ? 's' : ''})`}
+                              </span>
+                            </button>
+                            {isSyllabusOpen && (
+                              <ol className="mt-2 space-y-1.5 text-[11px] text-[#4B3910] bg-[#FFFDF7] border border-[#EFE7D0] rounded-xl p-3">
+                                {syllabusList.map((mod, idx) => (
+                                  <li key={mod.id || idx} className="flex items-start justify-between gap-2">
+                                    <div>
+                                      <span className="font-bold text-[#8A6304] mr-1.5">{idx + 1}.</span>
+                                      <span className="font-semibold">{mod.title}</span>
+                                      {mod.description && (
+                                        <p className="text-[10px] text-[#6B5A34] pl-4">{mod.description}</p>
+                                      )}
+                                    </div>
+                                    {mod.duration && (
+                                      <span className="text-[10px] text-[#6B5A34] shrink-0">{mod.duration}</span>
+                                    )}
+                                  </li>
+                                ))}
+                              </ol>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="px-4 pb-4 pt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[#F4ECD6]">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedCourseId(course.id)}
+                        className="btn-gold-secondary px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer"
+                      >
+                        Voir l’extrait
+                      </button>
+
+                      {courseEnr?.status === 'Confirmé' ? (
+                        <span className="px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-semibold">
+                          Accès validé
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleConfiguredCtaClick(course.cta, course)}
+                          className="btn-gold-prestige px-4 py-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <span>
+                            {course.cta?.enabled && course.cta.label ? course.cta.label : 'S’inscrire'}
+                          </span>
+                          <span className="material-symbols-outlined text-xs">arrow_forward</span>
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* =====================================================================
           4. ACCÈS AUX FORMATIONS DÉJÀ INSCRITES / VALIDÉES

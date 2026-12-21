@@ -500,3 +500,77 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* ============================================================================
+   ACADÉMIE / FORMATIONS — Animations Hero (or clair & mouvement doux)
+   Respecte strictement prefers-reduced-motion.
+   ============================================================================ */
+@keyframes academyHeroFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -8px, 0);
+  }
+}
+
+@keyframes academyHeroParallaxBreath {
+  0%, 100% {
+    transform: scale(1.03) translate3d(0, -2px, 0);
+  }
+  50% {
+    transform: scale(1.07) translate3d(-4px, 3px, 0);
+  }
+}
+
+@keyframes academyHeroGoldSweep {
+  0% {
+    transform: translateX(-130%) skewX(-18deg);
+  }
+  45%, 100% {
+    transform: translateX(180%) skewX(-18deg);
+  }
+}
+
+.academy-hero-floating {
+  animation: academyHeroFloat 6.5s ease-in-out infinite;
+  will-change: transform;
+}
+
+.academy-hero-parallax {
+  animation: academyHeroParallaxBreath 11s ease-in-out infinite;
+  will-change: transform;
+}
+
+.academy-hero-gold-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+
+.academy-hero-gold-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: -10% 0;
+  width: 42%;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 250, 224, 0) 0%,
+    rgba(255, 241, 186, 0.36) 50%,
+    rgba(255, 250, 224, 0) 100%
+  );
+  pointer-events: none;
+  animation: academyHeroGoldSweep 5.5s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .academy-hero-floating,
+  .academy-hero-parallax,
+  .academy-hero-gold-shimmer::after {
+    animation: none !important;
+    transform: none !important;
+  }
+  .academy-hero-gold-shimmer::after {
+    display: none;
+  }
+}
+

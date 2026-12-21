@@ -196,6 +196,7 @@ type LiveResource =
   | 'operations'
   | 'products'
   | 'courses'
+  | 'academy'
   | 'course-categories'
   | 'course-enrollments'
   | 'activities'
@@ -1381,6 +1382,7 @@ export interface AdminConfig {
   customAdminUrl: string;
   heroVideoUrl?: string;
   formationsVideoUrl?: string;
+  academyConfig?: Record<string, unknown>;
   isMaintenanceMode?: boolean;
   isInvestorChatOpen?: boolean;
   isInvestmentsOpen?: boolean;
@@ -4991,7 +4993,7 @@ app.get('/api/catalog-bootstrap', publicCatalogRateLimiter, asyncRoute(async (re
     deletedProductIds: Array.from(deletedProductIdSet),
     groups: storedGroups,
     operations: publishedOps,
-    courses: courses.map(sanitizeCourseForPublic),
+    courses: sortCoursesByDisplayOrder(courses).map(sanitizeCourseForPublic),
     activities: activities.filter((a) => a.isPublished !== false),
     documents: documents.filter((d) => d.isPublished !== false),
     config: {
@@ -4999,6 +5001,7 @@ app.get('/api/catalog-bootstrap', publicCatalogRateLimiter, asyncRoute(async (re
       adminUrlVersion: security?.adminUrlVersion ?? 1,
       heroVideoUrl: config.heroVideoUrl || '/assets/videos/electromen-hero.mp4',
       formationsVideoUrl: config.formationsVideoUrl || '/assets/videos/electromen-hero.mp4',
+      academyConfig: normalizeAcademyConfig(config.academyConfig, config.formationsVideoUrl),
       isMaintenanceMode: Boolean(config.isMaintenanceMode),
       isInvestorChatOpen: config.isInvestorChatOpen !== false,
       isInvestmentsOpen: config.isInvestmentsOpen !== false,
@@ -5585,10 +5588,215 @@ function verifyEnrollmentToken(token: unknown, storedHash: unknown): boolean {
   return crypto.timingSafeEqual(actualBuf, expectedBuf);
 }
 
+const ACADEMY_ACTION_TYPES = new Set(['enroll', 'payment', 'external', 'whatsapp', 'form']);
+const ACADEMY_HERO_ANIMATIONS = new Set(['floating', 'parallax', 'gold-shimmer', 'none']);
+const ACADEMY_COURSE_STATUSES = new Set(['published', 'draft', 'suspended', 'archived']);
+
+const DEFAULT_ACADEMY_CONFIG_SERVER = {
+  heroTitle: 'ELECTRO-MEN ACADÉMIQUE',
+  heroSubtitle: 'Formation pratique : apprendre avec des livrables et des compétences concrètes.',
+  heroImageUrl: '',
+  heroAnimation: 'gold-shimmer',
+  heroCta: {
+    enabled: false,
+    label: 'Découvrir nos formations',
+    actionType: 'enroll',
+    targetUrl: '',
+    whatsappMessage: 'Bonjour ELECTRO-MEN, je souhaite des informations sur vos formations.'
+  }
+};
+
+function sortCoursesByDisplayOrder<T extends { displayOrder?: number }>(list: T[]): T[] {
+  return [...list].sort((a, b) => {
+    const orderA = typeof a?.displayOrder === 'number' && Number.isFinite(a.displayOrder) ? a.displayOrder : 9999;
+    const orderB = typeof b?.displayOrder === 'number' && Number.isFinite(b.displayOrder) ? b.displayOrder : 9999;
+    return orderA - orderB;
+  });
+}
+
+function sanitizeAcademyButtonConfig(raw: unknown): {
+  enabled: boolean;
+  label: string;
+  actionType: 'enroll' | 'payment' | 'external' | 'whatsapp' | 'form';
+  targetUrl: string;
+  whatsappMessage: string;
+} | null | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const source = raw as Record<string, unknown>;
+  const enabled = Boolean(source.enabled);
+  const label = sanitizePlainText(source.label, { maxLength: 80 }) ?? '';
+  const rawAction = typeof source.actionType === 'string' ? source.actionType : 'enroll';
+  const actionType = ACADEMY_ACTION_TYPES.has(rawAction)
+    ? (rawAction as 'enroll' | 'payment' | 'external' | 'whatsapp' | 'form')
+    : 'enroll';
+  const rawTarget = typeof source.targetUrl === 'string' ? source.targetUrl.trim() : '';
+  const cleanTarget = rawTarget ? validateSafeUrlOrPath(rawTarget, 2048) : '';
+  if (rawTarget && cleanTarget === null) return null;
+  const whatsappMessage = sanitizePlainText(source.whatsappMessage, { maxLength: 500, allowNewlines: true }) ?? '';
+  return {
+    enabled,
+    label: label || 'En savoir plus',
+    actionType,
+    targetUrl: cleanTarget || '',
+    whatsappMessage
+  };
+}
+
+function normalizeAcademyConfig(raw: unknown, fallbackVideoUrl?: string): Record<string, unknown> {
+  const source = raw && typeof raw === 'object' && !Array.isArray(raw)
+    ? (raw as Record<string, unknown>)
+    : {};
+  const cleanTitle =
+    sanitizePlainText(source.heroTitle, { maxLength: 140 }) ||
+    DEFAULT_ACADEMY_CONFIG_SERVER.heroTitle;
+  const cleanSubtitle =
+    sanitizePlainText(source.heroSubtitle, { maxLength: 320, allowNewlines: true }) ||
+    DEFAULT_ACADEMY_CONFIG_SERVER.heroSubtitle;
+  const rawImage = typeof source.heroImageUrl === 'string' ? source.heroImageUrl.trim() : '';
+  const cleanImage = rawImage ? (validateSafeUrlOrPath(rawImage, 120_000) || '') : '';
+  const rawAnim = typeof source.heroAnimation === 'string' ? source.heroAnimation : '';
+  const heroAnimation = ACADEMY_HERO_ANIMATIONS.has(rawAnim)
+    ? rawAnim
+    : DEFAULT_ACADEMY_CONFIG_SERVER.heroAnimation;
+  const cleanCta = sanitizeAcademyButtonConfig(source.heroCta);
+  const rawVideo =
+    typeof source.formationsVideoUrl === 'string' && source.formationsVideoUrl.trim()
+      ? source.formationsVideoUrl.trim()
+      : (fallbackVideoUrl || '/assets/videos/electromen-hero.mp4');
+  const cleanVideo = validateSafeUrlOrPath(rawVideo, 2048) || '/assets/videos/electromen-hero.mp4';
+
+  return {
+    heroTitle: cleanTitle,
+    heroSubtitle: cleanSubtitle,
+    heroImageUrl: cleanImage,
+    heroAnimation,
+    heroCta: cleanCta || DEFAULT_ACADEMY_CONFIG_SERVER.heroCta,
+    formationsVideoUrl: cleanVideo,
+    ...(typeof source.updatedBy === 'string' && source.updatedBy.trim() ? { updatedBy: source.updatedBy.trim() } : {}),
+    ...(typeof source.updatedAt === 'string' && source.updatedAt.trim() ? { updatedAt: source.updatedAt.trim() } : {})
+  };
+}
+
+function sanitizeCourseStringList(raw: unknown, maxItems = 30, maxLen = 240): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item) => sanitizePlainText(item, { maxLength: maxLen }))
+    .filter((v): v is string => Boolean(v && v.trim()))
+    .slice(0, maxItems);
+}
+
+function sanitizeCourseSyllabus(raw: unknown): Array<Record<string, unknown>> | null {
+  if (raw === undefined) return null;
+  if (!Array.isArray(raw)) return null;
+  const result: Array<Record<string, unknown>> = [];
+  for (let i = 0; i < Math.min(raw.length, 60); i++) {
+    const entry = raw[i];
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const mod = entry as Record<string, unknown>;
+    const title = sanitizePlainText(mod.title, { maxLength: 160 });
+    if (!title) continue;
+    const rawId = typeof mod.id === 'string' ? mod.id.trim() : '';
+    const id = validateSafeId(rawId) || `mod-${Date.now()}-${i}`;
+    const duration = sanitizePlainText(mod.duration, { maxLength: 60 }) ?? '';
+    const description = sanitizePlainText(mod.description, { maxLength: 1000, allowNewlines: true }) ?? '';
+    const summary = sanitizePlainText(mod.summary, { maxLength: 400, allowNewlines: true }) ?? '';
+    const rawVideoUrl = typeof mod.videoUrl === 'string' ? mod.videoUrl.trim() : '';
+    const videoUrl = rawVideoUrl ? (validateSafeUrlOrPath(rawVideoUrl, 2048) || undefined) : undefined;
+    const rawPdfUrl = typeof mod.pdfUrl === 'string' ? mod.pdfUrl.trim() : '';
+    const pdfUrl = rawPdfUrl ? (validateSafeUrlOrPath(rawPdfUrl, 2048) || undefined) : undefined;
+    const pdfTitle = sanitizePlainText(mod.pdfTitle, { maxLength: 120 }) ?? undefined;
+    result.push({
+      id,
+      title,
+      duration,
+      ...(description ? { description } : {}),
+      ...(summary ? { summary } : {}),
+      ...(videoUrl ? { videoUrl } : {}),
+      ...(pdfUrl ? { pdfUrl } : {}),
+      ...(pdfTitle ? { pdfTitle } : {}),
+      ...(typeof mod.isFree === 'boolean' ? { isFree: mod.isFree } : {})
+    });
+  }
+  return result;
+}
+
+app.get('/api/academy-config', publicCatalogRateLimiter, asyncRoute(async (_req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
+  const config = await loadConfig();
+  res.json({
+    success: true,
+    academyConfig: normalizeAcademyConfig(config.academyConfig, config.formationsVideoUrl)
+  });
+}));
+
+app.put('/api/admin/academy-config', asyncRoute(async (req: Request, res: Response) => {
+  const admin = await requireAdminPermission(req, res, 'manage_courses');
+  if (!admin) return;
+  const body = req.body || {};
+  if (typeof body !== 'object' || Array.isArray(body)) {
+    return res.status(400).json({ success: false, error: 'Données de configuration Académie invalides.' });
+  }
+
+  const cleanTitle = sanitizePlainText(body.heroTitle, { minLength: 1, maxLength: 140, required: true });
+  if (!cleanTitle) {
+    return res.status(400).json({ success: false, error: 'Le titre du Hero Académie est obligatoire.' });
+  }
+  const cleanSubtitle = sanitizePlainText(body.heroSubtitle, { maxLength: 320, allowNewlines: true }) ?? '';
+  const rawImageUrl = typeof body.heroImageUrl === 'string' ? body.heroImageUrl.trim() : '';
+  const cleanImageUrl = rawImageUrl ? validateSafeUrlOrPath(rawImageUrl, 120_000) : '';
+  if (rawImageUrl && cleanImageUrl === null) {
+    return res.status(400).json({ success: false, error: 'URL d’image du Hero invalide.' });
+  }
+  const rawAnim = typeof body.heroAnimation === 'string' ? body.heroAnimation : 'gold-shimmer';
+  if (!ACADEMY_HERO_ANIMATIONS.has(rawAnim)) {
+    return res.status(400).json({ success: false, error: 'Type d’animation Hero invalide.' });
+  }
+  const cleanCta = sanitizeAcademyButtonConfig(body.heroCta);
+  if (cleanCta === null) {
+    return res.status(400).json({ success: false, error: 'Configuration du bouton CTA du Hero invalide.' });
+  }
+  const rawVideoUrl = typeof body.formationsVideoUrl === 'string' ? body.formationsVideoUrl.trim() : '';
+  const cleanVideoUrl = rawVideoUrl ? validateSafeUrlOrPath(rawVideoUrl, 2048) : undefined;
+  if (rawVideoUrl && cleanVideoUrl === null) {
+    return res.status(400).json({ success: false, error: 'URL de vidéo principale invalide.' });
+  }
+
+  const config = await loadConfig();
+  const nowIso = new Date().toISOString();
+  const nextFormationsVideo = cleanVideoUrl || config.formationsVideoUrl || '/assets/videos/electromen-hero.mp4';
+  const nextAcademyConfig = {
+    heroTitle: cleanTitle,
+    heroSubtitle: cleanSubtitle,
+    heroImageUrl: cleanImageUrl || '',
+    heroAnimation: rawAnim,
+    heroCta: cleanCta || DEFAULT_ACADEMY_CONFIG_SERVER.heroCta,
+    formationsVideoUrl: nextFormationsVideo,
+    updatedBy: admin.name,
+    updatedAt: nowIso
+  };
+  config.academyConfig = nextAcademyConfig;
+  if (cleanVideoUrl) {
+    config.formationsVideoUrl = cleanVideoUrl;
+  }
+  await saveConfig(config);
+  broadcastDataChanged('academy');
+  broadcastDataChanged('config');
+
+  await addServerAuditLog(
+    admin.name,
+    'update_academy_config',
+    `Mise à jour du Hero Académie (« ${cleanTitle} », animation : ${rawAnim})`,
+    'config',
+    'academy'
+  );
+  res.json({ success: true, academyConfig: nextAcademyConfig });
+}));
+
 app.get('/api/courses', publicCatalogRateLimiter, asyncRoute(async (_req: Request, res: Response) => {
   applyNoCacheHeaders(res);
   const courses = await readJson<any[]>(COURSES_FILE, []);
-  res.json({ success: true, courses: courses.map(sanitizeCourseForPublic) });
+  res.json({ success: true, courses: sortCoursesByDisplayOrder(courses).map(sanitizeCourseForPublic) });
 }));
 
 app.get('/api/admin/courses', asyncRoute(async (req: Request, res: Response) => {
@@ -5596,7 +5804,58 @@ app.get('/api/admin/courses', asyncRoute(async (req: Request, res: Response) => 
   if (!admin) return;
   applyNoCacheHeaders(res);
   const courses = await readJson<any[]>(COURSES_FILE, []);
-  res.json({ success: true, courses });
+  res.json({ success: true, courses: sortCoursesByDisplayOrder(courses) });
+}));
+
+app.post('/api/admin/courses/reorder', asyncRoute(async (req: Request, res: Response) => {
+  const admin = await requireAdminPermission(req, res, 'manage_courses');
+  if (!admin) return;
+  const { orderedIds } = req.body || {};
+  if (!Array.isArray(orderedIds) || orderedIds.length === 0) {
+    return res.status(400).json({ success: false, error: 'Liste d’ordre des formations invalide.' });
+  }
+  const safeIds = orderedIds
+    .map((id: unknown) => validateSafeId(String(id || '')))
+    .filter((id): id is string => Boolean(id));
+  if (safeIds.length === 0) {
+    return res.status(400).json({ success: false, error: 'Aucun identifiant de formation valide.' });
+  }
+
+  const courses = await readJson<any[]>(COURSES_FILE, []);
+  const orderMap = new Map<string, number>();
+  safeIds.forEach((id, index) => {
+    orderMap.set(id, index + 1);
+  });
+  const nowIso = new Date().toISOString();
+  let nextFallbackOrder = safeIds.length + 1;
+  const updatedCourses = courses.map((course) => {
+    if (orderMap.has(course.id)) {
+      return {
+        ...course,
+        displayOrder: orderMap.get(course.id),
+        updatedBy: admin.name,
+        updatedAt: nowIso
+      };
+    }
+    return {
+      ...course,
+      displayOrder:
+        typeof course.displayOrder === 'number' && Number.isFinite(course.displayOrder)
+          ? course.displayOrder + safeIds.length
+          : nextFallbackOrder++
+    };
+  });
+
+  await writeJson(COURSES_FILE, sortCoursesByDisplayOrder(updatedCourses));
+  broadcastDataChanged('courses');
+  await addServerAuditLog(
+    admin.name,
+    'reorder_courses',
+    `Réorganisation de l’ordre d’affichage de ${safeIds.length} formation(s)`,
+    'course',
+    'reorder'
+  );
+  res.json({ success: true, courses: sortCoursesByDisplayOrder(updatedCourses) });
 }));
 
 app.post('/api/admin/courses', asyncRoute(async (req: Request, res: Response) => {
@@ -5606,18 +5865,28 @@ app.post('/api/admin/courses', asyncRoute(async (req: Request, res: Response) =>
     title,
     domain,
     category,
+    summary,
     description,
     imageUrl,
     videoUrl,
     accessUrl,
+    pdfUrl,
+    pdfTitle,
     duration,
     coursesCount,
     modulesCount,
     level,
     pedagogicalObjectives,
+    prerequisites,
+    deliverables,
     features,
+    cta,
+    syllabus,
     price,
+    currency,
     isFree,
+    isActive,
+    displayOrder,
     status
   } = req.body || {};
 
@@ -5629,12 +5898,18 @@ app.post('/api/admin/courses', asyncRoute(async (req: Request, res: Response) =>
     return res.status(400).json({ success: false, error: 'Domaine pédagogique invalide (electronique, electrotechnique ou informatique).' });
   }
   const cleanCategory = sanitizePlainText(category, { maxLength: 80 }) || '';
-  const cleanDescription = sanitizePlainText(description, { maxLength: 3000, allowNewlines: true }) ?? '';
+  const cleanSummary = sanitizePlainText(summary, { maxLength: 400, allowNewlines: true }) ?? '';
+  const cleanDescription = sanitizePlainText(description, { maxLength: 4000, allowNewlines: true }) ?? '';
   const cleanImageUrl = validateSafeUrlOrPath(imageUrl, 120_000);
   const cleanVideoUrl = validateSafeUrlOrPath(videoUrl, 2048);
   const cleanAccessUrl = validateSafeUrlOrPath(accessUrl, 2048);
+  const cleanPdfUrl = pdfUrl ? validateSafeUrlOrPath(pdfUrl, 2048) : '';
+  const cleanPdfTitle = sanitizePlainText(pdfTitle, { maxLength: 140 }) ?? '';
   const cleanDuration = sanitizePlainText(duration, { maxLength: 60 }) ?? '';
   const cleanLevel = sanitizePlainText(level, { maxLength: 60 }) ?? '';
+  const cleanCurrency = sanitizePlainText(currency, { maxLength: 16 }) || 'FCFA';
+  const cleanCta = sanitizeAcademyButtonConfig(cta);
+  const cleanSyllabus = sanitizeCourseSyllabus(syllabus) ?? [];
   const hasExplicitPrice = price !== undefined && price !== '' && price !== null;
   const parsedPrice = !hasExplicitPrice ? undefined : validateSafeNonNegativeInt(price, { max: 50_000_000 });
   const rawCount = coursesCount !== undefined ? coursesCount : modulesCount;
@@ -5642,51 +5917,73 @@ app.post('/api/admin/courses', asyncRoute(async (req: Request, res: Response) =>
   const parsedCoursesCount = !hasExplicitCount
     ? undefined
     : validateSafeNonNegativeInt(rawCount, { max: 1000 });
+  const parsedDisplayOrder =
+    displayOrder !== undefined && displayOrder !== '' && displayOrder !== null
+      ? validateSafeNonNegativeInt(displayOrder, { max: 100_000 })
+      : undefined;
   if (
     cleanImageUrl === null ||
     cleanVideoUrl === null ||
     cleanAccessUrl === null ||
+    cleanPdfUrl === null ||
+    cleanCta === null ||
     parsedPrice === null ||
+    parsedDisplayOrder === null ||
     parsedCoursesCount === null ||
     (parsedCoursesCount !== undefined && parsedCoursesCount < 1)
   ) {
-    return res.status(400).json({ success: false, error: 'URL média, lien d’accès, nombre de cours ou tarif de formation invalide.' });
+    return res.status(400).json({ success: false, error: 'URL média, lien d’accès, bouton CTA, nombre de cours ou tarif de formation invalide.' });
   }
 
   const courses = await readJson<any[]>(COURSES_FILE, []);
-  const initialStatus = status === 'draft' || status === 'suspended' ? status : 'published';
+  const initialStatus = ACADEMY_COURSE_STATUSES.has(status) ? status : 'published';
   const normalizedIsFree = Boolean(isFree || parsedPrice === 0);
   const finalPrice = normalizedIsFree ? 0 : parsedPrice;
+  const nowIso = new Date().toISOString();
+  const maxExistingOrder = courses.reduce(
+    (max, item) =>
+      typeof item?.displayOrder === 'number' && Number.isFinite(item.displayOrder)
+        ? Math.max(max, item.displayOrder)
+        : max,
+    0
+  );
 
   const newCourse = {
     id: `course-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
     title: cleanTitle,
     domain,
     category: cleanCategory,
+    ...(cleanSummary ? { summary: cleanSummary } : {}),
     description: cleanDescription,
     imageUrl: cleanImageUrl,
     videoUrl: cleanVideoUrl,
     accessUrl: cleanAccessUrl,
     hasAccessUrl: Boolean(cleanAccessUrl),
+    ...(cleanPdfUrl ? { pdfUrl: cleanPdfUrl } : {}),
+    ...(cleanPdfTitle ? { pdfTitle: cleanPdfTitle } : {}),
     duration: cleanDuration,
     ...(parsedCoursesCount !== undefined ? { coursesCount: parsedCoursesCount, modulesCount: parsedCoursesCount } : {}),
     level: cleanLevel,
-    pedagogicalObjectives: Array.isArray(pedagogicalObjectives)
-      ? pedagogicalObjectives.map((item) => sanitizePlainText(item, { maxLength: 300 })).filter((v): v is string => Boolean(v))
-      : [],
-    features: Array.isArray(features)
-      ? features.map((item) => sanitizePlainText(item, { maxLength: 300 })).filter((v): v is string => Boolean(v))
-      : [],
+    pedagogicalObjectives: sanitizeCourseStringList(pedagogicalObjectives, 20, 300),
+    prerequisites: sanitizeCourseStringList(prerequisites, 20, 240),
+    deliverables: sanitizeCourseStringList(deliverables, 20, 240),
+    features: sanitizeCourseStringList(features, 20, 300),
+    ...(cleanCta ? { cta: cleanCta } : {}),
     ...(finalPrice !== undefined ? { price: finalPrice } : {}),
+    currency: cleanCurrency,
     isFree: normalizedIsFree,
+    isActive: isActive !== undefined ? Boolean(isActive) : true,
+    displayOrder: parsedDisplayOrder !== undefined ? parsedDisplayOrder : maxExistingOrder + 1,
     status: initialStatus,
     isPublished: initialStatus === 'published',
     dateAdded: new Date().toLocaleDateString('fr-FR'),
-    syllabus: []
+    updatedBy: admin.name,
+    updatedAt: nowIso,
+    syllabus: cleanSyllabus
   };
 
-  courses.unshift(newCourse);
-  await writeJson(COURSES_FILE, courses);
+  courses.push(newCourse);
+  await writeJson(COURSES_FILE, sortCoursesByDisplayOrder(courses));
   broadcastDataChanged('courses');
 
   await addServerAuditLog(admin.name, 'create_course', `Création de la formation "${newCourse.title}" (${newCourse.domain})`, 'course', newCourse.id);
@@ -5707,10 +6004,16 @@ app.put('/api/admin/courses/:id', asyncRoute(async (req: Request, res: Response)
 
   const current = courses[idx];
   const cleanTitle = body.title !== undefined ? sanitizePlainText(body.title, { minLength: 1, maxLength: 160, required: true }) : current.title;
-  const cleanDescription = body.description !== undefined ? sanitizePlainText(body.description, { maxLength: 3000, allowNewlines: true }) : current.description;
+  const cleanSummary = body.summary !== undefined ? (sanitizePlainText(body.summary, { maxLength: 400, allowNewlines: true }) ?? '') : current.summary;
+  const cleanDescription = body.description !== undefined ? sanitizePlainText(body.description, { maxLength: 4000, allowNewlines: true }) : current.description;
   const cleanImageUrl = body.imageUrl !== undefined ? validateSafeUrlOrPath(body.imageUrl, 120_000) : current.imageUrl;
   const cleanVideoUrl = body.videoUrl !== undefined ? validateSafeUrlOrPath(body.videoUrl, 2048) : current.videoUrl;
   const cleanAccessUrl = body.accessUrl !== undefined ? validateSafeUrlOrPath(body.accessUrl, 2048) : (current.accessUrl || '');
+  const cleanPdfUrl = body.pdfUrl !== undefined ? (body.pdfUrl ? validateSafeUrlOrPath(body.pdfUrl, 2048) : '') : current.pdfUrl;
+  const cleanPdfTitle = body.pdfTitle !== undefined ? (sanitizePlainText(body.pdfTitle, { maxLength: 140 }) ?? '') : current.pdfTitle;
+  const cleanCurrency = body.currency !== undefined ? (sanitizePlainText(body.currency, { maxLength: 16 }) || 'FCFA') : (current.currency || 'FCFA');
+  const cleanCta = body.cta !== undefined ? sanitizeAcademyButtonConfig(body.cta) : undefined;
+  const cleanSyllabus = body.syllabus !== undefined ? sanitizeCourseSyllabus(body.syllabus) : null;
   const hasPriceUpdate = body.price !== undefined;
   const parsedPrice = !hasPriceUpdate
     ? current.price
@@ -5724,23 +6027,34 @@ app.put('/api/admin/courses/:id', asyncRoute(async (req: Request, res: Response)
     : rawCount === '' || rawCount === null
     ? undefined
     : validateSafeNonNegativeInt(rawCount, { max: 1000 });
+  const parsedDisplayOrder =
+    body.displayOrder === undefined
+      ? current.displayOrder
+      : body.displayOrder === '' || body.displayOrder === null
+      ? current.displayOrder
+      : validateSafeNonNegativeInt(body.displayOrder, { max: 100_000 });
+
   if (
     !cleanTitle ||
     cleanDescription === null ||
     cleanImageUrl === null ||
     cleanVideoUrl === null ||
     cleanAccessUrl === null ||
+    cleanPdfUrl === null ||
+    cleanCta === null ||
     parsedPrice === null ||
+    parsedDisplayOrder === null ||
     parsedCoursesCount === null ||
     (parsedCoursesCount !== undefined && parsedCoursesCount < 1)
   ) {
     return res.status(400).json({ success: false, error: 'Données de formation invalides.' });
   }
-  const nextStatus = body.status === 'draft' || body.status === 'suspended' || body.status === 'published'
+  const nextStatus = typeof body.status === 'string' && ACADEMY_COURSE_STATUSES.has(body.status)
     ? body.status
-    : current.status;
+    : (current.status || 'published');
   const normalizedIsFree = body.isFree !== undefined ? Boolean(body.isFree) : Boolean(current.isFree || parsedPrice === 0);
   const finalPrice = normalizedIsFree ? 0 : parsedPrice;
+  const nowIso = new Date().toISOString();
 
   const { coursesCount: _oldCount, modulesCount: _oldModCount, price: _oldPrice, ...restCurrent } = current;
 
@@ -5749,23 +6063,37 @@ app.put('/api/admin/courses/:id', asyncRoute(async (req: Request, res: Response)
     title: cleanTitle,
     category: body.category !== undefined ? (sanitizePlainText(body.category, { maxLength: 80 }) ?? '') : current.category,
     domain: body.domain && ['electronique', 'electrotechnique', 'informatique'].includes(body.domain) ? body.domain : current.domain,
+    ...(cleanSummary !== undefined ? { summary: cleanSummary } : {}),
     description: cleanDescription,
     imageUrl: cleanImageUrl,
     videoUrl: cleanVideoUrl,
     accessUrl: cleanAccessUrl,
     hasAccessUrl: Boolean(cleanAccessUrl),
+    ...(cleanPdfUrl !== undefined ? { pdfUrl: cleanPdfUrl || undefined } : {}),
+    ...(cleanPdfTitle !== undefined ? { pdfTitle: cleanPdfTitle || undefined } : {}),
     duration: body.duration !== undefined ? (sanitizePlainText(body.duration, { maxLength: 60 }) ?? current.duration) : current.duration,
     ...(parsedCoursesCount !== undefined ? { coursesCount: parsedCoursesCount, modulesCount: parsedCoursesCount } : {}),
     level: body.level !== undefined ? (sanitizePlainText(body.level, { maxLength: 60 }) ?? current.level) : current.level,
+    ...(body.prerequisites !== undefined ? { prerequisites: sanitizeCourseStringList(body.prerequisites, 20, 240) } : {}),
+    ...(body.deliverables !== undefined ? { deliverables: sanitizeCourseStringList(body.deliverables, 20, 240) } : {}),
+    ...(body.pedagogicalObjectives !== undefined ? { pedagogicalObjectives: sanitizeCourseStringList(body.pedagogicalObjectives, 20, 300) } : {}),
+    ...(body.features !== undefined ? { features: sanitizeCourseStringList(body.features, 20, 300) } : {}),
+    ...(cleanCta !== undefined ? { cta: cleanCta } : {}),
+    ...(cleanSyllabus !== null ? { syllabus: cleanSyllabus } : {}),
     ...(finalPrice !== undefined ? { price: finalPrice } : {}),
+    currency: cleanCurrency,
     isFree: normalizedIsFree,
+    isActive: body.isActive !== undefined ? Boolean(body.isActive) : (current.isActive !== false),
+    ...(parsedDisplayOrder !== undefined ? { displayOrder: parsedDisplayOrder } : {}),
     status: nextStatus,
     id,
-    isPublished: nextStatus === 'published'
+    isPublished: nextStatus === 'published',
+    updatedBy: admin.name,
+    updatedAt: nowIso
   };
 
   courses[idx] = updated;
-  await writeJson(COURSES_FILE, courses);
+  await writeJson(COURSES_FILE, sortCoursesByDisplayOrder(courses));
   broadcastDataChanged('courses');
 
   await addServerAuditLog(admin.name, 'update_course', `Modification de la formation "${updated.title}"`, 'course', id);
@@ -5777,21 +6105,38 @@ app.patch('/api/admin/courses/:id/status', asyncRoute(async (req: Request, res: 
   if (!admin) return;
   const id = validateSafeId(req.params.id);
   if (!id) return res.status(400).json({ success: false, error: 'Identifiant invalide.' });
-  const { status } = req.body || {};
-  if (!['published', 'draft', 'suspended'].includes(status)) {
+  const { status, isActive } = req.body || {};
+  if (status !== undefined && !ACADEMY_COURSE_STATUSES.has(status)) {
     return res.status(400).json({ success: false, error: 'Statut invalide.' });
+  }
+  if (status === undefined && isActive === undefined) {
+    return res.status(400).json({ success: false, error: 'Aucun changement de statut fourni.' });
   }
 
   const courses = await readJson<any[]>(COURSES_FILE, []);
   const idx = courses.findIndex((c) => c.id === id);
   if (idx === -1) return res.status(404).json({ success: false, error: 'Formation introuvable.' });
 
-  courses[idx].status = status;
-  courses[idx].isPublished = status === 'published';
+  if (status !== undefined) {
+    courses[idx].status = status;
+    courses[idx].isPublished = status === 'published';
+  }
+  if (isActive !== undefined) {
+    courses[idx].isActive = Boolean(isActive);
+  }
+  courses[idx].updatedBy = admin.name;
+  courses[idx].updatedAt = new Date().toISOString();
+
   await writeJson(COURSES_FILE, courses);
   broadcastDataChanged('courses');
 
-  await addServerAuditLog(admin.name, 'update_course_status', `Statut de la formation "${courses[idx].title}" changé en ${status}`, 'course', id);
+  await addServerAuditLog(
+    admin.name,
+    'update_course_status',
+    `Statut de la formation "${courses[idx].title}" changé en ${courses[idx].status}${isActive !== undefined ? ` (active: ${Boolean(isActive)})` : ''}`,
+    'course',
+    id
+  );
   res.json({ success: true, course: courses[idx] });
 }));
 
@@ -7546,6 +7891,7 @@ async function collectReferencedSupabaseObjectKeys(
     config.boutiques,
     config.heroVideoUrl,
     config.formationsVideoUrl,
+    (config.academyConfig as Record<string, unknown> | undefined)?.heroImageUrl,
     remainingArchives.map((entry) => entry.payload)
   ];
 
@@ -7866,6 +8212,7 @@ app.get('/api/admin/config', publicCatalogRateLimiter, asyncRoute(async (req: Re
     adminUrlVersion: security?.adminUrlVersion ?? 1,
     heroVideoUrl: config.heroVideoUrl || '/assets/videos/electromen-hero.mp4',
     formationsVideoUrl: config.formationsVideoUrl || '/assets/videos/electromen-hero.mp4',
+    academyConfig: normalizeAcademyConfig(config.academyConfig, config.formationsVideoUrl),
     isMaintenanceMode: Boolean(config.isMaintenanceMode),
     isInvestorChatOpen: config.isInvestorChatOpen !== false,
     isInvestmentsOpen: config.isInvestmentsOpen !== false,
@@ -8541,16 +8888,23 @@ app.post('/api/admin/hero-video', asyncRoute(async (req: Request, res: Response)
 }));
 
 app.post('/api/admin/formations-video', asyncRoute(async (req: Request, res: Response) => {
-  const admin = await requireAdminPermission(req, res, 'manage_content');
+  const admin = await requireAdminAnyPermission(req, res, ['manage_content', 'manage_courses']);
   if (!admin) return;
   const cleanUrl = validateSafeUrlOrPath(req.body?.videoUrl, 2048);
   if (!cleanUrl) return res.status(400).json({ success: false, error: 'URL vidéo invalide.' });
 
   const config = await loadConfig();
   config.formationsVideoUrl = cleanUrl;
+  config.academyConfig = {
+    ...normalizeAcademyConfig(config.academyConfig, cleanUrl),
+    formationsVideoUrl: cleanUrl,
+    updatedBy: admin.name,
+    updatedAt: new Date().toISOString()
+  };
   await saveConfig(config);
+  broadcastDataChanged('academy');
   broadcastDataChanged('config');
-  res.json({ success: true, formationsVideoUrl: config.formationsVideoUrl });
+  res.json({ success: true, formationsVideoUrl: config.formationsVideoUrl, academyConfig: config.academyConfig });
 }));
 
 app.post('/api/admin/maintenance', asyncRoute(async (req: Request, res: Response) => {

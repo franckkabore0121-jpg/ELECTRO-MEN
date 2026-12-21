@@ -2467,6 +2467,29 @@ export function normalizeSiteSupabaseCourseRow(raw: unknown): Course | null {
   const pdfTitleRaw = source.pdfTitle ?? source.pdf_title;
   const syllabus = Array.isArray(source.syllabus) ? (source.syllabus as CourseModule[]) : [];
 
+  const rawOrder = source.displayOrder ?? source.display_order;
+  const displayOrder =
+    rawOrder !== null && rawOrder !== undefined && Number.isFinite(Number(rawOrder))
+      ? Math.floor(Number(rawOrder))
+      : undefined;
+  const rawIsActive = source.isActive ?? source.is_active;
+  const isActive = typeof rawIsActive === 'boolean' ? rawIsActive : undefined;
+  const rawPrereq = source.prerequisites;
+  const prerequisites = Array.isArray(rawPrereq)
+    ? rawPrereq.filter((v): v is string => typeof v === 'string' && v.trim().length > 0).map((v) => v.trim())
+    : undefined;
+  const rawDeliverables = source.deliverables;
+  const deliverables = Array.isArray(rawDeliverables)
+    ? rawDeliverables.filter((v): v is string => typeof v === 'string' && v.trim().length > 0).map((v) => v.trim())
+    : undefined;
+  const rawCta = source.cta;
+  const cta =
+    rawCta && typeof rawCta === 'object' && !Array.isArray(rawCta)
+      ? (rawCta as Course['cta'])
+      : undefined;
+  const updatedByRaw = source.updatedBy ?? source.updated_by;
+  const updatedAtRaw = source.updatedAt ?? source.updated_at;
+
   return {
     id,
     title,
@@ -2476,8 +2499,13 @@ export function normalizeSiteSupabaseCourseRow(raw: unknown): Course | null {
     ...(typeof source.duration === 'string' && source.duration.trim() ? { duration: source.duration.trim() } : {}),
     ...(coursesCount !== undefined ? { coursesCount, modulesCount: coursesCount } : {}),
     price,
+    ...(typeof source.currency === 'string' && source.currency.trim() ? { currency: source.currency.trim() } : {}),
     isFree,
+    ...(typeof source.summary === 'string' && source.summary.trim() ? { summary: source.summary.trim() } : {}),
     ...(typeof source.description === 'string' ? { description: source.description } : {}),
+    ...(prerequisites && prerequisites.length > 0 ? { prerequisites } : {}),
+    ...(deliverables && deliverables.length > 0 ? { deliverables } : {}),
+    ...(cta ? { cta } : {}),
     ...(typeof imageUrlRaw === 'string' && imageUrlRaw.trim() ? { imageUrl: imageUrlRaw.trim() } : {}),
     ...(typeof videoUrlRaw === 'string' && videoUrlRaw.trim() ? { videoUrl: videoUrlRaw.trim() } : {}),
     ...(typeof accessUrlRaw === 'string' && accessUrlRaw.trim() ? { accessUrl: accessUrlRaw.trim() } : {}),
@@ -2485,9 +2513,13 @@ export function normalizeSiteSupabaseCourseRow(raw: unknown): Course | null {
     ...(typeof pdfUrlRaw === 'string' && pdfUrlRaw.trim() ? { pdfUrl: pdfUrlRaw.trim() } : {}),
     ...(typeof pdfTitleRaw === 'string' && pdfTitleRaw.trim() ? { pdfTitle: pdfTitleRaw.trim() } : {}),
     syllabus,
+    ...(displayOrder !== undefined ? { displayOrder } : {}),
+    ...(isActive !== undefined ? { isActive } : {}),
     status,
     isPublished: status === 'published' && (source.isPublished ?? source.is_published) !== false,
-    publishedOnWebsite: true
+    publishedOnWebsite: true,
+    ...(typeof updatedByRaw === 'string' && updatedByRaw.trim() ? { updatedBy: updatedByRaw.trim() } : {}),
+    ...(typeof updatedAtRaw === 'string' && updatedAtRaw.trim() ? { updatedAt: updatedAtRaw.trim() } : {})
   };
 }
 

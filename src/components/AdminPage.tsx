@@ -4,6 +4,9 @@ import {
   ProductStockStatus,
   getProductStockStatus,
   getStockStatusLabel,
+  AcademyButtonConfig,
+  AcademyConfig,
+  DEFAULT_ACADEMY_CONFIG,
   Course,
   CourseEnrollment,
   CourseModule,
@@ -32,6 +35,8 @@ import {
 } from './ScreenBourseIR.tsx';
 import { ExportProductsModal } from './ExportProductsModal.tsx';
 import { ImportProductsCsvModal } from './ImportProductsCsvModal.tsx';
+import { AcademyHeroAdminPanel } from './AcademyHeroAdminPanel.tsx';
+import { CourseAdvancedFields } from './CourseAdvancedFields.tsx';
 import { CustomOrderRecord } from './CustomOrderModal.tsx';
 import { exportProductCatalogPdf, triggerPdfDownload } from '../utils/brandPdf.ts';
 import { exportProductsToCsv } from '../utils/csvProducts.ts';
@@ -150,6 +155,8 @@ export interface AdminPageProps {
 
   formationsVideoUrl?: string;
   onChangeFormationsVideoUrl?: (newUrl: string) => void;
+  academyConfig?: AcademyConfig;
+  onSaveAcademyConfig?: (nextConfig: AcademyConfig) => Promise<void>;
 
   products: Product[];
   siteSupabaseConfigured?: boolean;
@@ -171,6 +178,8 @@ export interface AdminPageProps {
   onUpdateCourse: (c: Course, targets?: PublishDestinationSelection) => void | Promise<void>;
   onAddCourse: (c: Course, targets?: PublishDestinationSelection) => void | Promise<void>;
   onDeleteCourse: (id: string, targets?: PublishDestinationSelection) => void | Promise<boolean | void>;
+  onUpdateCourseStatus?: (id: string, payload: { status?: Course['status']; isActive?: boolean }) => Promise<void>;
+  onReorderCourses?: (orderedIds: string[]) => Promise<void>;
   courseEnrollments?: CourseEnrollment[];
   onConfirmCourseEnrollment?: (id: string) => Promise<void> | void;
   onRejectCourseEnrollment?: (id: string, reason: string) => Promise<void> | void;
@@ -319,6 +328,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   onChangeHeroVideoUrl,
   formationsVideoUrl = '/assets/videos/electromen-hero.mp4',
   onChangeFormationsVideoUrl,
+  academyConfig = DEFAULT_ACADEMY_CONFIG,
+  onSaveAcademyConfig,
   products = [],
   siteSupabaseConfigured,
   isLoadingProducts = false,
@@ -332,6 +343,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   onUpdateCourse,
   onAddCourse,
   onDeleteCourse,
+  onUpdateCourseStatus,
+  onReorderCourses,
   courseEnrollments = [],
   onConfirmCourseEnrollment,
   onRejectCourseEnrollment,
@@ -828,12 +841,27 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [newCourseImageUrl, setNewCourseImageUrl] = useState('');
   const [courseImageError, setCourseImageError] = useState<string | null>(null);
   const [newCourseAccessUrl, setNewCourseAccessUrl] = useState('');
-  const [newCourseStatus, setNewCourseStatus] = useState<'published' | 'draft'>('published');
+  const [newCourseStatus, setNewCourseStatus] = useState<'published' | 'draft' | 'suspended' | 'archived'>('published');
+  const [newCourseSummary, setNewCourseSummary] = useState('');
   const [newCourseDesc, setNewCourseDesc] = useState('');
+  const [newCourseCurrency, setNewCourseCurrency] = useState('FCFA');
+  const [newCoursePrerequisites, setNewCoursePrerequisites] = useState<string[]>([]);
+  const [newCourseDeliverables, setNewCourseDeliverables] = useState<string[]>([]);
+  const [newCourseDisplayOrder, setNewCourseDisplayOrder] = useState<number | ''>('');
+  const [newCourseIsActive, setNewCourseIsActive] = useState(true);
+  const [newCourseCta, setNewCourseCta] = useState<AcademyButtonConfig>({
+    enabled: false,
+    label: 'S’inscrire',
+    actionType: 'enroll',
+    targetUrl: '',
+    whatsappMessage: ''
+  });
   const [newCoursePdfUrl, setNewCoursePdfUrl] = useState('');
   const [newCoursePdfTitle, setNewCoursePdfTitle] = useState('');
   const [newCourseVideoUrl, setNewCourseVideoUrl] = useState('');
   const [newCourseModules, setNewCourseModules] = useState<CourseModule[]>([]);
+  const [academyActionFeedback, setAcademyActionFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [isReorderingCourses, setIsReorderingCourses] = useState(false);
   const [notifyCourseOnPublish, setNotifyCourseOnPublish] = useState(false);
   const [coursePublishMobile, setCoursePublishMobile] = useState(true);
   const [coursePublishWebsite, setCoursePublishWebsite] = useState(false);
@@ -3333,7 +3361,20 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     setCourseImageError(null);
     setNewCourseAccessUrl('');
     setNewCourseStatus('published');
+    setNewCourseSummary('');
     setNewCourseDesc('');
+    setNewCourseCurrency('FCFA');
+    setNewCoursePrerequisites([]);
+    setNewCourseDeliverables([]);
+    setNewCourseDisplayOrder('');
+    setNewCourseIsActive(true);
+    setNewCourseCta({
+      enabled: false,
+      label: 'S’inscrire',
+      actionType: 'enroll',
+      targetUrl: '',
+      whatsappMessage: ''
+    });
     setNewCoursePdfUrl('');
     setNewCoursePdfTitle('');
     setNewCourseVideoUrl('');
@@ -3369,8 +3410,28 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     setNewCourseImageUrl(course.imageUrl || '');
     setCourseImageError(null);
     setNewCourseAccessUrl(course.accessUrl || '');
-    setNewCourseStatus(course.status === 'draft' ? 'draft' : 'published');
+    setNewCourseStatus(
+      course.status === 'draft' || course.status === 'suspended' || course.status === 'archived'
+        ? course.status
+        : 'published'
+    );
+    setNewCourseSummary(course.summary || '');
     setNewCourseDesc(course.description || '');
+    setNewCourseCurrency(course.currency || 'FCFA');
+    setNewCoursePrerequisites(Array.isArray(course.prerequisites) ? course.prerequisites : []);
+    setNewCourseDeliverables(Array.isArray(course.deliverables) ? course.deliverables : []);
+    setNewCourseDisplayOrder(
+      typeof course.displayOrder === 'number' && Number.isFinite(course.displayOrder) ? course.displayOrder : ''
+    );
+    setNewCourseIsActive(course.isActive !== false);
+    setNewCourseCta({
+      enabled: Boolean(course.cta?.enabled),
+      label: course.cta?.label || 'S’inscrire',
+      actionType: course.cta?.actionType || 'enroll',
+      targetUrl: course.cta?.targetUrl || '',
+      whatsappMessage: course.cta?.whatsappMessage || ''
+    });
+    setNewCourseModules(Array.isArray(course.syllabus) ? course.syllabus : []);
     setNewCoursePdfUrl(course.pdfUrl || '');
     setNewCoursePdfTitle(course.pdfTitle || '');
     setNewCourseVideoUrl(course.videoUrl || '');
@@ -3471,8 +3532,20 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       level: newCourseLevel.trim() || undefined,
       duration: newCourseDuration.trim() || undefined,
       price: effectivePrice,
+      currency: newCourseCurrency.trim() || 'FCFA',
       isFree: Boolean(newCourseIsFree || effectivePrice === 0),
+      summary: newCourseSummary.trim() || undefined,
       description: newCourseDesc.trim(),
+      prerequisites: newCoursePrerequisites.filter((v) => v.trim().length > 0),
+      deliverables: newCourseDeliverables.filter((v) => v.trim().length > 0),
+      cta: {
+        ...newCourseCta,
+        label: newCourseCta.label.trim() || 'S’inscrire',
+        targetUrl: (newCourseCta.targetUrl || '').trim(),
+        whatsappMessage: (newCourseCta.whatsappMessage || '').trim()
+      },
+      displayOrder: newCourseDisplayOrder === '' ? existing?.displayOrder : Number(newCourseDisplayOrder),
+      isActive: newCourseIsActive,
       coursesCount: parsedCoursesCount,
       modulesCount: parsedCoursesCount,
       status: newCourseStatus,
@@ -3482,16 +3555,18 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       pdfUrl: newCoursePdfUrl.trim() || undefined,
       pdfTitle: newCoursePdfTitle.trim() || undefined,
       videoUrl: finalVideoUrl || undefined,
-      syllabus: existing?.syllabus || newCourseModules,
+      syllabus: newCourseModules,
       publishedOnMobile: selectedTargets.mobile,
       publishedOnWebsite: selectedTargets.website
     };
 
     setIsSavingCourse(true);
+    setAcademyActionFeedback(null);
     try {
       const destLabel = getPublicationBadge(courseData).label;
       if (editingCourseId) {
         await Promise.resolve(onUpdateCourse(courseData, selectedTargets));
+        setAcademyActionFeedback({ type: 'success', message: `Formation « ${courseData.title} » mise à jour et synchronisée.` });
         onAddAuditLog({
           author: currentAdminName,
           date: new Date().toLocaleString('fr-FR'),
@@ -3503,6 +3578,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         });
       } else {
         await Promise.resolve(onAddCourse(courseData, selectedTargets));
+        setAcademyActionFeedback({ type: 'success', message: `Formation « ${courseData.title} » créée et synchronisée.` });
         onAddAuditLog({
           author: currentAdminName,
           date: new Date().toLocaleString('fr-FR'),
@@ -3517,7 +3593,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           onAddNotification({
             type: 'course',
             title: `Nouvelle Formation : ${courseData.title}`,
-            message: `Nouveau programme ${newCourseDomain} : ${courseData.title} (${courseData.isFree ? 'Gratuit' : `${courseData.price} FCFA`}).`,
+            message: `Nouveau programme ${newCourseDomain} : ${courseData.title} (${courseData.isFree ? 'Gratuit' : `${courseData.price} ${courseData.currency || 'FCFA'}`}).`,
             actionTab: 'solutions',
             priority: 'medium'
           });
@@ -3530,6 +3606,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       setCourseTargetError(
         err instanceof Error ? err.message : 'Erreur lors de la sauvegarde de la formation.'
       );
+      setAcademyActionFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Erreur lors de la sauvegarde de la formation.'
+      });
     } finally {
       setIsSavingCourse(false);
     }
@@ -5887,6 +5967,49 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             )}
           </div>
 
+          {academyActionFeedback && (
+            <div
+              role="status"
+              className={`rounded-xl px-4 py-2.5 text-xs font-semibold border flex items-center justify-between gap-2 ${
+                academyActionFeedback.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-red-50 border-red-200 text-red-700'
+              }`}
+            >
+              <span className="inline-flex items-center gap-2">
+                <span className="material-symbols-outlined text-base">
+                  {academyActionFeedback.type === 'success' ? 'check_circle' : 'error'}
+                </span>
+                <span>{academyActionFeedback.message}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setAcademyActionFeedback(null)}
+                className="text-current opacity-70 hover:opacity-100 cursor-pointer"
+                aria-label="Fermer le message"
+              >
+                <span className="material-symbols-outlined text-sm">close</span>
+              </button>
+            </div>
+          )}
+
+          {onSaveAcademyConfig && (
+            <AcademyHeroAdminPanel
+              academyConfig={academyConfig}
+              formationsVideoUrl={formationsVideoUrl}
+              canManage={hasPerm('manage_courses')}
+              isOnline={isOnline}
+              onSaveAcademyConfig={onSaveAcademyConfig}
+              onUploadImage={(file) =>
+                uploadFileToServer(file, {
+                  maxWidth: 1200,
+                  maxHeight: 800,
+                  maxSizeBytes: 120 * 1024
+                })
+              }
+            />
+          )}
+
           {/* Barre de recherche & filtres domaine formations */}
           <div className="bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs p-3.5 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
             <div className="relative flex-1 min-w-0">
@@ -5981,14 +6104,21 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 </div>
 
                 <div>
-                  <label className="text-[11px] text-slate-700 font-bold block mb-1">Publication</label>
+                  <label className="text-[11px] text-slate-700 font-bold block mb-1">Statut</label>
                   <select
                     value={newCourseStatus}
-                    onChange={(e) => setNewCourseStatus(e.target.value === 'draft' ? 'draft' : 'published')}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setNewCourseStatus(
+                        val === 'draft' || val === 'suspended' || val === 'archived' ? val : 'published'
+                      );
+                    }}
                     className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-[#B8860B] font-semibold"
                   >
                     <option value="published">Publiée</option>
                     <option value="draft">Brouillon</option>
+                    <option value="suspended">Suspendue</option>
+                    <option value="archived">Archivée (masquée)</option>
                   </select>
                 </div>
               </div>
@@ -6187,15 +6317,36 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               </div>
 
               <div>
-                <label className="text-[11px] text-slate-700 font-bold block mb-1">Description courte (optionnel)</label>
+                <label className="text-[11px] text-slate-700 font-bold block mb-1">Description complète (optionnel)</label>
                 <textarea
                   rows={2}
                   value={newCourseDesc}
                   onChange={(e) => setNewCourseDesc(e.target.value)}
-                  placeholder="Résumé bref de la formation..."
+                  placeholder="Présentation détaillée de la formation..."
                   className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-[#B8860B]"
                 />
               </div>
+
+              <CourseAdvancedFields
+                summary={newCourseSummary}
+                onChangeSummary={setNewCourseSummary}
+                currency={newCourseCurrency}
+                onChangeCurrency={setNewCourseCurrency}
+                level={newCourseLevel}
+                onChangeLevel={setNewCourseLevel}
+                displayOrder={newCourseDisplayOrder}
+                onChangeDisplayOrder={setNewCourseDisplayOrder}
+                isActive={newCourseIsActive}
+                onChangeIsActive={setNewCourseIsActive}
+                prerequisites={newCoursePrerequisites}
+                onChangePrerequisites={setNewCoursePrerequisites}
+                deliverables={newCourseDeliverables}
+                onChangeDeliverables={setNewCourseDeliverables}
+                modules={newCourseModules}
+                onChangeModules={setNewCourseModules}
+                cta={newCourseCta}
+                onChangeCta={setNewCourseCta}
+              />
 
               {renderDestinationSelector({
                 mobile: coursePublishMobile,
@@ -6259,13 +6410,19 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               .filter((domainKey) => courseDomainFilter === 'all' || courseDomainFilter === domainKey)
               .map((domainKey) => {
               const qCourse = courseSearchQuery.trim().toLowerCase();
-              const domainCourses = courses.filter((c) => {
-                if (c.domain !== domainKey) return false;
-                if (!qCourse) return true;
-                return [c.title, c.description, c.duration]
-                  .filter(Boolean)
-                  .some((val) => String(val).toLowerCase().includes(qCourse));
-              });
+              const domainCourses = courses
+                .filter((c) => {
+                  if (c.domain !== domainKey) return false;
+                  if (!qCourse) return true;
+                  return [c.title, c.summary, c.description, c.duration]
+                    .filter(Boolean)
+                    .some((val) => String(val).toLowerCase().includes(qCourse));
+                })
+                .sort((a, b) => {
+                  const oa = typeof a.displayOrder === 'number' && Number.isFinite(a.displayOrder) ? a.displayOrder : 9999;
+                  const ob = typeof b.displayOrder === 'number' && Number.isFinite(b.displayOrder) ? b.displayOrder : 9999;
+                  return oa - ob;
+                });
               const domainTitle =
                 domainKey === 'electronique'
                   ? 'Électronique'
@@ -6288,7 +6445,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     </p>
                   ) : (
                     <div className="space-y-2">
-                      {domainCourses.map((c) => {
+                      {domainCourses.map((c, idxInDomain) => {
                         const rawCount = c.coursesCount ?? c.modulesCount;
                         const countLabel =
                           typeof rawCount === 'number' && Number.isFinite(rawCount) && rawCount >= 1
@@ -6297,35 +6454,83 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         const hasPrice = typeof c.price === 'number' && Number.isFinite(c.price);
                         const hasLink = Boolean(c.accessUrl || c.hasAccessUrl);
                         const metaParts = [
+                          c.level?.trim() || null,
                           c.duration?.trim() || null,
                           countLabel,
+                          Array.isArray(c.syllabus) && c.syllabus.length > 0 ? `${c.syllabus.length} module(s)` : null,
                           c.videoUrl ? 'Extrait vidéo OK' : null
                         ].filter(Boolean);
+                        const isArchived = c.status === 'archived';
+                        const isPublished = (!c.status || c.status === 'published') && c.isActive !== false;
+
+                        const handleMoveCourse = async (delta: -1 | 1) => {
+                          if (!onReorderCourses || isReorderingCourses) return;
+                          const targetIdx = idxInDomain + delta;
+                          if (targetIdx < 0 || targetIdx >= domainCourses.length) return;
+                          const reorderedDomain = [...domainCourses];
+                          const [moved] = reorderedDomain.splice(idxInDomain, 1);
+                          reorderedDomain.splice(targetIdx, 0, moved);
+                          const domainIdSet = new Set(reorderedDomain.map((item) => item.id));
+                          const orderedIds = [
+                            ...reorderedDomain.map((item) => item.id),
+                            ...courses.filter((item) => !domainIdSet.has(item.id)).map((item) => item.id)
+                          ];
+                          setIsReorderingCourses(true);
+                          setAcademyActionFeedback(null);
+                          try {
+                            await onReorderCourses(orderedIds);
+                            setAcademyActionFeedback({ type: 'success', message: `Ordre mis à jour pour « ${c.title} ».` });
+                          } catch (err) {
+                            setAcademyActionFeedback({
+                              type: 'error',
+                              message: err instanceof Error ? err.message : 'Erreur lors du changement d’ordre.'
+                            });
+                          } finally {
+                            setIsReorderingCourses(false);
+                          }
+                        };
 
                         return (
                           <div
                             key={c.id}
-                            className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3"
+                            className={`p-3 rounded-xl border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 ${
+                              isArchived ? 'bg-[#FAF7EE] border-[#E6DEC8] opacity-80' : 'bg-[#FFFDF7] border-[#E6DEC8]'
+                            }`}
                           >
                             <div className="flex items-center gap-3 min-w-0">
                               {c.imageUrl && !extractYouTubeVideoId(c.imageUrl) ? (
                                 <img
                                   src={c.imageUrl}
                                   alt={c.title}
-                                  className="w-12 h-9 rounded-lg object-cover border border-slate-200 shrink-0"
+                                  className="w-12 h-9 rounded-lg object-contain bg-white border border-[#E6DEC8] shrink-0"
                                 />
                               ) : (
-                                <div className="w-12 h-9 rounded-lg bg-slate-200 text-slate-500 flex items-center justify-center shrink-0">
+                                <div className="w-12 h-9 rounded-lg bg-[#FFF6D6] text-[#9A6F07] flex items-center justify-center shrink-0">
                                   <span className="material-symbols-outlined text-base">school</span>
                                 </div>
                               )}
                               <div className="min-w-0">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="text-xs font-bold text-slate-900 truncate">{c.title}</span>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="text-xs font-bold text-[#2C1C00] truncate">{c.title}</span>
                                   {renderPublicationBadge(c)}
                                   {c.status === 'draft' && (
-                                    <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px] font-bold">
+                                    <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
                                       Brouillon
+                                    </span>
+                                  )}
+                                  {c.status === 'suspended' && (
+                                    <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-300 text-amber-900 text-[10px] font-bold">
+                                      Suspendue
+                                    </span>
+                                  )}
+                                  {isArchived && (
+                                    <span className="px-1.5 py-0.5 rounded bg-[#EFE7D0] text-[#5E4E2B] text-[10px] font-bold">
+                                      Archivée
+                                    </span>
+                                  )}
+                                  {c.isActive === false && (
+                                    <span className="px-1.5 py-0.5 rounded bg-red-50 text-red-700 text-[10px] font-bold">
+                                      Inactive
                                     </span>
                                   )}
                                   {c.isFree || c.price === 0 ? (
@@ -6333,8 +6538,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                       Gratuit
                                     </span>
                                   ) : hasPrice ? (
-                                    <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold tabular-nums">
-                                      {Number(c.price || 0).toLocaleString('fr-FR')} FCFA
+                                    <span className="px-1.5 py-0.5 rounded bg-[#FFF4CC] text-[#7A5403] text-[10px] font-bold tabular-nums">
+                                      {Number(c.price || 0).toLocaleString('fr-FR')} {c.currency || 'FCFA'}
                                     </span>
                                   ) : null}
                                   <span
@@ -6348,19 +6553,102 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                   </span>
                                 </div>
                                 {metaParts.length > 0 && (
-                                  <span className="text-[11px] text-slate-500">
+                                  <span className="text-[11px] text-[#6B5A34] block">
                                     {metaParts.join(' · ')}
+                                  </span>
+                                )}
+                                {(c.updatedBy || c.updatedAt) && (
+                                  <span className="text-[10px] text-[#8A733E] block">
+                                    Modifié{c.updatedBy ? ` par ${c.updatedBy}` : ''}
+                                    {c.updatedAt ? ` · ${new Date(c.updatedAt).toLocaleDateString('fr-FR')}` : ''}
                                   </span>
                                 )}
                               </div>
                             </div>
 
-                            <div className="flex items-center gap-1.5 shrink-0">
+                            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                              {hasPerm('manage_courses') && onReorderCourses && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={isReorderingCourses || idxInDomain === 0}
+                                    onClick={() => handleMoveCourse(-1)}
+                                    title="Monter dans la liste"
+                                    aria-label="Monter la formation"
+                                    className="p-1 rounded bg-white border border-[#E6DEC8] text-[#7A5403] hover:bg-[#FFF5D6] disabled:opacity-30 cursor-pointer"
+                                  >
+                                    <span className="material-symbols-outlined text-sm">arrow_upward</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isReorderingCourses || idxInDomain === domainCourses.length - 1}
+                                    onClick={() => handleMoveCourse(1)}
+                                    title="Descendre dans la liste"
+                                    aria-label="Descendre la formation"
+                                    className="p-1 rounded bg-white border border-[#E6DEC8] text-[#7A5403] hover:bg-[#FFF5D6] disabled:opacity-30 cursor-pointer"
+                                  >
+                                    <span className="material-symbols-outlined text-sm">arrow_downward</span>
+                                  </button>
+                                </>
+                              )}
+                              {hasPerm('manage_courses') && onUpdateCourseStatus && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      setAcademyActionFeedback(null);
+                                      try {
+                                        const nextStatus = isPublished ? 'draft' : 'published';
+                                        await onUpdateCourseStatus(c.id, { status: nextStatus, isActive: nextStatus === 'published' });
+                                        setAcademyActionFeedback({
+                                          type: 'success',
+                                          message: nextStatus === 'published' ? `« ${c.title} » est publiée.` : `« ${c.title} » passée en brouillon.`
+                                        });
+                                      } catch (err) {
+                                        setAcademyActionFeedback({
+                                          type: 'error',
+                                          message: err instanceof Error ? err.message : 'Erreur changement de statut.'
+                                        });
+                                      }
+                                    }}
+                                    className={`px-2 py-1 rounded text-[11px] font-bold border cursor-pointer ${
+                                      isPublished
+                                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                                        : 'bg-[#FFF8E1] border-[#E5D29A] text-[#7A5403] hover:bg-[#FFF0BD]'
+                                    }`}
+                                  >
+                                    {isPublished ? 'Masquer' : 'Publier'}
+                                  </button>
+                                  {!isArchived && (
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        setAcademyActionFeedback(null);
+                                        try {
+                                          await onUpdateCourseStatus(c.id, { status: 'archived', isActive: false });
+                                          setAcademyActionFeedback({
+                                            type: 'success',
+                                            message: `« ${c.title} » archivée (données conservées).`
+                                          });
+                                        } catch (err) {
+                                          setAcademyActionFeedback({
+                                            type: 'error',
+                                            message: err instanceof Error ? err.message : 'Erreur lors de l’archivage.'
+                                          });
+                                        }
+                                      }}
+                                      className="px-2 py-1 rounded bg-white border border-[#E6DEC8] text-[#6B5A34] hover:bg-[#FAF6E8] font-bold text-[11px] cursor-pointer"
+                                    >
+                                      Archiver
+                                    </button>
+                                  )}
+                                </>
+                              )}
                               {hasPerm('manage_courses') && (
                                 <button
                                   type="button"
                                   onClick={() => handleEditCourse(c)}
-                                  className="px-2.5 py-1 rounded bg-white border border-slate-300 text-slate-800 font-bold text-[11px] hover:bg-slate-100 cursor-pointer"
+                                  className="px-2.5 py-1 rounded bg-white border border-[#DFC98A] text-[#3B2600] font-bold text-[11px] hover:bg-[#FFF5D6] cursor-pointer"
                                 >
                                   Modifier
                                 </button>

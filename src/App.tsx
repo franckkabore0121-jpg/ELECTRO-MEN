@@ -38,6 +38,8 @@ import {
   MarketplaceBoutique,
   CartItem,
   Product,
+  AcademyConfig,
+  DEFAULT_ACADEMY_CONFIG,
   Course,
   CourseEnrollment,
   CourseEnrollmentReceipt,
@@ -394,6 +396,7 @@ export default function App() {
     if (cachedConfig) {
       if (cachedConfig.heroVideoUrl) setHeroVideoUrl(cachedConfig.heroVideoUrl);
       if (cachedConfig.formationsVideoUrl) setFormationsVideoUrl(cachedConfig.formationsVideoUrl);
+      if (cachedConfig.academyConfig) setAcademyConfig((prev) => ({ ...prev, ...cachedConfig.academyConfig }));
       if (typeof cachedConfig.isMaintenanceMode === 'boolean') setIsMaintenanceMode(cachedConfig.isMaintenanceMode);
       if (typeof cachedConfig.isInvestorChatOpen === 'boolean') setIsInvestorChatOpen(cachedConfig.isInvestorChatOpen);
       if (typeof cachedConfig.isInvestmentsOpen === 'boolean') setIsInvestmentsOpen(cachedConfig.isInvestmentsOpen);
@@ -420,6 +423,7 @@ export default function App() {
     (configData: {
       heroVideoUrl?: string;
       formationsVideoUrl?: string;
+      academyConfig?: AcademyConfig;
       customAdminUrl?: string;
       adminUrlVersion?: number;
       isMaintenanceMode?: boolean;
@@ -441,6 +445,9 @@ export default function App() {
         !configData.formationsVideoUrl.includes('commondatastorage')
       ) {
         setFormationsVideoUrl(configData.formationsVideoUrl);
+      }
+      if (configData.academyConfig && typeof configData.academyConfig === 'object') {
+        setAcademyConfig({ ...DEFAULT_ACADEMY_CONFIG, ...configData.academyConfig });
       }
       if (configData.customAdminUrl) setAdminCustomUrl(configData.customAdminUrl);
       if (typeof configData.adminUrlVersion === 'number') {
@@ -469,6 +476,7 @@ export default function App() {
       saveOfflineConfig({
         heroVideoUrl: configData.heroVideoUrl,
         formationsVideoUrl: configData.formationsVideoUrl,
+        academyConfig: configData.academyConfig,
         isMaintenanceMode: configData.isMaintenanceMode,
         isInvestorChatOpen: configData.isInvestorChatOpen,
         isInvestmentsOpen: configData.isInvestmentsOpen
@@ -522,6 +530,7 @@ export default function App() {
           config?: {
             heroVideoUrl?: string;
             formationsVideoUrl?: string;
+            academyConfig?: AcademyConfig;
             customAdminUrl?: string;
             isMaintenanceMode?: boolean;
             isInvestorChatOpen?: boolean;
@@ -1057,6 +1066,62 @@ export default function App() {
       // ignore
     }
   }, [formationsVideoUrl]);
+
+  const [academyConfig, setAcademyConfig] = useState<AcademyConfig>(() => {
+    const cached = loadOfflineConfig()?.academyConfig;
+    return cached ? { ...DEFAULT_ACADEMY_CONFIG, ...cached } : DEFAULT_ACADEMY_CONFIG;
+  });
+
+  // Live refresh on focus/visibility & gentle polling while viewing Académie (Web + Capacitor mobile)
+  useEffect(() => {
+    if (currentTab !== 'solutions') return;
+    let active = true;
+    const syncAcademyLive = async () => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      try {
+        const [coursesRes, configRes] = await Promise.all([
+          fetch(withNoCacheParam('/api/courses'), NO_CACHE_FETCH_INIT),
+          fetch(withNoCacheParam('/api/academy-config'), NO_CACHE_FETCH_INIT)
+        ]);
+        if (!active) return;
+        if (coursesRes.ok) {
+          const data = await coursesRes.json().catch(() => null);
+          if (data && Array.isArray(data.courses)) {
+            const clean = reconcileTombstones('courses', data.courses as Course[]);
+            setCourses(clean);
+            saveOfflineCourses(clean);
+          }
+        }
+        if (configRes.ok) {
+          const data = await configRes.json().catch(() => null);
+          if (data?.academyConfig && typeof data.academyConfig === 'object') {
+            const merged: AcademyConfig = { ...DEFAULT_ACADEMY_CONFIG, ...data.academyConfig };
+            setAcademyConfig(merged);
+            if (merged.formationsVideoUrl) setFormationsVideoUrl(merged.formationsVideoUrl);
+            const prevCfg = loadOfflineConfig() || {};
+            saveOfflineConfig({ ...prevCfg, academyConfig: merged, formationsVideoUrl: merged.formationsVideoUrl || prevCfg.formationsVideoUrl });
+          }
+        }
+      } catch {
+        // Silent fallback to cached Academy data
+      }
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void syncAcademyLive();
+      }
+    };
+    const handleFocus = () => void syncAcademyLive();
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', handleFocus);
+    const interval = window.setInterval(syncAcademyLive, 30_000);
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', handleFocus);
+      window.clearInterval(interval);
+    };
+  }, [currentTab]);
 
   // Custom Written Orders state (Admin) & Investor Portfolio Snapshot
   const [customOrders, setCustomOrders] = useState<CustomOrderRecord[]>([]);
@@ -3285,6 +3350,95 @@ export default function App() {
     return true;
   };
 
+  const handleAdminSaveAcademyConfig = async (nextConfig: AcademyConfig): Promise<void> => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      throw new Error('Connexion Internet requise pour enregistrer la page Académie.');
+    }
+    const res = await fetch('/api/admin/academy-config', {
+      method: 'PUT',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(nextConfig)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      throw new Error(data.error || `Erreur lors de la sauvegarde du Hero Académie (HTTP ${res.status}).`);
+    }
+    const saved: AcademyConfig = {
+      ...DEFAULT_ACADEMY_CONFIG,
+      ...(data.academyConfig || nextConfig)
+    };
+    setAcademyConfig(saved);
+    if (saved.formationsVideoUrl) {
+      setFormationsVideoUrl(saved.formationsVideoUrl);
+    }
+    const prevCfg = loadOfflineConfig() || {};
+    saveOfflineConfig({
+      ...prevCfg,
+      academyConfig: saved,
+      formationsVideoUrl: saved.formationsVideoUrl || prevCfg.formationsVideoUrl
+    });
+    invalidateCatalogCache();
+  };
+
+  const handleAdminUpdateCourseStatus = async (
+    id: string,
+    payload: { status?: Course['status']; isActive?: boolean }
+  ): Promise<void> => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      throw new Error('Connexion Internet requise pour modifier le statut de la formation.');
+    }
+    const res = await fetch(`/api/admin/courses/${encodeURIComponent(id)}/status`, {
+      method: 'PATCH',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      throw new Error(data.error || `Mise à jour du statut refusée (HTTP ${res.status}).`);
+    }
+    if (data.course) {
+      const saved: Course = data.course;
+      const savedPublic: Course = { ...saved, accessUrl: undefined, hasAccessUrl: Boolean(saved.accessUrl || saved.hasAccessUrl) };
+      setCourses((prev) => {
+        const next = prev.map((c) => (c.id === saved.id ? savedPublic : c));
+        saveOfflineCourses(next);
+        return next;
+      });
+      setAdminCoursesList((prev) => (prev ? prev.map((c) => (c.id === saved.id ? saved : c)) : prev));
+    }
+    invalidateCatalogCache();
+  };
+
+  const handleAdminReorderCourses = async (orderedIds: string[]): Promise<void> => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      throw new Error('Connexion Internet requise pour réorganiser les formations.');
+    }
+    const res = await fetch('/api/admin/courses/reorder', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ orderedIds })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      throw new Error(data.error || `Réorganisation refusée (HTTP ${res.status}).`);
+    }
+    if (Array.isArray(data.courses)) {
+      const cleanAdmin = reconcileTombstones('courses', data.courses as Course[]);
+      setAdminCoursesList(cleanAdmin);
+      const cleanPublic = cleanAdmin.map((c) => ({
+        ...c,
+        accessUrl: undefined,
+        hasAccessUrl: Boolean(c.accessUrl || c.hasAccessUrl)
+      }));
+      setCourses(cleanPublic);
+      saveOfflineCourses(cleanPublic);
+    }
+    invalidateCatalogCache();
+  };
+
   const handleCourseEnrollmentCreated = (
     enrollment: CourseEnrollment,
     receiptToken?: string,
@@ -5073,6 +5227,7 @@ export default function App() {
           <ScreenSolutions
             courses={Array.isArray(courses) ? courses : []}
             formationsVideoUrl={formationsVideoUrl}
+            academyConfig={academyConfig}
             enrollments={Array.isArray(userCourseEnrollments) ? userCourseEnrollments : []}
             onOpenEnrollModal={(course) => setEnrollingCourse(course)}
             onRefreshEnrollments={refreshUserCourseEnrollments}
@@ -5214,6 +5369,8 @@ export default function App() {
               onChangeHeroVideoUrl={setHeroVideoUrl}
               formationsVideoUrl={formationsVideoUrl}
               onChangeFormationsVideoUrl={setFormationsVideoUrl}
+              academyConfig={academyConfig}
+              onSaveAcademyConfig={handleAdminSaveAcademyConfig}
               products={adminCatalogProducts}
               siteSupabaseConfigured={siteSupabaseConfigured}
               isLoadingProducts={isLoadingProducts}
@@ -5227,6 +5384,8 @@ export default function App() {
               onUpdateCourse={handleAdminUpdateCourse}
               onAddCourse={handleAdminAddCourse}
               onDeleteCourse={handleAdminDeleteCourse}
+              onUpdateCourseStatus={handleAdminUpdateCourseStatus}
+              onReorderCourses={handleAdminReorderCourses}
               courseEnrollments={adminCourseEnrollments}
               onConfirmCourseEnrollment={handleAdminConfirmCourseEnrollment}
               onRejectCourseEnrollment={handleAdminRejectCourseEnrollment}

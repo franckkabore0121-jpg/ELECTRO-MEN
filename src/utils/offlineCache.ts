@@ -1,4 +1,5 @@
 import {
+  AcademyConfig,
   CartItem,
   CategoryGroup,
   Course,
@@ -28,6 +29,7 @@ export type DomainKey = 'electronique' | 'electrotechnique' | 'informatique';
 export interface OfflineAppConfigSnapshot {
   heroVideoUrl?: string;
   formationsVideoUrl?: string;
+  academyConfig?: AcademyConfig;
   isMaintenanceMode?: boolean;
   isInvestorChatOpen?: boolean;
   isInvestmentsOpen?: boolean;
