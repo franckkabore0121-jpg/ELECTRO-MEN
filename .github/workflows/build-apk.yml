@@ -34,9 +34,6 @@ jobs:
           path: dist
           if-no-files-found: error
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Sync Capacitor Android
         run: |
           if ! npx cap --version >/dev/null 2>&1; then
