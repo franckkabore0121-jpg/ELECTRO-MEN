@@ -1,5 +1,5 @@
 -- ============================================================================
--- ELECTRO-MEN : Migration additive pour la gestion de la page Académie / Formations
+-- ELECTRO-MEN : Migration additive pour la gestion complète de la page Académie / Formations
 -- Date : 2026-12-21
 -- Sécurité & préservation des données :
 --   * STRICTEMENT ADDITIVE (AUCUN DELETE, TRUNCATE, DROP ou réinitialisation)
@@ -7,7 +7,7 @@
 --   * Idempotente (peut être ré-exécutée sans erreur)
 -- ============================================================================
 
--- 1. Table de configuration globale de la page Académie (Hero, animation, CTA, trace)
+-- 1. Table de configuration globale de la page Académie (Hero, domaines, état vide, CTA, trace)
 CREATE TABLE IF NOT EXISTS public.academy_settings (
   id text PRIMARY KEY,
   hero_title text NOT NULL DEFAULT 'ELECTRO-MEN ACADÉMIQUE',
@@ -20,26 +20,64 @@ CREATE TABLE IF NOT EXISTS public.academy_settings (
     'label', 'Découvrir nos formations',
     'actionType', 'enroll',
     'targetUrl', '',
+    'whatsappNumber', '+22667314605',
     'whatsappMessage', ''
   ),
   formations_video_url text,
+  domains jsonb NOT NULL DEFAULT '[]'::jsonb,
+  empty_state_title text NOT NULL DEFAULT 'Aucune formation publiée pour le moment',
+  empty_state_message text NOT NULL DEFAULT 'Nos prochains programmes pratiques en Informatique, Électronique et Électrotechnique seront publiés ici très bientôt.',
   updated_by text,
   updated_at timestamptz NOT NULL DEFAULT now(),
   created_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- Colonnes additives si la table academy_settings existait déjà d'une version antérieure
+ALTER TABLE public.academy_settings
+  ADD COLUMN IF NOT EXISTS domains jsonb NOT NULL DEFAULT '[]'::jsonb,
+  ADD COLUMN IF NOT EXISTS empty_state_title text NOT NULL DEFAULT 'Aucune formation publiée pour le moment',
+  ADD COLUMN IF NOT EXISTS empty_state_message text NOT NULL DEFAULT 'Nos prochains programmes pratiques en Informatique, Électronique et Électrotechnique seront publiés ici très bientôt.';
 
 -- Initialisation non destructive de la ligne de configuration par défaut
 INSERT INTO public.academy_settings (
   id,
   hero_title,
   hero_subtitle,
-  hero_animation
+  hero_animation,
+  domains,
+  empty_state_title,
+  empty_state_message
 )
 VALUES (
   'default',
   'ELECTRO-MEN ACADÉMIQUE',
   'Formation pratique : apprendre avec des livrables et des compétences concrètes.',
-  'gold-shimmer'
+  'gold-shimmer',
+  jsonb_build_array(
+    jsonb_build_object(
+      'id', 'informatique',
+      'label', 'Informatique',
+      'description', 'Développement, réseaux, bureautique et systèmes numériques.',
+      'isActive', true,
+      'categories', jsonb_build_array('Réseaux & Télécoms', 'Développement Web', 'Maintenance Informatique', 'Bureautique & Data')
+    ),
+    jsonb_build_object(
+      'id', 'electronique',
+      'label', 'Électronique',
+      'description', 'Conception de circuits, microcontrôleurs, IoT et réparation.',
+      'isActive', true,
+      'categories', jsonb_build_array('Électronique embarquée', 'Arduino & IoT', 'Réparation cartes', 'Capteurs & Mesures')
+    ),
+    jsonb_build_object(
+      'id', 'electrotechnique',
+      'label', 'Électrotechnique',
+      'description', 'Installations électriques, énergie solaire, automatismes et puissance.',
+      'isActive', true,
+      'categories', jsonb_build_array('Énergie Solaire', 'Installations Bâtiment', 'Automatismes Industriels', 'Maintenance Électrique')
+    )
+  ),
+  'Aucune formation publiée pour le moment',
+  'Nos prochains programmes pratiques en Informatique, Électronique et Électrotechnique seront publiés ici très bientôt.'
 )
 ON CONFLICT (id) DO NOTHING;
 
@@ -93,11 +131,7 @@ BEGIN
       ADD COLUMN IF NOT EXISTS updated_by text,
       ADD COLUMN IF NOT EXISTS updated_at timestamptz DEFAULT now();
 
-    -- Index de tri additif pour un affichage rapide ordonné par display_order
     CREATE INDEX IF NOT EXISTS idx_courses_domain_display_order
       ON public.courses (domain, display_order);
   END IF;
 END $$;
-
--- Note : Si la politique RLS de public.courses autorise déjà les écritures
--- authentifiées, aucune modification destructive n'est appliquée ici.

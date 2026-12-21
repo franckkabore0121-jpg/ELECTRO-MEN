@@ -88,8 +88,41 @@ export interface AcademyButtonConfig {
   label: string;
   actionType: AcademyActionType;
   targetUrl?: string;
+  whatsappNumber?: string;
   whatsappMessage?: string;
 }
+
+export interface AcademyDomainConfig {
+  id: 'informatique' | 'electronique' | 'electrotechnique';
+  label: string;
+  description?: string;
+  isActive: boolean;
+  categories: string[];
+}
+
+export const DEFAULT_ACADEMY_DOMAINS: AcademyDomainConfig[] = [
+  {
+    id: 'informatique',
+    label: 'Informatique',
+    description: 'Développement, réseaux, bureautique et systèmes numériques.',
+    isActive: true,
+    categories: ['Réseaux & Télécoms', 'Développement Web', 'Maintenance Informatique', 'Bureautique & Data']
+  },
+  {
+    id: 'electronique',
+    label: 'Électronique',
+    description: 'Conception de circuits, microcontrôleurs, IoT et réparation.',
+    isActive: true,
+    categories: ['Électronique embarquée', 'Arduino & IoT', 'Réparation cartes', 'Capteurs & Mesures']
+  },
+  {
+    id: 'electrotechnique',
+    label: 'Électrotechnique',
+    description: 'Installations électriques, énergie solaire, automatismes et puissance.',
+    isActive: true,
+    categories: ['Énergie Solaire', 'Installations Bâtiment', 'Automatismes Industriels', 'Maintenance Électrique']
+  }
+];
 
 export type AcademyHeroAnimation = 'floating' | 'parallax' | 'gold-shimmer' | 'none';
 
@@ -100,6 +133,9 @@ export interface AcademyConfig {
   heroAnimation: AcademyHeroAnimation;
   heroCta?: AcademyButtonConfig;
   formationsVideoUrl?: string;
+  domains?: AcademyDomainConfig[];
+  emptyStateTitle?: string;
+  emptyStateMessage?: string;
   updatedBy?: string;
   updatedAt?: string;
 }
@@ -114,8 +150,12 @@ export const DEFAULT_ACADEMY_CONFIG: AcademyConfig = {
     label: 'Découvrir nos formations',
     actionType: 'enroll',
     targetUrl: '',
+    whatsappNumber: '+22667314605',
     whatsappMessage: 'Bonjour ELECTRO-MEN, je souhaite des informations sur vos formations.'
-  }
+  },
+  domains: DEFAULT_ACADEMY_DOMAINS,
+  emptyStateTitle: 'Aucune formation publiée pour le moment',
+  emptyStateMessage: 'Nos prochains programmes pratiques en Informatique, Électronique et Électrotechnique seront publiés ici très bientôt.'
 };
 
 export interface Course {

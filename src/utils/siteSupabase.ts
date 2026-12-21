@@ -1,14 +1,18 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import type {
-  Course,
-  CourseModule,
-  InvestmentOffer,
-  InvestmentProject,
-  InvestorActivity,
-  InvestorDocument,
-  MarketplaceBoutique,
-  Product,
-  ProductStockStatus
+import {
+  DEFAULT_ACADEMY_CONFIG,
+  DEFAULT_ACADEMY_DOMAINS,
+  type AcademyConfig,
+  type AcademyDomainConfig,
+  type Course,
+  type CourseModule,
+  type InvestmentOffer,
+  type InvestmentProject,
+  type InvestorActivity,
+  type InvestorDocument,
+  type MarketplaceBoutique,
+  type Product,
+  type ProductStockStatus
 } from '../data/mockData.ts';
 import { normalizeClientProduct } from './productFormat.ts';
 
@@ -2542,26 +2546,174 @@ export async function fetchCoursesFromSiteSupabase(
   }
 }
 
+function isMissingSchemaError(err: unknown): boolean {
+  const rec = err as { code?: string; message?: string } | null;
+  const code = String(rec?.code || '');
+  const msg = String(rec?.message || '').toLowerCase();
+  return (
+    code === 'PGRST204' ||
+    code === 'PGRST205' ||
+    code === '42703' ||
+    code === '42P01' ||
+    msg.includes('could not find the') ||
+    msg.includes('does not exist')
+  );
+}
+
+export async function fetchAcademySettingsFromSiteSupabase(
+  client: SupabaseClient | null = siteSupabase
+): Promise<AcademyConfig | null> {
+  if (!client) return null;
+  try {
+    const { data, error } = await client
+      .from('academy_settings')
+      .select('*')
+      .eq('id', 'default')
+      .maybeSingle();
+    if (error) {
+      if (isMissingSchemaError(error)) return null;
+      throw formatSiteSupabaseError('Erreur lecture configuration Académie sur siteSupabase', error);
+    }
+    if (!data || typeof data !== 'object') return null;
+    const row = data as Record<string, unknown>;
+    const rawDomains = Array.isArray(row.domains) && row.domains.length > 0
+      ? (row.domains as AcademyDomainConfig[])
+      : DEFAULT_ACADEMY_DOMAINS;
+    return {
+      ...DEFAULT_ACADEMY_CONFIG,
+      heroTitle: typeof row.hero_title === 'string' && row.hero_title.trim()
+        ? row.hero_title.trim()
+        : DEFAULT_ACADEMY_CONFIG.heroTitle,
+      heroSubtitle: typeof row.hero_subtitle === 'string'
+        ? row.hero_subtitle
+        : DEFAULT_ACADEMY_CONFIG.heroSubtitle,
+      heroImageUrl: typeof row.hero_image_url === 'string' ? row.hero_image_url.trim() : '',
+      heroAnimation:
+        row.hero_animation === 'floating' ||
+        row.hero_animation === 'parallax' ||
+        row.hero_animation === 'gold-shimmer' ||
+        row.hero_animation === 'none'
+          ? row.hero_animation
+          : DEFAULT_ACADEMY_CONFIG.heroAnimation,
+      heroCta:
+        row.hero_cta && typeof row.hero_cta === 'object' && !Array.isArray(row.hero_cta)
+          ? (row.hero_cta as AcademyConfig['heroCta'])
+          : DEFAULT_ACADEMY_CONFIG.heroCta,
+      formationsVideoUrl:
+        typeof row.formations_video_url === 'string' && row.formations_video_url.trim()
+          ? row.formations_video_url.trim()
+          : undefined,
+      domains: rawDomains,
+      emptyStateTitle:
+        typeof row.empty_state_title === 'string' && row.empty_state_title.trim()
+          ? row.empty_state_title.trim()
+          : DEFAULT_ACADEMY_CONFIG.emptyStateTitle,
+      emptyStateMessage:
+        typeof row.empty_state_message === 'string' && row.empty_state_message.trim()
+          ? row.empty_state_message.trim()
+          : DEFAULT_ACADEMY_CONFIG.emptyStateMessage,
+      updatedBy: typeof row.updated_by === 'string' ? row.updated_by : undefined,
+      updatedAt: typeof row.updated_at === 'string' ? row.updated_at : undefined
+    };
+  } catch (err) {
+    if (isMissingSchemaError(err)) return null;
+    if (err instanceof SiteSupabaseError) throw err;
+    throw formatSiteSupabaseError('Erreur réseau lecture configuration Académie sur siteSupabase', err);
+  }
+}
+
+export async function saveAcademySettingsToSiteSupabase(
+  config: AcademyConfig,
+  client: SupabaseClient | null = siteSupabase
+): Promise<{ synced: boolean; missingTable?: boolean; config?: AcademyConfig }> {
+  if (!client) return { synced: false };
+  const payload = cleanPayloadForSite({
+    id: 'default',
+    hero_title: config.heroTitle || DEFAULT_ACADEMY_CONFIG.heroTitle,
+    hero_subtitle: config.heroSubtitle ?? DEFAULT_ACADEMY_CONFIG.heroSubtitle,
+    hero_image_url: config.heroImageUrl || null,
+    hero_animation: config.heroAnimation || 'gold-shimmer',
+    hero_cta: config.heroCta || DEFAULT_ACADEMY_CONFIG.heroCta,
+    formations_video_url: config.formationsVideoUrl || null,
+    domains: Array.isArray(config.domains) ? config.domains : DEFAULT_ACADEMY_DOMAINS,
+    empty_state_title: config.emptyStateTitle || DEFAULT_ACADEMY_CONFIG.emptyStateTitle,
+    empty_state_message: config.emptyStateMessage || DEFAULT_ACADEMY_CONFIG.emptyStateMessage,
+    updated_by: config.updatedBy || null,
+    updated_at: config.updatedAt || new Date().toISOString()
+  });
+  try {
+    const { error } = await client
+      .from('academy_settings')
+      .upsert(payload, { onConflict: 'id' });
+    if (error) {
+      if (isMissingSchemaError(error)) {
+        return { synced: false, missingTable: true };
+      }
+      throw formatSiteSupabaseError('Erreur sauvegarde configuration Académie sur siteSupabase', error);
+    }
+    return { synced: true, config };
+  } catch (err) {
+    if (isMissingSchemaError(err)) {
+      return { synced: false, missingTable: true };
+    }
+    if (err instanceof SiteSupabaseError) throw err;
+    throw formatSiteSupabaseError('Erreur réseau lors de la sauvegarde Académie sur siteSupabase', err);
+  }
+}
+
 export async function saveCourseToSiteSupabase(
   course: Course,
   client: SupabaseClient | null = siteSupabase
 ): Promise<Course> {
   const resolvedClient = assertSiteClient(client);
-  const payload = cleanPayloadForSite(toSiteSupabaseCoursePayload(course));
+  const basePayload = cleanPayloadForSite(toSiteSupabaseCoursePayload(course));
+  const extendedPayload = cleanPayloadForSite({
+    ...basePayload,
+    summary: course.summary ?? null,
+    currency: course.currency || 'FCFA',
+    prerequisites: Array.isArray(course.prerequisites) ? course.prerequisites : [],
+    deliverables: Array.isArray(course.deliverables) ? course.deliverables : [],
+    cta: course.cta ?? null,
+    display_order: typeof course.displayOrder === 'number' && Number.isFinite(course.displayOrder) ? course.displayOrder : 0,
+    is_active: course.isActive !== false,
+    updated_by: course.updatedBy ?? null,
+    updated_at: course.updatedAt || new Date().toISOString()
+  });
   try {
-    const { data, error } = await resolvedClient
+    const firstAttempt = await resolvedClient
       .from('courses')
-      .upsert(cleanPayloadForSite(payload), { onConflict: 'id' })
+      .upsert(extendedPayload, { onConflict: 'id' })
       .select()
       .maybeSingle();
+
+    let data = firstAttempt.data;
+    let error = firstAttempt.error;
+
+    if (error && isMissingSchemaError(error)) {
+      // Fallback automatique vers les colonnes historiques si la migration additive SQL n'a pas encore été exécutée
+      const fallbackAttempt = await resolvedClient
+        .from('courses')
+        .upsert(basePayload, { onConflict: 'id' })
+        .select()
+        .maybeSingle();
+      data = fallbackAttempt.data;
+      error = fallbackAttempt.error;
+    }
 
     if (error) {
       throw formatSiteSupabaseError('Erreur enregistrement formation sur le site officiel (siteSupabase)', error);
     }
 
-    const normalized = normalizeSiteSupabaseCourseRow(data ?? payload);
+    const normalized = normalizeSiteSupabaseCourseRow(data ?? basePayload);
     return {
       ...(normalized ?? course),
+      summary: course.summary ?? normalized?.summary,
+      currency: course.currency ?? normalized?.currency,
+      prerequisites: course.prerequisites ?? normalized?.prerequisites,
+      deliverables: course.deliverables ?? normalized?.deliverables,
+      cta: course.cta ?? normalized?.cta,
+      displayOrder: course.displayOrder ?? normalized?.displayOrder,
+      isActive: course.isActive ?? normalized?.isActive,
       publishedOnWebsite: true
     };
   } catch (err) {

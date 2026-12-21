@@ -156,7 +156,7 @@ export interface AdminPageProps {
   formationsVideoUrl?: string;
   onChangeFormationsVideoUrl?: (newUrl: string) => void;
   academyConfig?: AcademyConfig;
-  onSaveAcademyConfig?: (nextConfig: AcademyConfig) => Promise<void>;
+  onSaveAcademyConfig?: (nextConfig: AcademyConfig) => Promise<{ siteSynced?: boolean; missingSiteTable?: boolean } | void>;
 
   products: Product[];
   siteSupabaseConfigured?: boolean;
@@ -521,7 +521,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     { id: 'dashboard', label: 'Tableau de Bord', shortLabel: 'Vue d’ensemble', group: 'pilotage', icon: 'dashboard', visible: true },
     { id: 'realtime', label: 'En Direct (Temps Réel)', shortLabel: 'Temps réel', group: 'pilotage', icon: 'sensors', visible: canViewRealtime },
     { id: 'market', label: 'Produits (3 Rayons)', shortLabel: 'Produits', group: 'catalogue', icon: 'inventory_2', visible: hasPerm('manage_products') || hasPerm('delete_products') },
-    { id: 'academy', label: 'Formations (3 Domaines)', shortLabel: 'Formations', group: 'catalogue', icon: 'school', visible: hasPerm('manage_courses') || hasPerm('delete_courses') },
+    { id: 'academy', label: 'Académie & Formations', shortLabel: 'Académie', group: 'catalogue', icon: 'school', visible: hasPerm('manage_courses') || hasPerm('delete_courses') },
     { id: 'content', label: 'Boutiques & Médias', shortLabel: 'Boutiques & Médias', group: 'catalogue', icon: 'storefront', visible: hasPerm('manage_content') },
     {
       id: 'investors',
@@ -833,6 +833,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [editingCourseId, setEditingCourseId] = useState<string | null>(null);
   const [newCourseTitle, setNewCourseTitle] = useState('');
   const [newCourseDomain, setNewCourseDomain] = useState<'electronique' | 'electrotechnique' | 'informatique'>('informatique');
+  const [newCourseCategory, setNewCourseCategory] = useState('');
   const [newCoursePrice, setNewCoursePrice] = useState<number | ''>('');
   const [newCourseIsFree, setNewCourseIsFree] = useState(false);
   const [newCourseLevel, setNewCourseLevel] = useState('');
@@ -854,6 +855,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     label: 'S’inscrire',
     actionType: 'enroll',
     targetUrl: '',
+    whatsappNumber: '+22667314605',
     whatsappMessage: ''
   });
   const [newCoursePdfUrl, setNewCoursePdfUrl] = useState('');
@@ -3352,6 +3354,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     setEditingCourseId(null);
     setNewCourseTitle('');
     setNewCourseDomain('informatique');
+    setNewCourseCategory('');
     setNewCoursePrice('');
     setNewCourseIsFree(false);
     setNewCourseLevel('');
@@ -3373,6 +3376,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       label: 'S’inscrire',
       actionType: 'enroll',
       targetUrl: '',
+      whatsappNumber: '+22667314605',
       whatsappMessage: ''
     });
     setNewCoursePdfUrl('');
@@ -3395,6 +3399,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     setEditingCourseId(course.id);
     setNewCourseTitle(course.title || '');
     setNewCourseDomain(course.domain || 'informatique');
+    setNewCourseCategory(course.category || '');
     setNewCoursePrice(
       typeof course.price === 'number' && Number.isFinite(course.price) ? course.price : ''
     );
@@ -3429,6 +3434,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       label: course.cta?.label || 'S’inscrire',
       actionType: course.cta?.actionType || 'enroll',
       targetUrl: course.cta?.targetUrl || '',
+      whatsappNumber: course.cta?.whatsappNumber || '+22667314605',
       whatsappMessage: course.cta?.whatsappMessage || ''
     });
     setNewCourseModules(Array.isArray(course.syllabus) ? course.syllabus : []);
@@ -3527,7 +3533,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       ...(existing || {}),
       id: editingCourseId || `crs-${Date.now()}`,
       title: newCourseTitle.trim(),
-      category: existing?.category || '',
+      category: newCourseCategory.trim(),
       domain: newCourseDomain,
       level: newCourseLevel.trim() || undefined,
       duration: newCourseDuration.trim() || undefined,
@@ -3542,6 +3548,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         ...newCourseCta,
         label: newCourseCta.label.trim() || 'S’inscrire',
         targetUrl: (newCourseCta.targetUrl || '').trim(),
+        whatsappNumber: (newCourseCta.whatsappNumber || '').trim() || '+22667314605',
         whatsappMessage: (newCourseCta.whatsappMessage || '').trim()
       },
       displayOrder: newCourseDisplayOrder === '' ? existing?.displayOrder : Number(newCourseDisplayOrder),
@@ -5938,11 +5945,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         <div className="space-y-5 animate-fadeIn">
           <div className="bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
             <div>
-              <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">
-                Gestion des Formations &amp; Inscriptions
+              <h2 className="text-base sm:text-lg font-bold text-[#2C1C00] tracking-tight">
+                Académie &amp; Formations
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Affiches carrousel, extraits vidéo, tarifs, liens d’accès après paiement et validation des paiements.
+              <p className="text-xs text-[#6B5A34] mt-0.5">
+                Hero, 3 domaines &amp; catégories, formations, boutons d’action, message état vide et validation des inscriptions — synchronisés sur web &amp; mobile.
               </p>
             </div>
             {hasPerm('manage_courses') && (
@@ -6085,13 +6092,36 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     onChange={(e) => setNewCourseDomain(e.target.value as any)}
                     className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-[#B8860B] font-bold"
                   >
-                    <option value="informatique">Informatique</option>
-                    <option value="electronique">Électronique</option>
-                    <option value="electrotechnique">Électrotechnique</option>
+                    <option value="informatique">
+                      {academyConfig.domains?.find((d) => d.id === 'informatique')?.label || 'Informatique'}
+                    </option>
+                    <option value="electronique">
+                      {academyConfig.domains?.find((d) => d.id === 'electronique')?.label || 'Électronique'}
+                    </option>
+                    <option value="electrotechnique">
+                      {academyConfig.domains?.find((d) => d.id === 'electrotechnique')?.label || 'Électrotechnique'}
+                    </option>
                   </select>
                 </div>
 
-                <div className="sm:col-span-2">
+                <div>
+                  <label className="text-[11px] text-slate-700 font-bold block mb-1">Catégorie</label>
+                  <input
+                    type="text"
+                    list={`academy-cats-${newCourseDomain}`}
+                    value={newCourseCategory}
+                    onChange={(e) => setNewCourseCategory(e.target.value)}
+                    placeholder="Ex: Réseaux & Télécoms"
+                    className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-[#B8860B]"
+                  />
+                  <datalist id={`academy-cats-${newCourseDomain}`}>
+                    {(academyConfig.domains?.find((d) => d.id === newCourseDomain)?.categories || []).map((cat) => (
+                      <option key={cat} value={cat} />
+                    ))}
+                  </datalist>
+                </div>
+
+                <div>
                   <label className="text-[11px] text-slate-700 font-bold block mb-1">Titre de la formation *</label>
                   <input
                     type="text"

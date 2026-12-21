@@ -435,16 +435,30 @@ export const CourseAdvancedFields: React.FC<CourseAdvancedFieldsProps> = ({
               </div>
             )}
             {cta.actionType === 'whatsapp' && (
-              <div className="sm:col-span-2">
-                <label className="text-[10px] font-semibold text-[#5E4E2B] block mb-1">Message WhatsApp</label>
-                <input
-                  type="text"
-                  value={cta.whatsappMessage || ''}
-                  onChange={(e) => onChangeCta({ ...cta, whatsappMessage: e.target.value })}
-                  placeholder="Bonjour, je souhaite m'inscrire à cette formation..."
-                  className="w-full rounded-lg border border-[#DFD2B0] bg-white px-2.5 py-1.5 text-[#2C1C00] outline-none focus:border-[#B8860B]"
-                />
-              </div>
+              <>
+                <div>
+                  <label className="text-[10px] font-semibold text-[#5E4E2B] block mb-1">
+                    Numéro WhatsApp (avec indicatif)
+                  </label>
+                  <input
+                    type="tel"
+                    value={cta.whatsappNumber || ''}
+                    onChange={(e) => onChangeCta({ ...cta, whatsappNumber: e.target.value })}
+                    placeholder="+22667314605"
+                    className="w-full rounded-lg border border-[#DFD2B0] bg-white px-2.5 py-1.5 text-[#2C1C00] outline-none focus:border-[#B8860B]"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-semibold text-[#5E4E2B] block mb-1">Message WhatsApp</label>
+                  <input
+                    type="text"
+                    value={cta.whatsappMessage || ''}
+                    onChange={(e) => onChangeCta({ ...cta, whatsappMessage: e.target.value })}
+                    placeholder="Bonjour, je souhaite m'inscrire à cette formation..."
+                    className="w-full rounded-lg border border-[#DFD2B0] bg-white px-2.5 py-1.5 text-[#2C1C00] outline-none focus:border-[#B8860B]"
+                  />
+                </div>
+              </>
             )}
           </div>
         )}

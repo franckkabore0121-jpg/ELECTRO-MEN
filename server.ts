@@ -5592,6 +5592,36 @@ const ACADEMY_ACTION_TYPES = new Set(['enroll', 'payment', 'external', 'whatsapp
 const ACADEMY_HERO_ANIMATIONS = new Set(['floating', 'parallax', 'gold-shimmer', 'none']);
 const ACADEMY_COURSE_STATUSES = new Set(['published', 'draft', 'suspended', 'archived']);
 
+const DEFAULT_ACADEMY_DOMAINS_SERVER: Array<{
+  id: 'informatique' | 'electronique' | 'electrotechnique';
+  label: string;
+  description: string;
+  isActive: boolean;
+  categories: string[];
+}> = [
+  {
+    id: 'informatique',
+    label: 'Informatique',
+    description: 'Développement, réseaux, bureautique et systèmes numériques.',
+    isActive: true,
+    categories: ['Réseaux & Télécoms', 'Développement Web', 'Maintenance Informatique', 'Bureautique & Data']
+  },
+  {
+    id: 'electronique',
+    label: 'Électronique',
+    description: 'Conception de circuits, microcontrôleurs, IoT et réparation.',
+    isActive: true,
+    categories: ['Électronique embarquée', 'Arduino & IoT', 'Réparation cartes', 'Capteurs & Mesures']
+  },
+  {
+    id: 'electrotechnique',
+    label: 'Électrotechnique',
+    description: 'Installations électriques, énergie solaire, automatismes et puissance.',
+    isActive: true,
+    categories: ['Énergie Solaire', 'Installations Bâtiment', 'Automatismes Industriels', 'Maintenance Électrique']
+  }
+];
+
 const DEFAULT_ACADEMY_CONFIG_SERVER = {
   heroTitle: 'ELECTRO-MEN ACADÉMIQUE',
   heroSubtitle: 'Formation pratique : apprendre avec des livrables et des compétences concrètes.',
@@ -5602,9 +5632,55 @@ const DEFAULT_ACADEMY_CONFIG_SERVER = {
     label: 'Découvrir nos formations',
     actionType: 'enroll',
     targetUrl: '',
+    whatsappNumber: '+22667314605',
     whatsappMessage: 'Bonjour ELECTRO-MEN, je souhaite des informations sur vos formations.'
-  }
+  },
+  domains: DEFAULT_ACADEMY_DOMAINS_SERVER,
+  emptyStateTitle: 'Aucune formation publiée pour le moment',
+  emptyStateMessage: 'Nos prochains programmes pratiques en Informatique, Électronique et Électrotechnique seront publiés ici très bientôt.'
 };
+
+function sanitizeAcademyDomains(raw: unknown): Array<{
+  id: 'informatique' | 'electronique' | 'electrotechnique';
+  label: string;
+  description: string;
+  isActive: boolean;
+  categories: string[];
+}> {
+  const allowedIds = ['informatique', 'electronique', 'electrotechnique'] as const;
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return DEFAULT_ACADEMY_DOMAINS_SERVER;
+  }
+  const byId = new Map<string, Record<string, unknown>>();
+  for (const item of raw) {
+    if (item && typeof item === 'object' && !Array.isArray(item)) {
+      const rec = item as Record<string, unknown>;
+      if (typeof rec.id === 'string' && allowedIds.includes(rec.id as any)) {
+        byId.set(rec.id, rec);
+      }
+    }
+  }
+  return DEFAULT_ACADEMY_DOMAINS_SERVER.map((def) => {
+    const incoming = byId.get(def.id);
+    if (!incoming) return def;
+    const label = sanitizePlainText(incoming.label, { maxLength: 60 }) || def.label;
+    const description = sanitizePlainText(incoming.description, { maxLength: 200 }) ?? def.description;
+    const isActive = incoming.isActive !== false;
+    const categories = Array.isArray(incoming.categories)
+      ? incoming.categories
+          .map((cat) => sanitizePlainText(cat, { maxLength: 80 }))
+          .filter((v): v is string => Boolean(v && v.trim()))
+          .slice(0, 24)
+      : def.categories;
+    return {
+      id: def.id,
+      label,
+      description,
+      isActive,
+      categories
+    };
+  });
+}
 
 function sortCoursesByDisplayOrder<T extends { displayOrder?: number }>(list: T[]): T[] {
   return [...list].sort((a, b) => {
@@ -5619,6 +5695,7 @@ function sanitizeAcademyButtonConfig(raw: unknown): {
   label: string;
   actionType: 'enroll' | 'payment' | 'external' | 'whatsapp' | 'form';
   targetUrl: string;
+  whatsappNumber: string;
   whatsappMessage: string;
 } | null | undefined {
   if (raw === undefined || raw === null) return undefined;
@@ -5633,12 +5710,14 @@ function sanitizeAcademyButtonConfig(raw: unknown): {
   const rawTarget = typeof source.targetUrl === 'string' ? source.targetUrl.trim() : '';
   const cleanTarget = rawTarget ? validateSafeUrlOrPath(rawTarget, 2048) : '';
   if (rawTarget && cleanTarget === null) return null;
+  const rawWaNumber = typeof source.whatsappNumber === 'string' ? source.whatsappNumber.replace(/[^\d+\s-]/g, '').trim().slice(0, 28) : '';
   const whatsappMessage = sanitizePlainText(source.whatsappMessage, { maxLength: 500, allowNewlines: true }) ?? '';
   return {
     enabled,
     label: label || 'En savoir plus',
     actionType,
     targetUrl: cleanTarget || '',
+    whatsappNumber: rawWaNumber || '+22667314605',
     whatsappMessage
   };
 }
@@ -5665,6 +5744,12 @@ function normalizeAcademyConfig(raw: unknown, fallbackVideoUrl?: string): Record
       ? source.formationsVideoUrl.trim()
       : (fallbackVideoUrl || '/assets/videos/electromen-hero.mp4');
   const cleanVideo = validateSafeUrlOrPath(rawVideo, 2048) || '/assets/videos/electromen-hero.mp4';
+  const cleanEmptyTitle =
+    sanitizePlainText(source.emptyStateTitle, { maxLength: 140 }) ||
+    DEFAULT_ACADEMY_CONFIG_SERVER.emptyStateTitle;
+  const cleanEmptyMessage =
+    sanitizePlainText(source.emptyStateMessage, { maxLength: 400, allowNewlines: true }) ||
+    DEFAULT_ACADEMY_CONFIG_SERVER.emptyStateMessage;
 
   return {
     heroTitle: cleanTitle,
@@ -5673,6 +5758,9 @@ function normalizeAcademyConfig(raw: unknown, fallbackVideoUrl?: string): Record
     heroAnimation,
     heroCta: cleanCta || DEFAULT_ACADEMY_CONFIG_SERVER.heroCta,
     formationsVideoUrl: cleanVideo,
+    domains: sanitizeAcademyDomains(source.domains),
+    emptyStateTitle: cleanEmptyTitle,
+    emptyStateMessage: cleanEmptyMessage,
     ...(typeof source.updatedBy === 'string' && source.updatedBy.trim() ? { updatedBy: source.updatedBy.trim() } : {}),
     ...(typeof source.updatedAt === 'string' && source.updatedAt.trim() ? { updatedAt: source.updatedAt.trim() } : {})
   };
@@ -5763,8 +5851,22 @@ app.put('/api/admin/academy-config', asyncRoute(async (req: Request, res: Respon
   }
 
   const config = await loadConfig();
+  const existingNormalized = normalizeAcademyConfig(config.academyConfig, config.formationsVideoUrl);
   const nowIso = new Date().toISOString();
   const nextFormationsVideo = cleanVideoUrl || config.formationsVideoUrl || '/assets/videos/electromen-hero.mp4';
+  const nextDomains =
+    body.domains !== undefined
+      ? sanitizeAcademyDomains(body.domains)
+      : (existingNormalized.domains as Array<Record<string, unknown>>);
+  const nextEmptyTitle =
+    body.emptyStateTitle !== undefined
+      ? (sanitizePlainText(body.emptyStateTitle, { maxLength: 140 }) || DEFAULT_ACADEMY_CONFIG_SERVER.emptyStateTitle)
+      : String(existingNormalized.emptyStateTitle || DEFAULT_ACADEMY_CONFIG_SERVER.emptyStateTitle);
+  const nextEmptyMessage =
+    body.emptyStateMessage !== undefined
+      ? (sanitizePlainText(body.emptyStateMessage, { maxLength: 400, allowNewlines: true }) || DEFAULT_ACADEMY_CONFIG_SERVER.emptyStateMessage)
+      : String(existingNormalized.emptyStateMessage || DEFAULT_ACADEMY_CONFIG_SERVER.emptyStateMessage);
+
   const nextAcademyConfig = {
     heroTitle: cleanTitle,
     heroSubtitle: cleanSubtitle,
@@ -5772,6 +5874,9 @@ app.put('/api/admin/academy-config', asyncRoute(async (req: Request, res: Respon
     heroAnimation: rawAnim,
     heroCta: cleanCta || DEFAULT_ACADEMY_CONFIG_SERVER.heroCta,
     formationsVideoUrl: nextFormationsVideo,
+    domains: nextDomains,
+    emptyStateTitle: nextEmptyTitle,
+    emptyStateMessage: nextEmptyMessage,
     updatedBy: admin.name,
     updatedAt: nowIso
   };

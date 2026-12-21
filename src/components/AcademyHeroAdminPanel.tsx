@@ -3,8 +3,10 @@ import {
   AcademyActionType,
   AcademyButtonConfig,
   AcademyConfig,
+  AcademyDomainConfig,
   AcademyHeroAnimation,
-  DEFAULT_ACADEMY_CONFIG
+  DEFAULT_ACADEMY_CONFIG,
+  DEFAULT_ACADEMY_DOMAINS
 } from '../data/mockData.ts';
 import { extractYouTubeVideoId } from '../utils/youtube.ts';
 
@@ -13,7 +15,7 @@ interface AcademyHeroAdminPanelProps {
   formationsVideoUrl?: string;
   canManage: boolean;
   isOnline: boolean;
-  onSaveAcademyConfig: (nextConfig: AcademyConfig) => Promise<void>;
+  onSaveAcademyConfig: (nextConfig: AcademyConfig) => Promise<{ siteSynced?: boolean; missingSiteTable?: boolean } | void>;
   onUploadImage: (file: File) => Promise<string>;
 }
 
@@ -31,7 +33,7 @@ const ANIMATION_OPTIONS: Array<{
 
 const ACTION_TYPE_OPTIONS: Array<{ id: AcademyActionType; label: string }> = [
   { id: 'enroll', label: 'Inscription (par défaut)' },
-  { id: 'payment', label: 'Ouvrir le paiement' },
+  { id: 'payment', label: 'Ouvrir le paiement (lien)' },
   { id: 'whatsapp', label: 'Contacter sur WhatsApp' },
   { id: 'external', label: 'Lien externe (URL)' },
   { id: 'form', label: 'Formulaire externe' }
@@ -50,6 +52,22 @@ function formatAuditDate(iso?: string): string {
   });
 }
 
+function normalizeDomains(raw?: AcademyDomainConfig[]): AcademyDomainConfig[] {
+  if (!Array.isArray(raw) || raw.length === 0) return DEFAULT_ACADEMY_DOMAINS;
+  const byId = new Map(raw.map((d) => [d.id, d]));
+  return DEFAULT_ACADEMY_DOMAINS.map((def) => {
+    const incoming = byId.get(def.id);
+    if (!incoming) return { ...def, categories: [...def.categories] };
+    return {
+      id: def.id,
+      label: incoming.label || def.label,
+      description: incoming.description ?? def.description,
+      isActive: incoming.isActive !== false,
+      categories: Array.isArray(incoming.categories) ? [...incoming.categories] : [...def.categories]
+    };
+  });
+}
+
 export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
   academyConfig,
   formationsVideoUrl = '',
@@ -58,7 +76,8 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
   onSaveAcademyConfig,
   onUploadImage
 }) => {
-  const [isExpanded, setIsExpanded] = useState(false);
+  // Visible par défaut afin que tout administrateur voie immédiatement les contrôles Hero, Domaines et État vide
+  const [activeSection, setActiveSection] = useState<'hero' | 'domains' | 'empty' | null>('hero');
   const [heroTitle, setHeroTitle] = useState(academyConfig.heroTitle || DEFAULT_ACADEMY_CONFIG.heroTitle);
   const [heroSubtitle, setHeroSubtitle] = useState(academyConfig.heroSubtitle || DEFAULT_ACADEMY_CONFIG.heroSubtitle);
   const [heroImageUrl, setHeroImageUrl] = useState(academyConfig.heroImageUrl || '');
@@ -69,12 +88,23 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
     label: academyConfig.heroCta?.label || 'Découvrir nos formations',
     actionType: academyConfig.heroCta?.actionType || 'enroll',
     targetUrl: academyConfig.heroCta?.targetUrl || '',
+    whatsappNumber: academyConfig.heroCta?.whatsappNumber || '+22667314605',
     whatsappMessage: academyConfig.heroCta?.whatsappMessage || 'Bonjour ELECTRO-MEN, je souhaite des informations sur vos formations.'
   });
+  const [domains, setDomains] = useState<AcademyDomainConfig[]>(() => normalizeDomains(academyConfig.domains));
+  const [newCategoryDrafts, setNewCategoryDrafts] = useState<Record<string, string>>({});
+  const [emptyStateTitle, setEmptyStateTitle] = useState(
+    academyConfig.emptyStateTitle || DEFAULT_ACADEMY_CONFIG.emptyStateTitle || 'Aucune formation publiée pour le moment'
+  );
+  const [emptyStateMessage, setEmptyStateMessage] = useState(
+    academyConfig.emptyStateMessage ||
+      DEFAULT_ACADEMY_CONFIG.emptyStateMessage ||
+      'Nos prochains programmes pratiques en Informatique, Électronique et Électrotechnique seront publiés ici très bientôt.'
+  );
 
   const [isUploading, setIsUploading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'info' | 'error'; message: string } | null>(null);
 
   useEffect(() => {
     setHeroTitle(academyConfig.heroTitle || DEFAULT_ACADEMY_CONFIG.heroTitle);
@@ -87,8 +117,18 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
       label: academyConfig.heroCta?.label || 'Découvrir nos formations',
       actionType: academyConfig.heroCta?.actionType || 'enroll',
       targetUrl: academyConfig.heroCta?.targetUrl || '',
+      whatsappNumber: academyConfig.heroCta?.whatsappNumber || '+22667314605',
       whatsappMessage: academyConfig.heroCta?.whatsappMessage || 'Bonjour ELECTRO-MEN, je souhaite des informations sur vos formations.'
     });
+    setDomains(normalizeDomains(academyConfig.domains));
+    setEmptyStateTitle(
+      academyConfig.emptyStateTitle || DEFAULT_ACADEMY_CONFIG.emptyStateTitle || 'Aucune formation publiée pour le moment'
+    );
+    setEmptyStateMessage(
+      academyConfig.emptyStateMessage ||
+        DEFAULT_ACADEMY_CONFIG.emptyStateMessage ||
+        'Nos prochains programmes pratiques en Informatique, Électronique et Électrotechnique seront publiés ici très bientôt.'
+    );
   }, [academyConfig, formationsVideoUrl]);
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -104,7 +144,7 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
     try {
       const publicUrl = await onUploadImage(file);
       setHeroImageUrl(publicUrl);
-      setFeedback({ type: 'success', message: 'Image du Hero importée. Pensez à enregistrer la configuration.' });
+      setFeedback({ type: 'success', message: 'Image principale importée. Cliquez sur « Enregistrer la page Académie ».' });
     } catch (err) {
       setFeedback({
         type: 'error',
@@ -115,11 +155,34 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
     }
   };
 
+  const handleAddCategory = (domainId: AcademyDomainConfig['id']) => {
+    const draft = (newCategoryDrafts[domainId] || '').trim();
+    if (!draft) return;
+    setDomains((prev) =>
+      prev.map((dom) => {
+        if (dom.id !== domainId) return dom;
+        if (dom.categories.some((c) => c.toLowerCase() === draft.toLowerCase())) return dom;
+        return { ...dom, categories: [...dom.categories, draft] };
+      })
+    );
+    setNewCategoryDrafts((prev) => ({ ...prev, [domainId]: '' }));
+  };
+
+  const handleRemoveCategory = (domainId: AcademyDomainConfig['id'], index: number) => {
+    setDomains((prev) =>
+      prev.map((dom) =>
+        dom.id === domainId
+          ? { ...dom, categories: dom.categories.filter((_, idx) => idx !== index) }
+          : dom
+      )
+    );
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canManage) return;
     if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
-      setFeedback({ type: 'error', message: 'Connexion Internet requise pour enregistrer le Hero Académie.' });
+      setFeedback({ type: 'error', message: 'Connexion Internet requise pour enregistrer la page Académie.' });
       return;
     }
     const cleanTitle = heroTitle.trim();
@@ -140,7 +203,7 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
     setIsSaving(true);
     setFeedback(null);
     try {
-      await onSaveAcademyConfig({
+      const result = await onSaveAcademyConfig({
         heroTitle: cleanTitle,
         heroSubtitle: heroSubtitle.trim(),
         heroImageUrl: cleanImg,
@@ -149,25 +212,38 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
           ...heroCta,
           label: heroCta.label.trim() || 'Découvrir nos formations',
           targetUrl: (heroCta.targetUrl || '').trim(),
+          whatsappNumber: (heroCta.whatsappNumber || '').trim() || '+22667314605',
           whatsappMessage: (heroCta.whatsappMessage || '').trim()
         },
-        formationsVideoUrl: videoUrl.trim() || formationsVideoUrl || '/assets/videos/electromen-hero.mp4'
+        formationsVideoUrl: videoUrl.trim() || formationsVideoUrl || '/assets/videos/electromen-hero.mp4',
+        domains,
+        emptyStateTitle: emptyStateTitle.trim() || DEFAULT_ACADEMY_CONFIG.emptyStateTitle,
+        emptyStateMessage: emptyStateMessage.trim() || DEFAULT_ACADEMY_CONFIG.emptyStateMessage
       });
-      setFeedback({ type: 'success', message: 'Page Académie (Hero & bouton global) mise à jour et synchronisée.' });
+      if (result?.missingSiteTable) {
+        setFeedback({
+          type: 'info',
+          message: 'Enregistré sur le serveur principal & mobile. Pour synchroniser aussi la table Supabase academy_settings du site, exécutez le script SQL additif supabase/migrations/20261221_academy_management.sql.'
+        });
+      } else {
+        setFeedback({
+          type: 'success',
+          message: result?.siteSynced
+            ? 'Page Académie enregistrée et synchronisée en temps réel (Application mobile + Site officiel Supabase).'
+            : 'Page Académie enregistrée et synchronisée en temps réel sur l’application web & mobile.'
+        });
+      }
     } catch (err) {
       setFeedback({
         type: 'error',
-        message: err instanceof Error ? err.message : 'Erreur lors de la sauvegarde du Hero Académie.'
+        message: err instanceof Error ? err.message : 'Erreur lors de la sauvegarde de la page Académie.'
       });
     } finally {
       setIsSaving(false);
     }
   };
 
-  const previewAnimClass =
-    heroAnimation === 'gold-shimmer'
-      ? 'academy-hero-gold-shimmer'
-      : '';
+  const previewAnimClass = heroAnimation === 'gold-shimmer' ? 'academy-hero-gold-shimmer' : '';
   const previewImgAnimClass =
     heroAnimation === 'floating'
       ? 'academy-hero-floating'
@@ -176,43 +252,77 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
       : '';
 
   return (
-    <div className="bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs overflow-hidden">
-      <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="w-8 h-8 rounded-xl bg-[#FFF8E1] border border-[#E5D29A] text-[#8A6304] flex items-center justify-center shrink-0">
-              <span className="material-symbols-outlined text-lg">auto_awesome</span>
-            </span>
-            <h3 className="text-sm sm:text-base font-bold text-[#2C1C00]">
-              Apparence &amp; Hero de la page Académie
-            </h3>
-          </div>
-          <p className="text-xs text-[#6B5A34] mt-1">
-            Titre, sous-titre, visuel de couverture, animation lumineuse, vidéo principale et bouton d’action global.
-          </p>
-          {(academyConfig.updatedBy || academyConfig.updatedAt) && (
-            <p className="text-[11px] text-[#8A733E] mt-1">
-              Dernière modification : {academyConfig.updatedBy ? <strong>{academyConfig.updatedBy}</strong> : 'Admin'}
-              {academyConfig.updatedAt ? ` · ${formatAuditDate(academyConfig.updatedAt)}` : ''}
+    <form onSubmit={handleSubmit} className="bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs overflow-hidden">
+      {/* Header & onglets internes */}
+      <div className="p-4 sm:p-5 space-y-3 border-b border-[#F0E8D2]">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="w-8 h-8 rounded-xl bg-[#FFF8E1] border border-[#E5D29A] text-[#8A6304] flex items-center justify-center shrink-0">
+                <span className="material-symbols-outlined text-lg">auto_awesome</span>
+              </span>
+              <h3 className="text-sm sm:text-base font-bold text-[#2C1C00]">
+                Configuration de la page Académie &amp; Formations
+              </h3>
+            </div>
+            <p className="text-xs text-[#6B5A34] mt-1">
+              Pilotez en direct l’en-tête (Hero), les 3 domaines et leurs catégories, ainsi que le message affiché lorsqu’aucune formation n’est publiée.
             </p>
+            {(academyConfig.updatedBy || academyConfig.updatedAt) && (
+              <p className="text-[11px] text-[#8A733E] mt-1">
+                Dernière modification : {academyConfig.updatedBy ? <strong>{academyConfig.updatedBy}</strong> : 'Admin'}
+                {academyConfig.updatedAt ? ` · ${formatAuditDate(academyConfig.updatedAt)}` : ''}
+              </p>
+            )}
+          </div>
+
+          {canManage && (
+            <button
+              type="submit"
+              disabled={isSaving || isUploading}
+              className="px-4 py-2.5 rounded-xl admin-gold-cta text-[#3B2600] font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 shrink-0 whitespace-nowrap"
+            >
+              <span className="material-symbols-outlined text-sm">
+                {isSaving ? 'progress_activity' : 'save'}
+              </span>
+              <span>{isSaving ? 'Enregistrement...' : 'Enregistrer la page Académie'}</span>
+            </button>
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={() => setIsExpanded((prev) => !prev)}
-          className="px-3.5 py-2 rounded-xl border border-[#E5D29A] bg-[#FFFDF7] hover:bg-[#FFF5D6] text-[#3B2600] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
-        >
-          <span className="material-symbols-outlined text-sm text-[#9A6F07]">
-            {isExpanded ? 'expand_less' : 'tune'}
-          </span>
-          <span>{isExpanded ? 'Réduire' : 'Configurer le Hero'}</span>
-        </button>
+        {/* Sélecteur de section */}
+        <div className="flex flex-wrap items-center gap-2">
+          {(
+            [
+              { id: 'hero', label: 'En-tête (Hero) & Vidéo', icon: 'web' },
+              { id: 'domains', label: 'Domaines & Catégories (3)', icon: 'category' },
+              { id: 'empty', label: 'Message État Vide', icon: 'speaker_notes' }
+            ] as const
+          ).map((tab) => {
+            const active = activeSection === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveSection(active ? null : tab.id)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  active
+                    ? 'bg-[#FFF3CC] border border-[#D4AF37] text-[#3B2600]'
+                    : 'bg-[#FFFDF7] border border-[#E6DEC8] text-[#6B5A34] hover:bg-[#FFF8E1]'
+                }`}
+              >
+                <span className="material-symbols-outlined text-sm text-[#9A6F07]">{tab.icon}</span>
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
-      {isExpanded && (
-        <form onSubmit={handleSubmit} className="border-t border-[#F0E8D2] bg-[#FFFDF7] p-4 sm:p-5 space-y-4 text-xs">
-          {/* Live Preview */}
+      {/* SECTION 1 : HERO & VIDÉO */}
+      {activeSection === 'hero' && (
+        <div className="bg-[#FFFDF7] p-4 sm:p-5 space-y-4 text-xs">
+          {/* Aperçu en direct */}
           <div className={`rounded-2xl border border-[#E6DEC8] bg-white p-4 flex flex-col sm:flex-row items-center gap-4 ${previewAnimClass}`}>
             <div className="flex-1 min-w-0 space-y-1.5">
               <span className="inline-block px-2 py-0.5 rounded bg-[#FFF4CC] border border-[#E5D29A] text-[#7A5403] text-[10px] font-bold uppercase tracking-wider">
@@ -244,7 +354,7 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
             ) : (
               <div className="w-full sm:w-44 aspect-[16/10] rounded-xl bg-[#FAF6E8] border border-dashed border-[#DFC98A] text-[#8A733E] flex flex-col items-center justify-center p-3 text-center shrink-0">
                 <span className="material-symbols-outlined text-2xl text-[#B8860B]">image</span>
-                <span className="text-[10px] mt-1">Visuel optionnel</span>
+                <span className="text-[10px] mt-1">Image principale optionnelle</span>
               </div>
             )}
           </div>
@@ -265,7 +375,7 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
 
             <div>
               <label className="text-[11px] font-bold text-[#3B2600] block mb-1">
-                Vidéo principale de la page (YouTube ou MP4)
+                Vidéo principale (YouTube ou MP4)
               </label>
               <input
                 type="text"
@@ -290,10 +400,9 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
             </div>
           </div>
 
-          {/* Image du Hero */}
           <div className="p-3.5 rounded-xl bg-white border border-[#E6DEC8] space-y-2">
             <label className="text-[11px] font-bold text-[#3B2600] block">
-              Image du Hero (import fichier vers Storage ou URL directe)
+              Image principale du Hero (upload fichier ou URL directe)
             </label>
             <div className="flex flex-col sm:flex-row gap-2">
               <input
@@ -329,7 +438,6 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
             </div>
           </div>
 
-          {/* Animation Selector */}
           <div className="space-y-2">
             <label className="text-[11px] font-bold text-[#3B2600] block">
               Animation du Hero (respecte automatiquement « réduire les animations »)
@@ -360,7 +468,6 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
             </div>
           </div>
 
-          {/* Global Hero CTA Button */}
           <div className="p-3.5 rounded-xl bg-white border border-[#E6DEC8] space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div>
@@ -421,56 +528,220 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
                   </div>
                 )}
                 {heroCta.actionType === 'whatsapp' && (
-                  <div className="sm:col-span-2">
-                    <label className="text-[11px] font-semibold text-[#5E4E2B] block mb-1">
-                      Message WhatsApp pré-rempli
-                    </label>
-                    <input
-                      type="text"
-                      disabled={!canManage}
-                      value={heroCta.whatsappMessage || ''}
-                      onChange={(e) => setHeroCta((prev) => ({ ...prev, whatsappMessage: e.target.value }))}
-                      placeholder="Bonjour ELECTRO-MEN, je souhaite des informations..."
-                      className="w-full rounded-xl border border-[#DFD2B0] bg-white px-3 py-2 text-xs text-[#2C1C00] outline-none focus:border-[#B8860B]"
-                    />
-                  </div>
+                  <>
+                    <div>
+                      <label className="text-[11px] font-semibold text-[#5E4E2B] block mb-1">
+                        Numéro WhatsApp (avec indicatif)
+                      </label>
+                      <input
+                        type="tel"
+                        disabled={!canManage}
+                        value={heroCta.whatsappNumber || ''}
+                        onChange={(e) => setHeroCta((prev) => ({ ...prev, whatsappNumber: e.target.value }))}
+                        placeholder="+22667314605"
+                        className="w-full rounded-xl border border-[#DFD2B0] bg-white px-3 py-2 text-xs text-[#2C1C00] outline-none focus:border-[#B8860B]"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-semibold text-[#5E4E2B] block mb-1">
+                        Message WhatsApp pré-rempli
+                      </label>
+                      <input
+                        type="text"
+                        disabled={!canManage}
+                        value={heroCta.whatsappMessage || ''}
+                        onChange={(e) => setHeroCta((prev) => ({ ...prev, whatsappMessage: e.target.value }))}
+                        placeholder="Bonjour ELECTRO-MEN, je souhaite des informations..."
+                        className="w-full rounded-xl border border-[#DFD2B0] bg-white px-3 py-2 text-xs text-[#2C1C00] outline-none focus:border-[#B8860B]"
+                      />
+                    </div>
+                  </>
                 )}
               </div>
             )}
           </div>
-
-          {feedback && (
-            <div
-              role="status"
-              className={`rounded-xl px-3.5 py-2.5 text-xs font-semibold border flex items-center gap-2 ${
-                feedback.type === 'success'
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                  : 'bg-red-50 border-red-200 text-red-700'
-              }`}
-            >
-              <span className="material-symbols-outlined text-base">
-                {feedback.type === 'success' ? 'check_circle' : 'error'}
-              </span>
-              <span>{feedback.message}</span>
-            </div>
-          )}
-
-          {canManage && (
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="submit"
-                disabled={isSaving || isUploading}
-                className="px-4 py-2 rounded-xl admin-gold-cta text-[#3B2600] font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-              >
-                <span className="material-symbols-outlined text-sm">
-                  {isSaving ? 'progress_activity' : 'save'}
-                </span>
-                <span>{isSaving ? 'Enregistrement...' : 'Enregistrer le Hero Académie'}</span>
-              </button>
-            </div>
-          )}
-        </form>
+        </div>
       )}
-    </div>
+
+      {/* SECTION 2 : DOMAINES & SOUS-CATÉGORIES */}
+      {activeSection === 'domains' && (
+        <div className="bg-[#FFFDF7] p-4 sm:p-5 space-y-4 text-xs">
+          <p className="text-[#5E4E2B]">
+            Personnalisez le libellé, la description, l’activation et les grandes catégories (ex. <em>Réseaux &amp; Télécoms</em>, <em>Développement Web</em>) de chacun des 3 domaines. Les formations existantes restent intactes.
+          </p>
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5">
+            {domains.map((dom) => (
+              <div
+                key={dom.id}
+                className="rounded-2xl bg-white border border-[#E6DEC8] p-4 space-y-3"
+              >
+                <div className="flex items-center justify-between gap-2 border-b border-[#F0E8D2] pb-2">
+                  <input
+                    type="text"
+                    disabled={!canManage}
+                    value={dom.label}
+                    onChange={(e) =>
+                      setDomains((prev) =>
+                        prev.map((item) => (item.id === dom.id ? { ...item, label: e.target.value } : item))
+                      )
+                    }
+                    className="font-bold text-sm text-[#2C1C00] bg-transparent border-b border-transparent focus:border-[#C99714] outline-none flex-1 min-w-0"
+                  />
+                  <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#5E4E2B] cursor-pointer shrink-0">
+                    <input
+                      type="checkbox"
+                      disabled={!canManage}
+                      checked={dom.isActive}
+                      onChange={(e) =>
+                        setDomains((prev) =>
+                          prev.map((item) => (item.id === dom.id ? { ...item, isActive: e.target.checked } : item))
+                        )
+                      }
+                      className="rounded accent-[#9A6F07]"
+                    />
+                    <span>{dom.isActive ? 'Actif' : 'Masqué'}</span>
+                  </label>
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-semibold text-[#6B5A34] block mb-1">Description du domaine</label>
+                  <textarea
+                    rows={2}
+                    disabled={!canManage}
+                    value={dom.description || ''}
+                    onChange={(e) =>
+                      setDomains((prev) =>
+                        prev.map((item) => (item.id === dom.id ? { ...item, description: e.target.value } : item))
+                      )
+                    }
+                    className="w-full rounded-xl border border-[#DFD2B0] bg-[#FFFDF7] px-2.5 py-1.5 text-[11px] text-[#2C1C00] outline-none focus:border-[#B8860B]"
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <label className="text-[10px] font-bold text-[#3B2600] block">
+                    Grandes catégories ({dom.categories.length})
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {dom.categories.map((cat, idx) => (
+                      <span
+                        key={`${dom.id}-${cat}-${idx}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FFF6D6] border border-[#E5D29A] text-[#3B2600] text-[11px] font-semibold"
+                      >
+                        <span>{cat}</span>
+                        {canManage && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveCategory(dom.id, idx)}
+                            aria-label={`Retirer ${cat}`}
+                            className="text-[#8A6304] hover:text-red-600 cursor-pointer leading-none"
+                          >
+                            <span className="material-symbols-outlined text-xs">close</span>
+                          </button>
+                        )}
+                      </span>
+                    ))}
+                    {dom.categories.length === 0 && (
+                      <span className="text-[11px] text-[#8A733E] italic">Aucune catégorie définie.</span>
+                    )}
+                  </div>
+
+                  {canManage && (
+                    <div className="flex gap-1.5 pt-1">
+                      <input
+                        type="text"
+                        value={newCategoryDrafts[dom.id] || ''}
+                        onChange={(e) =>
+                          setNewCategoryDrafts((prev) => ({ ...prev, [dom.id]: e.target.value }))
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddCategory(dom.id);
+                          }
+                        }}
+                        placeholder="Ex: Réseaux & Télécoms"
+                        className="flex-1 min-w-0 rounded-lg border border-[#DFD2B0] bg-white px-2.5 py-1.5 text-[11px] text-[#2C1C00] outline-none focus:border-[#B8860B]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleAddCategory(dom.id)}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#FFF6D6] border border-[#DFC98A] text-[#3B2600] font-bold text-[11px] cursor-pointer shrink-0"
+                      >
+                        + Ajouter
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 3 : ÉTAT VIDE */}
+      {activeSection === 'empty' && (
+        <div className="bg-[#FFFDF7] p-4 sm:p-5 space-y-3.5 text-xs">
+          <div className="rounded-2xl bg-white border border-[#E6DEC8] p-5 text-center space-y-1.5">
+            <span className="material-symbols-outlined text-3xl text-[#C99714]">school</span>
+            <h4 className="font-bold text-sm text-[#2C1C00]">
+              {emptyStateTitle || DEFAULT_ACADEMY_CONFIG.emptyStateTitle}
+            </h4>
+            <p className="text-xs text-[#6B5A34] max-w-lg mx-auto">
+              {emptyStateMessage || DEFAULT_ACADEMY_CONFIG.emptyStateMessage}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            <div>
+              <label className="text-[11px] font-bold text-[#3B2600] block mb-1">
+                Titre affiché quand aucune formation n’est publiée
+              </label>
+              <input
+                type="text"
+                disabled={!canManage}
+                value={emptyStateTitle}
+                onChange={(e) => setEmptyStateTitle(e.target.value)}
+                placeholder="Aucune formation publiée pour le moment"
+                className="w-full rounded-xl border border-[#DFD2B0] bg-white px-3 py-2 text-xs text-[#2C1C00] outline-none focus:border-[#B8860B]"
+              />
+            </div>
+            <div>
+              <label className="text-[11px] font-bold text-[#3B2600] block mb-1">
+                Message d’accompagnement (état vide)
+              </label>
+              <textarea
+                rows={2}
+                disabled={!canManage}
+                value={emptyStateMessage}
+                onChange={(e) => setEmptyStateMessage(e.target.value)}
+                placeholder="Nos prochains programmes seront publiés ici très bientôt."
+                className="w-full rounded-xl border border-[#DFD2B0] bg-white px-3 py-2 text-xs text-[#2C1C00] outline-none focus:border-[#B8860B]"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {feedback && (
+        <div className="px-4 sm:px-5 pb-4 bg-[#FFFDF7]">
+          <div
+            role="status"
+            className={`rounded-xl px-3.5 py-2.5 text-xs font-semibold border flex items-start gap-2 ${
+              feedback.type === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : feedback.type === 'info'
+                ? 'bg-[#FFF8E1] border-[#E5D29A] text-[#5E4100]'
+                : 'bg-red-50 border-red-200 text-red-700'
+            }`}
+          >
+            <span className="material-symbols-outlined text-base shrink-0 mt-0.5">
+              {feedback.type === 'success' ? 'check_circle' : feedback.type === 'info' ? 'info' : 'error'}
+            </span>
+            <span>{feedback.message}</span>
+          </div>
+        </div>
+      )}
+    </form>
   );
 };

@@ -5,6 +5,7 @@ import {
   Course,
   CourseEnrollment,
   DEFAULT_ACADEMY_CONFIG,
+  DEFAULT_ACADEMY_DOMAINS,
   WHATSAPP_CONTACTS
 } from '../data/mockData.ts';
 import { extractYouTubeVideoId, isYouTubeShortsUrl } from '../utils/youtube.ts';
@@ -124,10 +125,10 @@ function formatCoursesCount(course: Course): string {
   return '—';
 }
 
-function buildWhatsAppUrl(message: string): string {
-  const digits = WHATSAPP_CONTACTS.general.number.replace(/[^\d]/g, '');
+function buildWhatsAppUrl(message: string, customNumber?: string): string {
+  const raw = (customNumber || '').replace(/[^\d]/g, '') || WHATSAPP_CONTACTS.general.number.replace(/[^\d]/g, '');
   const text = encodeURIComponent(message || 'Bonjour ELECTRO-MEN, je souhaite des informations sur vos formations.');
-  return `https://wa.me/${digits}?text=${text}`;
+  return `https://wa.me/${raw}?text=${text}`;
 }
 
 export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
@@ -317,7 +318,7 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
         (course
           ? `Bonjour ELECTRO-MEN, je souhaite des informations sur la formation « ${course.title} ».`
           : 'Bonjour ELECTRO-MEN, je souhaite des informations sur vos formations.');
-      const url = buildWhatsAppUrl(msg);
+      const url = buildWhatsAppUrl(msg, cta.whatsappNumber);
       const anchor = document.createElement('a');
       anchor.href = url;
       anchor.target = '_blank';
@@ -463,10 +464,13 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
           2. AFFICHES EN DÉFILEMENT CONTINU SOUS LA VIDÉO (UNIQUEMENT FORMATIONS RÉELLES)
           ===================================================================== */}
       {publishedCourses.length === 0 ? (
-        <section className="rounded-2xl border border-slate-200 bg-white p-8 text-center space-y-2 shadow-xs">
-          <span className="material-symbols-outlined text-3xl text-slate-300">school</span>
-          <p className="text-sm font-medium text-slate-600">
-            Aucune formation n’est encore disponible.
+        <section className="rounded-2xl border border-[#E6DEC8] bg-white p-8 text-center space-y-2 shadow-xs">
+          <span className="material-symbols-outlined text-4xl text-[#C99714]">school</span>
+          <h3 className="font-syne text-sm sm:text-base font-bold text-[#2C1C00]">
+            {resolvedHero.emptyStateTitle || DEFAULT_ACADEMY_CONFIG.emptyStateTitle}
+          </h3>
+          <p className="text-xs sm:text-sm text-[#6B5A34] max-w-xl mx-auto leading-relaxed">
+            {resolvedHero.emptyStateMessage || DEFAULT_ACADEMY_CONFIG.emptyStateMessage}
           </p>
         </section>
       ) : (
@@ -808,41 +812,49 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
-              {(
-                [
+              {(() => {
+                const activeDomains = (Array.isArray(resolvedHero.domains) && resolvedHero.domains.length > 0
+                  ? resolvedHero.domains
+                  : DEFAULT_ACADEMY_DOMAINS
+                ).filter((d) => d.isActive !== false);
+                const filterItems: Array<{ id: 'all' | 'informatique' | 'electronique' | 'electrotechnique'; label: string }> = [
                   { id: 'all', label: 'Tous' },
-                  { id: 'informatique', label: 'Informatique' },
-                  { id: 'electronique', label: 'Électronique' },
-                  { id: 'electrotechnique', label: 'Électrotechnique' }
-                ] as const
-              ).map((dom) => {
-                const count =
-                  dom.id === 'all'
-                    ? publishedCourses.length
-                    : publishedCourses.filter((c) => c.domain === dom.id).length;
-                const active = domainFilter === dom.id;
-                return (
-                  <button
-                    key={dom.id}
-                    type="button"
-                    onClick={() => setDomainFilter(dom.id)}
-                    className={`px-3 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer whitespace-nowrap transition-colors tabular-nums ${
-                      active
-                        ? 'btn-gold-prestige'
-                        : 'bg-[#FFFDF7] border border-[#E6DEC8] text-[#5E4E2B] hover:bg-[#FFF5D6]'
-                    }`}
-                  >
-                    {dom.label} ({count})
-                  </button>
-                );
-              })}
+                  ...activeDomains.map((d) => ({ id: d.id, label: d.label }))
+                ];
+                return filterItems.map((dom) => {
+                  const count =
+                    dom.id === 'all'
+                      ? publishedCourses.length
+                      : publishedCourses.filter((c) => c.domain === dom.id).length;
+                  const active = domainFilter === dom.id;
+                  return (
+                    <button
+                      key={dom.id}
+                      type="button"
+                      onClick={() => setDomainFilter(dom.id)}
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer whitespace-nowrap transition-colors tabular-nums ${
+                        active
+                          ? 'btn-gold-prestige'
+                          : 'bg-[#FFFDF7] border border-[#E6DEC8] text-[#5E4E2B] hover:bg-[#FFF5D6]'
+                      }`}
+                    >
+                      {dom.label} ({count})
+                    </button>
+                  );
+                });
+              })()}
             </div>
           </div>
 
           {filteredCatalogCourses.length === 0 ? (
-            <p className="text-xs text-[#6B5A34] text-center py-6">
-              Aucune formation active dans ce domaine pour le moment.
-            </p>
+            <div className="text-center py-6 space-y-1">
+              <p className="text-xs font-semibold text-[#2C1C00]">
+                {resolvedHero.emptyStateTitle || 'Aucune formation active dans ce domaine pour le moment.'}
+              </p>
+              <p className="text-[11px] text-[#6B5A34]">
+                {resolvedHero.emptyStateMessage || ''}
+              </p>
+            </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {filteredCatalogCourses.map((course) => {
@@ -852,12 +864,14 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
                     : '';
                 const courseEnr = getLatestEnrollmentForCourse(safeEnrollments, course.id);
                 const isSyllabusOpen = expandedSyllabusCourseId === course.id;
+                const domainObj = (resolvedHero.domains || DEFAULT_ACADEMY_DOMAINS).find((d) => d.id === course.domain);
                 const domainLabel =
-                  course.domain === 'electronique'
+                  domainObj?.label ||
+                  (course.domain === 'electronique'
                     ? 'Électronique'
                     : course.domain === 'electrotechnique'
                     ? 'Électrotechnique'
-                    : 'Informatique';
+                    : 'Informatique');
                 const prereqs = Array.isArray(course.prerequisites) ? course.prerequisites.filter(Boolean) : [];
                 const deliverables = Array.isArray(course.deliverables) ? course.deliverables.filter(Boolean) : [];
                 const syllabusList = Array.isArray(course.syllabus) ? course.syllabus.filter(Boolean) : [];
@@ -885,9 +899,16 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
 
                       <div className="p-4 space-y-2.5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="px-2 py-0.5 rounded bg-[#FFF6D6] border border-[#E5D29A] text-[#7A5403] text-[10px] font-bold">
-                            {domainLabel}
-                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="px-2 py-0.5 rounded bg-[#FFF6D6] border border-[#E5D29A] text-[#7A5403] text-[10px] font-bold">
+                              {domainLabel}
+                            </span>
+                            {course.category?.trim() && (
+                              <span className="px-2 py-0.5 rounded bg-[#FFFDF7] border border-[#E6DEC8] text-[#5E4E2B] text-[10px] font-semibold">
+                                {course.category.trim()}
+                              </span>
+                            )}
+                          </div>
                           <span
                             className={`text-xs font-bold tabular-nums ${
                               course.isFree || course.price === 0 ? 'text-emerald-700' : 'text-[#2C1C00]'

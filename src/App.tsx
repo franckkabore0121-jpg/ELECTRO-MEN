@@ -89,6 +89,8 @@ import {
   SiteSupabaseError,
   saveActivityToSiteSupabase,
   saveBoutiqueToSiteSupabase,
+  fetchAcademySettingsFromSiteSupabase,
+  saveAcademySettingsToSiteSupabase,
   saveCourseToSiteSupabase,
   saveDocumentToSiteSupabase,
   saveOperationToSiteSupabase,
@@ -1072,19 +1074,20 @@ export default function App() {
     return cached ? { ...DEFAULT_ACADEMY_CONFIG, ...cached } : DEFAULT_ACADEMY_CONFIG;
   });
 
-  // Live refresh on focus/visibility & gentle polling while viewing Académie (Web + Capacitor mobile)
+  // Live refresh on focus/visibility & gentle polling while viewing Académie or Admin (Web + Capacitor mobile)
   useEffect(() => {
-    if (currentTab !== 'solutions') return;
+    if (currentTab !== 'solutions' && currentTab !== 'admin') return;
     let active = true;
     const syncAcademyLive = async () => {
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
       try {
-        const [coursesRes, configRes] = await Promise.all([
-          fetch(withNoCacheParam('/api/courses'), NO_CACHE_FETCH_INIT),
-          fetch(withNoCacheParam('/api/academy-config'), NO_CACHE_FETCH_INIT)
+        const [coursesRes, configRes, siteSettings] = await Promise.all([
+          fetch(withNoCacheParam('/api/courses'), NO_CACHE_FETCH_INIT).catch(() => null),
+          fetch(withNoCacheParam('/api/academy-config'), NO_CACHE_FETCH_INIT).catch(() => null),
+          siteSupabaseConfigured ? fetchAcademySettingsFromSiteSupabase().catch(() => null) : Promise.resolve(null)
         ]);
         if (!active) return;
-        if (coursesRes.ok) {
+        if (coursesRes && coursesRes.ok) {
           const data = await coursesRes.json().catch(() => null);
           if (data && Array.isArray(data.courses)) {
             const clean = reconcileTombstones('courses', data.courses as Course[]);
@@ -1092,20 +1095,40 @@ export default function App() {
             saveOfflineCourses(clean);
           }
         }
-        if (configRes.ok) {
+        let apiConfig: AcademyConfig | null = null;
+        if (configRes && configRes.ok) {
           const data = await configRes.json().catch(() => null);
           if (data?.academyConfig && typeof data.academyConfig === 'object') {
-            const merged: AcademyConfig = { ...DEFAULT_ACADEMY_CONFIG, ...data.academyConfig };
-            setAcademyConfig(merged);
-            if (merged.formationsVideoUrl) setFormationsVideoUrl(merged.formationsVideoUrl);
-            const prevCfg = loadOfflineConfig() || {};
-            saveOfflineConfig({ ...prevCfg, academyConfig: merged, formationsVideoUrl: merged.formationsVideoUrl || prevCfg.formationsVideoUrl });
+            apiConfig = { ...DEFAULT_ACADEMY_CONFIG, ...data.academyConfig };
           }
+        }
+        let chosen: AcademyConfig | null = apiConfig;
+        if (siteSettings) {
+          if (!apiConfig) {
+            chosen = { ...DEFAULT_ACADEMY_CONFIG, ...siteSettings };
+          } else {
+            const apiTs = apiConfig.updatedAt ? Date.parse(apiConfig.updatedAt) : 0;
+            const siteTs = siteSettings.updatedAt ? Date.parse(siteSettings.updatedAt) : 0;
+            if (Number.isFinite(siteTs) && siteTs > (Number.isFinite(apiTs) ? apiTs : 0)) {
+              chosen = { ...DEFAULT_ACADEMY_CONFIG, ...apiConfig, ...siteSettings };
+            }
+          }
+        }
+        if (chosen) {
+          setAcademyConfig(chosen);
+          if (chosen.formationsVideoUrl) setFormationsVideoUrl(chosen.formationsVideoUrl);
+          const prevCfg = loadOfflineConfig() || {};
+          saveOfflineConfig({
+            ...prevCfg,
+            academyConfig: chosen,
+            formationsVideoUrl: chosen.formationsVideoUrl || prevCfg.formationsVideoUrl
+          });
         }
       } catch {
         // Silent fallback to cached Academy data
       }
     };
+    void syncAcademyLive();
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
         void syncAcademyLive();
@@ -1121,7 +1144,7 @@ export default function App() {
       window.removeEventListener('focus', handleFocus);
       window.clearInterval(interval);
     };
-  }, [currentTab]);
+  }, [currentTab, siteSupabaseConfigured]);
 
   // Custom Written Orders state (Admin) & Investor Portfolio Snapshot
   const [customOrders, setCustomOrders] = useState<CustomOrderRecord[]>([]);
@@ -3350,7 +3373,9 @@ export default function App() {
     return true;
   };
 
-  const handleAdminSaveAcademyConfig = async (nextConfig: AcademyConfig): Promise<void> => {
+  const handleAdminSaveAcademyConfig = async (
+    nextConfig: AcademyConfig
+  ): Promise<{ siteSynced?: boolean; missingSiteTable?: boolean }> => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       throw new Error('Connexion Internet requise pour enregistrer la page Académie.');
     }
@@ -3362,7 +3387,7 @@ export default function App() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.success) {
-      throw new Error(data.error || `Erreur lors de la sauvegarde du Hero Académie (HTTP ${res.status}).`);
+      throw new Error(data.error || `Erreur lors de la sauvegarde de la page Académie (HTTP ${res.status}).`);
     }
     const saved: AcademyConfig = {
       ...DEFAULT_ACADEMY_CONFIG,
@@ -3379,6 +3404,18 @@ export default function App() {
       formationsVideoUrl: saved.formationsVideoUrl || prevCfg.formationsVideoUrl
     });
     invalidateCatalogCache();
+
+    // Sync non destructive vers la table Supabase academy_settings du site officiel si configurée
+    if (siteSupabaseConfigured) {
+      try {
+        const siteRes = await saveAcademySettingsToSiteSupabase(saved);
+        return { siteSynced: siteRes.synced, missingSiteTable: siteRes.missingTable };
+      } catch (err) {
+        console.warn('Synchronisation siteSupabase academy_settings reportée:', err);
+        return { siteSynced: false };
+      }
+    }
+    return { siteSynced: false };
   };
 
   const handleAdminUpdateCourseStatus = async (
