@@ -36,6 +36,16 @@ jobs:
 
       - name: Sync Capacitor Android
         run: |
+          if [ -f "capacitor.config.ts" ]; then
+            mv capacitor.config.ts capacitor.config.ts.bak
+          fi
+          cat << 'EOF' > capacitor.config.json
+          {
+            "appId": "com.electromen.app",
+            "appName": "ELECTRO-MEN",
+            "webDir": "dist"
+          }
+          EOF
           if ! npx cap --version >/dev/null 2>&1; then
             npm install --no-save @capacitor/cli @capacitor/core @capacitor/android
           fi
@@ -43,6 +53,10 @@ jobs:
             npx cap add android --no-interactive
           fi
           npx cap sync android
+          rm -f capacitor.config.json
+          if [ -f "capacitor.config.ts.bak" ]; then
+            mv capacitor.config.ts.bak capacitor.config.ts
+          fi
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -63,3 +77,4 @@ jobs:
           name: ELECTRO-MEN Latest APK
           files: android/app/build/outputs/apk/debug/app-debug.apk
           fail_on_unmatched_files: true
+          make_latest: true
