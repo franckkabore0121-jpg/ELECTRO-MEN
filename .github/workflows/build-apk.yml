@@ -26,13 +26,15 @@ jobs:
       - name: Install dependencies
         run: |
           if [ -f package-lock.json ]; then
-            npm ci || npm install --no-audit --no-fund
+            npm ci --include=dev || npm install --include=dev --no-audit --no-fund
           else
-            npm install --no-audit --no-fund
+            npm install --include=dev --no-audit --no-fund
           fi
 
-      - name: Build web app
-        run: npm run build
+      - name: Verify Capacitor CLI & build web app
+        run: |
+          npx --no-install cap --version || npm install -D @capacitor/cli @capacitor/android --no-audit --no-fund
+          npm run build
 
       - name: Setup Java
         uses: actions/setup-java@v5
@@ -40,12 +42,19 @@ jobs:
           distribution: "temurin"
           java-version: "21"
 
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Sync Capacitor Android
-        run: npx cap sync android
+        run: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
 
       - name: Build debug APK
         working-directory: android
-        run: chmod +x gradlew && ./gradlew assembleDebug
+        run: chmod +x gradlew && ./gradlew assembleDebug --stacktrace
 
       - name: Upload debug APK artifact
         uses: actions/upload-artifact@v4
@@ -54,7 +63,8 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
-      - name: Build Release APK
+      - name: Build Release APK (if secrets configured)
+        id: release_apk
         working-directory: android
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -62,29 +72,33 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/release-keystore.jks
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > app/release-keystore.jks
+            chmod +x gradlew
             ./gradlew assembleRelease \
               -Pandroid.injected.signing.store.file=release-keystore.jks \
               -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
               -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
               -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+            echo "built=true" >> "$GITHUB_OUTPUT"
           else
-            ./gradlew assembleRelease
+            echo "Secrets de signature absents : Release APK ignorée (Debug APK disponible)."
+            echo "built=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Upload release APK artifact
+        if: steps.release_apk.outputs.built == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: electro-men-release-apk
           path: android/app/build/outputs/apk/release/*.apk
-          if-no-files-found: error
+          if-no-files-found: ignore
 
       - name: Publish Release APK
-        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+        if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && steps.release_apk.outputs.built == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ github.run_number }}
+          tag_name: v${{ github.run_number }}-${{ github.run_attempt }}
           name: ELECTRO-MEN Build ${{ github.run_number }}
           files: |
             android/app/build/outputs/apk/debug/app-debug.apk
