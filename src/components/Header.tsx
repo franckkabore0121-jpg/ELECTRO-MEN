@@ -1,6 +1,4 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { PWAInstallButton, PWAInstallGuideModal } from './PWAInstallButton.tsx';
-import { usePWAInstall } from '../utils/pwa.ts';
 
 interface HeaderProps {
   currentTab?: string;
@@ -40,8 +38,6 @@ export const Header: React.FC<HeaderProps> = ({
   const [currentLang, setCurrentLang] = useState<'FR' | 'EN'>('FR');
   const [currentMode, setCurrentMode] = useState<'light' | 'dark'>('light');
   const [aboutModalOpen, setAboutModalOpen] = useState(false);
-  const [installGuideOpen, setInstallGuideOpen] = useState(false);
-  const { isIOS } = usePWAInstall();
 
   const kebabRef = useRef<HTMLDivElement>(null);
 
@@ -100,14 +96,7 @@ export const Header: React.FC<HeaderProps> = ({
     currentTab === 'composants';
 
   if (isAdminMode) {
-    return (
-      <PWAInstallGuideModal
-        isOpen={installGuideOpen && isIOS}
-        onClose={() => setInstallGuideOpen(false)}
-        isIOS={isIOS}
-        lang={currentLang}
-      />
-    );
+    return null;
   }
 
   return (
@@ -168,20 +157,8 @@ export const Header: React.FC<HeaderProps> = ({
             })}
           </nav>
 
-          {/* DROITE : INSTALLER PWA (DESKTOP) + PANIER + 3 POINTS (LANGUE, À PROPOS, MODE) */}
+          {/* DROITE : PANIER + 3 POINTS (LANGUE, À PROPOS, MODE) */}
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-            {isInsideBoutique && (
-              <PWAInstallButton
-                variant="header-mobile"
-                lang={currentLang}
-                onOpenGuideModal={() => setInstallGuideOpen(true)}
-              />
-            )}
-            <PWAInstallButton
-              variant="header-desktop"
-              lang={currentLang}
-              onOpenGuideModal={() => setInstallGuideOpen(true)}
-            />
 
             {isAdminMode && (
               <button
@@ -294,13 +271,6 @@ export const Header: React.FC<HeaderProps> = ({
                       {currentMode === 'light' ? 'Clair' : 'Sombre'}
                     </span>
                   </button>
-                  {/* OPTION 4 : INSTALLER L'APPLICATION */}
-                  <PWAInstallButton
-                    variant="menu-item"
-                    lang={currentLang}
-                    onActionDone={() => setKebabMenuOpen(false)}
-                    onOpenGuideModal={() => setInstallGuideOpen(true)}
-                  />
                 </div>
               )}
             </div>
@@ -357,12 +327,6 @@ export const Header: React.FC<HeaderProps> = ({
                   <span className="material-symbols-outlined text-lg">tune</span>
                 </button>
               </div>
-
-              <PWAInstallButton
-                variant="header-mobile"
-                lang={currentLang}
-                onOpenGuideModal={() => setInstallGuideOpen(true)}
-              />
             </div>
           </div>
         )}
@@ -452,14 +416,6 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
         </div>
       )}
-
-      {/* MODAL INSTRUCTIONS D'INSTALLATION PWA (iOS Safari uniquement) */}
-      <PWAInstallGuideModal
-        isOpen={installGuideOpen && isIOS}
-        onClose={() => setInstallGuideOpen(false)}
-        isIOS={isIOS}
-        lang={currentLang}
-      />
 
       {/* Top spacer dynamically sized whether Row 2 search bar is visible */}
       <div className={isInsideBoutique ? 'h-16 sm:h-[68px]' : 'h-28 sm:h-30'}></div>

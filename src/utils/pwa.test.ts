@@ -114,7 +114,8 @@ describe('PWA manifest, service worker, headers, and install UX rules', () => {
     expect(pwaButtonSource).toContain('Partager');
     expect(pwaButtonSource).toContain('Sur l’écran d’accueil');
 
-    // Header must also gate guide modal strictly to iOS
-    expect(headerSource).toContain('isOpen={installGuideOpen && isIOS}');
+    // Header must stay free of in-app Install / Download UI controls
+    expect(headerSource).not.toContain('PWAInstallButton');
+    expect(headerSource).not.toContain('PWAInstallGuideModal');
   });
 });
