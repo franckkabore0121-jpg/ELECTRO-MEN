@@ -1524,7 +1524,7 @@ export interface CategoryGroup {
 const DEFAULT_CONFIG: AdminConfig = {
   customAdminUrl: '/electromen-gestion',
   heroVideoUrl: '/assets/videos/electromen-hero.mp4',
-  formationsVideoUrl: '/assets/videos/electromen-hero.mp4',
+  formationsVideoUrl: '',
   isMaintenanceMode: false,
   isInvestorChatOpen: true,
   isInvestmentsOpen: true,
@@ -5000,7 +5000,7 @@ app.get('/api/catalog-bootstrap', publicCatalogRateLimiter, asyncRoute(async (re
       ...(authAdmin ? { customAdminUrl: security?.customAdminUrl || config.customAdminUrl } : {}),
       adminUrlVersion: security?.adminUrlVersion ?? 1,
       heroVideoUrl: config.heroVideoUrl || '/assets/videos/electromen-hero.mp4',
-      formationsVideoUrl: config.formationsVideoUrl || '/assets/videos/electromen-hero.mp4',
+      formationsVideoUrl: config.formationsVideoUrl || '',
       academyConfig: normalizeAcademyConfig(config.academyConfig, config.formationsVideoUrl),
       isMaintenanceMode: Boolean(config.isMaintenanceMode),
       isInvestorChatOpen: config.isInvestorChatOpen !== false,
@@ -5742,8 +5742,10 @@ function normalizeAcademyConfig(raw: unknown, fallbackVideoUrl?: string): Record
   const rawVideo =
     typeof source.formationsVideoUrl === 'string' && source.formationsVideoUrl.trim()
       ? source.formationsVideoUrl.trim()
-      : (fallbackVideoUrl || '/assets/videos/electromen-hero.mp4');
-  const cleanVideo = validateSafeUrlOrPath(rawVideo, 2048) || '/assets/videos/electromen-hero.mp4';
+      : (fallbackVideoUrl || '');
+  const cleanVideo = rawVideo && !rawVideo.includes('electromen-hero.mp4')
+    ? (validateSafeUrlOrPath(rawVideo, 2048) || '')
+    : '';
   const cleanEmptyTitle =
     sanitizePlainText(source.emptyStateTitle, { maxLength: 140 }) ||
     DEFAULT_ACADEMY_CONFIG_SERVER.emptyStateTitle;
@@ -5853,7 +5855,7 @@ app.put('/api/admin/academy-config', asyncRoute(async (req: Request, res: Respon
   const config = await loadConfig();
   const existingNormalized = normalizeAcademyConfig(config.academyConfig, config.formationsVideoUrl);
   const nowIso = new Date().toISOString();
-  const nextFormationsVideo = cleanVideoUrl || config.formationsVideoUrl || '/assets/videos/electromen-hero.mp4';
+  const nextFormationsVideo = cleanVideoUrl ?? (config.formationsVideoUrl && !config.formationsVideoUrl.includes('electromen-hero.mp4') ? config.formationsVideoUrl : '');
   const nextDomains =
     body.domains !== undefined
       ? sanitizeAcademyDomains(body.domains)
@@ -8316,7 +8318,7 @@ app.get('/api/admin/config', publicCatalogRateLimiter, asyncRoute(async (req: Re
     ...(authAdmin ? { customAdminUrl: security?.customAdminUrl || config.customAdminUrl } : {}),
     adminUrlVersion: security?.adminUrlVersion ?? 1,
     heroVideoUrl: config.heroVideoUrl || '/assets/videos/electromen-hero.mp4',
-    formationsVideoUrl: config.formationsVideoUrl || '/assets/videos/electromen-hero.mp4',
+    formationsVideoUrl: config.formationsVideoUrl || '',
     academyConfig: normalizeAcademyConfig(config.academyConfig, config.formationsVideoUrl),
     isMaintenanceMode: Boolean(config.isMaintenanceMode),
     isInvestorChatOpen: config.isInvestorChatOpen !== false,

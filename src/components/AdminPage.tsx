@@ -153,8 +153,6 @@ export interface AdminPageProps {
   heroVideoUrl: string;
   onChangeHeroVideoUrl: (newUrl: string) => void;
 
-  formationsVideoUrl?: string;
-  onChangeFormationsVideoUrl?: (newUrl: string) => void;
   academyConfig?: AcademyConfig;
   onSaveAcademyConfig?: (nextConfig: AcademyConfig) => Promise<{ siteSynced?: boolean; missingSiteTable?: boolean } | void>;
 
@@ -326,8 +324,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   onChangeSiteBaseUrl,
   heroVideoUrl,
   onChangeHeroVideoUrl,
-  formationsVideoUrl = '/assets/videos/electromen-hero.mp4',
-  onChangeFormationsVideoUrl,
   academyConfig = DEFAULT_ACADEMY_CONFIG,
   onSaveAcademyConfig,
   products = [],
@@ -695,17 +691,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
   // Video URL edit state
   const [videoInput, setVideoInput] = useState(heroVideoUrl);
-  const [formationsVideoInput, setFormationsVideoInput] = useState(formationsVideoUrl);
-  useEffect(() => {
-    setFormationsVideoInput(formationsVideoUrl);
-  }, [formationsVideoUrl]);
   const [videoMessage, setVideoMessage] = useState<string | null>(null);
   const [uploadStatus, setUploadStatus] = useState<{ isUploading: boolean; message: string }>({
     isUploading: false,
     message: ''
   });
   const [videoUploadState, setVideoUploadState] = useState<{
-    target: 'product' | 'course' | 'hero' | 'formations' | null;
+    target: 'product' | 'course' | 'hero' | null;
     isUploading: boolean;
     progress: number;
     message: string;
@@ -1086,9 +1078,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     setIsDistributeModalOpen(true);
   };
 
-  // Video Master Controls for Administrator (Accueil & Formations)
+  // Video Master Controls for Administrator
   const heroVideoRef = useRef<HTMLVideoElement | null>(null);
-  const formationsVideoRef = useRef<HTMLVideoElement | null>(null);
 
   const parseVideoSource = (rawUrl?: string): {
     isEmbed: boolean;
@@ -1126,10 +1117,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [isHeroMuted, setIsHeroMuted] = useState(true);
   const [heroVolume, setHeroVolume] = useState(0.8);
 
-  const [isFormationsPlaying, setIsFormationsPlaying] = useState(true);
-  const [isFormationsMuted, setIsFormationsMuted] = useState(true);
-  const [formationsVolume, setFormationsVolume] = useState(0.8);
-
   const toggleHeroPlay = () => {
     if (heroVideoRef.current) {
       if (heroVideoRef.current.paused) {
@@ -1156,36 +1143,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       if (vol > 0 && heroVideoRef.current.muted) {
         heroVideoRef.current.muted = false;
         setIsHeroMuted(false);
-      }
-    }
-  };
-
-  const toggleFormationsPlay = () => {
-    if (formationsVideoRef.current) {
-      if (formationsVideoRef.current.paused) {
-        formationsVideoRef.current.play();
-        setIsFormationsPlaying(true);
-      } else {
-        formationsVideoRef.current.pause();
-        setIsFormationsPlaying(false);
-      }
-    }
-  };
-
-  const toggleFormationsMute = () => {
-    if (formationsVideoRef.current) {
-      formationsVideoRef.current.muted = !formationsVideoRef.current.muted;
-      setIsFormationsMuted(formationsVideoRef.current.muted);
-    }
-  };
-
-  const handleFormationsVolumeChange = (vol: number) => {
-    setFormationsVolume(vol);
-    if (formationsVideoRef.current) {
-      formationsVideoRef.current.volume = vol;
-      if (vol > 0 && formationsVideoRef.current.muted) {
-        formationsVideoRef.current.muted = false;
-        setIsFormationsMuted(false);
       }
     }
   };
@@ -2164,39 +2121,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     setTimeout(() => setVideoMessage(null), 4000);
   };
 
-  const persistFormationsVideoUrl = async (rawUrl: string): Promise<void> => {
-    const check = validateExternalVideoUrl(rawUrl);
-    if (!check.valid || !check.cleanUrl) {
-      throw new Error(check.error || 'Lien vidéo invalide.');
-    }
-    const clean = check.cleanUrl;
-    const oldUrl = formationsVideoUrl;
-    const res = await fetch('/api/admin/formations-video', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ videoUrl: clean })
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.success) {
-      throw new Error(data.error || `Impossible d'enregistrer la vidéo Formations (HTTP ${res.status}).`);
-    }
-    const savedUrl = data.formationsVideoUrl || clean;
-    onChangeFormationsVideoUrl?.(savedUrl);
-    setFormationsVideoInput(savedUrl);
-    setVideoMessage('Vidéo de formation enregistrée avec succès dans la base de données.');
-    onAddAuditLog({
-      author: currentAdminName,
-      date: new Date().toLocaleString('fr-FR'),
-      actionType: 'update_video_formations',
-      description: `Mise à jour de la vidéo promotionnelle de la page Formations`,
-      entityType: 'video',
-      previousState: oldUrl,
-      newState: savedUrl
-    });
-    setTimeout(() => setVideoMessage(null), 4000);
-  };
-
   // Handle Video URL change
   const handleSaveVideo = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -2210,23 +2134,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         progress: 0,
         message: '',
         error: error instanceof Error ? error.message : 'Erreur lors de la sauvegarde de la vidéo.'
-      });
-    }
-  };
-
-  // Handle Formations Video change
-  const handleSaveFormationsVideo = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setVideoUploadState((prev) => ({ ...prev, error: null }));
-    try {
-      await persistFormationsVideoUrl(formationsVideoInput);
-    } catch (error) {
-      setVideoUploadState({
-        target: 'formations',
-        isUploading: false,
-        progress: 0,
-        message: '',
-        error: error instanceof Error ? error.message : 'Erreur lors de la sauvegarde de la vidéo de formation.'
       });
     }
   };
@@ -2554,7 +2461,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   // Direct Video Upload to Supabase Storage (bypasses Vercel 4.5MB limit & skips image compressor)
   const handleVideoFileUpload = async (
     e: React.ChangeEvent<HTMLInputElement>,
-    target: 'product' | 'course' | 'hero' | 'formations'
+    target: 'product' | 'course' | 'hero'
   ) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -2610,9 +2517,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       } else if (target === 'hero') {
         setVideoInput(publicUrl);
         await persistHeroVideoUrl(publicUrl);
-      } else if (target === 'formations') {
-        setFormationsVideoInput(publicUrl);
-        await persistFormationsVideoUrl(publicUrl);
       }
 
       setVideoUploadState({
@@ -2640,7 +2544,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     }
   };
 
-  const renderVideoUploadFeedback = (target: 'product' | 'course' | 'hero' | 'formations') => {
+  const renderVideoUploadFeedback = (target: 'product' | 'course' | 'hero') => {
     if (videoUploadState.target !== target) return null;
     if (!videoUploadState.isUploading && !videoUploadState.message && !videoUploadState.error) {
       return null;
@@ -6003,7 +5907,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           {onSaveAcademyConfig && (
             <AcademyHeroAdminPanel
               academyConfig={academyConfig}
-              formationsVideoUrl={formationsVideoUrl}
               canManage={hasPerm('manage_courses')}
               isOnline={isOnline}
               onSaveAcademyConfig={onSaveAcademyConfig}
@@ -7468,149 +7371,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   ));
                 })()}
               </div>
-            </div>
-
-            {/* 2. Formations Promotional Video */}
-            <div className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E6DEC8] shadow-2xs space-y-3.5">
-              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2 border-b border-slate-100 pb-2.5">
-                <span className="w-7 h-7 rounded-lg bg-[#FBF7EC] border border-[#E5D29A] text-[#8A6304] flex items-center justify-center shrink-0">
-                  <span className="material-symbols-outlined text-base">video_library</span>
-                </span>
-                <span>Vidéo Promo Page Formations</span>
-              </h3>
-
-              <form onSubmit={handleSaveFormationsVideo} className="space-y-2.5">
-                <label className="text-[11px] font-bold text-slate-700 block">
-                  Importer une vidéo (.mp4, .webm, .mov — max 50 Mo) ou coller un lien vidéo (URL MP4 Supabase / YouTube) :
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={formationsVideoInput}
-                    onChange={(e) => setFormationsVideoInput(e.target.value)}
-                    placeholder="https://... (MP4 Supabase ou lien YouTube)"
-                    className="flex-1 bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs text-slate-900 outline-none focus:bg-white focus:border-[#B8860B]"
-                  />
-                  <label className="px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 font-bold cursor-pointer shrink-0 inline-flex items-center gap-1.5" title="Importer une vidéo (.mp4, .webm, .mov, max 50 Mo)">
-                    <span className="material-symbols-outlined text-sm">video_file</span>
-                    <span className="text-[11px]">Importer vidéo</span>
-                    <input
-                      type="file"
-                      accept=".mp4,.webm,.mov,video/mp4,video/webm,video/quicktime"
-                      className="hidden"
-                      onChange={(e) => handleVideoFileUpload(e, 'formations')}
-                    />
-                  </label>
-                </div>
-                {renderVideoUploadFeedback('formations')}
-                <button
-                  type="submit"
-                  disabled={videoUploadState.isUploading && videoUploadState.target === 'formations'}
-                  className="w-full py-2 rounded-xl admin-gold-cta disabled:opacity-60 text-xs font-semibold text-[#3B2600] cursor-pointer transition-colors"
-                >
-                  Enregistrer le lien vidéo Formations
-                </button>
-              </form>
-
-              {(() => {
-                const p = parseVideoSource(formationsVideoUrl);
-                const isYouTube = Boolean(p.isEmbed && p.youtubeId);
-                return (
-                  <>
-                    <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-[#FAF6EA] border border-[#E6DEC8] group">
-                      {isYouTube && p.youtubeId ? (
-                        <YouTubeCleanPlayer
-                          videoId={p.youtubeId}
-                          title="Vidéo de présentation"
-                          mode="admin"
-                          isShorts={Boolean(p.isShorts)}
-                          fitMode="cover-shorts-in-landscape"
-                        />
-                      ) : p.isEmbed && p.embedUrl ? (
-                        <iframe
-                          src={p.embedUrl}
-                          title="Vidéo de présentation"
-                          className="w-full h-full object-cover border-0"
-                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                          allowFullScreen
-                        />
-                      ) : (
-                        <video
-                          ref={formationsVideoRef}
-                          src={p.cleanUrl}
-                          muted={isFormationsMuted}
-                          autoPlay
-                          loop
-                          playsInline
-                          className="w-full h-full object-cover"
-                        />
-                      )}
-                      {!isYouTube && (
-                        <div className="absolute top-2 right-2 z-20 px-2 py-0.5 rounded bg-white/95 border border-[#D4AF37]/60 text-[10px] font-mono text-[#5C3D02] flex items-center gap-1 pointer-events-none">
-                          <span className={`w-1.5 h-1.5 rounded-full ${isFormationsPlaying ? 'bg-emerald-500 animate-pulse' : 'bg-[#D4AF37]'}`}></span>
-                          <span>{isFormationsPlaying ? 'Aperçu Actif' : 'Pause'}</span>
-                        </div>
-                      )}
-                    </div>
-
-                    {!isYouTube && (
-                      <div className="p-3 rounded-xl bg-[#FFFDF7] border border-[#E6DEC8] text-slate-800 space-y-2.5">
-                        <div className="flex items-center justify-between text-xs font-bold text-[#6E4D02]">
-                          <span className="flex items-center gap-1.5">
-                            <span className="material-symbols-outlined text-sm">tune</span>
-                            <span>Contrôle Direct Administrateur (Formations)</span>
-                          </span>
-                          <span className="text-[10px] text-slate-500 font-normal">Accès exclusif Admin</span>
-                        </div>
-
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={toggleFormationsPlay}
-                            className="px-3 py-1.5 rounded-lg admin-gold-cta text-[#3B2600] font-semibold text-xs flex items-center gap-1 cursor-pointer transition-colors"
-                          >
-                            <span className="material-symbols-outlined text-base">
-                              {isFormationsPlaying ? 'pause' : 'play_arrow'}
-                            </span>
-                            <span>{isFormationsPlaying ? 'Pause' : 'Lecture'}</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={toggleFormationsMute}
-                            className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors ${
-                              isFormationsMuted
-                                ? 'bg-white border-[#E6DEC8] text-slate-700 hover:bg-[#FAF6EA]'
-                                : 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                            }`}
-                          >
-                            <span className="material-symbols-outlined text-base">
-                              {isFormationsMuted ? 'volume_off' : 'volume_up'}
-                            </span>
-                            <span>{isFormationsMuted ? 'Muet' : 'Actif'}</span>
-                          </button>
-
-                          <div className="flex-1 flex items-center gap-2 pl-2 border-l border-[#E6DEC8]">
-                            <span className="text-[10px] text-slate-500 font-mono">Vol:</span>
-                            <input
-                              type="range"
-                              min="0"
-                              max="1"
-                              step="0.05"
-                              value={isFormationsMuted ? 0 : formationsVolume}
-                              onChange={(e) => handleFormationsVolumeChange(parseFloat(e.target.value))}
-                              className="flex-1 accent-[#D4AF37] cursor-pointer h-1.5 bg-slate-700 rounded-lg"
-                            />
-                            <span className="text-[10px] font-mono text-[#F2D27A] w-8 text-right tabular-nums">
-                              {isFormationsMuted ? '0%' : `${Math.round(formationsVolume * 100)}%`}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </>
-                );
-              })()}
             </div>
           </div>
         </div>

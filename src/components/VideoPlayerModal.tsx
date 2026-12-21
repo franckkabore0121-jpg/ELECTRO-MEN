@@ -25,10 +25,15 @@ function parseVideoSource(rawUrl?: string): {
   cleanUrl: string;
 } {
   const url = (rawUrl || '').trim();
-  const defaultLocal = '/assets/videos/electromen-hero.mp4';
 
-  if (!url || url.includes('BigBuckBunny') || url.includes('commondatastorage.googleapis.com') || url.includes('mixkit.co')) {
-    return { isEmbed: false, cleanUrl: defaultLocal };
+  if (
+    !url ||
+    url.includes('BigBuckBunny') ||
+    url.includes('commondatastorage.googleapis.com') ||
+    url.includes('mixkit.co') ||
+    url.includes('electromen-hero.mp4')
+  ) {
+    return { isEmbed: false, cleanUrl: '' };
   }
 
   // YouTube detection (youtube.com, youtu.be, shorts)
@@ -66,7 +71,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   syllabus,
   pdfUrl
 }) => {
-  const [currentVideoUrl, setCurrentVideoUrl] = useState<string>(videoUrl || '/assets/videos/electromen-hero.mp4');
+  const [currentVideoUrl, setCurrentVideoUrl] = useState<string>(videoUrl || '');
   const [currentModuleTitle, setCurrentModuleTitle] = useState<string>(moduleTitle);
   const [currentDuration, setCurrentDuration] = useState<string>(duration);
   const [currentPdfUrl, setCurrentPdfUrl] = useState<string | undefined>(pdfUrl);
@@ -78,7 +83,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
-      const targetUrl = videoUrl && videoUrl.trim() ? videoUrl.trim() : '/assets/videos/electromen-hero.mp4';
+      const targetUrl = videoUrl && videoUrl.trim() ? videoUrl.trim() : '';
       setCurrentVideoUrl(targetUrl);
       setCurrentModuleTitle(moduleTitle);
       setCurrentDuration(duration);
@@ -92,12 +97,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   const parsed = parseVideoSource(currentVideoUrl);
 
   const handleVideoError = () => {
-    if (currentVideoUrl !== '/assets/videos/electromen-hero.mp4') {
-      // Fallback immediately to guaranteed local bundled video
-      setCurrentVideoUrl('/assets/videos/electromen-hero.mp4');
-    } else {
-      setHasError(true);
-    }
+    setHasError(true);
   };
 
   const togglePlay = () => {
@@ -165,7 +165,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
               allowFullScreen
             />
-          ) : !hasError ? (
+          ) : !hasError && parsed.cleanUrl ? (
             <div className="relative w-full h-full flex items-center justify-center group">
               <video
                 ref={videoRef}
@@ -182,27 +182,16 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
               </video>
             </div>
           ) : (
-            <div className="p-6 text-center text-white space-y-3">
+            <div className="p-6 text-center text-white space-y-2">
               <div className="w-12 h-12 rounded-xl bg-amber-500/20 text-amber-400 mx-auto flex items-center justify-center border border-amber-400/40">
                 <span className="material-symbols-outlined text-2xl">movie_filter</span>
               </div>
               <div>
-                <h4 className="font-bold text-sm text-white">Vidéo momentanément indisponible</h4>
+                <h4 className="font-bold text-sm text-white">Aucune vidéo disponible</h4>
                 <p className="text-xs text-slate-400 mt-1">
-                  Le flux vidéo n'a pas pu être chargé depuis la source externe.
+                  Le flux vidéo n'est pas renseigné ou n'a pas pu être chargé.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setHasError(false);
-                  setCurrentVideoUrl('/assets/videos/electromen-hero.mp4');
-                }}
-                className="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs cursor-pointer inline-flex items-center gap-1.5 shadow-md"
-              >
-                <span className="material-symbols-outlined text-sm">refresh</span>
-                <span>Lire la vidéo locale certifiée</span>
-              </button>
             </div>
           )}
         </div>
@@ -254,7 +243,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
                     key={mod.id || idx}
                     type="button"
                     onClick={() => {
-                      const modVid = mod.videoUrl || videoUrl || '/assets/videos/electromen-hero.mp4';
+                      const modVid = mod.videoUrl || videoUrl || '';
                       setCurrentVideoUrl(modVid);
                       setCurrentModuleTitle(mod.title);
                       setCurrentDuration(mod.duration);

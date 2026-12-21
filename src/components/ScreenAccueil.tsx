@@ -1,7 +1,6 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   Product,
-  Course,
   InvestmentProject,
   SOCIAL_LINKS,
   getProductStockStatus,
@@ -17,15 +16,12 @@ interface ScreenAccueilProps {
   isLoadingProducts?: boolean;
   productsLoadError?: string | null;
   onRetryLoadProducts?: () => void;
-  courses: Course[];
   projects?: InvestmentProject[];
-  heroVideoUrl?: string;
   onGoTab: (tab: any) => void;
   onOpenCreateAccount?: () => void;
   onOpenSearchModal?: () => void;
   onSelectProduct: (product: Product) => void;
   onAddToCart: (product: Product) => void;
-  onOpenVideo?: () => void;
   onOpenWallet?: () => void;
   onUpdateProduct?: (product: Product) => void;
   searchQuery?: string;
@@ -37,7 +33,6 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
   isLoadingProducts = false,
   productsLoadError = null,
   onRetryLoadProducts,
-  courses,
   onGoTab,
   onSelectProduct,
   onAddToCart,
@@ -46,7 +41,6 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
   onSearchChange: _onSearchChange
 }) => {
   const safeProducts = useMemo(() => (Array.isArray(products) ? products : []), [products]);
-  const safeCourses = useMemo(() => (Array.isArray(courses) ? courses : []), [courses]);
 
   // Published real products from database only
   const publishedProducts = useMemo(
@@ -73,12 +67,6 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
     }
     return [...flashSaleProducts, ...flashSaleProducts];
   }, [flashSaleProducts]);
-
-  // Published real courses
-  const publishedCourses = useMemo(
-    () => safeCourses.filter((c) => c && (c.isPublished || c.status === 'published')),
-    [safeCourses]
-  );
 
   // Category filter state ('all' | 'electronique' | 'informatique' | 'electrotechnique')
   const [selectedCategory, setSelectedCategory] = useState<'all' | 'electronique' | 'informatique' | 'electrotechnique'>('all');
@@ -653,55 +641,6 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
               );
             })}
           </div>
-        )}
-      </section>
-
-      {/* =========================================================================
-          6. SECTION FORMATIONS TECHNIQUES ET SPÉCIALISÉES (FORMAT COMPACT)
-          ========================================================================= */}
-      <section className="rounded-xl bg-white border border-[#E6DEC8] p-3 sm:p-4 space-y-2 shadow-[0_2px_10px_rgba(184,134,11,0.05)]">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <span className="material-symbols-outlined text-sm text-[#b48c1e]">school</span>
-            <h4 className="font-syne text-xs sm:text-sm font-bold text-slate-900">
-              Formations Spécialisées
-            </h4>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => onGoTab('solutions')}
-            className="btn-gold-prestige px-3 py-1.5 rounded-lg text-[10px] uppercase tracking-wide flex items-center gap-1 cursor-pointer shrink-0"
-          >
-            <span>Accéder à l'Académie</span>
-            <span className="material-symbols-outlined text-[12px]">arrow_forward</span>
-          </button>
-        </div>
-
-        {publishedCourses.length > 0 ? (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            {publishedCourses.slice(0, 3).map((c) => (
-              <div
-                key={c.id}
-                onClick={() => onGoTab('solutions')}
-                className="p-2 rounded-lg bg-white border border-[#E6DEC8] hover:border-[#D4AF37] transition-all cursor-pointer space-y-0.5 shadow-2xs"
-              >
-                <div className="flex items-center justify-between text-[9px] font-mono">
-                  <span className="font-bold text-[#9A6F07] uppercase truncate mr-1">
-                    {c.category}
-                  </span>
-                  {c.duration && <span className="text-slate-400 shrink-0">{c.duration}</span>}
-                </div>
-                <h5 className="font-syne text-xs font-bold text-slate-900 line-clamp-1">
-                  {c.title}
-                </h5>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p className="text-[11px] text-slate-500 leading-snug">
-            Apprentissage pratique et formations certifiantes. Consultez les sessions ouvertes directement dans l'Académie.
-          </p>
         )}
       </section>
 

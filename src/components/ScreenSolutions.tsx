@@ -14,14 +14,11 @@ import { YouTubeCleanPlayer } from './YouTubeCleanPlayer.tsx';
 
 interface ScreenSolutionsProps {
   courses?: Course[];
-  formationsVideoUrl?: string;
   academyConfig?: AcademyConfig;
   enrollments?: CourseEnrollment[];
   onOpenEnrollModal: (course: Course) => void;
   onRefreshEnrollments?: () => Promise<void> | void;
 }
-
-const DEFAULT_MAIN_VIDEO = '/assets/videos/electromen-hero.mp4';
 
 function parseVideoSource(rawUrl?: string): {
   isEmbed: boolean;
@@ -37,9 +34,10 @@ function parseVideoSource(rawUrl?: string): {
     !url ||
     url.includes('BigBuckBunny') ||
     url.includes('commondatastorage.googleapis.com') ||
-    url.includes('mixkit.co')
+    url.includes('mixkit.co') ||
+    url.includes('electromen-hero.mp4')
   ) {
-    return { isEmbed: false, cleanUrl: DEFAULT_MAIN_VIDEO, mimeHint: 'video/mp4' };
+    return { isEmbed: false, cleanUrl: '', mimeHint: 'video/mp4' };
   }
 
   const youtubeId = extractYouTubeVideoId(url);
@@ -89,6 +87,9 @@ function parseOptionalExcerptVideo(rawUrl?: string): {
     return { hasVideo: false, isEmbed: false, cleanUrl: '', mimeHint: 'video/mp4' };
   }
   const parsed = parseVideoSource(url);
+  if (!parsed.cleanUrl) {
+    return { hasVideo: false, isEmbed: false, cleanUrl: '', mimeHint: 'video/mp4' };
+  }
   return {
     hasVideo: true,
     ...parsed
@@ -133,7 +134,6 @@ function buildWhatsAppUrl(message: string, customNumber?: string): string {
 
 export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
   courses = [],
-  formationsVideoUrl = DEFAULT_MAIN_VIDEO,
   academyConfig,
   enrollments = [],
   onOpenEnrollModal,
@@ -144,21 +144,11 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
     ...(academyConfig || {})
   }), [academyConfig]);
 
-  const effectiveMainVideoUrl = resolvedHero.formationsVideoUrl?.trim() || formationsVideoUrl || DEFAULT_MAIN_VIDEO;
   const safeCourses = useMemo(() => (Array.isArray(courses) ? courses : []), [courses]);
   const safeEnrollments = useMemo(
     () => (Array.isArray(enrollments) ? enrollments : []),
     [enrollments]
   );
-
-  const mainParsed = useMemo(() => parseVideoSource(effectiveMainVideoUrl), [effectiveMainVideoUrl]);
-  const [mainVideoSrc, setMainVideoSrc] = useState<string>(mainParsed.cleanUrl);
-  const [mainVideoError, setMainVideoError] = useState(false);
-
-  useEffect(() => {
-    setMainVideoSrc(mainParsed.cleanUrl);
-    setMainVideoError(false);
-  }, [mainParsed.cleanUrl]);
 
   const publishedCourses = useMemo(
     () =>
@@ -230,14 +220,6 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
     () => Math.max(18, (marqueeLoopCourses.length / 2) * 6),
     [marqueeLoopCourses.length]
   );
-
-  const handleMainVideoError = () => {
-    if (mainVideoSrc !== DEFAULT_MAIN_VIDEO) {
-      setMainVideoSrc(DEFAULT_MAIN_VIDEO);
-    } else {
-      setMainVideoError(true);
-    }
-  };
 
   const handleMarqueeTouchStart = () => {
     if (touchResumeTimerRef.current !== null) {
@@ -403,65 +385,7 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
       </section>
 
       {/* =====================================================================
-          1. VIDÉO PRINCIPALE CONSERVÉE
-          ===================================================================== */}
-      <section className="rounded-2xl border border-[#E6DEC8] bg-white p-4 sm:p-6 shadow-xs space-y-4">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="font-syne text-base sm:text-lg font-bold text-[#2C1C00] tracking-tight">
-            Présentation vidéo
-          </h2>
-        </div>
-
-        <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-[#FAF7EE] border border-[#E6DEC8]">
-          {mainParsed.isEmbed && mainParsed.youtubeId ? (
-            <YouTubeCleanPlayer
-              videoId={mainParsed.youtubeId}
-              title="Formations ELECTRO-MEN"
-              mode="locked"
-              isShorts={Boolean(mainParsed.isShorts)}
-              fitMode="cover-shorts-in-landscape"
-            />
-          ) : mainParsed.isEmbed && mainParsed.embedUrl ? (
-            <iframe
-              src={mainParsed.embedUrl}
-              title="Formations ELECTRO-MEN"
-              className="w-full h-full border-0"
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-              allowFullScreen
-            />
-          ) : !mainVideoError ? (
-            <video
-              key={mainVideoSrc}
-              src={mainVideoSrc}
-              controls
-              playsInline
-              preload="metadata"
-              controlsList="nodownload"
-              onError={handleMainVideoError}
-              className="w-full h-full object-cover bg-[#FAF7EE]"
-            >
-              <source src={mainVideoSrc} type={mainParsed.mimeHint} />
-            </video>
-          ) : (
-            <div className="w-full h-full flex flex-col items-center justify-center gap-3 bg-[#FFFDF7] text-[#3B2600] p-4 text-center">
-              <span className="material-symbols-outlined text-3xl text-[#B8860B]">movie</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setMainVideoError(false);
-                  setMainVideoSrc(DEFAULT_MAIN_VIDEO);
-                }}
-                className="btn-gold-prestige px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer"
-              >
-                Recharger la vidéo
-              </button>
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* =====================================================================
-          2. AFFICHES EN DÉFILEMENT CONTINU SOUS LA VIDÉO (UNIQUEMENT FORMATIONS RÉELLES)
+          1. AFFICHES EN DÉFILEMENT CONTINU (UNIQUEMENT FORMATIONS RÉELLES PUBLIÉES)
           ===================================================================== */}
       {publishedCourses.length === 0 ? (
         <section className="rounded-2xl border border-[#E6DEC8] bg-white p-8 text-center space-y-2 shadow-xs">
@@ -578,84 +502,68 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
             </button>
           </div>
 
-          {/* Deux blocs côte à côte sur grand écran (empilés sur mobile) : Affiche de présentation + Vidéo de présentation */}
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
-            {/* Bloc compact gauche : Affiche de présentation (image fixe uniquement) */}
-            <div className="md:col-span-4 space-y-1.5">
+          {/* Affiche de présentation (+ extrait vidéo uniquement si publié par l'admin) */}
+          <div className={`grid grid-cols-1 ${selectedExcerpt.hasVideo ? 'md:grid-cols-12' : ''} gap-4 items-start`}>
+            {/* Bloc affiche de présentation (image fixe uniquement) */}
+            <div className={`${selectedExcerpt.hasVideo ? 'md:col-span-4' : 'max-w-md mx-auto w-full'} space-y-1.5`}>
               <span className="text-[11px] font-semibold text-slate-600 block">
                 Affiche de présentation
               </span>
-              <div className="relative aspect-[4/3] w-full rounded-xl overflow-hidden bg-slate-100 border border-slate-200">
+              <div className="relative aspect-[4/3] w-full rounded-xl overflow-hidden bg-white border border-[#E6DEC8]">
                 {safeImagePoster ? (
                   <img
                     src={safeImagePoster}
                     alt={`Affiche - ${selectedCourse.title}`}
-                    className="w-full h-full object-cover"
+                    className="w-full h-full object-contain"
                   />
                 ) : (
-                  <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 p-4 text-center">
-                    <span className="material-symbols-outlined text-3xl">image</span>
-                    <span className="text-[11px] mt-1">Aucune affiche ajoutée</span>
+                  <div className="w-full h-full flex flex-col items-center justify-center text-[#B8860B] bg-[#FAF7EE] p-4 text-center">
+                    <span className="material-symbols-outlined text-3xl">school</span>
+                    <span className="text-[11px] mt-1 text-[#6B5A34]">Aucune affiche ajoutée</span>
                   </div>
                 )}
               </div>
             </div>
 
-            {/* Grand lecteur vidéo horizontal droite (16:9 / rectangle large) : Vidéo de présentation */}
-            <div className="md:col-span-8 space-y-1.5">
-              <span className="text-[11px] font-semibold text-slate-600 block">
-                Vidéo de présentation
-              </span>
-              <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-[#FAF7EE] border border-[#E6DEC8]">
-                {(() => {
-                  if (selectedExcerpt.hasVideo) {
-                    if (selectedExcerpt.isEmbed && selectedExcerpt.youtubeId) {
-                      return (
-                        <YouTubeCleanPlayer
-                          videoId={selectedExcerpt.youtubeId}
-                          title={`Vidéo de présentation - ${selectedCourse.title}`}
-                          mode="locked"
-                          isShorts={Boolean(selectedExcerpt.isShorts)}
-                          fitMode="cover-shorts-in-landscape"
-                        />
-                      );
-                    }
-                    if (selectedExcerpt.isEmbed && selectedExcerpt.embedUrl) {
-                      return (
-                        <iframe
-                          src={selectedExcerpt.embedUrl}
-                          title={`Vidéo de présentation - ${selectedCourse.title}`}
-                          className="w-full h-full border-0"
-                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                          allowFullScreen
-                        />
-                      );
-                    }
-                    return (
-                      <video
-                        key={selectedExcerpt.cleanUrl}
-                        src={selectedExcerpt.cleanUrl}
-                        poster={safeImagePoster}
-                        controls
-                        playsInline
-                        preload="metadata"
-                        controlsList="nodownload"
-                        className="w-full h-full object-cover bg-[#FAF7EE]"
-                      >
-                        <source src={selectedExcerpt.cleanUrl} type={selectedExcerpt.mimeHint} />
-                      </video>
-                    );
-                  }
-
-                  return (
-                    <div className="w-full h-full flex flex-col items-center justify-center bg-slate-100 text-slate-500 p-4 text-center">
-                      <span className="material-symbols-outlined text-3xl text-slate-400">movie</span>
-                      <span className="text-xs mt-1">Aucun extrait vidéo ajouté</span>
-                    </div>
-                  );
-                })()}
+            {selectedExcerpt.hasVideo && (
+              <div className="md:col-span-8 space-y-1.5">
+                <span className="text-[11px] font-semibold text-slate-600 block">
+                  Extrait de présentation
+                </span>
+                <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-[#FAF7EE] border border-[#E6DEC8]">
+                  {selectedExcerpt.isEmbed && selectedExcerpt.youtubeId ? (
+                    <YouTubeCleanPlayer
+                      videoId={selectedExcerpt.youtubeId}
+                      title={`Vidéo de présentation - ${selectedCourse.title}`}
+                      mode="locked"
+                      isShorts={Boolean(selectedExcerpt.isShorts)}
+                      fitMode="cover-shorts-in-landscape"
+                    />
+                  ) : selectedExcerpt.isEmbed && selectedExcerpt.embedUrl ? (
+                    <iframe
+                      src={selectedExcerpt.embedUrl}
+                      title={`Vidéo de présentation - ${selectedCourse.title}`}
+                      className="w-full h-full border-0"
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                      allowFullScreen
+                    />
+                  ) : (
+                    <video
+                      key={selectedExcerpt.cleanUrl}
+                      src={selectedExcerpt.cleanUrl}
+                      poster={safeImagePoster}
+                      controls
+                      playsInline
+                      preload="metadata"
+                      controlsList="nodownload"
+                      className="w-full h-full object-cover bg-[#FAF7EE]"
+                    >
+                      <source src={selectedExcerpt.cleanUrl} type={selectedExcerpt.mimeHint} />
+                    </video>
+                  )}
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
           {/* Grille compacte d'informations clés */}

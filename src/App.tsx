@@ -102,13 +102,13 @@ import {
   withNoCacheParam
 } from './utils/productFormat.ts';
 import {
+  clearOfflineCourses,
   invalidateCatalogCache,
   isCatalogCacheFresh,
   loadCartItems,
   loadOfflineActivities,
   loadOfflineBoutiques,
   loadOfflineConfig,
-  loadOfflineCourses,
   loadOfflineDocuments,
   loadOfflineGroups,
   loadOfflineProducts,
@@ -386,8 +386,6 @@ export default function App() {
     if (cachedBoutiques.length > 0) {
       setMarketplaceBoutiques(cachedBoutiques);
     }
-    const cachedCourses = loadOfflineCourses();
-    if (cachedCourses !== null) setCourses(filterTombstonedEntities('courses', cachedCourses));
     const cachedProjects = loadOfflineProjects();
     if (cachedProjects !== null) setProjects(filterTombstonedEntities('projects', cachedProjects));
     const cachedActivities = loadOfflineActivities();
@@ -397,7 +395,6 @@ export default function App() {
     const cachedConfig = loadOfflineConfig();
     if (cachedConfig) {
       if (cachedConfig.heroVideoUrl) setHeroVideoUrl(cachedConfig.heroVideoUrl);
-      if (cachedConfig.formationsVideoUrl) setFormationsVideoUrl(cachedConfig.formationsVideoUrl);
       if (cachedConfig.academyConfig) setAcademyConfig((prev) => ({ ...prev, ...cachedConfig.academyConfig }));
       if (typeof cachedConfig.isMaintenanceMode === 'boolean') setIsMaintenanceMode(cachedConfig.isMaintenanceMode);
       if (typeof cachedConfig.isInvestorChatOpen === 'boolean') setIsInvestorChatOpen(cachedConfig.isInvestorChatOpen);
@@ -441,13 +438,6 @@ export default function App() {
       ) {
         setHeroVideoUrl(configData.heroVideoUrl);
       }
-      if (
-        configData.formationsVideoUrl &&
-        !configData.formationsVideoUrl.includes('BigBuckBunny') &&
-        !configData.formationsVideoUrl.includes('commondatastorage')
-      ) {
-        setFormationsVideoUrl(configData.formationsVideoUrl);
-      }
       if (configData.academyConfig && typeof configData.academyConfig === 'object') {
         setAcademyConfig({ ...DEFAULT_ACADEMY_CONFIG, ...configData.academyConfig });
       }
@@ -477,7 +467,6 @@ export default function App() {
       }
       saveOfflineConfig({
         heroVideoUrl: configData.heroVideoUrl,
-        formationsVideoUrl: configData.formationsVideoUrl,
         academyConfig: configData.academyConfig,
         isMaintenanceMode: configData.isMaintenanceMode,
         isInvestorChatOpen: configData.isInvestorChatOpen,
@@ -669,30 +658,12 @@ export default function App() {
     void fetchProductsNow(!isCatalogCacheFresh(), true);
   }, [fetchProductsNow, hydrateFromOfflineCache]);
 
-  // Courses state with Admin mutability + offline snapshot persistence
-  const [courses, setCourses] = useState<Course[]>(() => {
-    const cached = loadOfflineCourses();
-    if (cached !== null) return filterTombstonedEntities('courses', cached);
-    try {
-      const saved = localStorage.getItem('electromen_courses');
-      if (saved !== null) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return filterTombstonedEntities('courses', parsed);
-      }
-    } catch {
-      // fallback
-    }
-    return [];
-  });
+  // Courses state loaded exclusively from live backend/Supabase (no stale demo localStorage seed)
+  const [courses, setCourses] = useState<Course[]>([]);
 
   useEffect(() => {
-    saveOfflineCourses(courses);
-    try {
-      localStorage.setItem('electromen_courses', JSON.stringify(courses));
-    } catch {
-      // ignore
-    }
-  }, [courses]);
+    clearOfflineCourses();
+  }, []);
 
   // Investment Projects state with Admin mutability
   const [projects, setProjects] = useState<InvestmentProject[]>(() => {
@@ -1048,26 +1019,7 @@ export default function App() {
     }
   }, [siteBaseUrl]);
 
-  // Formations promotional video
-  const [formationsVideoUrl, setFormationsVideoUrl] = useState<string>(() => {
-    try {
-      const saved = localStorage.getItem('electromen_formations_video');
-      if (saved && !saved.includes('BigBuckBunny') && !saved.includes('commondatastorage') && !saved.includes('mixkit.co')) {
-        return saved;
-      }
-      return '/assets/videos/electromen-hero.mp4';
-    } catch {
-      return '/assets/videos/electromen-hero.mp4';
-    }
-  });
 
-  useEffect(() => {
-    try {
-      localStorage.setItem('electromen_formations_video', formationsVideoUrl);
-    } catch {
-      // ignore
-    }
-  }, [formationsVideoUrl]);
 
   const [academyConfig, setAcademyConfig] = useState<AcademyConfig>(() => {
     const cached = loadOfflineConfig()?.academyConfig;
@@ -1116,12 +1068,10 @@ export default function App() {
         }
         if (chosen) {
           setAcademyConfig(chosen);
-          if (chosen.formationsVideoUrl) setFormationsVideoUrl(chosen.formationsVideoUrl);
           const prevCfg = loadOfflineConfig() || {};
           saveOfflineConfig({
             ...prevCfg,
-            academyConfig: chosen,
-            formationsVideoUrl: chosen.formationsVideoUrl || prevCfg.formationsVideoUrl
+            academyConfig: chosen
           });
         }
       } catch {
@@ -1948,9 +1898,9 @@ export default function App() {
     syllabus?: CourseModule[];
     pdfUrl?: string;
   }>({
-    videoUrl: '/assets/videos/electromen-hero.mp4',
+    videoUrl: '',
     courseTitle: 'Académie Technique & Métiers ELECTRO-MEN',
-    moduleTitle: 'Présentation Vidéo'
+    moduleTitle: 'Présentation'
   });
 
   const handleOpenVideoModal = (
@@ -1962,7 +1912,7 @@ export default function App() {
     pdfUrl?: string
   ) => {
     setActiveVideoModal({
-      videoUrl: videoUrl || formationsVideoUrl || '/assets/videos/electromen-hero.mp4',
+      videoUrl: videoUrl || '',
       courseTitle: courseTitle || 'Académie Technique & Métiers ELECTRO-MEN',
       moduleTitle: moduleTitle || 'Vidéo de Démonstration',
       duration: duration || 'Session Active',
@@ -3394,14 +3344,10 @@ export default function App() {
       ...(data.academyConfig || nextConfig)
     };
     setAcademyConfig(saved);
-    if (saved.formationsVideoUrl) {
-      setFormationsVideoUrl(saved.formationsVideoUrl);
-    }
     const prevCfg = loadOfflineConfig() || {};
     saveOfflineConfig({
       ...prevCfg,
-      academyConfig: saved,
-      formationsVideoUrl: saved.formationsVideoUrl || prevCfg.formationsVideoUrl
+      academyConfig: saved
     });
     invalidateCatalogCache();
 
@@ -5148,15 +5094,12 @@ export default function App() {
             isLoadingProducts={isLoadingProducts}
             productsLoadError={productsLoadError}
             onRetryLoadProducts={handleManualCatalogRefresh}
-            courses={Array.isArray(courses) ? courses : []}
             projects={Array.isArray(projects) ? projects : []}
-            heroVideoUrl={heroVideoUrl}
             onGoTab={(tab) => setCurrentTab(tab)}
             onOpenCreateAccount={!isSessionAuthenticated ? () => setIsCreateAccountOpen(true) : undefined}
             onOpenSearchModal={() => setIsSearchOpen(true)}
             onSelectProduct={(prod) => setSelectedProduct(prod)}
             onAddToCart={(prod) => handleAddToCart(prod, 1)}
-            onOpenVideo={() => setIsVideoOpen(true)}
             onOpenWallet={() => {
               setWalletDefaultAction('depot');
               setIsWalletOpen(true);
@@ -5263,7 +5206,6 @@ export default function App() {
         {currentTab === 'solutions' && (
           <ScreenSolutions
             courses={Array.isArray(courses) ? courses : []}
-            formationsVideoUrl={formationsVideoUrl}
             academyConfig={academyConfig}
             enrollments={Array.isArray(userCourseEnrollments) ? userCourseEnrollments : []}
             onOpenEnrollModal={(course) => setEnrollingCourse(course)}
@@ -5404,8 +5346,6 @@ export default function App() {
               }}
               heroVideoUrl={heroVideoUrl}
               onChangeHeroVideoUrl={setHeroVideoUrl}
-              formationsVideoUrl={formationsVideoUrl}
-              onChangeFormationsVideoUrl={setFormationsVideoUrl}
               academyConfig={academyConfig}
               onSaveAcademyConfig={handleAdminSaveAcademyConfig}
               products={adminCatalogProducts}

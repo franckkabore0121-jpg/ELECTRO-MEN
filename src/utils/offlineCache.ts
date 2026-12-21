@@ -155,6 +155,19 @@ export function loadOfflineCourses(): Course[] | null {
   return Array.isArray(parsed) ? (parsed as Course[]) : null;
 }
 
+export function clearOfflineCourses(): void {
+  rawMemoryCache.delete(OFFLINE_COURSES_KEY);
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(OFFLINE_COURSES_KEY);
+      localStorage.removeItem('electromen_courses');
+      localStorage.removeItem('electromen_formations_video');
+    }
+  } catch {
+    // Ignore storage failures
+  }
+}
+
 export function saveOfflineProjects(projects: InvestmentProject[]): void {
   if (!Array.isArray(projects)) return;
   writeStorageJson(OFFLINE_PROJECTS_KEY, projects);

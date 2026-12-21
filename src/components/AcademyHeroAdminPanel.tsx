@@ -12,7 +12,6 @@ import { extractYouTubeVideoId } from '../utils/youtube.ts';
 
 interface AcademyHeroAdminPanelProps {
   academyConfig: AcademyConfig;
-  formationsVideoUrl?: string;
   canManage: boolean;
   isOnline: boolean;
   onSaveAcademyConfig: (nextConfig: AcademyConfig) => Promise<{ siteSynced?: boolean; missingSiteTable?: boolean } | void>;
@@ -70,7 +69,6 @@ function normalizeDomains(raw?: AcademyDomainConfig[]): AcademyDomainConfig[] {
 
 export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
   academyConfig,
-  formationsVideoUrl = '',
   canManage,
   isOnline,
   onSaveAcademyConfig,
@@ -82,7 +80,6 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
   const [heroSubtitle, setHeroSubtitle] = useState(academyConfig.heroSubtitle || DEFAULT_ACADEMY_CONFIG.heroSubtitle);
   const [heroImageUrl, setHeroImageUrl] = useState(academyConfig.heroImageUrl || '');
   const [heroAnimation, setHeroAnimation] = useState<AcademyHeroAnimation>(academyConfig.heroAnimation || 'gold-shimmer');
-  const [videoUrl, setVideoUrl] = useState(academyConfig.formationsVideoUrl || formationsVideoUrl || '');
   const [heroCta, setHeroCta] = useState<AcademyButtonConfig>({
     enabled: Boolean(academyConfig.heroCta?.enabled),
     label: academyConfig.heroCta?.label || 'Découvrir nos formations',
@@ -111,7 +108,6 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
     setHeroSubtitle(academyConfig.heroSubtitle || DEFAULT_ACADEMY_CONFIG.heroSubtitle);
     setHeroImageUrl(academyConfig.heroImageUrl || '');
     setHeroAnimation(academyConfig.heroAnimation || 'gold-shimmer');
-    setVideoUrl(academyConfig.formationsVideoUrl || formationsVideoUrl || '');
     setHeroCta({
       enabled: Boolean(academyConfig.heroCta?.enabled),
       label: academyConfig.heroCta?.label || 'Découvrir nos formations',
@@ -129,7 +125,7 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
         DEFAULT_ACADEMY_CONFIG.emptyStateMessage ||
         'Nos prochains programmes pratiques en Informatique, Électronique et Électrotechnique seront publiés ici très bientôt.'
     );
-  }, [academyConfig, formationsVideoUrl]);
+  }, [academyConfig]);
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -215,7 +211,6 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
           whatsappNumber: (heroCta.whatsappNumber || '').trim() || '+22667314605',
           whatsappMessage: (heroCta.whatsappMessage || '').trim()
         },
-        formationsVideoUrl: videoUrl.trim() || formationsVideoUrl || '/assets/videos/electromen-hero.mp4',
         domains,
         emptyStateTitle: emptyStateTitle.trim() || DEFAULT_ACADEMY_CONFIG.emptyStateTitle,
         emptyStateMessage: emptyStateMessage.trim() || DEFAULT_ACADEMY_CONFIG.emptyStateMessage
@@ -294,7 +289,7 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           {(
             [
-              { id: 'hero', label: 'En-tête (Hero) & Vidéo', icon: 'web' },
+              { id: 'hero', label: 'En-tête (Hero)', icon: 'web' },
               { id: 'domains', label: 'Domaines & Catégories (3)', icon: 'category' },
               { id: 'empty', label: 'Message État Vide', icon: 'speaker_notes' }
             ] as const
@@ -319,7 +314,7 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
         </div>
       </div>
 
-      {/* SECTION 1 : HERO & VIDÉO */}
+      {/* SECTION 1 : HERO */}
       {activeSection === 'hero' && (
         <div className="bg-[#FFFDF7] p-4 sm:p-5 space-y-4 text-xs">
           {/* Aperçu en direct */}
@@ -359,7 +354,7 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
             )}
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          <div className="grid grid-cols-1 gap-3.5">
             <div>
               <label className="text-[11px] font-bold text-[#3B2600] block mb-1">Titre principal du Hero *</label>
               <input
@@ -374,20 +369,6 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
             </div>
 
             <div>
-              <label className="text-[11px] font-bold text-[#3B2600] block mb-1">
-                Vidéo principale (YouTube ou MP4)
-              </label>
-              <input
-                type="text"
-                disabled={!canManage}
-                value={videoUrl}
-                onChange={(e) => setVideoUrl(e.target.value)}
-                placeholder="/assets/videos/electromen-hero.mp4 ou lien YouTube"
-                className="w-full rounded-xl border border-[#DFD2B0] bg-white px-3 py-2 text-xs text-[#2C1C00] focus:border-[#B8860B] outline-none"
-              />
-            </div>
-
-            <div className="md:col-span-2">
               <label className="text-[11px] font-bold text-[#3B2600] block mb-1">Sous-titre / Accroche</label>
               <textarea
                 rows={2}
