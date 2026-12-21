@@ -94,6 +94,7 @@ import {
   saveCourseToSiteSupabase,
   saveDocumentToSiteSupabase,
   saveOperationToSiteSupabase,
+  subscribeToSiteSupabaseRealtime,
   syncProductToSiteSupabase
 } from './utils/siteSupabase.ts';
 import {
@@ -513,6 +514,7 @@ export default function App() {
         const data = await fetchJsonDeduplicated<{
           products?: Product[];
           deletedProductIds?: string[];
+          deletedCourseIds?: string[];
           groups?: Partial<Record<'electronique' | 'electrotechnique' | 'informatique', CategoryGroup[]>>;
           operations?: InvestmentProject[];
           courses?: Course[];
@@ -542,6 +544,9 @@ export default function App() {
 
         if (data && Array.isArray(data.deletedProductIds)) {
           syncDeletedEntityIds('products', data.deletedProductIds);
+        }
+        if (data && Array.isArray(data.deletedCourseIds)) {
+          syncDeletedEntityIds('courses', data.deletedCourseIds);
         }
 
         if (data && Array.isArray(data.products)) {
@@ -1095,6 +1100,111 @@ export default function App() {
       window.clearInterval(interval);
     };
   }, [currentTab, siteSupabaseConfigured]);
+
+  // Synchronisation temps réel Supabase (Admin ↔ Site web ↔ Application mobile)
+  useEffect(() => {
+    if (!siteSupabaseConfigured) return;
+    let active = true;
+    const timers: Record<string, number | undefined> = {};
+    const schedule = (key: string, fn: () => void, delayMs = 250) => {
+      if (timers[key] !== undefined) window.clearTimeout(timers[key]);
+      timers[key] = window.setTimeout(() => {
+        if (active) fn();
+      }, delayMs);
+    };
+
+    const unsubscribe = subscribeToSiteSupabaseRealtime({
+      onProductsChange: (ev) => {
+        if (ev.isDeleted && ev.id) {
+          markEntityDeleted('products', ev.id);
+          setSiteProducts((prev) => prev.filter((p) => p.id !== ev.id));
+          setProducts((prev) => {
+            const next = prev.filter((p) => p.id !== ev.id);
+            saveOfflineProducts(next);
+            return next;
+          });
+          setSelectedProduct((prev) => (prev?.id === ev.id ? null : prev));
+          invalidateCatalogCache();
+          return;
+        }
+        schedule('products', () => {
+          void fetchProductsFromSiteSupabase()
+            .then((rows) => {
+              if (!active) return;
+              const clean = reconcileTombstones('products', rows);
+              setSiteProducts(clean);
+              invalidateCatalogCache();
+            })
+            .catch(() => {});
+        });
+      },
+      onBoutiquesChange: (ev) => {
+        if (ev.isDeleted && ev.id) {
+          markEntityDeleted('boutiques', ev.id);
+          setSiteBoutiques((prev) => prev.filter((b) => b.id !== ev.id));
+          setMarketplaceBoutiques((prev) => {
+            const next = prev.filter((b) => b.id !== ev.id);
+            saveOfflineBoutiques(next);
+            return next;
+          });
+          return;
+        }
+        schedule('boutiques', () => {
+          void fetchBoutiquesFromSiteSupabase()
+            .then((rows) => {
+              if (!active) return;
+              const clean = reconcileTombstones('boutiques', rows);
+              setSiteBoutiques(clean);
+            })
+            .catch(() => {});
+        });
+      },
+      onCoursesChange: (ev) => {
+        if (ev.isDeleted && ev.id) {
+          markEntityDeleted('courses', ev.id);
+          setSiteCourses((prev) => prev.filter((c) => c.id !== ev.id));
+          setCourses((prev) => {
+            const next = prev.filter((c) => c.id !== ev.id);
+            if (next.length === 0) clearOfflineCourses();
+            else saveOfflineCourses(next);
+            return next;
+          });
+          setAdminCoursesList((prev) => (prev ? prev.filter((c) => c.id !== ev.id) : prev));
+          return;
+        }
+        schedule('courses', () => {
+          void fetchCoursesFromSiteSupabase()
+            .then((rows) => {
+              if (!active) return;
+              const clean = reconcileTombstones('courses', rows);
+              setSiteCourses(clean);
+            })
+            .catch(() => {});
+        });
+      },
+      onAcademySettingsChange: () => {
+        schedule('academy_settings', () => {
+          void fetchAcademySettingsFromSiteSupabase()
+            .then((cfg) => {
+              if (!active || !cfg) return;
+              const merged = { ...DEFAULT_ACADEMY_CONFIG, ...cfg };
+              setAcademyConfig(merged);
+              const prevCfg = loadOfflineConfig() || {};
+              saveOfflineConfig({ ...prevCfg, academyConfig: merged });
+            })
+            .catch(() => {});
+        });
+      }
+    });
+
+    return () => {
+      active = false;
+      Object.values(timers).forEach((t) => {
+        if (t !== undefined) window.clearTimeout(t);
+      });
+      unsubscribe();
+    };
+  }, [siteSupabaseConfigured]);
 
   // Custom Written Orders state (Admin) & Investor Portfolio Snapshot
   const [customOrders, setCustomOrders] = useState<CustomOrderRecord[]>([]);
@@ -1675,22 +1785,33 @@ export default function App() {
     if (ogDescEl) ogDescEl.setAttribute('content', metaDesc);
   }, [currentTab, siteBaseUrl, adminCustomUrl]);
 
-  // Hero Video URL state with persistence and admin management
+  // Hero Video URL state with persistence and admin management (aucune vidéo de formation par défaut)
   const [heroVideoUrl, setHeroVideoUrl] = useState<string>(() => {
     try {
       const saved = localStorage.getItem('electromen_hero_video');
-      if (saved && !saved.includes('BigBuckBunny') && !saved.includes('commondatastorage') && !saved.includes('mixkit.co')) {
+      if (
+        saved &&
+        !saved.includes('BigBuckBunny') &&
+        !saved.includes('commondatastorage') &&
+        !saved.includes('mixkit.co') &&
+        !saved.includes('electromen-hero.mp4')
+      ) {
         return saved;
       }
-      return '/assets/videos/electromen-hero.mp4';
+      localStorage.removeItem('electromen_hero_video');
+      return '';
     } catch {
-      return '/assets/videos/electromen-hero.mp4';
+      return '';
     }
   });
 
   useEffect(() => {
     try {
-      localStorage.setItem('electromen_hero_video', heroVideoUrl);
+      if (heroVideoUrl) {
+        localStorage.setItem('electromen_hero_video', heroVideoUrl);
+      } else {
+        localStorage.removeItem('electromen_hero_video');
+      }
     } catch {
       // ignore
     }
@@ -3298,9 +3419,10 @@ export default function App() {
       try {
         await adminApiDelete(`/api/admin/courses/${encodeURIComponent(id)}`);
         markEntityDeleted('courses', id);
+        clearOfflineCourses();
         setCourses((prev) => {
           const next = prev.filter((c) => c.id !== id);
-          saveOfflineCourses(next);
+          if (next.length > 0) saveOfflineCourses(next);
           return next;
         });
         setAdminCoursesList((prev) => (prev ? prev.filter((c) => c.id !== id) : prev));
@@ -3317,7 +3439,11 @@ export default function App() {
     if (effectiveTargets.website) {
       await deleteCourseFromSiteSupabase(id);
       markEntityDeleted('courses', id);
+      clearOfflineCourses();
       setSiteCourses((prev) => prev.filter((c) => c.id !== id));
+      setCourses((prev) => prev.filter((c) => c.id !== id));
+      setAdminCoursesList((prev) => (prev ? prev.filter((c) => c.id !== id) : prev));
+      invalidateCatalogCache();
     }
 
     return true;

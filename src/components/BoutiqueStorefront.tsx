@@ -10,6 +10,7 @@ import { formatProductTitle } from '../utils/productFormat.ts';
 import { useDebouncedValue } from '../utils/requestGuard.ts';
 import { ProductImage } from './ProductImage.tsx';
 import { CustomOrderModal } from './CustomOrderModal.tsx';
+import { CountryFlagBadge } from './CountryFlagBadge.tsx';
 
 export type BoutiqueDomain = 'electronique' | 'electrotechnique' | 'informatique';
 
@@ -311,13 +312,24 @@ export const BoutiqueStorefront: React.FC<BoutiqueStorefrontProps> = ({
         role="button"
         tabIndex={0}
         style={{ animationDelay: `${Math.min(idx * 45, 320)}ms` }}
-        className="boutique-stagger-item boutique-card-hover group min-w-0 overflow-hidden bg-white rounded-xl sm:rounded-2xl border border-[#E6DEC8] p-1.5 sm:p-2.5 flex flex-col justify-between cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4AF37]"
+        className="boutique-stagger-item boutique-card-hover card-mirror-sheen group min-w-0 overflow-hidden bg-white rounded-2xl border border-[#EAE3D2] shadow-[0_3px_14px_rgba(44,36,16,0.05)] p-2 sm:p-3 flex flex-col justify-between cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4AF37]"
       >
-        <div>
+        <div className="relative z-10">
           {/* Image libre sans cadre sur fond blanc pur */}
           <div className="relative aspect-square w-full overflow-hidden flex items-center justify-center product-img-stage bg-white p-2 sm:p-2.5">
+            {/* Drapeau pays en haut à gauche (discret, net, ne masque jamais le produit) */}
+            {(prod.countryCode || prod.flag || prod.country) && (
+              <div className="absolute top-1 left-1 z-10">
+                <CountryFlagBadge
+                  countryCode={prod.countryCode}
+                  country={prod.country}
+                  flag={prod.flag}
+                />
+              </div>
+            )}
+
             {showPromoBadge && (
-              <span className="absolute top-1 left-1 z-10 px-1.5 py-0.5 rounded-md bg-rose-600 text-white text-[9px] font-extrabold tracking-wide shadow-2xs">
+              <span className="absolute top-1 right-1 z-10 px-1.5 py-0.5 rounded-md bg-rose-600 text-white text-[9px] font-extrabold tracking-wide shadow-2xs">
                 PROMO
               </span>
             )}

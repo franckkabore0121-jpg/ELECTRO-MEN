@@ -1388,6 +1388,7 @@ export interface AdminConfig {
   isInvestmentsOpen?: boolean;
   boutiques?: Array<Record<string, unknown>>;
   deletedProductIds?: string[];
+  deletedCourseIds?: string[];
   masterPasswordHash: string;
   masterPasswordHint: string;
   admins: ServerAdminUser[];
@@ -1523,12 +1524,13 @@ export interface CategoryGroup {
 
 const DEFAULT_CONFIG: AdminConfig = {
   customAdminUrl: '/electromen-gestion',
-  heroVideoUrl: '/assets/videos/electromen-hero.mp4',
+  heroVideoUrl: '',
   formationsVideoUrl: '',
   isMaintenanceMode: false,
   isInvestorChatOpen: true,
   isInvestmentsOpen: true,
   deletedProductIds: [],
+  deletedCourseIds: [],
   masterPasswordHash: '',
   masterPasswordHint: '',
   admins: [],
@@ -4931,6 +4933,24 @@ function normalizeProductRecord(raw: unknown): Record<string, unknown> | null {
     delete normalized.datasheetUrl;
     delete normalized.pdfUrl;
   }
+  const cleanCountryCode =
+    typeof item.countryCode === 'string' && item.countryCode.trim()
+      ? item.countryCode.trim().toUpperCase().slice(0, 8)
+      : undefined;
+  const cleanCountry =
+    typeof item.country === 'string' && item.country.trim()
+      ? item.country.trim().slice(0, 80)
+      : undefined;
+  const cleanFlag =
+    typeof item.flag === 'string' && item.flag.trim()
+      ? item.flag.trim().slice(0, 16)
+      : undefined;
+  if (cleanCountryCode) normalized.countryCode = cleanCountryCode;
+  else delete normalized.countryCode;
+  if (cleanCountry) normalized.country = cleanCountry;
+  else delete normalized.country;
+  if (cleanFlag) normalized.flag = cleanFlag;
+  else delete normalized.flag;
 
   return normalized;
 }
@@ -4987,19 +5007,28 @@ app.get('/api/catalog-bootstrap', publicCatalogRateLimiter, asyncRoute(async (re
   const hasEnvMaster = Boolean(process.env.ADMIN_MASTER_PASSWORD?.trim());
   const hasEnvInitial = Boolean(process.env.ADMIN_INITIAL_EMAIL?.trim() && process.env.ADMIN_INITIAL_PASSWORD?.trim());
 
+  const deletedCourseIdSet = new Set(
+    Array.isArray(config.deletedCourseIds)
+      ? config.deletedCourseIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+      : []
+  );
+
   res.json({
     success: true,
     products,
     deletedProductIds: Array.from(deletedProductIdSet),
+    deletedCourseIds: Array.from(deletedCourseIdSet),
     groups: storedGroups,
     operations: publishedOps,
-    courses: sortCoursesByDisplayOrder(courses).map(sanitizeCourseForPublic),
+    courses: sortCoursesByDisplayOrder(courses)
+      .filter((c) => !deletedCourseIdSet.has(String(c?.id || '')))
+      .map(sanitizeCourseForPublic),
     activities: activities.filter((a) => a.isPublished !== false),
     documents: documents.filter((d) => d.isPublished !== false),
     config: {
       ...(authAdmin ? { customAdminUrl: security?.customAdminUrl || config.customAdminUrl } : {}),
       adminUrlVersion: security?.adminUrlVersion ?? 1,
-      heroVideoUrl: config.heroVideoUrl || '/assets/videos/electromen-hero.mp4',
+      heroVideoUrl: config.heroVideoUrl && !config.heroVideoUrl.includes('electromen-hero.mp4') ? config.heroVideoUrl : '',
       formationsVideoUrl: config.formationsVideoUrl || '',
       academyConfig: normalizeAcademyConfig(config.academyConfig, config.formationsVideoUrl),
       isMaintenanceMode: Boolean(config.isMaintenanceMode),
@@ -5902,8 +5931,21 @@ app.put('/api/admin/academy-config', asyncRoute(async (req: Request, res: Respon
 
 app.get('/api/courses', publicCatalogRateLimiter, asyncRoute(async (_req: Request, res: Response) => {
   applyNoCacheHeaders(res);
-  const courses = await readJson<any[]>(COURSES_FILE, []);
-  res.json({ success: true, courses: sortCoursesByDisplayOrder(courses).map(sanitizeCourseForPublic) });
+  const [courses, config] = await Promise.all([
+    readJson<any[]>(COURSES_FILE, []),
+    readJson<AdminConfig>(CONFIG_FILE, DEFAULT_CONFIG)
+  ]);
+  const deletedCourseIdSet = new Set(
+    Array.isArray(config.deletedCourseIds)
+      ? config.deletedCourseIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+      : []
+  );
+  res.json({
+    success: true,
+    courses: sortCoursesByDisplayOrder(courses)
+      .filter((c) => !deletedCourseIdSet.has(String(c?.id || '')))
+      .map(sanitizeCourseForPublic)
+  });
 }));
 
 app.get('/api/admin/courses', asyncRoute(async (req: Request, res: Response) => {
@@ -6260,6 +6302,12 @@ app.delete('/api/admin/courses/:id', asyncRoute(async (req: Request, res: Respon
   const filtered = courses.filter((c) => c.id !== id);
   try {
     await writeJson(COURSES_FILE, filtered);
+    const configAfterDelete = await readJson<AdminConfig>(CONFIG_FILE, DEFAULT_CONFIG);
+    const nextDeletedCourseIds = Array.from(
+      new Set([...(Array.isArray(configAfterDelete.deletedCourseIds) ? configAfterDelete.deletedCourseIds : []), id])
+    );
+    configAfterDelete.deletedCourseIds = nextDeletedCourseIds;
+    await saveConfig(configAfterDelete);
     broadcastDataChanged('courses');
   } catch (error) {
     await deleteArchiveRecord(archiveId);
@@ -8317,7 +8365,7 @@ app.get('/api/admin/config', publicCatalogRateLimiter, asyncRoute(async (req: Re
   res.json({
     ...(authAdmin ? { customAdminUrl: security?.customAdminUrl || config.customAdminUrl } : {}),
     adminUrlVersion: security?.adminUrlVersion ?? 1,
-    heroVideoUrl: config.heroVideoUrl || '/assets/videos/electromen-hero.mp4',
+    heroVideoUrl: config.heroVideoUrl && !config.heroVideoUrl.includes('electromen-hero.mp4') ? config.heroVideoUrl : '',
     formationsVideoUrl: config.formationsVideoUrl || '',
     academyConfig: normalizeAcademyConfig(config.academyConfig, config.formationsVideoUrl),
     isMaintenanceMode: Boolean(config.isMaintenanceMode),

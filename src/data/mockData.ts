@@ -39,6 +39,9 @@ export interface Product {
   flashSaleDiscountPercent?: number;
   publishedOnMobile?: boolean;
   publishedOnWebsite?: boolean;
+  countryCode?: string;
+  country?: string;
+  flag?: string;
   createdAt?: string;
   updatedAt?: string;
 }

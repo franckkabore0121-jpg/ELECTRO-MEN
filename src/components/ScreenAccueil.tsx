@@ -10,6 +10,7 @@ import { buildBoutiqueWhatsAppUrl } from '../utils/whatsapp.ts';
 import { formatProductTitle, getRealProductRef } from '../utils/productFormat.ts';
 import { useDebouncedValue } from '../utils/requestGuard.ts';
 import { ProductImage } from './ProductImage.tsx';
+import { CountryFlagBadge } from './CountryFlagBadge.tsx';
 
 interface ScreenAccueilProps {
   products: Product[];
@@ -527,9 +528,9 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
                 <div
                   key={p.id}
                   style={{ animationDelay: `${Math.min(idx * 45, 320)}ms` }}
-                  className="boutique-stagger-item boutique-card-hover rounded-2xl bg-white border border-[#E6DEC8] p-2.5 sm:p-3 shadow-[0_2px_10px_rgba(184,134,11,0.06)] flex flex-col justify-between group"
+                  className="boutique-stagger-item boutique-card-hover card-mirror-sheen rounded-2xl bg-white border border-[#EAE3D2] p-2.5 sm:p-3 shadow-[0_3px_14px_rgba(44,36,16,0.05)] flex flex-col justify-between group"
                 >
-                  <div className="space-y-2">
+                  <div className="space-y-2 relative z-10">
                     {/* Image libre sans cadre sur fond blanc pur */}
                     <div
                       onClick={() => onSelectProduct(p)}
@@ -541,31 +542,42 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
                         className="max-h-full max-w-full object-contain"
                       />
 
-                      {/* Badges sur l'image (uniquement si définis par l'admin) */}
-                      {p.isFeaturedOnHome || p.isPremium ? (
-                        <span className="absolute top-1 left-1 text-[7.5px] font-bold text-[#2E1E00] bg-[#d4af37] px-1 py-0.5 rounded shadow-2xs uppercase">
-                          👑 Premium
-                        </span>
-                      ) : p.isPromo ? (
-                        <span className="absolute top-1 left-1 text-[7.5px] font-bold text-amber-900 bg-amber-100 px-1 py-0.5 rounded border border-amber-300 uppercase shadow-2xs">
-                          🏷️ Promo
-                        </span>
-                      ) : p.isNew || p.isNewArrival ? (
-                        <span className="absolute top-1 left-1 text-[7.5px] font-extrabold text-[#2E1E00] bg-[#F2D272] border border-[#D4AF37] px-1 py-0.5 rounded shadow-2xs uppercase">
-                          ⚡ Neuf
-                        </span>
-                      ) : p.badge?.trim() ? (
-                        <span className="absolute top-1 left-1 text-[7.5px] font-bold text-[#3B2600] bg-white border border-[#E6DEC8] px-1 py-0.5 rounded uppercase shadow-2xs">
-                          {p.badge.trim()}
-                        </span>
-                      ) : null}
-
-                      {/* Badge pourcentage de réduction si prix barré supérieur */}
-                      {safeOldPrice > safePrice && safeOldPrice > 0 && (
-                        <span className="absolute top-1 right-1 text-[7.5px] font-black text-white bg-red-600 px-1 py-0.2 rounded shadow-xs">
-                          -{Math.round((1 - safePrice / safeOldPrice) * 100)}%
-                        </span>
+                      {/* Drapeau pays en haut à gauche (discret, net, sans masquer le produit) */}
+                      {(p.countryCode || p.flag || p.country) && (
+                        <div className="absolute top-1 left-1 z-10">
+                          <CountryFlagBadge
+                            countryCode={p.countryCode}
+                            country={p.country}
+                            flag={p.flag}
+                          />
+                        </div>
                       )}
+
+                      {/* Badges statut / réduction regroupés en haut à droite pour zéro chevauchement */}
+                      <div className="absolute top-1 right-1 z-10 flex flex-col items-end gap-1">
+                        {safeOldPrice > safePrice && safeOldPrice > 0 && (
+                          <span className="text-[7.5px] font-black text-white bg-rose-600 px-1.5 py-0.5 rounded shadow-xs tabular-nums">
+                            -{Math.round((1 - safePrice / safeOldPrice) * 100)}%
+                          </span>
+                        )}
+                        {p.isFeaturedOnHome || p.isPremium ? (
+                          <span className="text-[7.5px] font-bold text-[#2E1E00] bg-[#F2D272] border border-[#D4AF37] px-1.5 py-0.5 rounded shadow-2xs uppercase">
+                            Premium
+                          </span>
+                        ) : p.isPromo ? (
+                          <span className="text-[7.5px] font-bold text-amber-900 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-300 uppercase shadow-2xs">
+                            Promo
+                          </span>
+                        ) : p.isNew || p.isNewArrival ? (
+                          <span className="text-[7.5px] font-extrabold text-[#2E1E00] bg-[#FFF3BE] border border-[#D4AF37] px-1.5 py-0.5 rounded shadow-2xs uppercase">
+                            Neuf
+                          </span>
+                        ) : p.badge?.trim() ? (
+                          <span className="text-[7.5px] font-bold text-[#3B2600] bg-white border border-[#E6DEC8] px-1.5 py-0.5 rounded uppercase shadow-2xs">
+                            {p.badge.trim()}
+                          </span>
+                        ) : null}
+                      </div>
                     </div>
 
                     {/* Nom du produit */}

@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { MarketplaceBoutique, MARKETPLACE_BOUTIQUES } from '../data/mockData.ts';
+import { COUNTRY_OPTIONS, resolveCountryMeta } from '../utils/countries.ts';
+import { CountryFlagBadge, CountryFlagSvg } from './CountryFlagBadge.tsx';
 
 interface BoutiquesDirectoryProps {
   boutiques?: MarketplaceBoutique[];
@@ -10,25 +12,6 @@ interface BoutiquesDirectoryProps {
   isAdmin?: boolean;
   onUpdateFlag?: (boutiqueId: string, newFlag: string, countryName?: string) => void;
 }
-
-const PRESET_FLAGS = [
-  { flag: '🇧🇫', name: 'Burkina Faso' },
-  { flag: '🇨🇮', name: "Côte d'Ivoire" },
-  { flag: '🇸🇳', name: 'Sénégal' },
-  { flag: '🇲🇱', name: 'Mali' },
-  { flag: '🇳🇪', name: 'Niger' },
-  { flag: '🇹🇬', name: 'Togo' },
-  { flag: '🇧🇯', name: 'Bénin' },
-  { flag: '🇬🇳', name: 'Guinée' },
-  { flag: '🇨🇲', name: 'Cameroun' },
-  { flag: '🇬🇭', name: 'Ghana' },
-  { flag: '🇳🇬', name: 'Nigeria' },
-  { flag: '🇫🇷', name: 'France' },
-  { flag: '🇺🇸', name: 'USA' },
-  { flag: '🇨🇳', name: 'Chine' },
-  { flag: '🇪🇺', name: 'Union Européenne' },
-  { flag: '🌍', name: 'International' }
-];
 
 export const BoutiquesDirectory: React.FC<BoutiquesDirectoryProps> = ({
   boutiques = MARKETPLACE_BOUTIQUES,
@@ -106,55 +89,53 @@ export const BoutiquesDirectory: React.FC<BoutiquesDirectoryProps> = ({
               key={b.id}
               onClick={() => onSelectBoutique(b.tabId)}
               style={{ animationDelay: `${Math.min(idx * 75, 360)}ms` }}
-              className={`boutique-stagger-item boutique-card-hover group relative rounded-2xl p-3.5 sm:p-5 flex flex-col justify-between text-center cursor-pointer active:scale-95 ${
+              className={`boutique-stagger-item boutique-card-hover card-mirror-sheen group relative rounded-2xl p-3.5 sm:p-5 flex flex-col justify-between text-center cursor-pointer active:scale-95 ${
                 isSelected
-                  ? 'border-2 border-[#D4AF37] shadow-[0_8px_22px_rgba(212,175,55,0.22)] bg-[#FFFDF7]'
-                  : 'border border-[#E6DEC8] shadow-[0_2px_10px_rgba(184,134,11,0.06)] bg-white'
+                  ? 'border-2 border-[#D4AF37] shadow-[0_10px_26px_rgba(212,175,55,0.20)] bg-[#FFFDF7]'
+                  : 'border border-[#EAE3D2] shadow-[0_3px_14px_rgba(44,36,16,0.05)] bg-white'
               }`}
             >
-              {/* Drapeau Pays dans le coin supérieur (défini par l'administrateur, strictement en lecture seule pour les clients) */}
-              <div className="flex justify-end w-full min-h-[24px]">
+              {/* Drapeau Pays en haut à gauche — badge SVG net, discret et aligné */}
+              <div className="flex justify-start items-center w-full min-h-[24px] relative z-10">
                 {isAdmin ? (
                   <button
                     type="button"
                     onClick={(e) => openFlagModal(e, b)}
-                    title={b.flag ? `Modifier le drapeau (${b.country || ''})` : "Ajouter le drapeau de cette boutique"}
-                    className="group/flag inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg hover:bg-[#FFFDF7] transition-colors cursor-pointer border border-dashed border-[#E6DEC8] hover:border-[#d4af37]"
+                    title={b.flag || b.countryCode ? `Modifier le drapeau (${b.country || b.countryCode || ''})` : "Ajouter le drapeau de cette boutique"}
+                    className="group/flag inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg bg-white/95 hover:bg-[#FFFDF7] transition-colors cursor-pointer border border-dashed border-[#E6DEC8] hover:border-[#D4AF37]"
                   >
-                    {b.flag ? (
+                    {(b.countryCode || b.flag || b.country) ? (
                       <>
-                        <span className="text-base sm:text-lg leading-none">{b.flag}</span>
-                        <span className="material-symbols-outlined text-[10px] text-slate-400 group-hover/flag:text-[#b48c1e]">
+                        <CountryFlagSvg
+                          code={resolveCountryMeta({ countryCode: b.countryCode, country: b.country, flag: b.flag })?.code || b.countryCode || ''}
+                          className="w-4 h-3"
+                        />
+                        <span className="material-symbols-outlined text-[10px] text-slate-400 group-hover/flag:text-[#9A6F07]">
                           edit
                         </span>
                       </>
                     ) : (
-                      <span className="text-[10px] font-mono text-slate-400 group-hover/flag:text-[#b48c1e] flex items-center gap-0.5">
-                        <span className="material-symbols-outlined text-xs text-[#d4af37]">flag</span>
-                        <span>+ Drapeaux</span>
+                      <span className="text-[10px] font-mono text-slate-400 group-hover/flag:text-[#9A6F07] flex items-center gap-0.5">
+                        <span className="material-symbols-outlined text-xs text-[#D4AF37]">flag</span>
+                        <span>Pays</span>
                       </span>
                     )}
                   </button>
                 ) : (
-                  b.flag ? (
-                    <span
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white border border-[#E6DEC8] text-sm sm:text-base leading-none select-none"
-                      title={b.country || 'Pays de la boutique'}
-                      aria-label={b.country ? `Pays : ${b.country}` : 'Drapeau de la boutique'}
-                    >
-                      <span>{b.flag}</span>
-                      {b.country && (
-                        <span className="hidden sm:inline text-[10px] font-semibold text-slate-600">
-                          {b.country}
-                        </span>
-                      )}
-                    </span>
+                  (b.countryCode || b.flag || b.country) ? (
+                    <CountryFlagBadge
+                      countryCode={b.countryCode}
+                      country={b.country}
+                      flag={b.flag}
+                      showCode={false}
+                      showName={false}
+                    />
                   ) : null
                 )}
               </div>
 
               {/* Logo / Image de profil de la boutique — libre sur fond blanc pur */}
-              <div className="my-1.5 flex justify-center">
+              <div className="my-1.5 flex justify-center relative z-10">
                 <div
                   className={`w-14 h-14 sm:w-16 sm:h-16 rounded-2xl p-1.5 bg-white flex items-center justify-center overflow-hidden transition-transform duration-200 group-hover:scale-105 ${
                     isSelected
@@ -216,8 +197,11 @@ export const BoutiquesDirectory: React.FC<BoutiquesDirectoryProps> = ({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2">
-                <span className="text-2xl leading-none">{customFlagInput || '🇧🇫'}</span>
+              <div className="flex items-center gap-2.5">
+                <CountryFlagSvg
+                  code={resolveCountryMeta({ country: customCountryInput, flag: customFlagInput || '🇧🇫' })?.code || 'BF'}
+                  className="w-7 h-5"
+                />
                 <div>
                   <h3 className="font-syne text-sm font-bold text-slate-950">
                     Drapeau de la boutique
@@ -236,32 +220,39 @@ export const BoutiquesDirectory: React.FC<BoutiquesDirectoryProps> = ({
               </button>
             </div>
 
-            {/* Présélections de drapeaux */}
+            {/* Présélections de drapeaux SVG nets */}
             <div className="space-y-1.5">
               <label className="text-[11px] font-mono font-bold text-slate-600 uppercase">
-                Choisir un drapeau :
+                Choisir un pays :
               </label>
-              <div className="grid grid-cols-4 sm:grid-cols-4 gap-2 max-h-48 overflow-y-auto p-1 border border-[#E6DEC8] rounded-xl bg-white">
-                {PRESET_FLAGS.map((item) => (
-                  <button
-                    key={item.name}
-                    type="button"
-                    onClick={() => {
-                      setCustomFlagInput(item.flag);
-                      setCustomCountryInput(item.name);
-                    }}
-                    className={`p-2 rounded-xl border flex flex-col items-center justify-center gap-1 cursor-pointer transition-all ${
-                      customFlagInput === item.flag
-                        ? 'bg-white border-[#d4af37] shadow-xs ring-1 ring-[#d4af37]'
-                        : 'bg-white border-slate-200 hover:border-slate-300'
-                    }`}
-                  >
-                    <span className="text-xl leading-none">{item.flag}</span>
-                    <span className="text-[9px] font-bold text-slate-700 truncate w-full text-center">
-                      {item.name}
-                    </span>
-                  </button>
-                ))}
+              <div className="grid grid-cols-4 gap-2 max-h-52 overflow-y-auto p-1.5 border border-[#EAE3D2] rounded-xl bg-white">
+                {COUNTRY_OPTIONS.map((item) => {
+                  const selectedMeta = resolveCountryMeta({ flag: customFlagInput, country: customCountryInput });
+                  const isActiveFlag = selectedMeta?.code === item.code || customFlagInput === item.flag;
+                  return (
+                    <button
+                      key={item.code}
+                      type="button"
+                      onClick={() => {
+                        setCustomFlagInput(item.flag);
+                        setCustomCountryInput(item.name);
+                      }}
+                      className={`p-2 rounded-xl border flex flex-col items-center justify-center gap-1 cursor-pointer transition-all ${
+                        isActiveFlag
+                          ? 'bg-[#FFFDF7] border-[#D4AF37] shadow-xs ring-1 ring-[#D4AF37]'
+                          : 'bg-white border-slate-200 hover:border-[#D4AF37]/60'
+                      }`}
+                    >
+                      <CountryFlagSvg
+                        code={item.code}
+                        className="w-6 h-4"
+                      />
+                      <span className="text-[9px] font-bold text-slate-700 truncate w-full text-center">
+                        {item.name}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 

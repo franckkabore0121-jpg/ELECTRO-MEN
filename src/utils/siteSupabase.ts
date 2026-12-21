@@ -841,6 +841,14 @@ export function toSiteSupabaseProductPayload(product: Product): Record<string, u
   return buildSiteSupabaseProductPayload(product);
 }
 
+function isSoftDeletedRow(source: Record<string, unknown>): boolean {
+  if (source.is_deleted === true || source.isDeleted === true) return true;
+  const deletedAt = source.deleted_at ?? source.deletedAt;
+  if (typeof deletedAt === 'string' && deletedAt.trim().length > 0) return true;
+  if (deletedAt instanceof Date && !Number.isNaN(deletedAt.getTime())) return true;
+  return false;
+}
+
 export function normalizeSiteSupabaseProductRow(raw: unknown): Product | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const record = raw as Record<string, unknown>;
@@ -848,6 +856,8 @@ export function normalizeSiteSupabaseProductRow(raw: unknown): Product | null {
     record.data && typeof record.data === 'object' && !Array.isArray(record.data)
       ? ({ ...(record.data as Record<string, unknown>), ...record } as Record<string, unknown>)
       : record;
+
+  if (isSoftDeletedRow(source)) return null;
 
   const id = typeof source.id === 'string' ? source.id.trim() : '';
   const name = typeof source.name === 'string' ? source.name.trim() : '';
@@ -979,7 +989,17 @@ export function normalizeSiteSupabaseProductRow(raw: unknown): Product | null {
       : {}),
     publishedOnWebsite: isActiveDefined
       ? rawIsActive
-      : (source.publishedOnWebsite ?? source.published_on_website) !== false
+      : (source.publishedOnWebsite ?? source.published_on_website) !== false,
+    ...(typeof (source.countryCode ?? source.country_code) === 'string' &&
+    String(source.countryCode ?? source.country_code).trim()
+      ? { countryCode: String(source.countryCode ?? source.country_code).trim().toUpperCase() }
+      : {}),
+    ...(typeof source.country === 'string' && source.country.trim()
+      ? { country: source.country.trim() }
+      : {}),
+    ...(typeof source.flag === 'string' && source.flag.trim()
+      ? { flag: source.flag.trim() }
+      : {})
   };
 
   return normalizeClientProduct(product);
@@ -1667,8 +1687,29 @@ export async function syncProductToSiteSupabase(
             true
           );
         }
+        // Persistance additive du drapeau pays si la migration SQL country_code est appliquée
+        const hasCountryMeta =
+          Boolean(product.countryCode?.trim()) ||
+          Boolean(product.country?.trim()) ||
+          Boolean(product.flag?.trim());
+        const targetId = normalized?.id || existingUuid;
+        if (hasCountryMeta && targetId) {
+          try {
+            const flagPatch: Record<string, unknown> = {
+              country_code: product.countryCode ? product.countryCode.trim().toUpperCase() : null,
+              country: product.country ? product.country.trim() : null,
+              flag: product.flag ? product.flag.trim() : null
+            };
+            await resolvedClient.from('products').update(flagPatch).eq('id', targetId);
+          } catch {
+            // Ignoré si les colonnes additives ne sont pas encore migrées sur siteSupabase
+          }
+        }
         return {
           ...(normalized ?? normalizedProduct),
+          ...(product.countryCode ? { countryCode: product.countryCode } : {}),
+          ...(product.country ? { country: product.country } : {}),
+          ...(product.flag ? { flag: product.flag } : {}),
           publishedOnWebsite: normalized ? Boolean(normalized.publishedOnWebsite) : !normalizedProduct.isDraft
         };
       }
@@ -2270,6 +2311,7 @@ export function toSiteSupabaseBoutiquePayload(boutique: MarketplaceBoutique): Re
 export function normalizeSiteSupabaseBoutiqueRow(raw: unknown): MarketplaceBoutique | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const source = raw as Record<string, unknown>;
+  if (isSoftDeletedRow(source)) return null;
   const id = typeof source.id === 'string' ? source.id.trim() : '';
   const name = typeof source.name === 'string' ? source.name.trim() : '';
   if (!id || !name) return null;
@@ -2435,6 +2477,7 @@ export function toSiteSupabaseCoursePayload(course: Course): Record<string, unkn
 export function normalizeSiteSupabaseCourseRow(raw: unknown): Course | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const source = raw as Record<string, unknown>;
+  if (isSoftDeletedRow(source)) return null;
   const id = typeof source.id === 'string' ? source.id.trim() : '';
   const title = typeof source.title === 'string' ? source.title.trim() : '';
   if (!id || !title) return null;
@@ -2725,7 +2768,7 @@ export async function saveCourseToSiteSupabase(
 export async function deleteCourseFromSiteSupabase(
   courseId: string,
   client: SupabaseClient | null = siteSupabase
-): Promise<void> {
+): Promise<{ alreadyAbsent?: boolean; softDeleted?: boolean }> {
   const resolvedClient = assertSiteClient(client);
   try {
     const { data: deletedRows, error } = await resolvedClient
@@ -2734,14 +2777,57 @@ export async function deleteCourseFromSiteSupabase(
       .eq('id', courseId)
       .select('id');
     if (error) {
-      throw formatSiteSupabaseError('Erreur suppression formation sur le site officiel (siteSupabase)', error);
+      throw formatSiteSupabaseError('Erreur suppression formation sur le site officiel (siteSupabase)', error, {
+        operation: 'delete'
+      });
     }
-    if (!Array.isArray(deletedRows) || deletedRows.length === 0) {
-      throw new SiteSupabaseError(
-        `Suppression refusée par le site officiel (403/404) : formation « ${courseId} » non supprimée.`,
-        { code: '403' }
-      );
+    if (Array.isArray(deletedRows) && deletedRows.length > 0) {
+      return {};
     }
+
+    // Vérifie si la formation existe encore avant de tenter un soft-delete ou lever une erreur
+    const { data: existingRow, error: checkError } = await resolvedClient
+      .from('courses')
+      .select('id')
+      .eq('id', courseId)
+      .maybeSingle();
+
+    if (!checkError && !existingRow) {
+      return { alreadyAbsent: true };
+    }
+
+    // Repli soft-delete persistant si la politique DELETE est restreinte
+    const softAttempt = await resolvedClient
+      .from('courses')
+      .update({
+        is_deleted: true,
+        deleted_at: new Date().toISOString(),
+        status: 'archived',
+        is_active: false
+      })
+      .eq('id', courseId)
+      .select('id');
+
+    if (!softAttempt.error && Array.isArray(softAttempt.data) && softAttempt.data.length > 0) {
+      return { softDeleted: true };
+    }
+
+    // Ultime repli sans colonnes is_deleted/deleted_at si la migration n'est pas encore exécutée
+    if (softAttempt.error && isMissingSchemaError(softAttempt.error)) {
+      const legacySoft = await resolvedClient
+        .from('courses')
+        .update({ status: 'archived', is_active: false })
+        .eq('id', courseId)
+        .select('id');
+      if (!legacySoft.error && Array.isArray(legacySoft.data) && legacySoft.data.length > 0) {
+        return { softDeleted: true };
+      }
+    }
+
+    throw new SiteSupabaseError(
+      `Suppression refusée par le site officiel (RLS) : formation « ${courseId} » toujours présente sur siteSupabase.`,
+      { code: '403' }
+    );
   } catch (err) {
     if (err instanceof SiteSupabaseError) throw err;
     throw formatSiteSupabaseError('Erreur réseau lors de la suppression formation sur siteSupabase', err);
@@ -3226,3 +3312,91 @@ export async function deleteDocumentFromSiteSupabase(
     );
   }
 }
+
+/* ============================================================================
+ * 7. SYNCHRONISATION TEMPS RÉEL (Supabase Realtime postgres_changes)
+ * ============================================================================ */
+
+export interface SiteRealtimeChangeEvent {
+  eventType: 'INSERT' | 'UPDATE' | 'DELETE';
+  id?: string;
+  isDeleted?: boolean;
+}
+
+export interface SiteRealtimeHandlers {
+  onProductsChange?: (event: SiteRealtimeChangeEvent) => void;
+  onBoutiquesChange?: (event: SiteRealtimeChangeEvent) => void;
+  onCoursesChange?: (event: SiteRealtimeChangeEvent) => void;
+  onAcademySettingsChange?: (event: SiteRealtimeChangeEvent) => void;
+}
+
+function extractRealtimeEvent(payload: {
+  eventType?: string;
+  new?: Record<string, unknown> | null;
+  old?: Record<string, unknown> | null;
+}): SiteRealtimeChangeEvent {
+  const rawType = payload.eventType;
+  const eventType: SiteRealtimeChangeEvent['eventType'] =
+    rawType === 'INSERT' || rawType === 'UPDATE' || rawType === 'DELETE' ? rawType : 'UPDATE';
+  const nextRow = payload.new && typeof payload.new === 'object' ? payload.new : null;
+  const prevRow = payload.old && typeof payload.old === 'object' ? payload.old : null;
+  const idRaw = nextRow?.id ?? prevRow?.id;
+  const id = typeof idRaw === 'string' && idRaw.trim() ? idRaw.trim() : undefined;
+  const isDeleted =
+    eventType === 'DELETE' || (nextRow ? isSoftDeletedRow(nextRow) : false);
+  return { eventType, id, isDeleted };
+}
+
+export function subscribeToSiteSupabaseRealtime(
+  handlers: SiteRealtimeHandlers,
+  client: SupabaseClient | null = siteSupabase
+): () => void {
+  if (!client || typeof client.channel !== 'function') {
+    return () => {};
+  }
+
+  const channel = client.channel('electromen-live-sync');
+
+  if (handlers.onProductsChange) {
+    channel.on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'products' },
+      (payload) => handlers.onProductsChange?.(extractRealtimeEvent(payload))
+    );
+  }
+
+  if (handlers.onBoutiquesChange) {
+    channel.on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'boutiques' },
+      (payload) => handlers.onBoutiquesChange?.(extractRealtimeEvent(payload))
+    );
+  }
+
+  if (handlers.onCoursesChange) {
+    channel.on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'courses' },
+      (payload) => handlers.onCoursesChange?.(extractRealtimeEvent(payload))
+    );
+  }
+
+  if (handlers.onAcademySettingsChange) {
+    channel.on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'academy_settings' },
+      (payload) => handlers.onAcademySettingsChange?.(extractRealtimeEvent(payload))
+    );
+  }
+
+  channel.subscribe();
+
+  return () => {
+    try {
+      void client.removeChannel(channel);
+    } catch {
+      // Ignore teardown errors
+    }
+  };
+}
+

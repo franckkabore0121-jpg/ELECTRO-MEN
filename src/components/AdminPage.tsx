@@ -38,6 +38,8 @@ import { ImportProductsCsvModal } from './ImportProductsCsvModal.tsx';
 import { AcademyHeroAdminPanel } from './AcademyHeroAdminPanel.tsx';
 import { CourseAdvancedFields } from './CourseAdvancedFields.tsx';
 import { CustomOrderRecord } from './CustomOrderModal.tsx';
+import { CountryFlagBadge, CountryFlagSelect, CountryFlagSvg } from './CountryFlagBadge.tsx';
+import { COUNTRY_OPTIONS, resolveCountryMeta } from '../utils/countries.ts';
 import { exportProductCatalogPdf, triggerPdfDownload } from '../utils/brandPdf.ts';
 import { exportProductsToCsv } from '../utils/csvProducts.ts';
 import {
@@ -715,6 +717,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
   const [newProdName, setNewProdName] = useState('');
   const [newProdBrand, setNewProdBrand] = useState('');
+  const [newProdCountryCode, setNewProdCountryCode] = useState('');
+  const [newProdCountry, setNewProdCountry] = useState('');
+  const [newProdFlag, setNewProdFlag] = useState('');
   const [newProdRef, setNewProdRef] = useState('');
   const [newProdDomain, setNewProdDomain] = useState<'electronique' | 'electrotechnique' | 'informatique'>('informatique');
   const [newProdSubGroup, setNewProdSubGroup] = useState<string>('ordinateurs');
@@ -874,6 +879,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [boutiqueLocationInput, setBoutiqueLocationInput] = useState('Ouagadougou');
   const [boutiqueFlagInput, setBoutiqueFlagInput] = useState('🇧🇫');
   const [boutiqueCountryInput, setBoutiqueCountryInput] = useState('Burkina Faso');
+  const [boutiqueCountryCodeInput, setBoutiqueCountryCodeInput] = useState('BF');
   const [boutiqueActivitiesInput, setBoutiqueActivitiesInput] = useState('');
   const [boutiquePhoneInput, setBoutiquePhoneInput] = useState('');
   const [boutiqueLogoInput, setBoutiqueLogoInput] = useState('');
@@ -1089,9 +1095,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     cleanUrl: string;
   } => {
     const url = (rawUrl || '').trim();
-    const defaultLocal = '/assets/videos/electromen-hero.mp4';
-    if (!url || url.includes('BigBuckBunny') || url.includes('commondatastorage.googleapis.com') || url.includes('mixkit.co')) {
-      return { isEmbed: false, cleanUrl: defaultLocal };
+    if (
+      !url ||
+      url.includes('BigBuckBunny') ||
+      url.includes('commondatastorage.googleapis.com') ||
+      url.includes('mixkit.co') ||
+      url.includes('electromen-hero.mp4')
+    ) {
+      return { isEmbed: false, cleanUrl: '' };
     }
     const youtubeId = extractYouTubeVideoId(url);
     if (youtubeId) {
@@ -2762,6 +2773,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       id: targetId,
       name: formattedName,
       brand: newProdBrand.trim() || undefined,
+      countryCode: newProdCountryCode.trim().toUpperCase() || undefined,
+      country: newProdCountry.trim() || undefined,
+      flag: newProdFlag.trim() || undefined,
       ref: newProdRef.trim(),
       domain: newProdDomain,
       subGroup: subGroupKey,
@@ -2841,6 +2855,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       setEditingProductId(null);
       setNewProdName('');
       setNewProdBrand('');
+      setNewProdCountryCode('');
+      setNewProdCountry('');
+      setNewProdFlag('');
       setNewProdRef('');
       setNewProdPrice('');
       setNewProdOldPrice('');
@@ -2907,6 +2924,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     setEditingProductId(prod.id);
     setNewProdName(prod.name);
     setNewProdBrand(prod.brand || '');
+    const prodMeta = resolveCountryMeta({
+      countryCode: prod.countryCode,
+      country: prod.country,
+      flag: prod.flag
+    });
+    setNewProdCountryCode(prodMeta?.code || prod.countryCode || '');
+    setNewProdCountry(prodMeta?.name || prod.country || '');
+    setNewProdFlag(prodMeta?.flag || prod.flag || '');
     setNewProdRef(prod.ref);
     setNewProdDomain(prod.domain || 'informatique');
     setNewProdSubGroup(prod.subGroup || 'ordinateurs');
@@ -3812,7 +3837,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-[#D4AF37]/75 text-emerald-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 tabular-nums shadow-[0_1px_4px_rgba(212,175,55,0.14)]"
                     title="Ouvrir la console temps réel"
                   >
-                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                    <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
                     <span>{presenceBreakdown.total} en direct</span>
                   </button>
                 )}
@@ -4611,6 +4636,19 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-slate-900 outline-none focus:border-[#B8860B]"
                   />
                 </div>
+              </div>
+
+              {/* Drapeau / Pays d'origine du produit (affiché en haut à gauche sur la carte) */}
+              <div>
+                <CountryFlagSelect
+                  label="Pays / Drapeau du produit (badge discret en haut à gauche)"
+                  value={newProdCountryCode}
+                  onChange={(code, name, flag) => {
+                    setNewProdCountryCode(code);
+                    setNewProdCountry(name);
+                    setNewProdFlag(flag);
+                  }}
+                />
               </div>
 
               {/* 2. Catégorie automatique & Référence */}
@@ -5625,6 +5663,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5 flex-wrap">
+                            {(prod.countryCode || prod.flag || prod.country) && (
+                              <CountryFlagBadge
+                                countryCode={prod.countryCode}
+                                country={prod.country}
+                                flag={prod.flag}
+                              />
+                            )}
                             <span className="text-xs font-bold text-slate-900 truncate">{displayTitle}</span>
                             {prod.brand && (
                               <span className="text-[10px] text-slate-600 font-medium bg-slate-100 px-1.5 py-0.5 rounded">
@@ -7021,7 +7066,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       categoryLabel,
                       location: boutiqueLocationInput.trim() || 'Ouagadougou',
                       country: boutiqueCountryInput.trim() || 'Burkina Faso',
-                      countryCode: existing?.countryCode || '',
+                      countryCode:
+                        boutiqueCountryCodeInput.trim().toUpperCase() ||
+                        resolveCountryMeta({ flag: boutiqueFlagInput, country: boutiqueCountryInput })?.code ||
+                        existing?.countryCode ||
+                        '',
                       flag: boutiqueFlagInput || '🇧🇫',
                       activities: boutiqueActivitiesInput.trim() || 'Équipements techniques & solutions ELECTRO-MEN',
                       tabId,
@@ -7138,6 +7187,22 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     />
                   </div>
 
+                  <div>
+                    <CountryFlagSelect
+                      label="Pays / Drapeau de la boutique (affiché en haut à gauche)"
+                      value={
+                        boutiqueCountryCodeInput ||
+                        resolveCountryMeta({ flag: boutiqueFlagInput, country: boutiqueCountryInput })?.code ||
+                        ''
+                      }
+                      onChange={(code, name, flag) => {
+                        setBoutiqueCountryCodeInput(code);
+                        setBoutiqueCountryInput(name);
+                        setBoutiqueFlagInput(flag);
+                      }}
+                    />
+                  </div>
+
                   {renderDestinationSelector({
                     mobile: boutiquePublishMobile,
                     website: boutiquePublishWebsite,
@@ -7201,7 +7266,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <div key={b.id} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <div className="flex items-center gap-2 min-w-0">
-                        <span className="text-2xl shrink-0">{b.flag || '🇧🇫'}</span>
+                        <CountryFlagSvg
+                          code={resolveCountryMeta({ countryCode: b.countryCode, country: b.country, flag: b.flag || '🇧🇫' })?.code || 'BF'}
+                          className="w-7 h-5"
+                        />
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <span className="font-syne font-bold text-xs text-slate-900 truncate">{b.name}</span>
@@ -7213,7 +7281,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
                       <div className="flex items-center gap-1.5 shrink-0">
                         <select
-                          value={b.flag || '🇧🇫'}
+                          value={
+                            resolveCountryMeta({
+                              countryCode: b.countryCode,
+                              country: b.country,
+                              flag: b.flag
+                            })?.flag || b.flag || '🇧🇫'
+                          }
                           disabled={!hasPerm('manage_delivery') && !hasPerm('manage_content')}
                           onChange={(e) => {
                             const selectedOption = e.target.selectedOptions[0];
@@ -7229,22 +7303,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                           }}
                           className="text-xs bg-white border border-slate-300 rounded-lg px-2 py-1 outline-none font-medium cursor-pointer disabled:opacity-50"
                         >
-                          <option value="🇧🇫" data-country="Burkina Faso">🇧🇫 Burkina Faso</option>
-                          <option value="🇨🇮" data-country="Côte d'Ivoire">🇨🇮 Côte d'Ivoire</option>
-                          <option value="🇲🇱" data-country="Mali">🇲🇱 Mali</option>
-                          <option value="🇸🇳" data-country="Sénégal">🇸🇳 Sénégal</option>
-                          <option value="🇹🇬" data-country="Togo">🇹🇬 Togo</option>
-                          <option value="🇧🇯" data-country="Bénin">🇧🇯 Bénin</option>
-                          <option value="🇳🇪" data-country="Niger">🇳🇪 Niger</option>
-                          <option value="🇬🇳" data-country="Guinée">🇬🇳 Guinée</option>
-                          <option value="🇨🇲" data-country="Cameroun">🇨🇲 Cameroun</option>
-                          <option value="🇬🇭" data-country="Ghana">🇬🇭 Ghana</option>
-                          <option value="🇳🇬" data-country="Nigeria">🇳🇬 Nigeria</option>
-                          <option value="🇫🇷" data-country="France">🇫🇷 France</option>
-                          <option value="🇺🇸" data-country="USA">🇺🇸 USA</option>
-                          <option value="🇨🇳" data-country="Chine">🇨🇳 Chine</option>
-                          <option value="🇪🇺" data-country="Union Européenne">🇪🇺 Union Européenne</option>
-                          <option value="🌍" data-country="International">🌍 International</option>
+                          {COUNTRY_OPTIONS.map((opt) => (
+                            <option key={opt.code} value={opt.flag} data-country={opt.name}>
+                              {opt.flag} {opt.name}
+                            </option>
+                          ))}
                         </select>
 
                         {(hasPerm('manage_delivery') || hasPerm('manage_content')) && onSaveBoutique && (
@@ -7252,12 +7315,18 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             type="button"
                             onClick={() => {
                               const dest = getPublicationDestinations(b);
+                              const bMeta = resolveCountryMeta({
+                                countryCode: b.countryCode,
+                                country: b.country,
+                                flag: b.flag
+                              });
                               setEditingBoutiqueId(b.id);
                               setBoutiqueNameInput(b.name);
                               setBoutiqueCategoryInput(b.category);
                               setBoutiqueLocationInput(b.location || 'Ouagadougou');
-                              setBoutiqueFlagInput(b.flag || '🇧🇫');
-                              setBoutiqueCountryInput(b.country || 'Burkina Faso');
+                              setBoutiqueFlagInput(bMeta?.flag || b.flag || '🇧🇫');
+                              setBoutiqueCountryInput(bMeta?.name || b.country || 'Burkina Faso');
+                              setBoutiqueCountryCodeInput(bMeta?.code || b.countryCode || '');
                               setBoutiqueActivitiesInput(b.activities || '');
                               setBoutiquePhoneInput(b.phone || '');
                               setBoutiqueLogoInput(b.logoUrl || '/assets/aistudio/Image_1_397aca35.jpeg');
