@@ -28,7 +28,11 @@ jobs:
         run: npm run build
 
       - name: Sync Capacitor Android
-        run: npx cap sync android
+        run: |
+          if [ ! -d "android" ]; then
+            npx cap add android --no-interactive
+          fi
+          npx cap sync android
 
       - name: Setup Java
         uses: actions/setup-java@v4
