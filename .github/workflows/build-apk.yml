@@ -27,8 +27,21 @@ jobs:
       - name: Build web app
         run: npm run build
 
+      - name: Upload web app bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: electro-men-web-dist
+          path: dist
+          if-no-files-found: error
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Sync Capacitor Android
         run: |
+          if ! npx cap --version >/dev/null 2>&1; then
+            npm install --no-save @capacitor/cli @capacitor/core @capacitor/android
+          fi
           if [ ! -d "android" ]; then
             npx cap add android --no-interactive
           fi
@@ -44,7 +57,7 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --stacktrace
 
       - name: Publish Release APK
         uses: softprops/action-gh-release@v2
@@ -52,3 +65,4 @@ jobs:
           tag_name: latest-apk
           name: ELECTRO-MEN Latest APK
           files: android/app/build/outputs/apk/debug/app-debug.apk
+          fail_on_unmatched_files: true
