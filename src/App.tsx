@@ -383,9 +383,9 @@ export default function App() {
     if (cachedGroups) {
       applyServerGroups(cachedGroups, false);
     }
-    const cachedBoutiques = filterTombstonedEntities('boutiques', loadOfflineBoutiques());
-    if (cachedBoutiques.length > 0) {
-      setMarketplaceBoutiques(cachedBoutiques);
+    const cachedBoutiquesRaw = loadOfflineBoutiques();
+    if (cachedBoutiquesRaw !== null) {
+      setMarketplaceBoutiques(filterTombstonedEntities('boutiques', cachedBoutiquesRaw));
     }
     const cachedProjects = loadOfflineProjects();
     if (cachedProjects !== null) setProjects(filterTombstonedEntities('projects', cachedProjects));
@@ -432,12 +432,14 @@ export default function App() {
       boutiques?: MarketplaceBoutique[];
       needsAdminSetup?: boolean;
     }) => {
-      if (
-        configData.heroVideoUrl &&
-        !configData.heroVideoUrl.includes('BigBuckBunny') &&
-        !configData.heroVideoUrl.includes('commondatastorage')
-      ) {
-        setHeroVideoUrl(configData.heroVideoUrl);
+      if (configData.heroVideoUrl !== undefined) {
+        const rawHeroVideo = typeof configData.heroVideoUrl === 'string' ? configData.heroVideoUrl.trim() : '';
+        if (
+          !rawHeroVideo ||
+          (!rawHeroVideo.includes('BigBuckBunny') && !rawHeroVideo.includes('commondatastorage'))
+        ) {
+          setHeroVideoUrl(rawHeroVideo);
+        }
       }
       if (configData.academyConfig && typeof configData.academyConfig === 'object') {
         setAcademyConfig({ ...DEFAULT_ACADEMY_CONFIG, ...configData.academyConfig });
@@ -455,7 +457,7 @@ export default function App() {
       if (typeof configData.isInvestmentsOpen === 'boolean') {
         setIsInvestmentsOpen(configData.isInvestmentsOpen);
       }
-      if (Array.isArray(configData.boutiques) && configData.boutiques.length > 0) {
+      if (Array.isArray(configData.boutiques)) {
         const normalizedBoutiques = reconcileTombstones(
           'boutiques',
           configData.boutiques.map((b) => ({
@@ -499,8 +501,10 @@ export default function App() {
           setProducts(cached);
           const cachedGroups = loadOfflineGroups();
           if (cachedGroups) applyServerGroups(cachedGroups, false);
-          const cachedBoutiques = filterTombstonedEntities('boutiques', loadOfflineBoutiques());
-          if (cachedBoutiques.length > 0) setMarketplaceBoutiques(cachedBoutiques);
+          const cachedBoutiquesRaw = loadOfflineBoutiques();
+          if (cachedBoutiquesRaw !== null) {
+            setMarketplaceBoutiques(filterTombstonedEntities('boutiques', cachedBoutiquesRaw));
+          }
           setProductsLoadError(null);
           setIsLoadingProducts(false);
           return;
@@ -697,8 +701,8 @@ export default function App() {
 
   // Marketplace Boutiques state synced from PostgreSQL config with offline cache fallback
   const [marketplaceBoutiques, setMarketplaceBoutiques] = useState<MarketplaceBoutique[]>(() => {
-    const cached = filterTombstonedEntities('boutiques', loadOfflineBoutiques());
-    if (cached.length > 0) return cached;
+    const cached = loadOfflineBoutiques();
+    if (cached !== null) return filterTombstonedEntities('boutiques', cached);
     return filterTombstonedEntities('boutiques', MARKETPLACE_BOUTIQUES);
   });
 
@@ -3131,15 +3135,13 @@ export default function App() {
         const msg = err instanceof Error ? err.message : 'Erreur lors de la suppression sur siteSupabase.';
         setSyncToast({
           kind: 'warning',
-          message: `Avertissement synchro ${codePrefix}${msg}`
+          message: `Échec suppression siteSupabase ${codePrefix}${msg}`
         });
-        if (effectiveTargets.mobile) {
-          alert(
-            `Le produit a bien été supprimé de l’application mobile, mais la suppression sur siteSupabase a échoué.\n${codePrefix}${msg}`
-          );
-          return true;
-        }
-        throw err instanceof Error ? err : new Error(msg);
+        throw new Error(
+          effectiveTargets.mobile
+            ? `Supprimé de l’application mobile, mais échec sur le site officiel (siteSupabase) : ${codePrefix}${msg}`
+            : `${codePrefix}${msg}`
+        );
       }
     }
 
@@ -3451,7 +3453,7 @@ export default function App() {
 
   const handleAdminSaveAcademyConfig = async (
     nextConfig: AcademyConfig
-  ): Promise<{ siteSynced?: boolean; missingSiteTable?: boolean }> => {
+  ): Promise<{ siteSynced?: boolean; missingSiteTable?: boolean; siteError?: string }> => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       throw new Error('Connexion Internet requise pour enregistrer la page Académie.');
     }
@@ -3483,8 +3485,16 @@ export default function App() {
         const siteRes = await saveAcademySettingsToSiteSupabase(saved);
         return { siteSynced: siteRes.synced, missingSiteTable: siteRes.missingTable };
       } catch (err) {
-        console.warn('Synchronisation siteSupabase academy_settings reportée:', err);
-        return { siteSynced: false };
+        const codePrefix =
+          err instanceof SiteSupabaseError && err.code ? `[${err.code}] ` : '';
+        const siteError = `${codePrefix}${
+          err instanceof Error ? err.message : 'Erreur inconnue lors de la synchronisation academy_settings.'
+        }`;
+        setSyncToast({
+          kind: 'warning',
+          message: `Académie enregistrée en local, mais échec Supabase academy_settings : ${siteError}`
+        });
+        return { siteSynced: false, siteError };
       }
     }
     return { siteSynced: false };
@@ -6120,7 +6130,7 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className={`fixed bottom-4 right-4 z-[9999] max-w-md rounded-xl border bg-[#111318]/95 px-4 py-3 text-xs shadow-2xl backdrop-blur-md ${
+          className={`fixed inset-x-3 bottom-20 sm:inset-x-auto sm:bottom-4 sm:right-4 z-[9999] sm:w-full sm:max-w-md max-h-[45vh] overflow-y-auto rounded-xl border bg-[#111318]/95 px-4 py-3 text-xs shadow-2xl backdrop-blur-md ${
             syncToast.kind === 'success'
               ? 'border-[#D4AF37]/45 text-slate-50'
               : 'border-amber-400/50 text-amber-50'
@@ -6134,7 +6144,7 @@ export default function App() {
             >
               {syncToast.kind === 'success' ? 'check_circle' : 'warning'}
             </span>
-            <p className="leading-relaxed">{syncToast.message}</p>
+            <p className="min-w-0 flex-1 leading-relaxed break-words whitespace-pre-wrap">{syncToast.message}</p>
             <button
               type="button"
               onClick={() => setSyncToast(null)}

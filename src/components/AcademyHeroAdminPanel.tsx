@@ -15,7 +15,11 @@ interface AcademyHeroAdminPanelProps {
   academyConfig: AcademyConfig;
   canManage: boolean;
   isOnline: boolean;
-  onSaveAcademyConfig: (nextConfig: AcademyConfig) => Promise<{ siteSynced?: boolean; missingSiteTable?: boolean } | void>;
+  onSaveAcademyConfig: (nextConfig: AcademyConfig) => Promise<{
+    siteSynced?: boolean;
+    missingSiteTable?: boolean;
+    siteError?: string;
+  } | void>;
   onUploadImage: (file: File) => Promise<string>;
 }
 
@@ -235,6 +239,11 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
         setFeedback({
           type: 'info',
           message: 'Enregistré sur le serveur principal & mobile. Pour synchroniser aussi la table Supabase academy_settings du site, exécutez le script SQL additif supabase/migrations/20261221_academy_management.sql.'
+        });
+      } else if (result?.siteError) {
+        setFeedback({
+          type: 'error',
+          message: `Enregistré sur le serveur principal & mobile, mais la synchronisation vers Supabase academy_settings a échoué : ${result.siteError}`
         });
       } else {
         setFeedback({
@@ -747,7 +756,7 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
             <span className="material-symbols-outlined text-base shrink-0 mt-0.5">
               {feedback.type === 'success' ? 'check_circle' : feedback.type === 'info' ? 'info' : 'error'}
             </span>
-            <span>{feedback.message}</span>
+            <span className="min-w-0 flex-1 break-words whitespace-pre-wrap leading-relaxed">{feedback.message}</span>
           </div>
         </div>
       )}

@@ -156,7 +156,11 @@ export interface AdminPageProps {
   onChangeHeroVideoUrl: (newUrl: string) => void;
 
   academyConfig?: AcademyConfig;
-  onSaveAcademyConfig?: (nextConfig: AcademyConfig) => Promise<{ siteSynced?: boolean; missingSiteTable?: boolean } | void>;
+  onSaveAcademyConfig?: (nextConfig: AcademyConfig) => Promise<{
+    siteSynced?: boolean;
+    missingSiteTable?: boolean;
+    siteError?: string;
+  } | void>;
 
   products: Product[];
   siteSupabaseConfigured?: boolean;
@@ -2564,8 +2568,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       <div className="mt-2 space-y-1.5">
         {videoUploadState.isUploading && (
           <div className="p-2.5 rounded-xl bg-[#FBF7EC] border border-[#E5D29A] space-y-1.5">
-            <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-[#6E4D02]">
-              <span className="truncate">{videoUploadState.message}</span>
+            <div className="flex items-start justify-between gap-2 text-[11px] font-semibold text-[#6E4D02]">
+              <span className="min-w-0 flex-1 break-words">{videoUploadState.message}</span>
               <span className="font-mono tabular-nums shrink-0">{videoUploadState.progress}%</span>
             </div>
             <div className="w-full h-2 rounded-full bg-[#EFE2BA] overflow-hidden">
@@ -2577,15 +2581,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           </div>
         )}
         {!videoUploadState.isUploading && videoUploadState.message && !videoUploadState.error && (
-          <p className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5">
-            <span className="material-symbols-outlined text-sm shrink-0">check_circle</span>
-            <span>{videoUploadState.message}</span>
+          <p className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5 flex items-start gap-1.5">
+            <span className="material-symbols-outlined text-sm shrink-0 mt-0.5">check_circle</span>
+            <span className="min-w-0 flex-1 break-words">{videoUploadState.message}</span>
           </p>
         )}
         {videoUploadState.error && (
-          <p role="alert" className="text-[11px] font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5">
-            <span className="material-symbols-outlined text-sm shrink-0">error</span>
-            <span>{videoUploadState.error}</span>
+          <p role="alert" className="text-[11px] font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5 flex items-start gap-1.5">
+            <span className="material-symbols-outlined text-sm shrink-0 mt-0.5">error</span>
+            <span className="min-w-0 flex-1 break-words whitespace-pre-wrap">{videoUploadState.error}</span>
           </p>
         )}
       </div>
@@ -5079,9 +5083,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <div className="space-y-1.5">
                     {datasheetUploadState.isUploading && (
                       <div className="p-2 rounded-lg bg-[#FBF7EC] border border-[#E5D29A] space-y-1">
-                        <div className="flex items-center justify-between text-[11px] font-semibold text-[#6E4D02]">
-                          <span className="truncate">{datasheetUploadState.message}</span>
-                          <span className="font-mono tabular-nums">{datasheetUploadState.progress}%</span>
+                        <div className="flex items-start justify-between gap-2 text-[11px] font-semibold text-[#6E4D02]">
+                          <span className="min-w-0 flex-1 break-words">{datasheetUploadState.message}</span>
+                          <span className="font-mono tabular-nums shrink-0">{datasheetUploadState.progress}%</span>
                         </div>
                         <div className="w-full h-1.5 rounded-full bg-[#EFE2BA] overflow-hidden">
                           <div
@@ -5092,15 +5096,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       </div>
                     )}
                     {!datasheetUploadState.isUploading && datasheetUploadState.message && !datasheetUploadState.error && (
-                      <p className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5">
-                        <span className="material-symbols-outlined text-sm shrink-0">check_circle</span>
-                        <span>{datasheetUploadState.message}</span>
+                      <p className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5 flex items-start gap-1.5">
+                        <span className="material-symbols-outlined text-sm shrink-0 mt-0.5">check_circle</span>
+                        <span className="min-w-0 flex-1 break-words">{datasheetUploadState.message}</span>
                       </p>
                     )}
                     {datasheetUploadState.error && (
-                      <p role="alert" className="text-[11px] font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5">
-                        <span className="material-symbols-outlined text-sm shrink-0">error</span>
-                        <span>{datasheetUploadState.error}</span>
+                      <p role="alert" className="text-[11px] font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5 flex items-start gap-1.5">
+                        <span className="material-symbols-outlined text-sm shrink-0 mt-0.5">error</span>
+                        <span className="min-w-0 flex-1 break-words whitespace-pre-wrap">{datasheetUploadState.error}</span>
                       </p>
                     )}
                   </div>

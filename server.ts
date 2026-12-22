@@ -725,8 +725,11 @@ async function offloadDataImageIfCloudConfigured(
         '2592000'
       );
       return publicUrl;
-    } catch {
-      // Fall back to keeping the compressed lightweight WebP image if Supabase upload is unavailable
+    } catch (storageErr) {
+      console.warn(
+        '[storage] Échec de l’envoi vers Supabase Storage, repli base64 conservé :',
+        storageErr instanceof Error ? storageErr.message : String(storageErr)
+      );
     }
   }
 
@@ -4222,18 +4225,18 @@ app.post('/api/admin/operations', asyncRoute(async (req: Request, res: Response)
   const admin = await requireAdminPermission(req, res, 'manage_operations');
   if (!admin) return;
   const body = req.body || {};
-  const cleanTitle = sanitizePlainText(body.title, { minLength: 1, maxLength: 160, required: true });
+  const cleanTitle = sanitizePlainText(body.title, { minLength: 1, maxLength: 240, required: true });
   if (!cleanTitle) {
-    return res.status(400).json({ success: false, error: 'Titre de l’opération requis.' });
+    return res.status(400).json({ success: false, error: 'Titre de l’opération requis (max 240 caractères).' });
   }
-  const cleanSector = body.sector !== undefined ? sanitizePlainText(body.sector, { maxLength: 60 }) : undefined;
-  const cleanCategory = body.category !== undefined ? sanitizePlainText(body.category, { maxLength: 80 }) : undefined;
-  const cleanObjective = body.objective !== undefined ? sanitizePlainText(body.objective, { maxLength: 1000, allowNewlines: true }) : undefined;
-  const cleanDescription = body.description !== undefined ? sanitizePlainText(body.description, { maxLength: 2000, allowNewlines: true }) : undefined;
-  const cleanYieldStr = body.yieldStr !== undefined ? sanitizePlainText(body.yieldStr, { maxLength: 80 }) : undefined;
-  const cleanDuration = body.duration !== undefined ? sanitizePlainText(body.duration, { maxLength: 60 }) : undefined;
-  const cleanDistribution = body.distribution !== undefined ? sanitizePlainText(body.distribution, { maxLength: 60 }) : undefined;
-  const cleanConditions = body.conditions !== undefined ? sanitizePlainText(body.conditions, { maxLength: 500, allowNewlines: true }) : undefined;
+  const cleanSector = body.sector !== undefined ? sanitizePlainText(body.sector, { maxLength: 160 }) : undefined;
+  const cleanCategory = body.category !== undefined ? sanitizePlainText(body.category, { maxLength: 160 }) : undefined;
+  const cleanObjective = body.objective !== undefined ? sanitizePlainText(body.objective, { maxLength: 4000, allowNewlines: true }) : undefined;
+  const cleanDescription = body.description !== undefined ? sanitizePlainText(body.description, { maxLength: 12000, allowNewlines: true }) : undefined;
+  const cleanYieldStr = body.yieldStr !== undefined ? sanitizePlainText(body.yieldStr, { maxLength: 160 }) : undefined;
+  const cleanDuration = body.duration !== undefined ? sanitizePlainText(body.duration, { maxLength: 120 }) : undefined;
+  const cleanDistribution = body.distribution !== undefined ? sanitizePlainText(body.distribution, { maxLength: 120 }) : undefined;
+  const cleanConditions = body.conditions !== undefined ? sanitizePlainText(body.conditions, { maxLength: 2000, allowNewlines: true }) : undefined;
   const rawClauseText = typeof body.contractClauseText === 'string'
     ? body.contractClauseText
     : Array.isArray(body.offers) && typeof body.offers[0]?.contractClauseText === 'string'
@@ -4250,11 +4253,11 @@ app.post('/api/admin/operations', asyncRoute(async (req: Request, res: Response)
       ? body.offers[0].contractClausePdfName
       : '';
   const cleanClauseText = rawClauseText
-    ? sanitizePlainText(rawClauseText, { maxLength: 15000, allowNewlines: true })
+    ? sanitizePlainText(rawClauseText, { maxLength: 30000, allowNewlines: true })
     : '';
   const cleanClausePdfUrl = rawClausePdfUrl.trim() ? validateSafeUrlOrPath(rawClausePdfUrl) : '';
   const cleanClausePdfName = rawClausePdfName
-    ? sanitizePlainText(rawClausePdfName, { maxLength: 200 })
+    ? sanitizePlainText(rawClausePdfName, { maxLength: 240 })
     : '';
 
   if (
@@ -4270,7 +4273,22 @@ app.post('/api/admin/operations', asyncRoute(async (req: Request, res: Response)
     cleanClausePdfUrl === null ||
     cleanClausePdfName === null
   ) {
-    return res.status(400).json({ success: false, error: 'Un ou plusieurs champs texte contiennent des caractères non autorisés.' });
+    const invalidOperationFields: string[] = [];
+    if (cleanSector === null) invalidOperationFields.push('secteur');
+    if (cleanCategory === null) invalidOperationFields.push('catégorie');
+    if (cleanObjective === null) invalidOperationFields.push('objectif');
+    if (cleanDescription === null) invalidOperationFields.push('description');
+    if (cleanYieldStr === null) invalidOperationFields.push('rendement');
+    if (cleanDuration === null) invalidOperationFields.push('durée');
+    if (cleanDistribution === null) invalidOperationFields.push('distribution');
+    if (cleanConditions === null) invalidOperationFields.push('conditions');
+    if (cleanClauseText === null) invalidOperationFields.push('clause du contrat');
+    if (cleanClausePdfUrl === null) invalidOperationFields.push('URL PDF du contrat');
+    if (cleanClausePdfName === null) invalidOperationFields.push('nom du PDF du contrat');
+    return res.status(400).json({
+      success: false,
+      error: `Champ(s) invalide(s) ou trop long(s) : ${invalidOperationFields.join(', ')}.`
+    });
   }
 
   if (!hasValidOperationClause({ contractClauseText: cleanClauseText, contractClausePdfUrl: cleanClausePdfUrl })) {
@@ -5090,17 +5108,20 @@ app.post('/api/admin/products', asyncRoute(async (req: Request, res: Response) =
   if (!prod || typeof prod !== 'object' || Array.isArray(prod)) {
     return res.status(400).json({ success: false, error: 'Données produit invalides.' });
   }
-  const rawCleanName = sanitizePlainText(prod.name, { minLength: 1, maxLength: 160, required: true });
+  const rawCleanName = sanitizePlainText(prod.name, { minLength: 1, maxLength: 240, required: true });
   const cleanName = rawCleanName ? formatProductTitleServer(rawCleanName) : null;
   if (!cleanName) {
-    return res.status(400).json({ success: false, error: 'Nom de produit valide requis.' });
+    return res.status(400).json({ success: false, error: 'Nom de produit valide requis (max 240 caractères).' });
   }
   const cleanDescription = prod.description !== undefined
-    ? sanitizePlainText(prod.description, { maxLength: 2000, allowNewlines: true })
+    ? sanitizePlainText(prod.description, { maxLength: 12000, allowNewlines: true })
     : undefined;
   const validatedImage = prod.image !== undefined ? validateSafeUrlOrPath(prod.image, PRODUCT_IMAGE_MAX_LEN) : undefined;
-  if (cleanDescription === null || validatedImage === null) {
-    return res.status(400).json({ success: false, error: 'Description ou URL image produit invalide (image max 80 Ko recommandée).' });
+  if (cleanDescription === null) {
+    return res.status(400).json({ success: false, error: 'Description produit trop longue (max 12 000 caractères).' });
+  }
+  if (validatedImage === null) {
+    return res.status(400).json({ success: false, error: 'URL image produit invalide ou image Base64 trop volumineuse (max 80 Ko recommandée).' });
   }
   const validatedVideo = prod.videoUrl !== undefined ? validateSafeUrlOrPath(prod.videoUrl, 2048) : undefined;
   const validatedYoutube = prod.youtubeUrl !== undefined ? validateSafeUrlOrPath(prod.youtubeUrl, 2048) : undefined;
@@ -5410,10 +5431,16 @@ app.put('/api/admin/products/:id', asyncRoute(async (req: Request, res: Response
     return res.status(400).json({ success: false, error: 'Identifiant ou données produit invalides.' });
   }
   const cleanUpdateName = updateData.name !== undefined
-    ? formatProductTitleServer(sanitizePlainText(updateData.name, { minLength: 1, maxLength: 160, required: true }))
+    ? formatProductTitleServer(sanitizePlainText(updateData.name, { minLength: 1, maxLength: 240, required: true }))
     : undefined;
   if (updateData.name !== undefined && !cleanUpdateName) {
-    return res.status(400).json({ success: false, error: 'Nom de produit invalide.' });
+    return res.status(400).json({ success: false, error: 'Nom de produit valide requis (max 240 caractères).' });
+  }
+  const cleanUpdateDescription = updateData.description !== undefined
+    ? sanitizePlainText(updateData.description, { maxLength: 12000, allowNewlines: true })
+    : undefined;
+  if (cleanUpdateDescription === null) {
+    return res.status(400).json({ success: false, error: 'Description produit trop longue (max 12 000 caractères).' });
   }
   const cleanPrice = updateData.price !== undefined ? validateSafeNonNegativeInt(updateData.price, { max: 500_000_000 }) : undefined;
   if (updateData.price !== undefined && cleanPrice === null) {
@@ -5448,6 +5475,7 @@ app.put('/api/admin/products/:id', asyncRoute(async (req: Request, res: Response
   const normalizedUpdate = {
     ...updateData,
     ...(cleanUpdateName !== undefined ? { name: cleanUpdateName } : {}),
+    ...(cleanUpdateDescription !== undefined ? { description: cleanUpdateDescription } : {}),
     ...(cleanPrice !== undefined && cleanPrice !== null ? { price: cleanPrice } : {}),
     ...(cleanStock !== undefined && cleanStock !== null ? { stock: cleanStock } : {}),
     ...(cleanImage !== undefined && cleanImage !== null ? { image: cleanImage } : {}),
@@ -5692,14 +5720,17 @@ function sanitizeAcademyDomains(raw: unknown): Array<{
   return DEFAULT_ACADEMY_DOMAINS_SERVER.map((def) => {
     const incoming = byId.get(def.id);
     if (!incoming) return def;
-    const label = sanitizePlainText(incoming.label, { maxLength: 60 }) || def.label;
-    const description = sanitizePlainText(incoming.description, { maxLength: 200 }) ?? def.description;
+    const label = sanitizePlainText(incoming.label, { maxLength: 120 }) || def.label;
+    const description =
+      incoming.description !== undefined
+        ? (sanitizePlainText(incoming.description, { maxLength: 600, allowNewlines: true }) ?? '')
+        : def.description;
     const isActive = incoming.isActive !== false;
     const categories = Array.isArray(incoming.categories)
       ? incoming.categories
-          .map((cat) => sanitizePlainText(cat, { maxLength: 80 }))
+          .map((cat) => sanitizePlainText(cat, { maxLength: 120 }))
           .filter((v): v is string => Boolean(v && v.trim()))
-          .slice(0, 24)
+          .slice(0, 60)
       : def.categories;
     return {
       id: def.id,
@@ -5756,11 +5787,12 @@ function normalizeAcademyConfig(raw: unknown, fallbackVideoUrl?: string): Record
     ? (raw as Record<string, unknown>)
     : {};
   const cleanTitle =
-    sanitizePlainText(source.heroTitle, { maxLength: 140 }) ||
+    sanitizePlainText(source.heroTitle, { maxLength: 240 }) ||
     DEFAULT_ACADEMY_CONFIG_SERVER.heroTitle;
   const cleanSubtitle =
-    sanitizePlainText(source.heroSubtitle, { maxLength: 320, allowNewlines: true }) ||
-    DEFAULT_ACADEMY_CONFIG_SERVER.heroSubtitle;
+    source.heroSubtitle !== undefined && source.heroSubtitle !== null
+      ? (sanitizePlainText(source.heroSubtitle, { maxLength: 1000, allowNewlines: true }) ?? '')
+      : DEFAULT_ACADEMY_CONFIG_SERVER.heroSubtitle;
   const rawImage = typeof source.heroImageUrl === 'string' ? source.heroImageUrl.trim() : '';
   const cleanImage = rawImage ? (validateSafeUrlOrPath(rawImage, 120_000) || '') : '';
   const rawAnim = typeof source.heroAnimation === 'string' ? source.heroAnimation : '';
@@ -5768,19 +5800,21 @@ function normalizeAcademyConfig(raw: unknown, fallbackVideoUrl?: string): Record
     ? rawAnim
     : DEFAULT_ACADEMY_CONFIG_SERVER.heroAnimation;
   const cleanCta = sanitizeAcademyButtonConfig(source.heroCta);
-  const rawVideo =
-    typeof source.formationsVideoUrl === 'string' && source.formationsVideoUrl.trim()
-      ? source.formationsVideoUrl.trim()
-      : (fallbackVideoUrl || '');
+  const hasExplicitVideo = Object.prototype.hasOwnProperty.call(source, 'formationsVideoUrl');
+  const rawVideo = hasExplicitVideo
+    ? (typeof source.formationsVideoUrl === 'string' ? source.formationsVideoUrl.trim() : '')
+    : (fallbackVideoUrl || '');
   const cleanVideo = rawVideo && !rawVideo.includes('electromen-hero.mp4')
     ? (validateSafeUrlOrPath(rawVideo, 2048) || '')
     : '';
   const cleanEmptyTitle =
-    sanitizePlainText(source.emptyStateTitle, { maxLength: 140 }) ||
-    DEFAULT_ACADEMY_CONFIG_SERVER.emptyStateTitle;
+    source.emptyStateTitle !== undefined && source.emptyStateTitle !== null
+      ? (sanitizePlainText(source.emptyStateTitle, { maxLength: 240 }) ?? '')
+      : DEFAULT_ACADEMY_CONFIG_SERVER.emptyStateTitle;
   const cleanEmptyMessage =
-    sanitizePlainText(source.emptyStateMessage, { maxLength: 400, allowNewlines: true }) ||
-    DEFAULT_ACADEMY_CONFIG_SERVER.emptyStateMessage;
+    source.emptyStateMessage !== undefined && source.emptyStateMessage !== null
+      ? (sanitizePlainText(source.emptyStateMessage, { maxLength: 1200, allowNewlines: true }) ?? '')
+      : DEFAULT_ACADEMY_CONFIG_SERVER.emptyStateMessage;
 
   return {
     heroTitle: cleanTitle,
@@ -5857,17 +5891,22 @@ app.put('/api/admin/academy-config', asyncRoute(async (req: Request, res: Respon
     return res.status(400).json({ success: false, error: 'Données de configuration Académie invalides.' });
   }
 
-  const cleanTitle = sanitizePlainText(body.heroTitle, { minLength: 1, maxLength: 140, required: true });
+  const cleanTitle = sanitizePlainText(body.heroTitle, { minLength: 1, maxLength: 240, required: true });
   if (!cleanTitle) {
-    return res.status(400).json({ success: false, error: 'Le titre du Hero Académie est obligatoire.' });
+    return res.status(400).json({ success: false, error: 'Le titre du Hero Académie est obligatoire (max 240 caractères).' });
   }
-  const cleanSubtitle = sanitizePlainText(body.heroSubtitle, { maxLength: 320, allowNewlines: true }) ?? '';
+  const cleanSubtitle = body.heroSubtitle !== undefined
+    ? (sanitizePlainText(body.heroSubtitle, { maxLength: 1000, allowNewlines: true }) ?? null)
+    : '';
+  if (cleanSubtitle === null) {
+    return res.status(400).json({ success: false, error: 'Sous-titre du Hero Académie trop long (max 1 000 caractères).' });
+  }
   const rawImageUrl = typeof body.heroImageUrl === 'string' ? body.heroImageUrl.trim() : '';
   const cleanImageUrl = rawImageUrl ? validateSafeUrlOrPath(rawImageUrl, 120_000) : '';
   if (rawImageUrl && cleanImageUrl === null) {
     return res.status(400).json({ success: false, error: 'URL d’image du Hero invalide.' });
   }
-  const rawAnim = typeof body.heroAnimation === 'string' ? body.heroAnimation : 'gold-shimmer';
+  const rawAnim = typeof body.heroAnimation === 'string' ? body.heroAnimation : 'none';
   if (!ACADEMY_HERO_ANIMATIONS.has(rawAnim)) {
     return res.status(400).json({ success: false, error: 'Type d’animation Hero invalide.' });
   }
@@ -5875,8 +5914,9 @@ app.put('/api/admin/academy-config', asyncRoute(async (req: Request, res: Respon
   if (cleanCta === null) {
     return res.status(400).json({ success: false, error: 'Configuration du bouton CTA du Hero invalide.' });
   }
+  const hasVideoField = Object.prototype.hasOwnProperty.call(body, 'formationsVideoUrl');
   const rawVideoUrl = typeof body.formationsVideoUrl === 'string' ? body.formationsVideoUrl.trim() : '';
-  const cleanVideoUrl = rawVideoUrl ? validateSafeUrlOrPath(rawVideoUrl, 2048) : undefined;
+  const cleanVideoUrl = rawVideoUrl ? validateSafeUrlOrPath(rawVideoUrl, 2048) : (hasVideoField ? '' : undefined);
   if (rawVideoUrl && cleanVideoUrl === null) {
     return res.status(400).json({ success: false, error: 'URL de vidéo principale invalide.' });
   }
@@ -5884,19 +5924,21 @@ app.put('/api/admin/academy-config', asyncRoute(async (req: Request, res: Respon
   const config = await loadConfig();
   const existingNormalized = normalizeAcademyConfig(config.academyConfig, config.formationsVideoUrl);
   const nowIso = new Date().toISOString();
-  const nextFormationsVideo = cleanVideoUrl ?? (config.formationsVideoUrl && !config.formationsVideoUrl.includes('electromen-hero.mp4') ? config.formationsVideoUrl : '');
+  const nextFormationsVideo = hasVideoField
+    ? (cleanVideoUrl || '')
+    : (config.formationsVideoUrl && !config.formationsVideoUrl.includes('electromen-hero.mp4') ? config.formationsVideoUrl : '');
   const nextDomains =
     body.domains !== undefined
       ? sanitizeAcademyDomains(body.domains)
       : (existingNormalized.domains as Array<Record<string, unknown>>);
   const nextEmptyTitle =
     body.emptyStateTitle !== undefined
-      ? (sanitizePlainText(body.emptyStateTitle, { maxLength: 140 }) || DEFAULT_ACADEMY_CONFIG_SERVER.emptyStateTitle)
-      : String(existingNormalized.emptyStateTitle || DEFAULT_ACADEMY_CONFIG_SERVER.emptyStateTitle);
+      ? (sanitizePlainText(body.emptyStateTitle, { maxLength: 240 }) ?? '')
+      : String(existingNormalized.emptyStateTitle ?? DEFAULT_ACADEMY_CONFIG_SERVER.emptyStateTitle);
   const nextEmptyMessage =
     body.emptyStateMessage !== undefined
-      ? (sanitizePlainText(body.emptyStateMessage, { maxLength: 400, allowNewlines: true }) || DEFAULT_ACADEMY_CONFIG_SERVER.emptyStateMessage)
-      : String(existingNormalized.emptyStateMessage || DEFAULT_ACADEMY_CONFIG_SERVER.emptyStateMessage);
+      ? (sanitizePlainText(body.emptyStateMessage, { maxLength: 1200, allowNewlines: true }) ?? '')
+      : String(existingNormalized.emptyStateMessage ?? DEFAULT_ACADEMY_CONFIG_SERVER.emptyStateMessage);
 
   const nextAcademyConfig = {
     heroTitle: cleanTitle,
@@ -5912,8 +5954,8 @@ app.put('/api/admin/academy-config', asyncRoute(async (req: Request, res: Respon
     updatedAt: nowIso
   };
   config.academyConfig = nextAcademyConfig;
-  if (cleanVideoUrl) {
-    config.formationsVideoUrl = cleanVideoUrl;
+  if (hasVideoField) {
+    config.formationsVideoUrl = cleanVideoUrl || '';
   }
   await saveConfig(config);
   broadcastDataChanged('academy');
@@ -5952,8 +5994,19 @@ app.get('/api/admin/courses', asyncRoute(async (req: Request, res: Response) => 
   const admin = await requireAdminPermission(req, res, 'manage_courses');
   if (!admin) return;
   applyNoCacheHeaders(res);
-  const courses = await readJson<any[]>(COURSES_FILE, []);
-  res.json({ success: true, courses: sortCoursesByDisplayOrder(courses) });
+  const [courses, config] = await Promise.all([
+    readJson<any[]>(COURSES_FILE, []),
+    readJson<AdminConfig>(CONFIG_FILE, DEFAULT_CONFIG)
+  ]);
+  const deletedCourseIdSet = new Set(
+    Array.isArray(config.deletedCourseIds)
+      ? config.deletedCourseIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+      : []
+  );
+  res.json({
+    success: true,
+    courses: sortCoursesByDisplayOrder(courses).filter((c) => !deletedCourseIdSet.has(String(c?.id || '')))
+  });
 }));
 
 app.post('/api/admin/courses/reorder', asyncRoute(async (req: Request, res: Response) => {
@@ -6039,24 +6092,24 @@ app.post('/api/admin/courses', asyncRoute(async (req: Request, res: Response) =>
     status
   } = req.body || {};
 
-  const cleanTitle = sanitizePlainText(title, { minLength: 1, maxLength: 160, required: true });
+  const cleanTitle = sanitizePlainText(title, { minLength: 1, maxLength: 240, required: true });
   if (!cleanTitle) {
-    return res.status(400).json({ success: false, error: 'Titre de formation obligatoire.' });
+    return res.status(400).json({ success: false, error: 'Titre de formation obligatoire (max 240 caractères).' });
   }
   if (!domain || !['electronique', 'electrotechnique', 'informatique'].includes(domain)) {
     return res.status(400).json({ success: false, error: 'Domaine pédagogique invalide (electronique, electrotechnique ou informatique).' });
   }
-  const cleanCategory = sanitizePlainText(category, { maxLength: 80 }) || '';
-  const cleanSummary = sanitizePlainText(summary, { maxLength: 400, allowNewlines: true }) ?? '';
-  const cleanDescription = sanitizePlainText(description, { maxLength: 4000, allowNewlines: true }) ?? '';
+  const cleanCategory = sanitizePlainText(category, { maxLength: 160 }) || '';
+  const cleanSummary = sanitizePlainText(summary, { maxLength: 1200, allowNewlines: true }) ?? '';
+  const cleanDescription = sanitizePlainText(description, { maxLength: 12000, allowNewlines: true }) ?? '';
   const cleanImageUrl = validateSafeUrlOrPath(imageUrl, 120_000);
   const cleanVideoUrl = validateSafeUrlOrPath(videoUrl, 2048);
   const cleanAccessUrl = validateSafeUrlOrPath(accessUrl, 2048);
   const cleanPdfUrl = pdfUrl ? validateSafeUrlOrPath(pdfUrl, 2048) : '';
-  const cleanPdfTitle = sanitizePlainText(pdfTitle, { maxLength: 140 }) ?? '';
-  const cleanDuration = sanitizePlainText(duration, { maxLength: 60 }) ?? '';
-  const cleanLevel = sanitizePlainText(level, { maxLength: 60 }) ?? '';
-  const cleanCurrency = sanitizePlainText(currency, { maxLength: 16 }) || 'FCFA';
+  const cleanPdfTitle = sanitizePlainText(pdfTitle, { maxLength: 240 }) ?? '';
+  const cleanDuration = sanitizePlainText(duration, { maxLength: 120 }) ?? '';
+  const cleanLevel = sanitizePlainText(level, { maxLength: 120 }) ?? '';
+  const cleanCurrency = sanitizePlainText(currency, { maxLength: 24 }) || 'FCFA';
   const cleanCta = sanitizeAcademyButtonConfig(cta);
   const cleanSyllabus = sanitizeCourseSyllabus(syllabus) ?? [];
   const hasExplicitPrice = price !== undefined && price !== '' && price !== null;
@@ -6152,15 +6205,15 @@ app.put('/api/admin/courses/:id', asyncRoute(async (req: Request, res: Response)
   if (idx === -1) return res.status(404).json({ success: false, error: 'Formation introuvable.' });
 
   const current = courses[idx];
-  const cleanTitle = body.title !== undefined ? sanitizePlainText(body.title, { minLength: 1, maxLength: 160, required: true }) : current.title;
-  const cleanSummary = body.summary !== undefined ? (sanitizePlainText(body.summary, { maxLength: 400, allowNewlines: true }) ?? '') : current.summary;
-  const cleanDescription = body.description !== undefined ? sanitizePlainText(body.description, { maxLength: 4000, allowNewlines: true }) : current.description;
+  const cleanTitle = body.title !== undefined ? sanitizePlainText(body.title, { minLength: 1, maxLength: 240, required: true }) : current.title;
+  const cleanSummary = body.summary !== undefined ? (sanitizePlainText(body.summary, { maxLength: 1200, allowNewlines: true }) ?? '') : current.summary;
+  const cleanDescription = body.description !== undefined ? sanitizePlainText(body.description, { maxLength: 12000, allowNewlines: true }) : current.description;
   const cleanImageUrl = body.imageUrl !== undefined ? validateSafeUrlOrPath(body.imageUrl, 120_000) : current.imageUrl;
   const cleanVideoUrl = body.videoUrl !== undefined ? validateSafeUrlOrPath(body.videoUrl, 2048) : current.videoUrl;
   const cleanAccessUrl = body.accessUrl !== undefined ? validateSafeUrlOrPath(body.accessUrl, 2048) : (current.accessUrl || '');
   const cleanPdfUrl = body.pdfUrl !== undefined ? (body.pdfUrl ? validateSafeUrlOrPath(body.pdfUrl, 2048) : '') : current.pdfUrl;
-  const cleanPdfTitle = body.pdfTitle !== undefined ? (sanitizePlainText(body.pdfTitle, { maxLength: 140 }) ?? '') : current.pdfTitle;
-  const cleanCurrency = body.currency !== undefined ? (sanitizePlainText(body.currency, { maxLength: 16 }) || 'FCFA') : (current.currency || 'FCFA');
+  const cleanPdfTitle = body.pdfTitle !== undefined ? (sanitizePlainText(body.pdfTitle, { maxLength: 240 }) ?? '') : current.pdfTitle;
+  const cleanCurrency = body.currency !== undefined ? (sanitizePlainText(body.currency, { maxLength: 24 }) || 'FCFA') : (current.currency || 'FCFA');
   const cleanCta = body.cta !== undefined ? sanitizeAcademyButtonConfig(body.cta) : undefined;
   const cleanSyllabus = body.syllabus !== undefined ? sanitizeCourseSyllabus(body.syllabus) : null;
   const hasPriceUpdate = body.price !== undefined;
@@ -6210,7 +6263,7 @@ app.put('/api/admin/courses/:id', asyncRoute(async (req: Request, res: Response)
   const updated = {
     ...restCurrent,
     title: cleanTitle,
-    category: body.category !== undefined ? (sanitizePlainText(body.category, { maxLength: 80 }) ?? '') : current.category,
+    category: body.category !== undefined ? (sanitizePlainText(body.category, { maxLength: 160 }) ?? '') : current.category,
     domain: body.domain && ['electronique', 'electrotechnique', 'informatique'].includes(body.domain) ? body.domain : current.domain,
     ...(cleanSummary !== undefined ? { summary: cleanSummary } : {}),
     description: cleanDescription,
@@ -6220,9 +6273,9 @@ app.put('/api/admin/courses/:id', asyncRoute(async (req: Request, res: Response)
     hasAccessUrl: Boolean(cleanAccessUrl),
     ...(cleanPdfUrl !== undefined ? { pdfUrl: cleanPdfUrl || undefined } : {}),
     ...(cleanPdfTitle !== undefined ? { pdfTitle: cleanPdfTitle || undefined } : {}),
-    duration: body.duration !== undefined ? (sanitizePlainText(body.duration, { maxLength: 60 }) ?? current.duration) : current.duration,
+    duration: body.duration !== undefined ? (sanitizePlainText(body.duration, { maxLength: 120 }) ?? '') : current.duration,
     ...(parsedCoursesCount !== undefined ? { coursesCount: parsedCoursesCount, modulesCount: parsedCoursesCount } : {}),
-    level: body.level !== undefined ? (sanitizePlainText(body.level, { maxLength: 60 }) ?? current.level) : current.level,
+    level: body.level !== undefined ? (sanitizePlainText(body.level, { maxLength: 120 }) ?? '') : current.level,
     ...(body.prerequisites !== undefined ? { prerequisites: sanitizeCourseStringList(body.prerequisites, 20, 240) } : {}),
     ...(body.deliverables !== undefined ? { deliverables: sanitizeCourseStringList(body.deliverables, 20, 240) } : {}),
     ...(body.pedagogicalObjectives !== undefined ? { pedagogicalObjectives: sanitizeCourseStringList(body.pedagogicalObjectives, 20, 300) } : {}),
@@ -6671,9 +6724,9 @@ app.post('/api/admin/course-categories', asyncRoute(async (req: Request, res: Re
   const admin = await requireAdminPermission(req, res, 'manage_courses');
   if (!admin) return;
   const { label, name, domain } = req.body || {};
-  const cleanLabel = sanitizePlainText(label ?? name, { minLength: 1, maxLength: 100, required: true });
+  const cleanLabel = sanitizePlainText(label ?? name, { minLength: 1, maxLength: 160, required: true });
   if (!cleanLabel) {
-    return res.status(400).json({ success: false, error: 'Libellé de catégorie obligatoire.' });
+    return res.status(400).json({ success: false, error: 'Libellé de catégorie obligatoire (max 160 caractères).' });
   }
   const cleanDomain = domain ?? 'electronique';
   if (!['electronique', 'electrotechnique', 'informatique'].includes(cleanDomain)) {
@@ -6707,10 +6760,10 @@ app.put('/api/admin/course-categories/:id', asyncRoute(async (req: Request, res:
   if (idx === -1) return res.status(404).json({ success: false, error: 'Catégorie introuvable.' });
 
   const cleanLabel = (label !== undefined || name !== undefined)
-    ? sanitizePlainText(label ?? name, { minLength: 1, maxLength: 100, required: true })
+    ? sanitizePlainText(label ?? name, { minLength: 1, maxLength: 160, required: true })
     : undefined;
   if (cleanLabel === null) {
-    return res.status(400).json({ success: false, error: 'Libellé de catégorie invalide.' });
+    return res.status(400).json({ success: false, error: 'Libellé de catégorie invalide (max 160 caractères).' });
   }
   if (cleanLabel) {
     categories[idx].label = cleanLabel;
@@ -8420,12 +8473,12 @@ app.put('/api/admin/boutiques', asyncRoute(async (req: Request, res: Response) =
         const cleanLogoUrl = validatedLogo ? await offloadDataImageIfCloudConfigured(validatedLogo) : undefined;
         return {
           ...b,
-          name: sanitizePlainText(b.name, { maxLength: 100 }) || 'Boutique',
-          location: sanitizePlainText(b.location, { maxLength: 100 }) || 'Ouagadougou',
-          country: sanitizePlainText(b.country, { maxLength: 100 }) || '',
-          flag: sanitizePlainText(b.flag, { maxLength: 16 }) || '',
-          activities: sanitizePlainText(b.activities, { maxLength: 200 }) || '',
-          ...(cleanLogoUrl ? { logoUrl: cleanLogoUrl } : {})
+          name: sanitizePlainText(b.name, { maxLength: 160 }) || 'Boutique',
+          location: sanitizePlainText(b.location, { maxLength: 160 }) ?? '',
+          country: sanitizePlainText(b.country, { maxLength: 160 }) ?? '',
+          flag: sanitizePlainText(b.flag, { maxLength: 24 }) ?? '',
+          activities: sanitizePlainText(b.activities, { maxLength: 600 }) ?? '',
+          ...(b.logoUrl !== undefined ? { logoUrl: cleanLogoUrl || '' } : {})
         };
       })
   );

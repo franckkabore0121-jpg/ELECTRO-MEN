@@ -104,8 +104,12 @@ describe('offlineCache', () => {
     saveOfflineBoutiques(boutiques);
 
     expect(loadOfflineGroups()?.electronique?.[0].label).toBe('Microcontrôleurs');
-    expect(loadOfflineBoutiques()).toHaveLength(1);
-    expect(loadOfflineBoutiques()[0].id).toBe('b-1');
+    const restoredBoutiques = loadOfflineBoutiques();
+    expect(restoredBoutiques).toHaveLength(1);
+    expect(restoredBoutiques?.[0].id).toBe('b-1');
+
+    saveOfflineBoutiques([]);
+    expect(loadOfflineBoutiques()).toEqual([]);
   });
 
   it('tracks 10-minute catalog cache freshness and invalidation', () => {
@@ -179,7 +183,7 @@ describe('offlineCache', () => {
 
     expect(loadOfflineProducts()).toEqual([]);
     expect(loadOfflineGroups()).toBeNull();
-    expect(loadOfflineBoutiques()).toEqual([]);
+    expect(loadOfflineBoutiques()).toBeNull();
     expect(loadCartItems()).toEqual([]);
   });
 

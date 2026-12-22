@@ -132,13 +132,13 @@ export function loadOfflineGroups(): Partial<Record<DomainKey, CategoryGroup[]>>
 }
 
 export function saveOfflineBoutiques(boutiques: MarketplaceBoutique[]): void {
-  if (!Array.isArray(boutiques) || boutiques.length === 0) return;
+  if (!Array.isArray(boutiques)) return;
   writeStorageJson(OFFLINE_BOUTIQUES_KEY, boutiques);
 }
 
-export function loadOfflineBoutiques(): MarketplaceBoutique[] {
+export function loadOfflineBoutiques(): MarketplaceBoutique[] | null {
   const parsed = readStorageJson<unknown>(OFFLINE_BOUTIQUES_KEY);
-  if (!Array.isArray(parsed)) return [];
+  if (!Array.isArray(parsed)) return null;
   return parsed.filter(
     (item): item is MarketplaceBoutique =>
       Boolean(item && typeof item === 'object' && 'id' in item && 'name' in item)

@@ -2182,11 +2182,104 @@ export async function deleteProductFromSiteSupabase(
       };
     }
 
-    return {
-      deleted: false,
-      alreadyAbsent: true,
-      message: 'Produit déjà absent sur le site officiel'
-    };
+    // Vérifie si le produit existe encore sur siteSupabase (blocage RLS silencieux)
+    const remainingIds: string[] = [];
+    if (targetUuid) {
+      const { data: existingById, error: checkIdError } = await resolvedClient
+        .from('products')
+        .select('id')
+        .eq('id', targetUuid)
+        .maybeSingle();
+      if (checkIdError) {
+        throw formatSiteSupabaseError(
+          'Impossible de vérifier la suppression du produit sur siteSupabase',
+          checkIdError,
+          { operation: 'delete' }
+        );
+      }
+      if (existingById?.id) {
+        remainingIds.push(String(existingById.id));
+      }
+    }
+    if (remainingIds.length === 0 && validSkuCandidate) {
+      const { data: existingBySku, error: checkSkuError } = await resolvedClient
+        .from('products')
+        .select('id')
+        .eq('sku', validSkuCandidate)
+        .limit(5);
+      if (checkSkuError) {
+        throw formatSiteSupabaseError(
+          'Impossible de vérifier la suppression du produit par SKU sur siteSupabase',
+          checkSkuError,
+          { operation: 'delete' }
+        );
+      }
+      if (Array.isArray(existingBySku)) {
+        for (const row of existingBySku) {
+          if (row && typeof row === 'object' && 'id' in row && row.id) {
+            remainingIds.push(String(row.id));
+          }
+        }
+      }
+    }
+
+    if (remainingIds.length === 0) {
+      return {
+        deleted: false,
+        alreadyAbsent: true,
+        message: 'Produit déjà absent sur le site officiel'
+      };
+    }
+
+    // Repli soft-delete persistant si la politique DELETE est restreinte par RLS
+    const softErrors: string[] = [];
+    let softDeletedAny = false;
+    for (const remainingId of remainingIds) {
+      const softAttempt = await resolvedClient
+        .from('products')
+        .update({
+          is_deleted: true,
+          deleted_at: new Date().toISOString(),
+          is_active: false
+        })
+        .eq('id', remainingId)
+        .select('id');
+      if (!softAttempt.error && Array.isArray(softAttempt.data) && softAttempt.data.length > 0) {
+        softDeletedAny = true;
+        continue;
+      }
+      if (softAttempt.error && isMissingSchemaError(softAttempt.error)) {
+        const legacySoft = await resolvedClient
+          .from('products')
+          .update({ is_active: false })
+          .eq('id', remainingId)
+          .select('id');
+        if (!legacySoft.error && Array.isArray(legacySoft.data) && legacySoft.data.length > 0) {
+          softDeletedAny = true;
+          continue;
+        }
+        if (legacySoft.error) {
+          softErrors.push(legacySoft.error.message || String(legacySoft.error));
+        }
+      } else if (softAttempt.error) {
+        softErrors.push(softAttempt.error.message || String(softAttempt.error));
+      }
+    }
+
+    if (softDeletedAny) {
+      return {
+        deleted: true,
+        alreadyAbsent: false,
+        deletedBy: 'id',
+        message: 'Produit masqué/archivé sur le site officiel (soft-delete persistant).'
+      };
+    }
+
+    const detail = softErrors.length > 0 ? ` Détail Supabase : ${softErrors.join(' | ')}` : '';
+    throw new SiteSupabaseError(
+      `Suppression refusée par le site officiel (RLS) : le produit « ${remainingIds[0]} » est toujours présent sur siteSupabase.${detail}`,
+      { code: '403' }
+    );
   } catch (err) {
     if (err instanceof SiteSupabaseError) {
       throw err;
@@ -2295,15 +2388,15 @@ export function toSiteSupabaseBoutiquePayload(boutique: MarketplaceBoutique): Re
     name: boutique.name,
     category: boutique.category,
     categoryLabel: boutique.categoryLabel,
-    location: boutique.location || 'Ouagadougou',
-    country: boutique.country || '',
-    countryCode: boutique.countryCode || '',
-    flag: boutique.flag || '',
-    activities: boutique.activities || '',
+    location: boutique.location || '',
+    country: boutique.country ?? '',
+    countryCode: boutique.countryCode ?? '',
+    flag: boutique.flag ?? '',
+    activities: boutique.activities ?? '',
     tabId: boutique.tabId,
     status: boutique.status === 'Inactif' ? 'Inactif' : 'Actif',
-    logoUrl: boutique.logoUrl || null,
-    phone: boutique.phone || null,
+    logoUrl: boutique.logoUrl ? boutique.logoUrl : null,
+    phone: boutique.phone ? boutique.phone : null,
     updatedAt: new Date().toISOString()
   };
 }
@@ -2391,11 +2484,18 @@ export async function saveBoutiqueToSiteSupabase(
   client: SupabaseClient | null = siteSupabase
 ): Promise<MarketplaceBoutique> {
   const resolvedClient = assertSiteClient(client);
-  const payload = cleanPayloadForSite(toSiteSupabaseBoutiquePayload(boutique));
+  const rawPayload = toSiteSupabaseBoutiquePayload(boutique);
+  const payload = cleanPayloadForSite(rawPayload);
+  // Conserve les champs texte explicitement effacés (sinon cleanPayloadForSite les ignore)
+  for (const key of ['location', 'country', 'countryCode', 'flag', 'activities'] as const) {
+    if (rawPayload[key] === '') {
+      payload[key] = '';
+    }
+  }
   try {
     const { data, error } = await resolvedClient
       .from('boutiques')
-      .upsert(cleanPayloadForSite(payload), { onConflict: 'id' })
+      .upsert(payload, { onConflict: 'id' })
       .select()
       .maybeSingle();
 
@@ -2426,11 +2526,28 @@ export async function deleteBoutiqueFromSiteSupabase(
       .eq('id', boutiqueId)
       .select('id');
     if (error) {
-      throw formatSiteSupabaseError('Erreur suppression boutique sur le site officiel (siteSupabase)', error);
+      throw formatSiteSupabaseError('Erreur suppression boutique sur le site officiel (siteSupabase)', error, {
+        operation: 'delete'
+      });
     }
     if (!Array.isArray(deletedRows) || deletedRows.length === 0) {
+      const { data: existingRow, error: checkError } = await resolvedClient
+        .from('boutiques')
+        .select('id')
+        .eq('id', boutiqueId)
+        .maybeSingle();
+      if (checkError) {
+        throw formatSiteSupabaseError(
+          'Impossible de vérifier la suppression de la boutique sur siteSupabase',
+          checkError,
+          { operation: 'delete' }
+        );
+      }
+      if (!existingRow) {
+        return;
+      }
       throw new SiteSupabaseError(
-        `Suppression refusée par le site officiel (403/404) : boutique « ${boutiqueId} » non supprimée.`,
+        `Suppression refusée par le site officiel (RLS) : boutique « ${boutiqueId} » toujours présente sur siteSupabase.`,
         { code: '403' }
       );
     }
@@ -2449,24 +2566,24 @@ export function toSiteSupabaseCoursePayload(course: Course): Record<string, unkn
   return {
     id: course.id,
     title: course.title,
-    category: course.category || '',
+    category: course.category ?? '',
     domain: course.domain,
-    level: course.level ?? null,
-    duration: course.duration ?? null,
+    level: course.level ? course.level : null,
+    duration: course.duration ? course.duration : null,
     coursesCount: course.coursesCount ?? course.modulesCount ?? null,
     modulesCount: course.modulesCount ?? course.coursesCount ?? null,
     rating: course.rating ?? null,
     price: typeof course.price === 'number' ? course.price : 0,
     isFree: Boolean(course.isFree || course.price === 0),
-    badge: course.badge ?? null,
-    description: course.description || '',
-    instructor: course.instructor ?? null,
-    imageUrl: course.imageUrl ?? null,
+    badge: course.badge ? course.badge : null,
+    description: course.description ?? '',
+    instructor: course.instructor ? course.instructor : null,
+    imageUrl: course.imageUrl ? course.imageUrl : null,
     videoUrl: course.videoUrl ?? course.promoVideoUrl ?? null,
-    accessUrl: course.accessUrl ?? null,
+    accessUrl: course.accessUrl ? course.accessUrl : null,
     hasAccessUrl: Boolean(course.accessUrl || course.hasAccessUrl),
-    pdfUrl: course.pdfUrl ?? null,
-    pdfTitle: course.pdfTitle ?? null,
+    pdfUrl: course.pdfUrl ? course.pdfUrl : null,
+    pdfTitle: course.pdfTitle ? course.pdfTitle : null,
     syllabus: Array.isArray(course.syllabus) ? course.syllabus : [],
     status: course.status || 'published',
     isPublished: !isDraft && course.isPublished !== false,
@@ -2648,12 +2765,12 @@ export async function fetchAcademySettingsFromSiteSupabase(
           : undefined,
       domains: rawDomains,
       emptyStateTitle:
-        typeof row.empty_state_title === 'string' && row.empty_state_title.trim()
-          ? row.empty_state_title.trim()
+        typeof row.empty_state_title === 'string'
+          ? row.empty_state_title
           : DEFAULT_ACADEMY_CONFIG.emptyStateTitle,
       emptyStateMessage:
-        typeof row.empty_state_message === 'string' && row.empty_state_message.trim()
-          ? row.empty_state_message.trim()
+        typeof row.empty_state_message === 'string'
+          ? row.empty_state_message
           : DEFAULT_ACADEMY_CONFIG.emptyStateMessage,
       updatedBy: typeof row.updated_by === 'string' ? row.updated_by : undefined,
       updatedAt: typeof row.updated_at === 'string' ? row.updated_at : undefined
@@ -2670,29 +2787,38 @@ export async function saveAcademySettingsToSiteSupabase(
   client: SupabaseClient | null = siteSupabase
 ): Promise<{ synced: boolean; missingTable?: boolean; config?: AcademyConfig }> {
   if (!client) return { synced: false };
-  const payload = cleanPayloadForSite({
+  const payload: Record<string, unknown> = {
     id: 'default',
-    hero_title: config.heroTitle || DEFAULT_ACADEMY_CONFIG.heroTitle,
-    hero_subtitle: config.heroSubtitle ?? DEFAULT_ACADEMY_CONFIG.heroSubtitle,
-    hero_image_url: config.heroImageUrl || null,
-    hero_animation: config.heroAnimation || 'gold-shimmer',
+    hero_title: typeof config.heroTitle === 'string' ? config.heroTitle.trim() : DEFAULT_ACADEMY_CONFIG.heroTitle,
+    hero_subtitle: typeof config.heroSubtitle === 'string' ? config.heroSubtitle : '',
+    hero_image_url: config.heroImageUrl && config.heroImageUrl.trim() ? config.heroImageUrl.trim() : null,
+    hero_animation: config.heroAnimation || 'none',
     hero_cta: config.heroCta || DEFAULT_ACADEMY_CONFIG.heroCta,
-    formations_video_url: config.formationsVideoUrl || null,
+    formations_video_url:
+      config.formationsVideoUrl && config.formationsVideoUrl.trim() ? config.formationsVideoUrl.trim() : null,
     domains: Array.isArray(config.domains) ? config.domains : DEFAULT_ACADEMY_DOMAINS,
-    empty_state_title: config.emptyStateTitle || DEFAULT_ACADEMY_CONFIG.emptyStateTitle,
-    empty_state_message: config.emptyStateMessage || DEFAULT_ACADEMY_CONFIG.emptyStateMessage,
+    empty_state_title: typeof config.emptyStateTitle === 'string' ? config.emptyStateTitle : '',
+    empty_state_message: typeof config.emptyStateMessage === 'string' ? config.emptyStateMessage : '',
     updated_by: config.updatedBy || null,
     updated_at: config.updatedAt || new Date().toISOString()
-  });
+  };
   try {
-    const { error } = await client
+    const { data, error } = await client
       .from('academy_settings')
-      .upsert(payload, { onConflict: 'id' });
+      .upsert(payload, { onConflict: 'id' })
+      .select('id')
+      .maybeSingle();
     if (error) {
       if (isMissingSchemaError(error)) {
         return { synced: false, missingTable: true };
       }
       throw formatSiteSupabaseError('Erreur sauvegarde configuration Académie sur siteSupabase', error);
+    }
+    if (!data) {
+      throw new SiteSupabaseError(
+        'Sauvegarde academy_settings non confirmée par Supabase (aucune ligne retournée — vérifiez les droits RLS).',
+        { code: '403' }
+      );
     }
     return { synced: true, config };
   } catch (err) {
@@ -2709,10 +2835,18 @@ export async function saveCourseToSiteSupabase(
   client: SupabaseClient | null = siteSupabase
 ): Promise<Course> {
   const resolvedClient = assertSiteClient(client);
-  const basePayload = cleanPayloadForSite(toSiteSupabaseCoursePayload(course));
-  const extendedPayload = cleanPayloadForSite({
+  const rawBase = toSiteSupabaseCoursePayload(course);
+  const basePayload = cleanPayloadForSite(rawBase);
+  // Conserve les champs explicitement effacés (category, description) afin qu'ils soient bien mis à jour en base
+  if (typeof course.category === 'string') {
+    basePayload.category = course.category;
+  }
+  if (typeof course.description === 'string') {
+    basePayload.description = course.description;
+  }
+  const extendedPayload: Record<string, unknown> = {
     ...basePayload,
-    summary: course.summary ?? null,
+    summary: typeof course.summary === 'string' ? (course.summary.trim() ? course.summary : null) : null,
     currency: course.currency || 'FCFA',
     prerequisites: Array.isArray(course.prerequisites) ? course.prerequisites : [],
     deliverables: Array.isArray(course.deliverables) ? course.deliverables : [],
@@ -2721,7 +2855,7 @@ export async function saveCourseToSiteSupabase(
     is_active: course.isActive !== false,
     updated_by: course.updatedBy ?? null,
     updated_at: course.updatedAt || new Date().toISOString()
-  });
+  };
   try {
     const firstAttempt = await resolvedClient
       .from('courses')
@@ -2792,11 +2926,20 @@ export async function deleteCourseFromSiteSupabase(
       .eq('id', courseId)
       .maybeSingle();
 
-    if (!checkError && !existingRow) {
+    if (checkError) {
+      throw formatSiteSupabaseError(
+        'Impossible de vérifier la suppression de la formation sur siteSupabase',
+        checkError,
+        { operation: 'delete' }
+      );
+    }
+
+    if (!existingRow) {
       return { alreadyAbsent: true };
     }
 
     // Repli soft-delete persistant si la politique DELETE est restreinte
+    const softErrors: string[] = [];
     const softAttempt = await resolvedClient
       .from('courses')
       .update({
@@ -2822,10 +2965,16 @@ export async function deleteCourseFromSiteSupabase(
       if (!legacySoft.error && Array.isArray(legacySoft.data) && legacySoft.data.length > 0) {
         return { softDeleted: true };
       }
+      if (legacySoft.error) {
+        softErrors.push(legacySoft.error.message || String(legacySoft.error));
+      }
+    } else if (softAttempt.error) {
+      softErrors.push(softAttempt.error.message || String(softAttempt.error));
     }
 
+    const detail = softErrors.length > 0 ? ` Détail Supabase : ${softErrors.join(' | ')}` : '';
     throw new SiteSupabaseError(
-      `Suppression refusée par le site officiel (RLS) : formation « ${courseId} » toujours présente sur siteSupabase.`,
+      `Suppression refusée par le site officiel (RLS) : formation « ${courseId} » toujours présente sur siteSupabase.${detail}`,
       { code: '403' }
     );
   } catch (err) {
