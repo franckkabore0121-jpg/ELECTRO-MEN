@@ -44,6 +44,9 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # Évite que l'action bloque sur une mise à jour/vérification cassée de cmdline-tools
+          packages: "platform-tools;platforms;android-35;build-tools;35.0.0"
 
       - name: Sync Capacitor Android
         run: |
