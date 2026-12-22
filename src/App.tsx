@@ -112,6 +112,11 @@ import {
   syncProductToSiteSupabase
 } from './utils/siteSupabase.ts';
 import {
+  mergeAcademyConfigByRecency,
+  type AcademySaveOptions,
+  type AcademySaveResult
+} from './utils/academyPersistence.ts';
+import {
   NO_CACHE_FETCH_INIT,
   normalizeClientProduct,
   withNoCacheParam
@@ -415,7 +420,11 @@ export default function App() {
     const cachedConfig = loadOfflineConfig();
     if (cachedConfig) {
       if (cachedConfig.heroVideoUrl) setHeroVideoUrl(cachedConfig.heroVideoUrl);
-      if (cachedConfig.academyConfig) setAcademyConfig((prev) => ({ ...prev, ...cachedConfig.academyConfig }));
+      if (cachedConfig.academyConfig) {
+        setAcademyConfig((prev) =>
+          mergeAcademyConfigByRecency(prev, cachedConfig.academyConfig, { source: 'bootstrap' })
+        );
+      }
       if (typeof cachedConfig.isMaintenanceMode === 'boolean') setIsMaintenanceMode(cachedConfig.isMaintenanceMode);
       if (typeof cachedConfig.isInvestorChatOpen === 'boolean') setIsInvestorChatOpen(cachedConfig.isInvestorChatOpen);
       if (typeof cachedConfig.isInvestmentsOpen === 'boolean') setIsInvestmentsOpen(cachedConfig.isInvestmentsOpen);
@@ -431,6 +440,8 @@ export default function App() {
   }, [applyServerGroups]);
 
   const catalogMountedRef = useRef<boolean>(true);
+  const isSavingAcademyRef = useRef<boolean>(false);
+  const lastAcademySyncErrorRef = useRef<string | null>(null);
   useEffect(() => {
     catalogMountedRef.current = true;
     return () => {
@@ -460,8 +471,19 @@ export default function App() {
           setHeroVideoUrl(rawHeroVideo);
         }
       }
-      if (configData.academyConfig && typeof configData.academyConfig === 'object') {
-        setAcademyConfig({ ...DEFAULT_ACADEMY_CONFIG, ...configData.academyConfig });
+      let nextMergedAcademy: AcademyConfig | undefined;
+      if (
+        !isSavingAcademyRef.current &&
+        configData.academyConfig &&
+        typeof configData.academyConfig === 'object'
+      ) {
+        setAcademyConfig((prev) => {
+          const merged = mergeAcademyConfigByRecency(prev, configData.academyConfig, {
+            source: 'bootstrap'
+          });
+          nextMergedAcademy = merged;
+          return merged;
+        });
       }
       if (configData.customAdminUrl) setAdminCustomUrl(configData.customAdminUrl);
       if (typeof configData.adminUrlVersion === 'number') {
@@ -487,12 +509,20 @@ export default function App() {
         setMarketplaceBoutiques(normalizedBoutiques);
         saveOfflineBoutiques(normalizedBoutiques);
       }
+      const prevOfflineCfg = loadOfflineConfig() || {};
       saveOfflineConfig({
-        heroVideoUrl: configData.heroVideoUrl,
-        academyConfig: configData.academyConfig,
-        isMaintenanceMode: configData.isMaintenanceMode,
-        isInvestorChatOpen: configData.isInvestorChatOpen,
-        isInvestmentsOpen: configData.isInvestmentsOpen
+        ...prevOfflineCfg,
+        ...(configData.heroVideoUrl !== undefined ? { heroVideoUrl: configData.heroVideoUrl } : {}),
+        ...(nextMergedAcademy ? { academyConfig: nextMergedAcademy } : {}),
+        ...(typeof configData.isMaintenanceMode === 'boolean'
+          ? { isMaintenanceMode: configData.isMaintenanceMode }
+          : {}),
+        ...(typeof configData.isInvestorChatOpen === 'boolean'
+          ? { isInvestorChatOpen: configData.isInvestorChatOpen }
+          : {}),
+        ...(typeof configData.isInvestmentsOpen === 'boolean'
+          ? { isInvestmentsOpen: configData.isInvestmentsOpen }
+          : {})
       });
       if (typeof configData.needsAdminSetup === 'boolean') {
         setNeedsAdminSetup(configData.needsAdminSetup);
@@ -1046,13 +1076,45 @@ export default function App() {
     let active = true;
     const syncAcademyLive = async () => {
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      if (isSavingAcademyRef.current) return;
       try {
+        let siteReadError: unknown = null;
         const [coursesRes, configRes, siteSettings] = await Promise.all([
           fetch(withNoCacheParam('/api/courses'), NO_CACHE_FETCH_INIT).catch(() => null),
           fetch(withNoCacheParam('/api/academy-config'), NO_CACHE_FETCH_INIT).catch(() => null),
-          siteSupabaseConfigured ? fetchAcademySettingsFromSiteSupabase().catch(() => null) : Promise.resolve(null)
+          siteSupabaseConfigured
+            ? fetchAcademySettingsFromSiteSupabase().catch((err) => {
+                siteReadError = err;
+                return null;
+              })
+            : Promise.resolve(null)
         ]);
-        if (!active) return;
+        if (!active || isSavingAcademyRef.current) return;
+
+        if (siteReadError && currentTab === 'admin') {
+          const code =
+            siteReadError instanceof SiteSupabaseError && siteReadError.code
+              ? siteReadError.code
+              : 'SUPABASE_READ_ERROR';
+          const message =
+            siteReadError instanceof Error
+              ? siteReadError.message
+              : 'Erreur de lecture de public.academy_settings.';
+          const sig = `${code}:${message}`;
+          if (lastAcademySyncErrorRef.current !== sig) {
+            lastAcademySyncErrorRef.current = sig;
+            setSyncToast({
+              kind: 'warning',
+              action: 'Synchronisation Académie',
+              target: 'public.academy_settings (Supabase)',
+              code,
+              message
+            });
+          }
+        } else if (!siteReadError && siteSupabaseConfigured) {
+          lastAcademySyncErrorRef.current = null;
+        }
+
         if (coursesRes && coursesRes.ok) {
           const data = await coursesRes.json().catch(() => null);
           if (data && Array.isArray(data.courses)) {
@@ -1068,28 +1130,26 @@ export default function App() {
             apiConfig = { ...DEFAULT_ACADEMY_CONFIG, ...data.academyConfig };
           }
         }
-        let chosen: AcademyConfig | null = apiConfig;
-        if (siteSettings) {
-          if (!apiConfig) {
-            chosen = { ...DEFAULT_ACADEMY_CONFIG, ...siteSettings };
-          } else {
-            const apiTs = apiConfig.updatedAt ? Date.parse(apiConfig.updatedAt) : 0;
-            const siteTs = siteSettings.updatedAt ? Date.parse(siteSettings.updatedAt) : 0;
-            if (Number.isFinite(siteTs) && siteTs > (Number.isFinite(apiTs) ? apiTs : 0)) {
-              chosen = { ...DEFAULT_ACADEMY_CONFIG, ...apiConfig, ...siteSettings };
+        if (apiConfig || siteSettings) {
+          setAcademyConfig((prev) => {
+            if (isSavingAcademyRef.current) return prev;
+            let next = prev;
+            if (apiConfig) {
+              next = mergeAcademyConfigByRecency(next, apiConfig, { source: 'poll' });
             }
-          }
-        }
-        if (chosen) {
-          setAcademyConfig(chosen);
-          const prevCfg = loadOfflineConfig() || {};
-          saveOfflineConfig({
-            ...prevCfg,
-            academyConfig: chosen
+            if (siteSettings) {
+              next = mergeAcademyConfigByRecency(next, siteSettings, { source: 'poll' });
+            }
+            const prevCfg = loadOfflineConfig() || {};
+            saveOfflineConfig({
+              ...prevCfg,
+              academyConfig: next
+            });
+            return next;
           });
         }
       } catch {
-        // Silent fallback to cached Academy data
+        // Ignore transient offline errors; explicit Supabase errors surfaced above
       }
     };
     void syncAcademyLive();
@@ -1195,13 +1255,16 @@ export default function App() {
       },
       onAcademySettingsChange: () => {
         schedule('academy_settings', () => {
+          if (isSavingAcademyRef.current) return;
           void fetchAcademySettingsFromSiteSupabase()
             .then((cfg) => {
-              if (!active || !cfg) return;
-              const merged = { ...DEFAULT_ACADEMY_CONFIG, ...cfg };
-              setAcademyConfig(merged);
-              const prevCfg = loadOfflineConfig() || {};
-              saveOfflineConfig({ ...prevCfg, academyConfig: merged });
+              if (!active || !cfg || isSavingAcademyRef.current) return;
+              setAcademyConfig((prev) => {
+                const merged = mergeAcademyConfigByRecency(prev, cfg, { source: 'realtime' });
+                const prevCfg = loadOfflineConfig() || {};
+                saveOfflineConfig({ ...prevCfg, academyConfig: merged });
+                return merged;
+              });
             })
             .catch(() => {});
         });
@@ -3446,54 +3509,151 @@ export default function App() {
   };
 
   const handleAdminSaveAcademyConfig = async (
-    nextConfig: AcademyConfig
-  ): Promise<{ siteSynced?: boolean; missingSiteTable?: boolean; siteError?: string }> => {
+    nextConfig: AcademyConfig,
+    options?: AcademySaveOptions
+  ): Promise<AcademySaveResult> => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       throw new Error('Connexion Internet requise pour enregistrer la page Académie.');
     }
-    const res = await fetch('/api/admin/academy-config', {
-      method: 'PUT',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(nextConfig)
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.success) {
-      throw new Error(data.error || `Erreur lors de la sauvegarde de la page Académie (HTTP ${res.status}).`);
-    }
-    const saved: AcademyConfig = {
-      ...DEFAULT_ACADEMY_CONFIG,
-      ...(data.academyConfig || nextConfig)
-    };
-    setAcademyConfig(saved);
-    const prevCfg = loadOfflineConfig() || {};
-    saveOfflineConfig({
-      ...prevCfg,
-      academyConfig: saved
-    });
-    invalidateCatalogCache();
+    const allowClearHeroImage = options?.clearHeroImage === true;
+    const expectedHeroImageUrl = allowClearHeroImage
+      ? ''
+      : typeof nextConfig.heroImageUrl === 'string'
+      ? nextConfig.heroImageUrl.trim()
+      : '';
 
-    // Sync non destructive vers la table Supabase academy_settings du site officiel si configurée
-    if (siteSupabaseConfigured) {
-      try {
-        const siteRes = await saveAcademySettingsToSiteSupabase(saved);
-        return { siteSynced: siteRes.synced, missingSiteTable: siteRes.missingTable };
-      } catch (err) {
-        const code = err instanceof SiteSupabaseError && err.code ? err.code : 'SUPABASE_UPSERT_ERROR';
-        const rawErr =
-          err instanceof Error ? err.message : 'Erreur inconnue lors de la synchronisation academy_settings.';
-        const siteError = `[${code}] ${rawErr}`;
+    isSavingAcademyRef.current = true;
+    try {
+      const res = await fetch('/api/admin/academy-config', {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...nextConfig,
+          clearHeroImage: allowClearHeroImage
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        const code = typeof data.code === 'string' ? data.code : `HTTP_${res.status}`;
+        const errMsg =
+          data.error || `Erreur lors de la sauvegarde de la page Académie (HTTP ${res.status}).`;
         setSyncToast({
           kind: 'error',
-          action: 'Sauvegarde paramètres Académie',
-          target: 'public.academy_settings (Supabase)',
+          action: 'Sauvegarde page Académie',
+          target: 'PUT /api/admin/academy-config',
           code,
-          message: `Enregistré en local, mais échec Supabase : ${rawErr}`
+          message: errMsg
         });
-        return { siteSynced: false, siteError };
+        throw new Error(`[${code}] ${errMsg}`);
       }
+      const saved: AcademyConfig = mergeAcademyConfigByRecency(
+        academyConfig,
+        data.academyConfig || nextConfig,
+        { source: 'save', allowClearHeroImage }
+      );
+      const serverHeroImage = typeof saved.heroImageUrl === 'string' ? saved.heroImageUrl.trim() : '';
+      if (expectedHeroImageUrl && serverHeroImage !== expectedHeroImageUrl) {
+        const mismatchErr = `L’API a retourné une image Hero différente de celle envoyée (attendu : ${expectedHeroImageUrl}, reçu : ${serverHeroImage || 'vide'}).`;
+        setSyncToast({
+          kind: 'error',
+          action: 'Vérification page Académie',
+          target: 'PUT /api/admin/academy-config',
+          code: 'PERSISTENCE_MISMATCH',
+          message: mismatchErr
+        });
+        throw new Error(mismatchErr);
+      }
+
+      setAcademyConfig(saved);
+      const prevCfg = loadOfflineConfig() || {};
+      saveOfflineConfig({
+        ...prevCfg,
+        academyConfig: saved
+      });
+      invalidateCatalogCache();
+
+      // Cycle strict : UPSERT Supabase -> retour ligne -> relecture contrôlée
+      if (siteSupabaseConfigured) {
+        try {
+          const siteRes = await saveAcademySettingsToSiteSupabase(saved);
+          if (!siteRes.synced) {
+            return {
+              siteSynced: false,
+              missingSiteTable: siteRes.missingTable,
+              savedConfig: saved,
+              verifiedHeroImageUrl: saved.heroImageUrl || ''
+            };
+          }
+          // Relecture contrôlée depuis Supabase pour confirmer que l'affiche n'a pas été effacée
+          const reread = await fetchAcademySettingsFromSiteSupabase();
+          const verifiedConfig = reread
+            ? mergeAcademyConfigByRecency(saved, reread, {
+                source: 'save',
+                allowClearHeroImage
+              })
+            : siteRes.config || saved;
+          const rereadHeroImage =
+            reread && typeof reread.heroImageUrl === 'string' ? reread.heroImageUrl.trim() : '';
+          if (reread && expectedHeroImageUrl && rereadHeroImage !== expectedHeroImageUrl) {
+            const siteError = `[PERSISTENCE_MISMATCH] Après relecture de public.academy_settings, hero_image_url vaut « ${rereadHeroImage || 'vide'} » au lieu de « ${expectedHeroImageUrl} ».`;
+            setSyncToast({
+              kind: 'error',
+              action: 'Vérification Supabase Académie',
+              target: 'public.academy_settings (Supabase)',
+              code: 'PERSISTENCE_MISMATCH',
+              message: siteError
+            });
+            return {
+              siteSynced: false,
+              siteError,
+              savedConfig: saved,
+              verifiedHeroImageUrl: rereadHeroImage
+            };
+          }
+          setAcademyConfig(verifiedConfig);
+          const nextPrevCfg = loadOfflineConfig() || {};
+          saveOfflineConfig({
+            ...nextPrevCfg,
+            academyConfig: verifiedConfig
+          });
+          lastAcademySyncErrorRef.current = null;
+          return {
+            siteSynced: true,
+            savedConfig: verifiedConfig,
+            verifiedHeroImageUrl: verifiedConfig.heroImageUrl || ''
+          };
+        } catch (err) {
+          const code =
+            err instanceof SiteSupabaseError && err.code ? err.code : 'SUPABASE_UPSERT_ERROR';
+          const rawErr =
+            err instanceof Error
+              ? err.message
+              : 'Erreur inconnue lors de la synchronisation academy_settings.';
+          const siteError = `[${code}] ${rawErr}`;
+          setSyncToast({
+            kind: 'error',
+            action: 'Sauvegarde paramètres Académie',
+            target: 'public.academy_settings (Supabase)',
+            code,
+            message: `Enregistré sur le serveur API, mais échec Supabase : ${rawErr}`
+          });
+          return {
+            siteSynced: false,
+            siteError,
+            savedConfig: saved,
+            verifiedHeroImageUrl: saved.heroImageUrl || ''
+          };
+        }
+      }
+      return {
+        siteSynced: false,
+        savedConfig: saved,
+        verifiedHeroImageUrl: saved.heroImageUrl || ''
+      };
+    } finally {
+      isSavingAcademyRef.current = false;
     }
-    return { siteSynced: false };
   };
 
   const handleAdminUpdateCourseStatus = async (

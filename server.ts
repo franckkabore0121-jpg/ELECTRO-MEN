@@ -5894,6 +5894,8 @@ app.put('/api/admin/academy-config', asyncRoute(async (req: Request, res: Respon
   if (cleanSubtitle === null) {
     return res.status(400).json({ success: false, error: 'Sous-titre du Hero Académie trop long (max 1 000 caractères).' });
   }
+  const hasHeroImageField = Object.prototype.hasOwnProperty.call(body, 'heroImageUrl');
+  const clearHeroImage = body.clearHeroImage === true;
   const rawImageUrl = typeof body.heroImageUrl === 'string' ? body.heroImageUrl.trim() : '';
   const cleanImageUrl = rawImageUrl ? validateSafeUrlOrPath(rawImageUrl, 120_000) : '';
   if (rawImageUrl && cleanImageUrl === null) {
@@ -5916,6 +5918,14 @@ app.put('/api/admin/academy-config', asyncRoute(async (req: Request, res: Respon
 
   const config = await loadConfig();
   const existingNormalized = normalizeAcademyConfig(config.academyConfig, config.formationsVideoUrl);
+  const existingHeroImage = typeof existingNormalized.heroImageUrl === 'string'
+    ? existingNormalized.heroImageUrl.trim()
+    : '';
+  const resolvedHeroImageUrl = clearHeroImage
+    ? ''
+    : hasHeroImageField && cleanImageUrl
+    ? cleanImageUrl
+    : existingHeroImage;
   const nowIso = new Date().toISOString();
   const nextFormationsVideo = hasVideoField
     ? (cleanVideoUrl || '')
@@ -5936,7 +5946,7 @@ app.put('/api/admin/academy-config', asyncRoute(async (req: Request, res: Respon
   const nextAcademyConfig = {
     heroTitle: cleanTitle,
     heroSubtitle: cleanSubtitle,
-    heroImageUrl: cleanImageUrl || '',
+    heroImageUrl: resolvedHeroImageUrl,
     heroAnimation: rawAnim,
     heroCta: cleanCta || DEFAULT_ACADEMY_CONFIG_SERVER.heroCta,
     formationsVideoUrl: nextFormationsVideo,
@@ -5951,17 +5961,35 @@ app.put('/api/admin/academy-config', asyncRoute(async (req: Request, res: Respon
     config.formationsVideoUrl = cleanVideoUrl || '';
   }
   await saveConfig(config);
+
+  // Relecture contrôlée immédiate pour garantir que l'enregistrement a réellement persisté
+  const rereadConfig = await loadConfig();
+  const verifiedAcademyConfig = normalizeAcademyConfig(
+    rereadConfig.academyConfig,
+    rereadConfig.formationsVideoUrl
+  );
+  const verifiedHeroImage = typeof verifiedAcademyConfig.heroImageUrl === 'string'
+    ? verifiedAcademyConfig.heroImageUrl.trim()
+    : '';
+  if (verifiedHeroImage !== resolvedHeroImageUrl) {
+    return res.status(500).json({
+      success: false,
+      code: 'PERSISTENCE_MISMATCH',
+      error: `Échec de vérification après sauvegarde : l’image du Hero attendue (« ${resolvedHeroImageUrl || 'vide'} ») ne correspond pas à la valeur relue (« ${verifiedHeroImage || 'vide'} »).`
+    });
+  }
+
   broadcastDataChanged('academy');
   broadcastDataChanged('config');
 
   await addServerAuditLog(
     admin.name,
     'update_academy_config',
-    `Mise à jour du Hero Académie (« ${cleanTitle} », animation : ${rawAnim})`,
+    `Mise à jour du Hero Académie (« ${cleanTitle} », animation : ${rawAnim}, image : ${verifiedHeroImage ? 'définie' : 'vide'})`,
     'config',
     'academy'
   );
-  res.json({ success: true, academyConfig: nextAcademyConfig });
+  res.json({ success: true, academyConfig: verifiedAcademyConfig });
 }));
 
 app.get('/api/courses', publicCatalogRateLimiter, asyncRoute(async (_req: Request, res: Response) => {

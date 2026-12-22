@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AcademyActionType,
   AcademyButtonConfig,
@@ -8,6 +8,11 @@ import {
   DEFAULT_ACADEMY_CONFIG,
   DEFAULT_ACADEMY_DOMAINS
 } from '../data/mockData.ts';
+import {
+  getAcademyConfigSignature,
+  type AcademySaveOptions,
+  type AcademySaveResult
+} from '../utils/academyPersistence.ts';
 import { extractYouTubeVideoId } from '../utils/youtube.ts';
 import { isSafeExternalOrRelativeUrl } from '../utils/validation.ts';
 
@@ -15,11 +20,10 @@ interface AcademyHeroAdminPanelProps {
   academyConfig: AcademyConfig;
   canManage: boolean;
   isOnline: boolean;
-  onSaveAcademyConfig: (nextConfig: AcademyConfig) => Promise<{
-    siteSynced?: boolean;
-    missingSiteTable?: boolean;
-    siteError?: string;
-  } | void>;
+  onSaveAcademyConfig: (
+    nextConfig: AcademyConfig,
+    options?: AcademySaveOptions
+  ) => Promise<AcademySaveResult | void>;
   onUploadImage: (file: File) => Promise<string>;
 }
 
@@ -106,9 +110,26 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
 
   const [isUploading, setIsUploading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [hasUnsavedEdits, setHasUnsavedEdits] = useState(false);
+  const [clearHeroImagePending, setClearHeroImagePending] = useState(false);
+  const [clearHeroImageConfirmed, setClearHeroImageConfirmed] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'info' | 'error'; message: string } | null>(null);
+  const lastSyncedSignatureRef = useRef<string>(getAcademyConfigSignature(academyConfig));
+
+  const markDirty = () => {
+    setHasUnsavedEdits(true);
+  };
 
   useEffect(() => {
+    // Ne JAMAIS écraser un brouillon en cours d'édition, d'upload ou de sauvegarde
+    if (isUploading || isSaving || hasUnsavedEdits) {
+      return;
+    }
+    const incomingSig = getAcademyConfigSignature(academyConfig);
+    if (incomingSig === lastSyncedSignatureRef.current) {
+      return;
+    }
+    lastSyncedSignatureRef.current = incomingSig;
     setHeroTitle(academyConfig.heroTitle || DEFAULT_ACADEMY_CONFIG.heroTitle);
     setHeroSubtitle(academyConfig.heroSubtitle || DEFAULT_ACADEMY_CONFIG.heroSubtitle);
     setHeroImageUrl(academyConfig.heroImageUrl || '');
@@ -130,7 +151,9 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
         DEFAULT_ACADEMY_CONFIG.emptyStateMessage ||
         'Nos prochains programmes pratiques en Informatique, Électronique et Électrotechnique seront publiés ici très bientôt.'
     );
-  }, [academyConfig]);
+    setClearHeroImagePending(false);
+    setClearHeroImageConfirmed(false);
+  }, [academyConfig, isUploading, isSaving, hasUnsavedEdits]);
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -144,8 +167,18 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
     setFeedback(null);
     try {
       const publicUrl = await onUploadImage(file);
-      setHeroImageUrl(publicUrl);
-      setFeedback({ type: 'success', message: 'Image principale importée. Cliquez sur « Enregistrer la page Académie ».' });
+      const cleanPublicUrl = typeof publicUrl === 'string' ? publicUrl.trim() : '';
+      if (!cleanPublicUrl || !isSafeExternalOrRelativeUrl(cleanPublicUrl)) {
+        throw new Error('URL publique retournée par le serveur invalide après upload.');
+      }
+      setHeroImageUrl(cleanPublicUrl);
+      setClearHeroImagePending(false);
+      setClearHeroImageConfirmed(false);
+      setHasUnsavedEdits(true);
+      setFeedback({
+        type: 'info',
+        message: 'Affiche importée et verrouillée dans le formulaire. Cliquez sur « Enregistrer la page Académie » pour la persister en base.'
+      });
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : 'Échec de l’import de l’image.';
       setFeedback({
@@ -168,6 +201,7 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
       })
     );
     setNewCategoryDrafts((prev) => ({ ...prev, [domainId]: '' }));
+    markDirty();
   };
 
   const handleRemoveCategory = (domainId: AcademyDomainConfig['id'], index: number) => {
@@ -178,6 +212,7 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
           : dom
       )
     );
+    markDirty();
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -217,41 +252,61 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
       return;
     }
 
+    const nextPayload: AcademyConfig = {
+      heroTitle: cleanTitle,
+      heroSubtitle: heroSubtitle.trim(),
+      heroImageUrl: cleanImg,
+      heroAnimation,
+      heroCta: {
+        ...heroCta,
+        label: heroCta.label.trim() || 'Découvrir nos formations',
+        targetUrl: (heroCta.targetUrl || '').trim(),
+        whatsappNumber: (heroCta.whatsappNumber || '').trim() || '+22667314605',
+        whatsappMessage: (heroCta.whatsappMessage || '').trim()
+      },
+      domains,
+      emptyStateTitle: emptyStateTitle.trim() || DEFAULT_ACADEMY_CONFIG.emptyStateTitle,
+      emptyStateMessage: emptyStateMessage.trim() || DEFAULT_ACADEMY_CONFIG.emptyStateMessage
+    };
+
+    const explicitClear = !cleanImg && clearHeroImageConfirmed;
+    if (!cleanImg && (academyConfig.heroImageUrl || '').trim() && !explicitClear) {
+      setFeedback({
+        type: 'error',
+        message: 'Le champ image est vide alors qu’une affiche est enregistrée. Cliquez sur « Retirer » puis « Confirmer le retrait » pour l’effacer explicitement.'
+      });
+      return;
+    }
+
     setIsSaving(true);
     setFeedback(null);
     try {
-      const result = await onSaveAcademyConfig({
-        heroTitle: cleanTitle,
-        heroSubtitle: heroSubtitle.trim(),
-        heroImageUrl: cleanImg,
-        heroAnimation,
-        heroCta: {
-          ...heroCta,
-          label: heroCta.label.trim() || 'Découvrir nos formations',
-          targetUrl: (heroCta.targetUrl || '').trim(),
-          whatsappNumber: (heroCta.whatsappNumber || '').trim() || '+22667314605',
-          whatsappMessage: (heroCta.whatsappMessage || '').trim()
-        },
-        domains,
-        emptyStateTitle: emptyStateTitle.trim() || DEFAULT_ACADEMY_CONFIG.emptyStateTitle,
-        emptyStateMessage: emptyStateMessage.trim() || DEFAULT_ACADEMY_CONFIG.emptyStateMessage
+      const result = await onSaveAcademyConfig(nextPayload, {
+        clearHeroImage: explicitClear
       });
+      const verifiedCfg = result?.savedConfig || nextPayload;
       if (result?.missingSiteTable) {
         setFeedback({
-          type: 'info',
-          message: 'Enregistré sur le serveur principal & mobile. Pour synchroniser aussi la table Supabase academy_settings du site, exécutez le script SQL additif supabase/migrations/20261221_academy_management.sql.'
+          type: 'error',
+          message:
+            'Échec de synchronisation vers Supabase (public.academy_settings introuvable ou colonne manquante). Exécutez supabase/migrations/20261222_persist_academy_app_contents.sql puis rechargez le cache PostgREST.'
         });
       } else if (result?.siteError) {
         setFeedback({
           type: 'error',
-          message: `Enregistré sur le serveur principal & mobile, mais la synchronisation vers Supabase academy_settings a échoué : ${result.siteError}`
+          message: `Enregistré sur l’API principale, MAIS échec de persistance Supabase public.academy_settings : ${result.siteError}`
         });
       } else {
+        lastSyncedSignatureRef.current = getAcademyConfigSignature(verifiedCfg);
+        setHeroImageUrl(verifiedCfg.heroImageUrl || '');
+        setHasUnsavedEdits(false);
+        setClearHeroImagePending(false);
+        setClearHeroImageConfirmed(false);
         setFeedback({
           type: 'success',
           message: result?.siteSynced
-            ? 'Page Académie enregistrée et synchronisée en temps réel (Application mobile + Site officiel Supabase).'
-            : 'Page Académie enregistrée et synchronisée en temps réel sur l’application web & mobile.'
+            ? 'Page Académie enregistrée, relue et confirmée (API + Supabase public.academy_settings).'
+            : 'Page Académie enregistrée, relue et confirmée sur le serveur principal.'
         });
       }
     } catch (err) {
@@ -293,6 +348,12 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
               <p className="text-[11px] text-[#8A733E] mt-1">
                 Dernière modification : {academyConfig.updatedBy ? <strong>{academyConfig.updatedBy}</strong> : 'Admin'}
                 {academyConfig.updatedAt ? ` · ${formatAuditDate(academyConfig.updatedAt)}` : ''}
+              </p>
+            )}
+            {hasUnsavedEdits && (
+              <p className="text-[11px] font-semibold text-amber-800 mt-1 flex items-center gap-1">
+                <span className="material-symbols-outlined text-xs">edit_note</span>
+                <span>Modifications non enregistrées — protégées contre les actualisations automatiques.</span>
               </p>
             )}
           </div>
@@ -388,7 +449,10 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
                 required
                 disabled={!canManage}
                 value={heroTitle}
-                onChange={(e) => setHeroTitle(e.target.value)}
+                onChange={(e) => {
+                  setHeroTitle(e.target.value);
+                  markDirty();
+                }}
                 placeholder="ELECTRO-MEN ACADÉMIQUE"
                 className="w-full rounded-xl border border-[#DFD2B0] bg-white px-3 py-2 text-xs font-semibold text-[#2C1C00] focus:border-[#B8860B] outline-none"
               />
@@ -400,7 +464,10 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
                 rows={2}
                 disabled={!canManage}
                 value={heroSubtitle}
-                onChange={(e) => setHeroSubtitle(e.target.value)}
+                onChange={(e) => {
+                  setHeroSubtitle(e.target.value);
+                  markDirty();
+                }}
                 placeholder="Formation pratique : apprendre avec des livrables et des compétences concrètes."
                 className="w-full rounded-xl border border-[#DFD2B0] bg-white px-3 py-2 text-xs text-[#2C1C00] focus:border-[#B8860B] outline-none"
               />
@@ -416,8 +483,13 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
                 type="text"
                 disabled={!canManage}
                 value={heroImageUrl}
-                onChange={(e) => setHeroImageUrl(e.target.value)}
-                placeholder="https://... (laisser vide pour masquer)"
+                onChange={(e) => {
+                  setHeroImageUrl(e.target.value);
+                  setClearHeroImagePending(false);
+                  setClearHeroImageConfirmed(false);
+                  markDirty();
+                }}
+                placeholder="https://... (laisser vide pour conserver l’affiche actuelle)"
                 className="flex-1 min-w-0 rounded-xl border border-[#DFD2B0] bg-white px-3 py-2 text-xs text-[#2C1C00] focus:border-[#B8860B] outline-none"
               />
               <label className="px-3.5 py-2 rounded-xl border border-[#DFC98A] bg-[#FFF8E1] hover:bg-[#FFF0BD] text-[#3B2600] font-semibold cursor-pointer inline-flex items-center justify-center gap-1.5 shrink-0">
@@ -433,16 +505,49 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
                   onChange={handleImageUpload}
                 />
               </label>
-              {heroImageUrl.trim() && canManage && (
+              {heroImageUrl.trim() && canManage && !clearHeroImagePending && (
                 <button
                   type="button"
-                  onClick={() => setHeroImageUrl('')}
+                  onClick={() => setClearHeroImagePending(true)}
                   className="px-3 py-2 rounded-xl border border-[#E6DEC8] bg-white hover:bg-[#FAF6E8] text-[#6B5A34] font-semibold cursor-pointer shrink-0"
                 >
                   Retirer
                 </button>
               )}
+              {clearHeroImagePending && canManage && (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHeroImageUrl('');
+                      setClearHeroImagePending(false);
+                      setClearHeroImageConfirmed(true);
+                      markDirty();
+                    }}
+                    className="px-3 py-2 rounded-xl border border-red-300 bg-red-50 hover:bg-red-100 text-red-700 font-bold cursor-pointer"
+                  >
+                    Confirmer le retrait
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setClearHeroImagePending(false)}
+                    className="px-2.5 py-2 rounded-xl border border-[#E6DEC8] bg-white text-[#6B5A34] font-semibold cursor-pointer"
+                  >
+                    Annuler
+                  </button>
+                </div>
+              )}
             </div>
+            {heroImageUrl.trim() && (
+              <p className="text-[10px] font-mono text-[#6B5A34] break-all">
+                URL active : {heroImageUrl.trim()}
+              </p>
+            )}
+            {clearHeroImageConfirmed && (
+              <p className="text-[10px] font-semibold text-amber-800">
+                Retrait confirmé — cliquez sur « Enregistrer la page Académie » pour supprimer définitivement cette affiche du Hero.
+              </p>
+            )}
           </div>
 
           <div className="space-y-2">
@@ -457,7 +562,10 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
                     key={opt.id}
                     type="button"
                     disabled={!canManage}
-                    onClick={() => setHeroAnimation(opt.id)}
+                    onClick={() => {
+                      setHeroAnimation(opt.id);
+                      markDirty();
+                    }}
                     className={`p-2.5 rounded-xl border text-left cursor-pointer transition-all ${
                       active
                         ? 'border-[#C99714] bg-[#FFF6D6] shadow-2xs'
@@ -486,7 +594,10 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
                   type="checkbox"
                   disabled={!canManage}
                   checked={heroCta.enabled}
-                  onChange={(e) => setHeroCta((prev) => ({ ...prev, enabled: e.target.checked }))}
+                  onChange={(e) => {
+                    setHeroCta((prev) => ({ ...prev, enabled: e.target.checked }));
+                    markDirty();
+                  }}
                   className="rounded accent-[#9A6F07]"
                 />
                 <span>{heroCta.enabled ? 'Activé' : 'Masqué'}</span>
@@ -501,7 +612,10 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
                     type="text"
                     disabled={!canManage}
                     value={heroCta.label}
-                    onChange={(e) => setHeroCta((prev) => ({ ...prev, label: e.target.value }))}
+                    onChange={(e) => {
+                      setHeroCta((prev) => ({ ...prev, label: e.target.value }));
+                      markDirty();
+                    }}
                     placeholder="Ex: S'inscrire maintenant"
                     className="w-full rounded-xl border border-[#DFD2B0] bg-white px-3 py-2 text-xs text-[#2C1C00] outline-none focus:border-[#B8860B]"
                   />
@@ -511,7 +625,10 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
                   <select
                     disabled={!canManage}
                     value={heroCta.actionType}
-                    onChange={(e) => setHeroCta((prev) => ({ ...prev, actionType: e.target.value as AcademyActionType }))}
+                    onChange={(e) => {
+                      setHeroCta((prev) => ({ ...prev, actionType: e.target.value as AcademyActionType }));
+                      markDirty();
+                    }}
                     className="w-full rounded-xl border border-[#DFD2B0] bg-white px-3 py-2 text-xs text-[#2C1C00] font-semibold outline-none focus:border-[#B8860B]"
                   >
                     {ACTION_TYPE_OPTIONS.map((opt) => (
@@ -528,7 +645,10 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
                       type="url"
                       disabled={!canManage}
                       value={heroCta.targetUrl || ''}
-                      onChange={(e) => setHeroCta((prev) => ({ ...prev, targetUrl: e.target.value }))}
+                      onChange={(e) => {
+                        setHeroCta((prev) => ({ ...prev, targetUrl: e.target.value }));
+                        markDirty();
+                      }}
                       placeholder="https://..."
                       className={`w-full rounded-xl border bg-white px-3 py-2 text-xs font-mono text-[#2C1C00] outline-none focus:border-[#B8860B] ${
                         heroCta.targetUrl?.trim() && !isSafeExternalOrRelativeUrl(heroCta.targetUrl)
@@ -556,7 +676,10 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
                         type="tel"
                         disabled={!canManage}
                         value={heroCta.whatsappNumber || ''}
-                        onChange={(e) => setHeroCta((prev) => ({ ...prev, whatsappNumber: e.target.value }))}
+                        onChange={(e) => {
+                          setHeroCta((prev) => ({ ...prev, whatsappNumber: e.target.value }));
+                          markDirty();
+                        }}
                         placeholder="+22667314605"
                         className="w-full rounded-xl border border-[#DFD2B0] bg-white px-3 py-2 text-xs text-[#2C1C00] outline-none focus:border-[#B8860B]"
                       />
@@ -569,7 +692,10 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
                         type="text"
                         disabled={!canManage}
                         value={heroCta.whatsappMessage || ''}
-                        onChange={(e) => setHeroCta((prev) => ({ ...prev, whatsappMessage: e.target.value }))}
+                        onChange={(e) => {
+                          setHeroCta((prev) => ({ ...prev, whatsappMessage: e.target.value }));
+                          markDirty();
+                        }}
                         placeholder="Bonjour ELECTRO-MEN, je souhaite des informations..."
                         className="w-full rounded-xl border border-[#DFD2B0] bg-white px-3 py-2 text-xs text-[#2C1C00] outline-none focus:border-[#B8860B]"
                       />
@@ -599,11 +725,12 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
                     type="text"
                     disabled={!canManage}
                     value={dom.label}
-                    onChange={(e) =>
+                    onChange={(e) => {
                       setDomains((prev) =>
                         prev.map((item) => (item.id === dom.id ? { ...item, label: e.target.value } : item))
-                      )
-                    }
+                      );
+                      markDirty();
+                    }}
                     className="font-bold text-sm text-[#2C1C00] bg-transparent border-b border-transparent focus:border-[#C99714] outline-none flex-1 min-w-0"
                   />
                   <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#5E4E2B] cursor-pointer shrink-0">
@@ -611,11 +738,12 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
                       type="checkbox"
                       disabled={!canManage}
                       checked={dom.isActive}
-                      onChange={(e) =>
+                      onChange={(e) => {
                         setDomains((prev) =>
                           prev.map((item) => (item.id === dom.id ? { ...item, isActive: e.target.checked } : item))
-                        )
-                      }
+                        );
+                        markDirty();
+                      }}
                       className="rounded accent-[#9A6F07]"
                     />
                     <span>{dom.isActive ? 'Actif' : 'Masqué'}</span>
@@ -628,11 +756,12 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
                     rows={2}
                     disabled={!canManage}
                     value={dom.description || ''}
-                    onChange={(e) =>
+                    onChange={(e) => {
                       setDomains((prev) =>
                         prev.map((item) => (item.id === dom.id ? { ...item, description: e.target.value } : item))
-                      )
-                    }
+                      );
+                      markDirty();
+                    }}
                     className="w-full rounded-xl border border-[#DFD2B0] bg-[#FFFDF7] px-2.5 py-1.5 text-[11px] text-[#2C1C00] outline-none focus:border-[#B8860B]"
                   />
                 </div>
@@ -720,7 +849,10 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
                 type="text"
                 disabled={!canManage}
                 value={emptyStateTitle}
-                onChange={(e) => setEmptyStateTitle(e.target.value)}
+                onChange={(e) => {
+                  setEmptyStateTitle(e.target.value);
+                  markDirty();
+                }}
                 placeholder="Aucune formation publiée pour le moment"
                 className="w-full rounded-xl border border-[#DFD2B0] bg-white px-3 py-2 text-xs text-[#2C1C00] outline-none focus:border-[#B8860B]"
               />
@@ -733,7 +865,10 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
                 rows={2}
                 disabled={!canManage}
                 value={emptyStateMessage}
-                onChange={(e) => setEmptyStateMessage(e.target.value)}
+                onChange={(e) => {
+                  setEmptyStateMessage(e.target.value);
+                  markDirty();
+                }}
                 placeholder="Nos prochains programmes seront publiés ici très bientôt."
                 className="w-full rounded-xl border border-[#DFD2B0] bg-white px-3 py-2 text-xs text-[#2C1C00] outline-none focus:border-[#B8860B]"
               />

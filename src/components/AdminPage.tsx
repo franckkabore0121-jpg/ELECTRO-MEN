@@ -157,10 +157,15 @@ export interface AdminPageProps {
   onChangeHeroVideoUrl: (newUrl: string) => void;
 
   academyConfig?: AcademyConfig;
-  onSaveAcademyConfig?: (nextConfig: AcademyConfig) => Promise<{
+  onSaveAcademyConfig?: (
+    nextConfig: AcademyConfig,
+    options?: { clearHeroImage?: boolean }
+  ) => Promise<{
     siteSynced?: boolean;
     missingSiteTable?: boolean;
     siteError?: string;
+    verifiedHeroImageUrl?: string;
+    savedConfig?: AcademyConfig;
   } | void>;
 
   products: Product[];

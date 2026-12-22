@@ -2706,6 +2706,48 @@ export async function fetchCoursesFromSiteSupabase(
   }
 }
 
+function rowToAcademyConfig(row: Record<string, unknown>): AcademyConfig {
+  const rawDomains = Array.isArray(row.domains) && row.domains.length > 0
+    ? (row.domains as AcademyDomainConfig[])
+    : DEFAULT_ACADEMY_DOMAINS;
+  return {
+    ...DEFAULT_ACADEMY_CONFIG,
+    heroTitle: typeof row.hero_title === 'string' && row.hero_title.trim()
+      ? row.hero_title.trim()
+      : DEFAULT_ACADEMY_CONFIG.heroTitle,
+    heroSubtitle: typeof row.hero_subtitle === 'string'
+      ? row.hero_subtitle
+      : DEFAULT_ACADEMY_CONFIG.heroSubtitle,
+    heroImageUrl: typeof row.hero_image_url === 'string' ? row.hero_image_url.trim() : '',
+    heroAnimation:
+      row.hero_animation === 'floating' ||
+      row.hero_animation === 'parallax' ||
+      row.hero_animation === 'gold-shimmer' ||
+      row.hero_animation === 'none'
+        ? row.hero_animation
+        : DEFAULT_ACADEMY_CONFIG.heroAnimation,
+    heroCta:
+      row.hero_cta && typeof row.hero_cta === 'object' && !Array.isArray(row.hero_cta)
+        ? (row.hero_cta as AcademyConfig['heroCta'])
+        : DEFAULT_ACADEMY_CONFIG.heroCta,
+    formationsVideoUrl:
+      typeof row.formations_video_url === 'string' && row.formations_video_url.trim()
+        ? row.formations_video_url.trim()
+        : undefined,
+    domains: rawDomains,
+    emptyStateTitle:
+      typeof row.empty_state_title === 'string'
+        ? row.empty_state_title
+        : DEFAULT_ACADEMY_CONFIG.emptyStateTitle,
+    emptyStateMessage:
+      typeof row.empty_state_message === 'string'
+        ? row.empty_state_message
+        : DEFAULT_ACADEMY_CONFIG.emptyStateMessage,
+    updatedBy: typeof row.updated_by === 'string' ? row.updated_by : undefined,
+    updatedAt: typeof row.updated_at === 'string' ? row.updated_at : undefined
+  };
+}
+
 function isMissingSchemaError(err: unknown): boolean {
   const rec = err as { code?: string; message?: string } | null;
   const code = String(rec?.code || '');
@@ -2720,6 +2762,23 @@ function isMissingSchemaError(err: unknown): boolean {
   );
 }
 
+function formatAcademySchemaError(context: string, err: unknown): SiteSupabaseError {
+  const formatted = formatSiteSupabaseError(context, err);
+  if (isMissingSchemaError(err)) {
+    const rec = err as { code?: string; message?: string; details?: string; hint?: string } | null;
+    const rawMsg = typeof rec?.message === 'string' ? rec.message : formatted.message;
+    return new SiteSupabaseError(
+      `${formatted.message} — Schéma public.academy_settings incompatible (exécutez supabase/migrations/20261222_persist_academy_app_contents.sql puis rechargez le cache PostgREST).`,
+      {
+        code: formatted.code || (typeof rec?.code === 'string' ? rec.code : 'SCHEMA_MISMATCH'),
+        details: formatted.details || rawMsg,
+        hint: formatted.hint
+      }
+    );
+  }
+  return formatted;
+}
+
 export async function fetchAcademySettingsFromSiteSupabase(
   client: SupabaseClient | null = siteSupabase
 ): Promise<AcademyConfig | null> {
@@ -2731,67 +2790,35 @@ export async function fetchAcademySettingsFromSiteSupabase(
       .eq('id', 'default')
       .maybeSingle();
     if (error) {
-      if (isMissingSchemaError(error)) return null;
-      throw formatSiteSupabaseError('Erreur lecture configuration Académie sur siteSupabase', error);
+      throw formatAcademySchemaError('Erreur lecture configuration Académie (public.academy_settings)', error);
     }
     if (!data || typeof data !== 'object') return null;
-    const row = data as Record<string, unknown>;
-    const rawDomains = Array.isArray(row.domains) && row.domains.length > 0
-      ? (row.domains as AcademyDomainConfig[])
-      : DEFAULT_ACADEMY_DOMAINS;
-    return {
-      ...DEFAULT_ACADEMY_CONFIG,
-      heroTitle: typeof row.hero_title === 'string' && row.hero_title.trim()
-        ? row.hero_title.trim()
-        : DEFAULT_ACADEMY_CONFIG.heroTitle,
-      heroSubtitle: typeof row.hero_subtitle === 'string'
-        ? row.hero_subtitle
-        : DEFAULT_ACADEMY_CONFIG.heroSubtitle,
-      heroImageUrl: typeof row.hero_image_url === 'string' ? row.hero_image_url.trim() : '',
-      heroAnimation:
-        row.hero_animation === 'floating' ||
-        row.hero_animation === 'parallax' ||
-        row.hero_animation === 'gold-shimmer' ||
-        row.hero_animation === 'none'
-          ? row.hero_animation
-          : DEFAULT_ACADEMY_CONFIG.heroAnimation,
-      heroCta:
-        row.hero_cta && typeof row.hero_cta === 'object' && !Array.isArray(row.hero_cta)
-          ? (row.hero_cta as AcademyConfig['heroCta'])
-          : DEFAULT_ACADEMY_CONFIG.heroCta,
-      formationsVideoUrl:
-        typeof row.formations_video_url === 'string' && row.formations_video_url.trim()
-          ? row.formations_video_url.trim()
-          : undefined,
-      domains: rawDomains,
-      emptyStateTitle:
-        typeof row.empty_state_title === 'string'
-          ? row.empty_state_title
-          : DEFAULT_ACADEMY_CONFIG.emptyStateTitle,
-      emptyStateMessage:
-        typeof row.empty_state_message === 'string'
-          ? row.empty_state_message
-          : DEFAULT_ACADEMY_CONFIG.emptyStateMessage,
-      updatedBy: typeof row.updated_by === 'string' ? row.updated_by : undefined,
-      updatedAt: typeof row.updated_at === 'string' ? row.updated_at : undefined
-    };
+    return rowToAcademyConfig(data as Record<string, unknown>);
   } catch (err) {
-    if (isMissingSchemaError(err)) return null;
     if (err instanceof SiteSupabaseError) throw err;
-    throw formatSiteSupabaseError('Erreur réseau lecture configuration Académie sur siteSupabase', err);
+    throw formatAcademySchemaError('Erreur réseau lecture configuration Académie (public.academy_settings)', err);
   }
 }
 
 export async function saveAcademySettingsToSiteSupabase(
   config: AcademyConfig,
   client: SupabaseClient | null = siteSupabase
-): Promise<{ synced: boolean; missingTable?: boolean; config?: AcademyConfig }> {
+): Promise<{
+  synced: boolean;
+  missingTable?: boolean;
+  config?: AcademyConfig;
+  verifiedHeroImageUrl?: string;
+}> {
   if (!client) return { synced: false };
+  const expectedHeroImageUrl =
+    typeof config.heroImageUrl === 'string' && config.heroImageUrl.trim()
+      ? config.heroImageUrl.trim()
+      : null;
   const payload: Record<string, unknown> = {
     id: 'default',
     hero_title: typeof config.heroTitle === 'string' ? config.heroTitle.trim() : DEFAULT_ACADEMY_CONFIG.heroTitle,
     hero_subtitle: typeof config.heroSubtitle === 'string' ? config.heroSubtitle : '',
-    hero_image_url: config.heroImageUrl && config.heroImageUrl.trim() ? config.heroImageUrl.trim() : null,
+    hero_image_url: expectedHeroImageUrl,
     hero_animation: config.heroAnimation || 'none',
     hero_cta: config.heroCta || DEFAULT_ACADEMY_CONFIG.heroCta,
     formations_video_url:
@@ -2806,27 +2833,35 @@ export async function saveAcademySettingsToSiteSupabase(
     const { data, error } = await client
       .from('academy_settings')
       .upsert(payload, { onConflict: 'id' })
-      .select('id')
+      .select('*')
       .maybeSingle();
     if (error) {
-      if (isMissingSchemaError(error)) {
-        return { synced: false, missingTable: true };
-      }
-      throw formatSiteSupabaseError('Erreur sauvegarde configuration Académie sur siteSupabase', error);
+      throw formatAcademySchemaError('Erreur sauvegarde public.academy_settings', error);
     }
-    if (!data) {
+    if (!data || typeof data !== 'object') {
       throw new SiteSupabaseError(
-        'Sauvegarde academy_settings non confirmée par Supabase (aucune ligne retournée — vérifiez les droits RLS).',
+        'Sauvegarde academy_settings non confirmée par Supabase (aucune ligne retournée — vérifiez les droits GRANT/RLS).',
         { code: '403' }
       );
     }
-    return { synced: true, config };
-  } catch (err) {
-    if (isMissingSchemaError(err)) {
-      return { synced: false, missingTable: true };
+    const persisted = rowToAcademyConfig(data as Record<string, unknown>);
+    const persistedHeroUrl = persisted.heroImageUrl && persisted.heroImageUrl.trim()
+      ? persisted.heroImageUrl.trim()
+      : null;
+    if (expectedHeroImageUrl !== persistedHeroUrl) {
+      throw new SiteSupabaseError(
+        `Incohérence de persistance sur public.academy_settings.hero_image_url : attendu « ${expectedHeroImageUrl || '(vide)'} », retourné par Supabase « ${persistedHeroUrl || '(vide)'} ».`,
+        { code: 'PERSISTENCE_MISMATCH' }
+      );
     }
+    return {
+      synced: true,
+      config: persisted,
+      verifiedHeroImageUrl: persisted.heroImageUrl || ''
+    };
+  } catch (err) {
     if (err instanceof SiteSupabaseError) throw err;
-    throw formatSiteSupabaseError('Erreur réseau lors de la sauvegarde Académie sur siteSupabase', err);
+    throw formatAcademySchemaError('Erreur réseau lors de la sauvegarde public.academy_settings', err);
   }
 }
 
