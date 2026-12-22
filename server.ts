@@ -4298,20 +4298,41 @@ app.post('/api/admin/operations', asyncRoute(async (req: Request, res: Response)
     });
   }
 
-  const firstOfferPrice = Array.isArray(body.offers) ? Number(body.offers[0]?.sharePrice) : 0;
-  const price = Number(body.sharePrice) || firstOfferPrice;
-  const shareLimit = Number(body.availableShares);
+  const parseFlexInt = (raw: unknown): number => {
+    if (typeof raw === 'number') return raw;
+    if (typeof raw === 'string') {
+      const cleaned = raw.replace(/[\s\u00A0\u202F]/g, '').replace(/,/g, '.');
+      if (!cleaned) return NaN;
+      return Number(cleaned);
+    }
+    return Number(raw);
+  };
+  const firstOfferPrice = Array.isArray(body.offers) ? parseFlexInt(body.offers[0]?.sharePrice) : 0;
+  const price = parseFlexInt(body.sharePrice) || firstOfferPrice;
+  const shareLimit = parseFlexInt(body.availableShares);
   if (!Number.isSafeInteger(price) || price <= 0 || price > 100_000_000) {
-    return res.status(400).json({ success: false, error: 'Le prix unitaire de la part doit être un nombre positif.' });
+    return res.status(400).json({
+      success: false,
+      field: 'sharePrice',
+      error: `Le prix unitaire de la part (sharePrice) doit être un entier positif (reçu : ${String(body.sharePrice ?? '')}).`
+    });
   }
   if (!Number.isSafeInteger(shareLimit) || shareLimit < 1 || shareLimit > 10_000_000) {
-    return res.status(400).json({ success: false, error: 'Le nombre de parts disponibles doit être un entier positif.' });
+    return res.status(400).json({
+      success: false,
+      field: 'availableShares',
+      error: `Le nombre de parts disponibles (availableShares) doit être un entier positif (reçu : ${String(body.availableShares ?? '')}).`
+    });
   }
   const parsedTarget = body.targetAmount !== undefined
     ? validateSafeNonNegativeInt(body.targetAmount, { max: 10_000_000_000 })
     : 10_000_000;
   if (parsedTarget === null) {
-    return res.status(400).json({ success: false, error: 'Le montant cible est invalide.' });
+    return res.status(400).json({
+      success: false,
+      field: 'targetAmount',
+      error: `Le montant cible (targetAmount) est invalide (reçu : ${String(body.targetAmount ?? '')}).`
+    });
   }
 
   const operations = await readJson<InvestmentOperation[]>(OPERATIONS_FILE, []);
@@ -4565,7 +4586,21 @@ app.put('/api/admin/operations/:id', asyncRoute(async (req: Request, res: Respon
     cleanClausePdfUrl === null ||
     cleanClausePdfName === null
   ) {
-    return res.status(400).json({ success: false, error: 'Champs de mise à jour invalides.' });
+    const invalidFields: string[] = [];
+    if (!cleanTitle) invalidFields.push('title');
+    if (cleanDescription === null) invalidFields.push('description');
+    if (cleanObjective === null) invalidFields.push('objective');
+    if (cleanYield === null) invalidFields.push('yield');
+    if (cleanDuration === null) invalidFields.push('duration');
+    if (cleanDistribution === null) invalidFields.push('distribution');
+    if (cleanClauseText === null) invalidFields.push('contractClauseText');
+    if (cleanClausePdfUrl === null) invalidFields.push('contractClausePdfUrl');
+    if (cleanClausePdfName === null) invalidFields.push('contractClausePdfName');
+    return res.status(400).json({
+      success: false,
+      fields: invalidFields,
+      error: `Champ(s) invalide(s) ou trop long(s) lors de la mise à jour : ${invalidFields.join(', ')}.`
+    });
   }
   const allowedStatuses = new Set(['Brouillon', 'Ouvert', 'Suspendu', 'Fermé']);
   const nextOfferStatus = typeof updates.offerStatus === 'string' && allowedStatuses.has(updates.offerStatus)
@@ -5124,7 +5159,15 @@ app.post('/api/admin/products', asyncRoute(async (req: Request, res: Response) =
     ? validateSafeUrlOrPath(prod.pdfUrl, 2048)
     : undefined;
   if (validatedVideo === null || validatedYoutube === null || validatedDatasheet === null) {
-    return res.status(400).json({ success: false, error: 'URL vidéo ou fiche technique invalide.' });
+    const invalidUrlFields: string[] = [];
+    if (validatedVideo === null) invalidUrlFields.push('videoUrl');
+    if (validatedYoutube === null) invalidUrlFields.push('youtubeUrl');
+    if (validatedDatasheet === null) invalidUrlFields.push('datasheetUrl/pdfUrl');
+    return res.status(400).json({
+      success: false,
+      fields: invalidUrlFields,
+      error: `URL invalide pour le(s) champ(s) : ${invalidUrlFields.join(', ')}.`
+    });
   }
   const cleanImage = validatedImage !== undefined
     ? await offloadDataImageIfCloudConfigured(validatedImage)
@@ -5455,7 +5498,15 @@ app.put('/api/admin/products/:id', asyncRoute(async (req: Request, res: Response
     ? validateSafeUrlOrPath(updateData.pdfUrl, 2048)
     : undefined;
   if (validatedVideo === null || validatedYoutube === null || validatedDatasheet === null) {
-    return res.status(400).json({ success: false, error: 'URL vidéo ou fiche technique invalide.' });
+    const invalidUrlFields: string[] = [];
+    if (validatedVideo === null) invalidUrlFields.push('videoUrl');
+    if (validatedYoutube === null) invalidUrlFields.push('youtubeUrl');
+    if (validatedDatasheet === null) invalidUrlFields.push('datasheetUrl/pdfUrl');
+    return res.status(400).json({
+      success: false,
+      fields: invalidUrlFields,
+      error: `URL invalide pour le(s) champ(s) : ${invalidUrlFields.join(', ')}.`
+    });
   }
   const cleanImage = validatedImage !== undefined
     ? await offloadDataImageIfCloudConfigured(validatedImage)
@@ -6155,7 +6206,22 @@ app.post('/api/admin/courses', asyncRoute(async (req: Request, res: Response) =>
     parsedCoursesCount === null ||
     (parsedCoursesCount !== undefined && parsedCoursesCount < 1)
   ) {
-    return res.status(400).json({ success: false, error: 'URL média, lien d’accès, bouton CTA, nombre de cours ou tarif de formation invalide.' });
+    const invalidCourseFields: string[] = [];
+    if (cleanImageUrl === null) invalidCourseFields.push('imageUrl');
+    if (cleanVideoUrl === null) invalidCourseFields.push('videoUrl');
+    if (cleanAccessUrl === null) invalidCourseFields.push('accessUrl');
+    if (cleanPdfUrl === null) invalidCourseFields.push('pdfUrl');
+    if (cleanCta === null) invalidCourseFields.push('cta');
+    if (parsedPrice === null) invalidCourseFields.push('price');
+    if (parsedDisplayOrder === null) invalidCourseFields.push('displayOrder');
+    if (parsedCoursesCount === null || (parsedCoursesCount !== undefined && parsedCoursesCount < 1)) {
+      invalidCourseFields.push('coursesCount');
+    }
+    return res.status(400).json({
+      success: false,
+      fields: invalidCourseFields,
+      error: `Champ(s) invalide(s) pour la formation : ${invalidCourseFields.join(', ')}.`
+    });
   }
 
   const courses = await readJson<any[]>(COURSES_FILE, []);
@@ -6270,7 +6336,24 @@ app.put('/api/admin/courses/:id', asyncRoute(async (req: Request, res: Response)
     parsedCoursesCount === null ||
     (parsedCoursesCount !== undefined && parsedCoursesCount < 1)
   ) {
-    return res.status(400).json({ success: false, error: 'Données de formation invalides.' });
+    const invalidCourseFields: string[] = [];
+    if (!cleanTitle) invalidCourseFields.push('title');
+    if (cleanDescription === null) invalidCourseFields.push('description');
+    if (cleanImageUrl === null) invalidCourseFields.push('imageUrl');
+    if (cleanVideoUrl === null) invalidCourseFields.push('videoUrl');
+    if (cleanAccessUrl === null) invalidCourseFields.push('accessUrl');
+    if (cleanPdfUrl === null) invalidCourseFields.push('pdfUrl');
+    if (cleanCta === null) invalidCourseFields.push('cta');
+    if (parsedPrice === null) invalidCourseFields.push('price');
+    if (parsedDisplayOrder === null) invalidCourseFields.push('displayOrder');
+    if (parsedCoursesCount === null || (parsedCoursesCount !== undefined && parsedCoursesCount < 1)) {
+      invalidCourseFields.push('coursesCount');
+    }
+    return res.status(400).json({
+      success: false,
+      fields: invalidCourseFields,
+      error: `Champ(s) invalide(s) lors de la mise à jour de la formation : ${invalidCourseFields.join(', ')}.`
+    });
   }
   const nextStatus = typeof body.status === 'string' && ACADEMY_COURSE_STATUSES.has(body.status)
     ? body.status
@@ -8485,16 +8568,21 @@ app.put('/api/admin/boutiques', asyncRoute(async (req: Request, res: Response) =
   if (!boutiques) {
     return res.status(400).json({ success: false, error: 'Liste de boutiques invalide.' });
   }
+  const invalidBoutiqueLogos: string[] = [];
   const sanitized = await Promise.all(
     boutiques
       .filter((b: unknown): b is Record<string, unknown> => Boolean(b && typeof b === 'object' && !Array.isArray(b)))
       .slice(0, 20)
       .map(async (b: Record<string, unknown>) => {
+        const bName = sanitizePlainText(b.name, { maxLength: 160 }) || 'Boutique';
         const validatedLogo = b.logoUrl !== undefined ? validateSafeUrlOrPath(b.logoUrl, PRODUCT_IMAGE_MAX_LEN) : undefined;
+        if (b.logoUrl !== undefined && validatedLogo === null) {
+          invalidBoutiqueLogos.push(bName);
+        }
         const cleanLogoUrl = validatedLogo ? await offloadDataImageIfCloudConfigured(validatedLogo) : undefined;
         return {
           ...b,
-          name: sanitizePlainText(b.name, { maxLength: 160 }) || 'Boutique',
+          name: bName,
           location: sanitizePlainText(b.location, { maxLength: 160 }) ?? '',
           country: sanitizePlainText(b.country, { maxLength: 160 }) ?? '',
           flag: sanitizePlainText(b.flag, { maxLength: 24 }) ?? '',
@@ -8503,6 +8591,13 @@ app.put('/api/admin/boutiques', asyncRoute(async (req: Request, res: Response) =
         };
       })
   );
+  if (invalidBoutiqueLogos.length > 0) {
+    return res.status(400).json({
+      success: false,
+      field: 'logoUrl',
+      error: `URL de logo invalide pour la/les boutique(s) : ${invalidBoutiqueLogos.join(', ')}.`
+    });
+  }
   const config = await loadConfig();
   config.boutiques = sanitized;
   await saveConfig(config);
@@ -9106,8 +9201,11 @@ app.post('/api/admin/change-url', sensitiveActionRateLimiter, asyncRoute(async (
 app.post('/api/admin/hero-video', asyncRoute(async (req: Request, res: Response) => {
   const admin = await requireAdminPermission(req, res, 'manage_content');
   if (!admin) return;
-  const cleanUrl = validateSafeUrlOrPath(req.body?.videoUrl, 2048);
-  if (!cleanUrl) return res.status(400).json({ success: false, error: 'URL vidéo invalide.' });
+  const rawUrl = req.body?.videoUrl === undefined || req.body?.videoUrl === null ? '' : req.body.videoUrl;
+  const cleanUrl = validateSafeUrlOrPath(rawUrl, 2048);
+  if (cleanUrl === null) {
+    return res.status(400).json({ success: false, field: 'videoUrl', error: 'URL vidéo Hero invalide.' });
+  }
 
   const config = await loadConfig();
   config.heroVideoUrl = cleanUrl;
@@ -9119,8 +9217,11 @@ app.post('/api/admin/hero-video', asyncRoute(async (req: Request, res: Response)
 app.post('/api/admin/formations-video', asyncRoute(async (req: Request, res: Response) => {
   const admin = await requireAdminAnyPermission(req, res, ['manage_content', 'manage_courses']);
   if (!admin) return;
-  const cleanUrl = validateSafeUrlOrPath(req.body?.videoUrl, 2048);
-  if (!cleanUrl) return res.status(400).json({ success: false, error: 'URL vidéo invalide.' });
+  const rawUrl = req.body?.videoUrl === undefined || req.body?.videoUrl === null ? '' : req.body.videoUrl;
+  const cleanUrl = validateSafeUrlOrPath(rawUrl, 2048);
+  if (cleanUrl === null) {
+    return res.status(400).json({ success: false, field: 'videoUrl', error: 'URL vidéo Académie invalide.' });
+  }
 
   const config = await loadConfig();
   config.formationsVideoUrl = cleanUrl;

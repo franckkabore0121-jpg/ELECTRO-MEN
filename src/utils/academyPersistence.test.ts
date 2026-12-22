@@ -3,7 +3,8 @@ import { DEFAULT_ACADEMY_CONFIG, type AcademyConfig } from '../data/mockData.ts'
 import {
   extractAcademySchemaDiagnostic,
   getAcademyConfigSignature,
-  mergeAcademyConfigByRecency
+  mergeAcademyConfigByRecency,
+  mergeRowsByUpdatedAt
 } from './academyPersistence.ts';
 
 const HERO_URL = 'https://sepxmqhqllkseultseis.supabase.co/storage/v1/object/public/electromen-image/uploads/hero-1.webp';
@@ -94,5 +95,22 @@ describe('academyPersistence helpers', () => {
     expect(diag.code).toBe('PGRST204');
     expect(diag.column).toBe('empty_state_title');
     expect(diag.table).toBe('academy_settings');
+  });
+
+  it('prevents older incoming Realtime rows from overwriting newer local rows', () => {
+    const current = [
+      { id: 'c1', title: 'Nouveau titre', updatedAt: '2026-12-22T10:10:00.000Z' },
+      { id: 'c2', title: 'Ancien titre', updatedAt: '2026-12-22T10:00:00.000Z' }
+    ];
+    const incoming = [
+      { id: 'c1', title: 'Titre périmé', updatedAt: '2026-12-22T10:05:00.000Z' },
+      { id: 'c2', title: 'Titre rafraîchi', updatedAt: '2026-12-22T10:12:00.000Z' },
+      { id: 'c3', title: 'Nouvelle entrée', updatedAt: '2026-12-22T10:12:00.000Z' }
+    ];
+
+    const merged = mergeRowsByUpdatedAt(current, incoming);
+    expect(merged.find((r) => r.id === 'c1')?.title).toBe('Nouveau titre');
+    expect(merged.find((r) => r.id === 'c2')?.title).toBe('Titre rafraîchi');
+    expect(merged.find((r) => r.id === 'c3')?.title).toBe('Nouvelle entrée');
   });
 });

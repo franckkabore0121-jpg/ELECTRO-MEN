@@ -1700,9 +1700,22 @@ export async function syncProductToSiteSupabase(
               country: product.country ? product.country.trim() : null,
               flag: product.flag ? product.flag.trim() : null
             };
-            await resolvedClient.from('products').update(flagPatch).eq('id', targetId);
-          } catch {
-            // Ignoré si les colonnes additives ne sont pas encore migrées sur siteSupabase
+            const flagResult = await resolvedClient.from('products').update(flagPatch).eq('id', targetId);
+            if (flagResult && typeof flagResult === 'object' && 'error' in flagResult && flagResult.error) {
+              const flagErr = formatSiteSupabaseError(
+                'Colonnes pays/drapeau non enregistrées sur public.products',
+                flagResult.error
+              );
+              console.warn(flagErr.message);
+              options?.onSchemaWarning?.(flagErr.message, ['country_code', 'country', 'flag']);
+            }
+          } catch (flagErr) {
+            const msg = flagErr instanceof Error ? flagErr.message : String(flagErr);
+            console.warn('Avertissement mise à jour drapeau produit sur siteSupabase :', msg);
+            options?.onSchemaWarning?.(
+              `Métadonnées pays/drapeau non enregistrées sur siteSupabase : ${msg}`,
+              ['country_code', 'country', 'flag']
+            );
           }
         }
         return {
@@ -2502,8 +2515,14 @@ export async function saveBoutiqueToSiteSupabase(
     if (error) {
       throw formatSiteSupabaseError('Erreur enregistrement boutique sur le site officiel (siteSupabase)', error);
     }
+    if (!data) {
+      throw new SiteSupabaseError(
+        'Enregistrement boutique non confirmé par Supabase (aucune ligne retournée — vérifiez les droits GRANT/RLS sur public.boutiques).',
+        { code: '403' }
+      );
+    }
 
-    const normalized = normalizeSiteSupabaseBoutiqueRow(data ?? payload);
+    const normalized = normalizeSiteSupabaseBoutiqueRow(data);
     return {
       ...(normalized ?? boutique),
       publishedOnWebsite: true
@@ -2867,7 +2886,8 @@ export async function saveAcademySettingsToSiteSupabase(
 
 export async function saveCourseToSiteSupabase(
   course: Course,
-  client: SupabaseClient | null = siteSupabase
+  client: SupabaseClient | null = siteSupabase,
+  options?: { onSchemaWarning?: (message: string, skippedColumns: string[]) => void }
 ): Promise<Course> {
   const resolvedClient = assertSiteClient(client);
   const rawBase = toSiteSupabaseCoursePayload(course);
@@ -2879,6 +2899,17 @@ export async function saveCourseToSiteSupabase(
   if (typeof course.description === 'string') {
     basePayload.description = course.description;
   }
+  const extendedOnlyKeys = [
+    'summary',
+    'currency',
+    'prerequisites',
+    'deliverables',
+    'cta',
+    'display_order',
+    'is_active',
+    'updated_by',
+    'updated_at'
+  ];
   const extendedPayload: Record<string, unknown> = {
     ...basePayload,
     summary: typeof course.summary === 'string' ? (course.summary.trim() ? course.summary : null) : null,
@@ -2900,9 +2931,14 @@ export async function saveCourseToSiteSupabase(
 
     let data = firstAttempt.data;
     let error = firstAttempt.error;
+    let usedBaseFallback = false;
 
     if (error && isMissingSchemaError(error)) {
-      // Fallback automatique vers les colonnes historiques si la migration additive SQL n'a pas encore été exécutée
+      usedBaseFallback = true;
+      const warnMsg =
+        `Colonnes étendues absentes sur public.courses (${extendedOnlyKeys.join(', ')}) : repli sur les colonnes de base. Exécutez supabase/migrations/20261222_full_persistence_catchup.sql puis rechargez le cache PostgREST.`;
+      console.warn(warnMsg);
+      options?.onSchemaWarning?.(warnMsg, extendedOnlyKeys);
       const fallbackAttempt = await resolvedClient
         .from('courses')
         .upsert(basePayload, { onConflict: 'id' })
@@ -2915,17 +2951,27 @@ export async function saveCourseToSiteSupabase(
     if (error) {
       throw formatSiteSupabaseError('Erreur enregistrement formation sur le site officiel (siteSupabase)', error);
     }
+    if (!data) {
+      throw new SiteSupabaseError(
+        'Enregistrement formation non confirmé par Supabase (aucune ligne retournée — vérifiez les droits GRANT/RLS sur public.courses).',
+        { code: '403' }
+      );
+    }
 
-    const normalized = normalizeSiteSupabaseCourseRow(data ?? basePayload);
+    const normalized = normalizeSiteSupabaseCourseRow(data);
     return {
       ...(normalized ?? course),
-      summary: course.summary ?? normalized?.summary,
-      currency: course.currency ?? normalized?.currency,
-      prerequisites: course.prerequisites ?? normalized?.prerequisites,
-      deliverables: course.deliverables ?? normalized?.deliverables,
-      cta: course.cta ?? normalized?.cta,
-      displayOrder: course.displayOrder ?? normalized?.displayOrder,
-      isActive: course.isActive ?? normalized?.isActive,
+      ...(usedBaseFallback
+        ? {
+            summary: course.summary ?? normalized?.summary,
+            currency: course.currency ?? normalized?.currency,
+            prerequisites: course.prerequisites ?? normalized?.prerequisites,
+            deliverables: course.deliverables ?? normalized?.deliverables,
+            cta: course.cta ?? normalized?.cta,
+            displayOrder: course.displayOrder ?? normalized?.displayOrder,
+            isActive: course.isActive ?? normalized?.isActive
+          }
+        : {}),
       publishedOnWebsite: true
     };
   } catch (err) {

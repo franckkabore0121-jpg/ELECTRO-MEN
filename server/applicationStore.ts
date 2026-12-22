@@ -235,15 +235,45 @@ async function migrateDocument(
 
 export function sanitizeAdminConfig(value: unknown): Record<string, unknown> {
   assertRecord(value);
+  const {
+    masterPasswordHash: _hash,
+    masterPasswordHint: _hint,
+    masterPasswordSalt: _salt,
+    admins: _admins,
+    activeTokens: _tokens,
+    ...rest
+  } = value;
+  const heroVideoUrl = typeof value.heroVideoUrl === 'string'
+    ? (value.heroVideoUrl.includes('electromen-hero.mp4') ? '' : value.heroVideoUrl)
+    : '';
+  const formationsVideoUrl = typeof value.formationsVideoUrl === 'string'
+    ? (value.formationsVideoUrl.includes('electromen-hero.mp4') ? '' : value.formationsVideoUrl)
+    : '';
+
   return {
+    ...rest,
     customAdminUrl: typeof value.customAdminUrl === 'string' ? value.customAdminUrl : '/electromen-gestion',
-    heroVideoUrl: typeof value.heroVideoUrl === 'string' ? value.heroVideoUrl : '/assets/videos/electromen-hero.mp4',
-    formationsVideoUrl: typeof value.formationsVideoUrl === 'string'
-      ? value.formationsVideoUrl
-      : '/assets/videos/electromen-hero.mp4',
+    heroVideoUrl,
+    formationsVideoUrl,
     isMaintenanceMode: Boolean(value.isMaintenanceMode),
     isInvestorChatOpen: value.isInvestorChatOpen === undefined ? true : Boolean(value.isInvestorChatOpen),
+    ...(value.isInvestmentsOpen !== undefined ? { isInvestmentsOpen: Boolean(value.isInvestmentsOpen) } : {}),
+    ...(typeof value.adminUrlVersion === 'number' && Number.isFinite(value.adminUrlVersion)
+      ? { adminUrlVersion: value.adminUrlVersion }
+      : {}),
+    ...(Array.isArray(value.previousAdminUrls)
+      ? { previousAdminUrls: value.previousAdminUrls.filter((u): u is string => typeof u === 'string') }
+      : {}),
+    ...(Array.isArray(value.deletedProductIds)
+      ? { deletedProductIds: value.deletedProductIds.filter((id): id is string => typeof id === 'string') }
+      : {}),
+    ...(Array.isArray(value.deletedCourseIds)
+      ? { deletedCourseIds: value.deletedCourseIds.filter((id): id is string => typeof id === 'string') }
+      : {}),
     ...(Array.isArray(value.boutiques) ? { boutiques: cloneData(value.boutiques) } : {}),
+    ...(value.academyConfig && typeof value.academyConfig === 'object' && !Array.isArray(value.academyConfig)
+      ? { academyConfig: cloneData(value.academyConfig) }
+      : {}),
     masterPasswordHash: '',
     masterPasswordHint: '',
     admins: [],
@@ -696,7 +726,7 @@ export async function updateApplicationRecord<T extends { id: string }>(
       throw new Error(`L’identifiant d’un enregistrement de ${key} ne peut pas être modifié.`);
     }
     await client.query(
-      `UPDATE ${table} SET payload = $2::jsonb WHERE id = $1`,
+      `UPDATE ${table} SET payload = $2::jsonb, updated_at = NOW() WHERE id = $1`,
       [id, JSON.stringify(updated)]
     );
     await client.query(

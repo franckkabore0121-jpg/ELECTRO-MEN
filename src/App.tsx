@@ -113,6 +113,7 @@ import {
 } from './utils/siteSupabase.ts';
 import {
   mergeAcademyConfigByRecency,
+  mergeRowsByUpdatedAt,
   type AcademySaveOptions,
   type AcademySaveResult
 } from './utils/academyPersistence.ts';
@@ -1201,7 +1202,7 @@ export default function App() {
             .then((rows) => {
               if (!active) return;
               const clean = reconcileTombstones('products', rows);
-              setSiteProducts(clean);
+              setSiteProducts((prev) => mergeRowsByUpdatedAt(prev, clean));
               invalidateCatalogCache();
             })
             .catch(() => {});
@@ -1223,7 +1224,7 @@ export default function App() {
             .then((rows) => {
               if (!active) return;
               const clean = reconcileTombstones('boutiques', rows);
-              setSiteBoutiques(clean);
+              setSiteBoutiques((prev) => mergeRowsByUpdatedAt(prev, clean));
             })
             .catch(() => {});
         });
@@ -1246,9 +1247,8 @@ export default function App() {
             .then((rows) => {
               if (!active) return;
               const clean = reconcileTombstones('courses', rows);
-              setSiteCourses(clean);
+              setSiteCourses((prev) => mergeRowsByUpdatedAt(prev, clean));
               invalidateCatalogCache();
-              void fetchProductsNow(false, true);
             })
             .catch(() => {});
         });
@@ -3339,7 +3339,9 @@ export default function App() {
         };
         setCourses((prev) => {
           const exists = prev.some((c) => c.id === saved.id);
-          return exists ? prev.map((c) => (c.id === saved.id ? savedPublic : c)) : [savedPublic, ...prev];
+          const next = exists ? prev.map((c) => (c.id === saved.id ? savedPublic : c)) : [savedPublic, ...prev];
+          saveOfflineCourses(next);
+          return next;
         });
         setAdminCoursesList((prev) => {
           if (!prev) return prev;
@@ -3347,19 +3349,41 @@ export default function App() {
           return exists ? prev.map((c) => (c.id === saved.id ? saved : c)) : [saved, ...prev];
         });
       }
-      clearOfflineCourses();
       invalidateCatalogCache();
-      void fetchProductsNow(false, true);
     }
 
     if (effectiveTargets.website) {
-      const savedSiteCourse = await saveCourseToSiteSupabase(cleanUpdated);
-      setSiteCourses((prev) => {
-        const exists = prev.some((c) => c.id === savedSiteCourse.id);
-        return exists
-          ? prev.map((c) => (c.id === savedSiteCourse.id ? savedSiteCourse : c))
-          : [savedSiteCourse, ...prev];
-      });
+      try {
+        const savedSiteCourse = await saveCourseToSiteSupabase(cleanUpdated, undefined, {
+          onSchemaWarning: (message) => {
+            setSyncToast({
+              kind: 'warning',
+              message
+            });
+          }
+        });
+        setSiteCourses((prev) => {
+          const exists = prev.some((c) => c.id === savedSiteCourse.id);
+          return exists
+            ? prev.map((c) => (c.id === savedSiteCourse.id ? savedSiteCourse : c))
+            : [savedSiteCourse, ...prev];
+        });
+      } catch (err) {
+        const code = err instanceof SiteSupabaseError && err.code ? err.code : 'SITE_SYNC_ERROR';
+        const message = err instanceof Error ? err.message : 'Erreur lors de la synchronisation siteSupabase.';
+        setSyncToast({
+          kind: 'error',
+          action: 'Mise à jour formation',
+          target: 'public.courses (Site officiel)',
+          code,
+          message: effectiveTargets.mobile
+            ? `Enregistrée sur l’Application (OK), échec sur le Site officiel : ${message}`
+            : message
+        });
+        if (!effectiveTargets.mobile) {
+          throw err;
+        }
+      }
     }
   };
 
@@ -3416,24 +3440,50 @@ export default function App() {
           accessUrl: undefined,
           hasAccessUrl: Boolean(saved.accessUrl)
         };
-        setCourses((prev) => [savedPublic, ...prev.filter((c) => c.id !== cleanNewCourse.id && c.id !== saved.id)]);
+        setCourses((prev) => {
+          const next = [savedPublic, ...prev.filter((c) => c.id !== cleanNewCourse.id && c.id !== saved.id)];
+          saveOfflineCourses(next);
+          return next;
+        });
         setAdminCoursesList((prev) =>
           prev
             ? [saved, ...prev.filter((c) => c.id !== cleanNewCourse.id && c.id !== saved.id)]
             : [saved]
         );
       }
-      clearOfflineCourses();
       invalidateCatalogCache();
-      void fetchProductsNow(false, true);
     }
 
     if (effectiveTargets.website) {
-      const savedSiteCourse = await saveCourseToSiteSupabase(persistedCourse);
-      setSiteCourses((prev) => [
-        savedSiteCourse,
-        ...prev.filter((c) => c.id !== savedSiteCourse.id)
-      ]);
+      try {
+        const savedSiteCourse = await saveCourseToSiteSupabase(persistedCourse, undefined, {
+          onSchemaWarning: (message) => {
+            setSyncToast({
+              kind: 'warning',
+              message
+            });
+          }
+        });
+        setSiteCourses((prev) => [
+          savedSiteCourse,
+          ...prev.filter((c) => c.id !== savedSiteCourse.id)
+        ]);
+      } catch (err) {
+        const code = err instanceof SiteSupabaseError && err.code ? err.code : 'SITE_SYNC_ERROR';
+        const message = err instanceof Error ? err.message : 'Erreur lors de la synchronisation siteSupabase.';
+        setSyncToast({
+          kind: 'error',
+          action: 'Création formation',
+          target: 'public.courses (Site officiel)',
+          code,
+          message: effectiveTargets.mobile
+            ? `Créée sur l’Application (OK), échec sur le Site officiel : ${message}`
+            : message
+        });
+        if (!effectiveTargets.mobile) {
+          throw err;
+        }
+      }
     }
   };
 
@@ -3806,7 +3856,13 @@ export default function App() {
         err instanceof AdminApiError
           ? `${err.message}${err.status > 0 ? ` (HTTP ${err.status})` : ''}`
           : 'Erreur réseau lors de la suppression de l’inscription.';
-      alert(msg);
+      setSyncToast({
+        kind: 'error',
+        action: 'Suppression inscription',
+        target: 'course_enrollments (API)',
+        code: err instanceof AdminApiError && err.status > 0 ? `HTTP_${err.status}` : 'DELETE_ERROR',
+        message: msg
+      });
       return false;
     }
   };
@@ -3840,8 +3896,15 @@ export default function App() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) {
-        const msg = `[HTTP ${res.status}] ${data.error || 'Mise à jour de l’opération refusée par le serveur principal.'}`;
-        setSyncToast({ kind: 'warning', message: msg });
+        const rawMsg = data.error || 'Mise à jour de l’opération refusée par le serveur principal.';
+        const msg = `[HTTP ${res.status}] ${rawMsg}`;
+        setSyncToast({
+          kind: 'error',
+          action: 'Mise à jour opération',
+          target: 'operations (API/Neon)',
+          code: `HTTP_${res.status}`,
+          message: rawMsg
+        });
         throw new Error(msg);
       }
       const persisted = (data.operation as InvestmentProject) || cleanUpdated;
@@ -3855,13 +3918,30 @@ export default function App() {
     }
 
     if (effectiveTargets.website) {
-      const savedSiteOp = await saveOperationToSiteSupabase(cleanUpdated);
-      setSiteProjects((prev) => {
-        const exists = prev.some((p) => p.id === savedSiteOp.id);
-        return exists
-          ? prev.map((p) => (p.id === savedSiteOp.id ? savedSiteOp : p))
-          : [savedSiteOp, ...prev];
-      });
+      try {
+        const savedSiteOp = await saveOperationToSiteSupabase(cleanUpdated);
+        setSiteProjects((prev) => {
+          const exists = prev.some((p) => p.id === savedSiteOp.id);
+          return exists
+            ? prev.map((p) => (p.id === savedSiteOp.id ? savedSiteOp : p))
+            : [savedSiteOp, ...prev];
+        });
+      } catch (err) {
+        const code = err instanceof SiteSupabaseError && err.code ? err.code : 'SITE_SYNC_ERROR';
+        const message = err instanceof Error ? err.message : 'Erreur lors de la synchronisation siteSupabase.';
+        setSyncToast({
+          kind: 'error',
+          action: 'Mise à jour opération',
+          target: 'public.investment_operations (Site officiel)',
+          code,
+          message: effectiveTargets.mobile
+            ? `Enregistrée sur l’Application (OK), échec sur le Site officiel : ${message}`
+            : message
+        });
+        if (!effectiveTargets.mobile) {
+          throw err;
+        }
+      }
     }
   };
 
@@ -3895,8 +3975,15 @@ export default function App() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) {
-        const msg = `[HTTP ${res.status}] ${data.error || 'Création de l’opération refusée par le serveur principal.'}`;
-        setSyncToast({ kind: 'warning', message: msg });
+        const rawMsg = data.error || 'Création de l’opération refusée par le serveur principal.';
+        const msg = `[HTTP ${res.status}] ${rawMsg}`;
+        setSyncToast({
+          kind: 'error',
+          action: 'Création opération',
+          target: 'operations (API/Neon)',
+          code: `HTTP_${res.status}`,
+          message: rawMsg
+        });
         throw new Error(msg);
       }
       if (data.operation) {
@@ -3915,11 +4002,28 @@ export default function App() {
     }
 
     if (effectiveTargets.website) {
-      const savedSiteOp = await saveOperationToSiteSupabase(persistedProj);
-      setSiteProjects((prev) => [
-        savedSiteOp,
-        ...prev.filter((p) => p.id !== savedSiteOp.id)
-      ]);
+      try {
+        const savedSiteOp = await saveOperationToSiteSupabase(persistedProj);
+        setSiteProjects((prev) => [
+          savedSiteOp,
+          ...prev.filter((p) => p.id !== savedSiteOp.id)
+        ]);
+      } catch (err) {
+        const code = err instanceof SiteSupabaseError && err.code ? err.code : 'SITE_SYNC_ERROR';
+        const message = err instanceof Error ? err.message : 'Erreur lors de la synchronisation siteSupabase.';
+        setSyncToast({
+          kind: 'error',
+          action: 'Création opération',
+          target: 'public.investment_operations (Site officiel)',
+          code,
+          message: effectiveTargets.mobile
+            ? `Créée sur l’Application (OK), échec sur le Site officiel : ${message}`
+            : message
+        });
+        if (!effectiveTargets.mobile) {
+          throw err;
+        }
+      }
     }
   };
 
@@ -3933,7 +4037,13 @@ export default function App() {
     });
     const data = await res.json();
     if (!res.ok || !data.success) {
-      alert(data.error || 'Ajustement du solde refusé par le serveur.');
+      setSyncToast({
+        kind: 'error',
+        action: 'Ajustement solde',
+        target: 'wallet (API/Neon)',
+        code: `HTTP_${res.status}`,
+        message: data.error || 'Ajustement du solde refusé par le serveur.'
+      });
       return;
     }
 
@@ -4027,7 +4137,13 @@ export default function App() {
     });
     const data = await res.json();
     if (!res.ok || !data.success || !data.request) {
-      alert(data.error || 'La confirmation de cette opération a été refusée par le serveur.');
+      setSyncToast({
+        kind: 'error',
+        action: 'Confirmation dépôt/retrait',
+        target: 'fund_requests (API/Neon)',
+        code: `HTTP_${res.status}`,
+        message: data.error || 'La confirmation de cette opération a été refusée par le serveur.'
+      });
       return;
     }
 
@@ -4068,7 +4184,13 @@ export default function App() {
     });
     const data = await res.json();
     if (!res.ok || !data.success || !data.request) {
-      alert(data.error || 'Le rejet de cette demande a échoué.');
+      setSyncToast({
+        kind: 'error',
+        action: 'Rejet dépôt/retrait',
+        target: 'fund_requests (API/Neon)',
+        code: `HTTP_${res.status}`,
+        message: data.error || 'Le rejet de cette demande a échoué.'
+      });
       return;
     }
 
@@ -4082,16 +4204,18 @@ export default function App() {
       method: 'PATCH',
       credentials: 'same-origin'
     });
-    if (res.ok) {
-      const data = await res.json();
-      if (data.request) {
-        setFundRequests((prev) => prev.map((r) => (r.id === reqId ? data.request : r)));
-        return;
-      }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.request) {
+      setSyncToast({
+        kind: 'error',
+        action: 'Passage en traitement',
+        target: 'fund_requests (API/Neon)',
+        code: `HTTP_${res.status}`,
+        message: data.error || 'Impossible de passer cette demande en traitement côté serveur.'
+      });
+      return;
     }
-    setFundRequests((prev) =>
-      prev.map((r) => (r.id === reqId ? { ...r, status: 'En cours de traitement' } : r))
-    );
+    setFundRequests((prev) => prev.map((r) => (r.id === reqId ? data.request : r)));
   };
 
   // Payment Execution (Unlocks shares for the active personal investor)

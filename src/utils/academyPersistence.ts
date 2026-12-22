@@ -226,3 +226,32 @@ export function extractAcademySchemaDiagnostic(err: unknown): AcademySchemaDiagn
     message
   };
 }
+
+/**
+ * Merge incoming rows (from Realtime or polling) into the current local list
+ * without ever rolling back a row whose local `updatedAt` timestamp is strictly
+ * newer than the incoming row's `updatedAt`.
+ */
+export function mergeRowsByUpdatedAt<T extends { id: string; updatedAt?: string }>(
+  current: T[],
+  incoming: T[]
+): T[] {
+  if (!Array.isArray(current) || current.length === 0) return incoming;
+  const currentById = new Map<string, T>();
+  for (const row of current) {
+    if (row && typeof row.id === 'string') {
+      currentById.set(row.id, row);
+    }
+  }
+  return incoming.map((inc) => {
+    const existing = currentById.get(inc.id);
+    if (!existing) return inc;
+    const existingTs = parseAcademyTimestamp(existing.updatedAt);
+    const incomingTs = parseAcademyTimestamp(inc.updatedAt);
+    if (existingTs > 0 && incomingTs > 0 && incomingTs < existingTs) {
+      return existing;
+    }
+    return inc;
+  });
+}
+

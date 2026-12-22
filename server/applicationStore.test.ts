@@ -41,6 +41,38 @@ describe('sanitizeAdminConfig', () => {
       { id: 'b-1', name: 'Boutique Ouaga', flag: '🇧🇫', country: 'Burkina Faso' }
     ]);
   });
+
+  it('preserves academyConfig, tombstones, isInvestmentsOpen, and strips legacy hero mp4 fallback', () => {
+    const result = sanitizeAdminConfig({
+      customAdminUrl: '/gestion-electromen',
+      isInvestmentsOpen: false,
+      adminUrlVersion: 3,
+      previousAdminUrls: ['/old-admin'],
+      deletedProductIds: ['prod-deleted-1'],
+      deletedCourseIds: ['course-deleted-1'],
+      academyConfig: {
+        heroTitle: 'ELECTRO-MEN ACADÉMIQUE',
+        heroImageUrl: 'https://sepxmqhqllkseultseis.supabase.co/storage/v1/object/public/electromen-image/uploads/hero.webp',
+        updatedAt: '2026-12-22T12:00:00.000Z'
+      },
+      masterPasswordHash: 'secret',
+      masterPasswordSalt: 'salt'
+    });
+    expect(result.academyConfig).toEqual({
+      heroTitle: 'ELECTRO-MEN ACADÉMIQUE',
+      heroImageUrl: 'https://sepxmqhqllkseultseis.supabase.co/storage/v1/object/public/electromen-image/uploads/hero.webp',
+      updatedAt: '2026-12-22T12:00:00.000Z'
+    });
+    expect(result.isInvestmentsOpen).toBe(false);
+    expect(result.adminUrlVersion).toBe(3);
+    expect(result.previousAdminUrls).toEqual(['/old-admin']);
+    expect(result.deletedProductIds).toEqual(['prod-deleted-1']);
+    expect(result.deletedCourseIds).toEqual(['course-deleted-1']);
+    expect(result.heroVideoUrl).toBe('');
+    expect(result.formationsVideoUrl).toBe('');
+    expect(result.masterPasswordHash).toBe('');
+    expect(result).not.toHaveProperty('masterPasswordSalt');
+  });
 });
 
 describe('course accessUrl protection & atomic enrollment', () => {
