@@ -79,7 +79,9 @@ import {
 import {
   INVESTOR_PASSWORD_ERROR,
   INVESTOR_PASSWORD_HINT,
+  OPERATION_FIELD_LIMITS,
   sanitizeSafeNavigationUrl,
+  validateOperationFieldLengths,
   validateStrongPassword
 } from '../utils/validation.ts';
 import { extractYouTubeVideoId, isYouTubeShortsUrl, normalizeYouTubeUrlIfNeeded } from '../utils/youtube.ts';
@@ -1504,6 +1506,23 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       setNewProjClauseError(
         "La clause du contrat d'investissement est obligatoire (saisissez le texte intégral de la clause et/ou importez le PDF officiel)."
       );
+      return;
+    }
+    const opLengthCheck = validateOperationFieldLengths({
+      title: newProjTitle.trim(),
+      category: newProjCategory,
+      sector: newProjCategory,
+      description: newProjObjective.trim() || `Opération de financement pour ${newProjTitle.trim()}`,
+      objective: newProjObjective.trim() || `Financement participatif d'équipements et stocks industriels pour ${newProjTitle.trim()}`,
+      yield: newProjYield.trim() || '15% à 18%',
+      duration: newProjDuration.trim() || '12 Mois',
+      distribution: newProjDistribution || 'Trimestrielle',
+      conditions: newProjConditions.trim(),
+      contractClauseText: trimmedClauseText,
+      contractClausePdfName: newProjClausePdfName.trim()
+    });
+    if (!opLengthCheck.isValid) {
+      alert(opLengthCheck.error || "Certains champs de l'opération dépassent la longueur maximale autorisée.");
       return;
     }
 
@@ -9127,6 +9146,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <input
                     type="text"
                     required
+                    maxLength={OPERATION_FIELD_LIMITS.title}
                     value={newProjTitle}
                     onChange={(e) => setNewProjTitle(e.target.value)}
                     placeholder="Ex: Acquisition Ligne CMS & Bancs de Test IoT Industriels"
@@ -9173,6 +9193,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <input
                     type="text"
                     required
+                    maxLength={OPERATION_FIELD_LIMITS.duration}
                     value={newProjDuration}
                     onChange={(e) => setNewProjDuration(e.target.value)}
                     placeholder="Ex: 12 Mois, 6 Mois"
@@ -9187,6 +9208,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <input
                     type="text"
                     required
+                    maxLength={OPERATION_FIELD_LIMITS.yield}
                     value={newProjYield}
                     onChange={(e) => setNewProjYield(e.target.value)}
                     placeholder="Ex: 15% à 18%"
@@ -9218,6 +9240,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <textarea
                     required
                     rows={2}
+                    maxLength={OPERATION_FIELD_LIMITS.objective}
                     value={newProjObjective}
                     onChange={(e) => setNewProjObjective(e.target.value)}
                     placeholder="Décrivez l'utilisation concrète des fonds levés (achat d'équipements, constitution de stocks, contrats clients...)"
@@ -9231,6 +9254,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   </label>
                   <textarea
                     rows={2}
+                    maxLength={OPERATION_FIELD_LIMITS.conditions}
                     value={newProjConditions}
                     onChange={(e) => setNewProjConditions(e.target.value)}
                     placeholder="Conditions minimales, règles d'éligibilité, etc."
@@ -9255,6 +9279,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 </p>
                 <textarea
                   rows={5}
+                  maxLength={OPERATION_FIELD_LIMITS.contractClauseText}
                   value={newProjClauseText}
                   onChange={(e) => {
                     setNewProjClauseText(e.target.value);
@@ -9667,6 +9692,23 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                 });
                                 return;
                               }
+                              const editLengthCheck = validateOperationFieldLengths({
+                                title: proj.title,
+                                description: proj.description,
+                                objective: proj.objective,
+                                yield: proj.yield,
+                                duration: proj.duration,
+                                distribution: proj.distribution,
+                                contractClauseText: clauseText,
+                                contractClausePdfName: editingOperation.contractClausePdfName.trim()
+                              });
+                              if (!editLengthCheck.isValid) {
+                                setEditingOperation({
+                                  ...editingOperation,
+                                  error: editLengthCheck.error || "Certains champs de l'opération dépassent la longueur autorisée."
+                                });
+                                return;
+                              }
                               const selectedTargets: PublishDestinationSelection = {
                                 mobile: editingOperation.publishMobile,
                                 website: editingOperation.publishWebsite
@@ -9743,6 +9785,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                               Clause du contrat d&apos;investissement *
                               <textarea
                                 rows={3}
+                                maxLength={OPERATION_FIELD_LIMITS.contractClauseText}
                                 value={editingOperation.contractClauseText}
                                 onChange={(event) => setEditingOperation({ ...editingOperation, contractClauseText: event.target.value, error: null })}
                                 placeholder="Texte intégral de la clause d'investissement..."

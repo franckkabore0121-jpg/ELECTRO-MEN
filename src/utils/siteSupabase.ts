@@ -2786,8 +2786,12 @@ function formatAcademySchemaError(context: string, err: unknown): SiteSupabaseEr
   if (isMissingSchemaError(err)) {
     const rec = err as { code?: string; message?: string; details?: string; hint?: string } | null;
     const rawMsg = typeof rec?.message === 'string' ? rec.message : formatted.message;
+    const colMatch = rawMsg.match(/could not find the ['"]([^'"]+)['"] column of ['"]([^'"]+)['"]/i);
+    const missingHint = colMatch?.[1]
+      ? `Colonne manquante : « ${colMatch[1]} » sur public.${colMatch[2] || 'academy_settings'}. `
+      : '';
     return new SiteSupabaseError(
-      `${formatted.message} — Schéma public.academy_settings incompatible (exécutez supabase/migrations/20261222_persist_academy_app_contents.sql puis rechargez le cache PostgREST).`,
+      `${formatted.message} — ${missingHint}Exécutez supabase/migrations/20261222_persist_academy_app_contents.sql puis NOTIFY pgrst, 'reload schema'; sur siteSupabase et Electromen_bf.`,
       {
         code: formatted.code || (typeof rec?.code === 'string' ? rec.code : 'SCHEMA_MISMATCH'),
         details: formatted.details || rawMsg,

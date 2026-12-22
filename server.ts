@@ -165,6 +165,7 @@ import {
   verifyOtpCodeConstantTime
 } from './server/security.ts';
 import {
+  OPERATION_FIELD_LIMITS,
   validateStrictEmail,
   validateStrongPassword
 } from './src/utils/validation.ts';
@@ -4225,18 +4226,18 @@ app.post('/api/admin/operations', asyncRoute(async (req: Request, res: Response)
   const admin = await requireAdminPermission(req, res, 'manage_operations');
   if (!admin) return;
   const body = req.body || {};
-  const cleanTitle = sanitizePlainText(body.title, { minLength: 1, maxLength: 240, required: true });
+  const cleanTitle = sanitizePlainText(body.title, { minLength: 1, maxLength: OPERATION_FIELD_LIMITS.title, required: true });
   if (!cleanTitle) {
-    return res.status(400).json({ success: false, error: 'Titre de l’opération requis (max 240 caractères).' });
+    return res.status(400).json({ success: false, error: `Titre de l’opération requis (max ${OPERATION_FIELD_LIMITS.title} caractères).` });
   }
-  const cleanSector = body.sector !== undefined ? sanitizePlainText(body.sector, { maxLength: 160 }) : undefined;
-  const cleanCategory = body.category !== undefined ? sanitizePlainText(body.category, { maxLength: 160 }) : undefined;
-  const cleanObjective = body.objective !== undefined ? sanitizePlainText(body.objective, { maxLength: 4000, allowNewlines: true }) : undefined;
-  const cleanDescription = body.description !== undefined ? sanitizePlainText(body.description, { maxLength: 12000, allowNewlines: true }) : undefined;
-  const cleanYieldStr = body.yieldStr !== undefined ? sanitizePlainText(body.yieldStr, { maxLength: 160 }) : undefined;
-  const cleanDuration = body.duration !== undefined ? sanitizePlainText(body.duration, { maxLength: 120 }) : undefined;
-  const cleanDistribution = body.distribution !== undefined ? sanitizePlainText(body.distribution, { maxLength: 120 }) : undefined;
-  const cleanConditions = body.conditions !== undefined ? sanitizePlainText(body.conditions, { maxLength: 2000, allowNewlines: true }) : undefined;
+  const cleanSector = body.sector !== undefined ? sanitizePlainText(body.sector, { maxLength: OPERATION_FIELD_LIMITS.sector }) : undefined;
+  const cleanCategory = body.category !== undefined ? sanitizePlainText(body.category, { maxLength: OPERATION_FIELD_LIMITS.category }) : undefined;
+  const cleanObjective = body.objective !== undefined ? sanitizePlainText(body.objective, { maxLength: OPERATION_FIELD_LIMITS.objective, allowNewlines: true }) : undefined;
+  const cleanDescription = body.description !== undefined ? sanitizePlainText(body.description, { maxLength: OPERATION_FIELD_LIMITS.description, allowNewlines: true }) : undefined;
+  const cleanYieldStr = body.yieldStr !== undefined ? sanitizePlainText(body.yieldStr, { maxLength: OPERATION_FIELD_LIMITS.yield }) : undefined;
+  const cleanDuration = body.duration !== undefined ? sanitizePlainText(body.duration, { maxLength: OPERATION_FIELD_LIMITS.duration }) : undefined;
+  const cleanDistribution = body.distribution !== undefined ? sanitizePlainText(body.distribution, { maxLength: OPERATION_FIELD_LIMITS.distribution }) : undefined;
+  const cleanConditions = body.conditions !== undefined ? sanitizePlainText(body.conditions, { maxLength: OPERATION_FIELD_LIMITS.conditions, allowNewlines: true }) : undefined;
   const rawClauseText = typeof body.contractClauseText === 'string'
     ? body.contractClauseText
     : Array.isArray(body.offers) && typeof body.offers[0]?.contractClauseText === 'string'
@@ -4253,11 +4254,11 @@ app.post('/api/admin/operations', asyncRoute(async (req: Request, res: Response)
       ? body.offers[0].contractClausePdfName
       : '';
   const cleanClauseText = rawClauseText
-    ? sanitizePlainText(rawClauseText, { maxLength: 30000, allowNewlines: true })
+    ? sanitizePlainText(rawClauseText, { maxLength: OPERATION_FIELD_LIMITS.contractClauseText, allowNewlines: true })
     : '';
   const cleanClausePdfUrl = rawClausePdfUrl.trim() ? validateSafeUrlOrPath(rawClausePdfUrl) : '';
   const cleanClausePdfName = rawClausePdfName
-    ? sanitizePlainText(rawClausePdfName, { maxLength: 240 })
+    ? sanitizePlainText(rawClausePdfName, { maxLength: OPERATION_FIELD_LIMITS.contractClausePdfName })
     : '';
 
   if (
@@ -4536,32 +4537,53 @@ app.put('/api/admin/operations/:id', asyncRoute(async (req: Request, res: Respon
     return res.status(404).json({ success: false, error: 'Opération introuvable.' });
   }
 
+  const parseFlexIntUpdate = (raw: unknown): number => {
+    if (typeof raw === 'number') return raw;
+    if (typeof raw === 'string') {
+      const cleaned = raw.replace(/[\s\u00A0\u202F]/g, '').replace(/,/g, '.');
+      if (!cleaned) return NaN;
+      return Number(cleaned);
+    }
+    return Number(raw);
+  };
   const current = operations[idx];
-  const requestedPrice = updates.sharePrice === undefined ? current.sharePrice : Number(updates.sharePrice);
-  const requestedLimit = updates.availableShares === undefined ? current.availableShares : Number(updates.availableShares);
+  const requestedPrice = updates.sharePrice === undefined ? current.sharePrice : parseFlexIntUpdate(updates.sharePrice);
+  const requestedLimit = updates.availableShares === undefined ? current.availableShares : parseFlexIntUpdate(updates.availableShares);
   if (requestedPrice !== undefined && (!Number.isSafeInteger(requestedPrice) || requestedPrice <= 0 || requestedPrice > 100_000_000)) {
-    return res.status(400).json({ success: false, error: 'Le prix unitaire de la part doit être un nombre positif.' });
+    return res.status(400).json({ success: false, field: 'sharePrice', error: 'Le prix unitaire de la part doit être un nombre positif.' });
   }
   if (requestedLimit !== undefined && (!Number.isSafeInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > 10_000_000)) {
-    return res.status(400).json({ success: false, error: 'Le nombre de parts disponibles doit être un entier positif.' });
+    return res.status(400).json({ success: false, field: 'availableShares', error: 'Le nombre de parts disponibles doit être un entier positif.' });
   }
   if (requestedLimit !== undefined && !(await updateOperationInventory(id, requestedLimit))) {
     return res.status(409).json({ success: false, error: 'Le nombre de parts disponibles ne peut pas être inférieur aux parts déjà souscrites.' });
   }
 
-  const cleanTitle = updates.title !== undefined ? sanitizePlainText(updates.title, { minLength: 1, maxLength: 160, required: true }) : current.title;
-  const cleanDescription = updates.description !== undefined ? sanitizePlainText(updates.description, { maxLength: 2000, allowNewlines: true }) : current.description;
-  const cleanObjective = updates.objective !== undefined ? sanitizePlainText(updates.objective, { maxLength: 1000, allowNewlines: true }) : current.objective;
-  const cleanYield = updates.yield !== undefined ? sanitizePlainText(updates.yield, { maxLength: 80 }) : current.yield;
-  const cleanDuration = updates.duration !== undefined ? sanitizePlainText(updates.duration, { maxLength: 60 }) : current.duration;
-  const cleanDistribution = updates.distribution !== undefined ? sanitizePlainText(updates.distribution, { maxLength: 60 }) : current.distribution;
+  const cleanTitle = updates.title !== undefined
+    ? sanitizePlainText(updates.title, { minLength: 1, maxLength: OPERATION_FIELD_LIMITS.title, required: true })
+    : current.title;
+  const cleanDescription = updates.description !== undefined
+    ? sanitizePlainText(updates.description, { maxLength: OPERATION_FIELD_LIMITS.description, allowNewlines: true })
+    : current.description;
+  const cleanObjective = updates.objective !== undefined
+    ? sanitizePlainText(updates.objective, { maxLength: OPERATION_FIELD_LIMITS.objective, allowNewlines: true })
+    : current.objective;
+  const cleanYield = updates.yield !== undefined
+    ? sanitizePlainText(updates.yield, { maxLength: OPERATION_FIELD_LIMITS.yield })
+    : current.yield;
+  const cleanDuration = updates.duration !== undefined
+    ? sanitizePlainText(updates.duration, { maxLength: OPERATION_FIELD_LIMITS.duration })
+    : current.duration;
+  const cleanDistribution = updates.distribution !== undefined
+    ? sanitizePlainText(updates.distribution, { maxLength: OPERATION_FIELD_LIMITS.distribution })
+    : current.distribution;
   const hasClauseUpdate =
     updates.contractClauseText !== undefined ||
     updates.contractClausePdfUrl !== undefined ||
     updates.contractClausePdfName !== undefined;
   const cleanClauseText = updates.contractClauseText !== undefined
     ? (typeof updates.contractClauseText === 'string'
-      ? sanitizePlainText(updates.contractClauseText, { maxLength: 15000, allowNewlines: true })
+      ? sanitizePlainText(updates.contractClauseText, { maxLength: OPERATION_FIELD_LIMITS.contractClauseText, allowNewlines: true })
       : null)
     : (current.contractClauseText || '');
   const cleanClausePdfUrl = updates.contractClausePdfUrl !== undefined
@@ -4571,7 +4593,7 @@ app.put('/api/admin/operations/:id', asyncRoute(async (req: Request, res: Respon
     : (current.contractClausePdfUrl || '');
   const cleanClausePdfName = updates.contractClausePdfName !== undefined
     ? (typeof updates.contractClausePdfName === 'string'
-      ? sanitizePlainText(updates.contractClausePdfName, { maxLength: 200 })
+      ? sanitizePlainText(updates.contractClausePdfName, { maxLength: OPERATION_FIELD_LIMITS.contractClausePdfName })
       : '')
     : (current.contractClausePdfName || '');
 
@@ -4586,16 +4608,21 @@ app.put('/api/admin/operations/:id', asyncRoute(async (req: Request, res: Respon
     cleanClausePdfUrl === null ||
     cleanClausePdfName === null
   ) {
+    const formatReason = (field: string, raw: unknown, max: number): string => {
+      if (typeof raw !== 'string') return `${field} (format invalide)`;
+      const len = raw.trim().length;
+      return len > max ? `${field} (${len}/${max} car.)` : field;
+    };
     const invalidFields: string[] = [];
-    if (!cleanTitle) invalidFields.push('title');
-    if (cleanDescription === null) invalidFields.push('description');
-    if (cleanObjective === null) invalidFields.push('objective');
-    if (cleanYield === null) invalidFields.push('yield');
-    if (cleanDuration === null) invalidFields.push('duration');
-    if (cleanDistribution === null) invalidFields.push('distribution');
-    if (cleanClauseText === null) invalidFields.push('contractClauseText');
+    if (!cleanTitle) invalidFields.push(formatReason('title', updates.title, OPERATION_FIELD_LIMITS.title));
+    if (cleanDescription === null) invalidFields.push(formatReason('description', updates.description, OPERATION_FIELD_LIMITS.description));
+    if (cleanObjective === null) invalidFields.push(formatReason('objective', updates.objective, OPERATION_FIELD_LIMITS.objective));
+    if (cleanYield === null) invalidFields.push(formatReason('yield', updates.yield, OPERATION_FIELD_LIMITS.yield));
+    if (cleanDuration === null) invalidFields.push(formatReason('duration', updates.duration, OPERATION_FIELD_LIMITS.duration));
+    if (cleanDistribution === null) invalidFields.push(formatReason('distribution', updates.distribution, OPERATION_FIELD_LIMITS.distribution));
+    if (cleanClauseText === null) invalidFields.push(formatReason('contractClauseText', updates.contractClauseText, OPERATION_FIELD_LIMITS.contractClauseText));
     if (cleanClausePdfUrl === null) invalidFields.push('contractClausePdfUrl');
-    if (cleanClausePdfName === null) invalidFields.push('contractClausePdfName');
+    if (cleanClausePdfName === null) invalidFields.push(formatReason('contractClausePdfName', updates.contractClausePdfName, OPERATION_FIELD_LIMITS.contractClausePdfName));
     return res.status(400).json({
       success: false,
       fields: invalidFields,

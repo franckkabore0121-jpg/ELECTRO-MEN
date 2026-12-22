@@ -5,7 +5,9 @@ import {
   type InvestmentProject
 } from '../data/mockData.ts';
 import {
+  OPERATION_FIELD_LIMITS,
   evaluatePasswordStrength,
+  validateOperationFieldLengths,
   validatePersonData,
   validateStrictEmail,
   validateStrongPassword
@@ -150,5 +152,27 @@ describe('hasActiveAvailableInvestmentOffer', () => {
     expect(isInvestmentOfferAvailable(closed)).toBe(false);
     expect(isInvestmentOfferAvailable(open)).toBe(true);
     expect(hasActiveAvailableInvestmentOffer([closed, open])).toBe(true);
+  });
+});
+
+describe('validateOperationFieldLengths', () => {
+  it('accepts long description and objective up to shared POST/PUT limit and flags overflow with counts', () => {
+    const longText = 'A'.repeat(3500);
+    expect(
+      validateOperationFieldLengths({
+        description: longText,
+        objective: longText
+      }).isValid
+    ).toBe(true);
+
+    const tooLong = 'B'.repeat(OPERATION_FIELD_LIMITS.description + 5);
+    const res = validateOperationFieldLengths({
+      description: tooLong,
+      objective: tooLong
+    });
+    expect(res.isValid).toBe(false);
+    expect(res.invalidFields.map((f) => f.field)).toEqual(['description', 'objective']);
+    expect(res.error).toContain('Description');
+    expect(res.error).toContain('Objectif');
   });
 });

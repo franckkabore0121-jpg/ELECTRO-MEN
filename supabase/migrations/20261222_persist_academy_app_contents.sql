@@ -41,7 +41,14 @@ ALTER TABLE public.academy_settings
   ADD COLUMN IF NOT EXISTS hero_subtitle text NOT NULL DEFAULT 'Formation pratique : apprendre avec des livrables et des compétences concrètes.',
   ADD COLUMN IF NOT EXISTS hero_image_url text,
   ADD COLUMN IF NOT EXISTS hero_animation text NOT NULL DEFAULT 'gold-shimmer',
-  ADD COLUMN IF NOT EXISTS hero_cta jsonb NOT NULL DEFAULT '{}'::jsonb,
+  ADD COLUMN IF NOT EXISTS hero_cta jsonb NOT NULL DEFAULT jsonb_build_object(
+    'enabled', false,
+    'label', 'Découvrir nos formations',
+    'actionType', 'whatsapp',
+    'targetUrl', '',
+    'whatsappNumber', '+22667314605',
+    'whatsappMessage', ''
+  ),
   ADD COLUMN IF NOT EXISTS formations_video_url text,
   ADD COLUMN IF NOT EXISTS domains jsonb NOT NULL DEFAULT '[]'::jsonb,
   ADD COLUMN IF NOT EXISTS empty_state_title text NOT NULL DEFAULT 'Aucune formation publiée pour le moment',
@@ -71,7 +78,7 @@ BEGIN
 
     IF tbl IN ('academy_settings', 'app_contents') THEN
       EXECUTE format('GRANT SELECT ON TABLE public.%I TO anon, authenticated', tbl);
-      EXECUTE format('GRANT INSERT, UPDATE ON TABLE public.%I TO authenticated', tbl);
+      EXECUTE format('GRANT INSERT, UPDATE, DELETE ON TABLE public.%I TO authenticated', tbl);
 
       policy_name := format('electromen_%s_persist_select', tbl);
       IF NOT EXISTS (

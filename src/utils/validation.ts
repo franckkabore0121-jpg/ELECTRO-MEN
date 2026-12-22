@@ -694,3 +694,75 @@ export function buildSafeWhatsAppUrl(
       : 'Bonjour ELECTRO-MEN, je souhaite des informations sur vos formations.';
   return `https://wa.me/${digits}?text=${encodeURIComponent(safeMessage)}`;
 }
+
+/**
+ * Shared single source of truth for investment operation field length limits
+ * (used by POST /api/admin/operations, PUT /api/admin/operations/:id, and AdminPage forms).
+ */
+export const OPERATION_FIELD_LIMITS = {
+  title: 240,
+  sector: 160,
+  category: 160,
+  description: 12000,
+  objective: 12000,
+  yield: 160,
+  duration: 120,
+  distribution: 120,
+  conditions: 4000,
+  contractClauseText: 30000,
+  contractClausePdfName: 240
+} as const;
+
+export type OperationFieldKey = keyof typeof OPERATION_FIELD_LIMITS;
+
+export function validateOperationFieldLengths(
+  fields: Partial<Record<OperationFieldKey, unknown>>
+): { isValid: boolean; invalidFields: Array<{ field: OperationFieldKey; length: number; max: number }>; error?: string } {
+  const labels: Record<OperationFieldKey, string> = {
+    title: 'Titre',
+    sector: 'Secteur',
+    category: 'Catégorie',
+    description: 'Description',
+    objective: 'Objectif',
+    yield: 'Rendement',
+    duration: 'Durée',
+    distribution: 'Distribution',
+    conditions: 'Conditions',
+    contractClauseText: 'Clause du contrat',
+    contractClausePdfName: 'Nom du PDF'
+  };
+
+  const invalidFields: Array<{ field: OperationFieldKey; length: number; max: number }> = [];
+  for (const key of Object.keys(OPERATION_FIELD_LIMITS) as OperationFieldKey[]) {
+    if (fields[key] === undefined || fields[key] === null) continue;
+    const raw = fields[key];
+    const max = OPERATION_FIELD_LIMITS[key];
+    if (typeof raw !== 'string') {
+      invalidFields.push({ field: key, length: -1, max });
+      continue;
+    }
+    const len = raw.trim().length;
+    if (len > max) {
+      invalidFields.push({ field: key, length: len, max });
+    }
+  }
+
+  if (invalidFields.length === 0) {
+    return { isValid: true, invalidFields: [] };
+  }
+
+  const details = invalidFields
+    .map((item) =>
+      item.length < 0
+        ? `${labels[item.field]} (format texte invalide)`
+        : `${labels[item.field]} (${item.length.toLocaleString('fr-FR')}/${item.max.toLocaleString('fr-FR')} caractères)`
+    )
+    .join(', ');
+
+  return {
+    isValid: false,
+    invalidFields,
+    error: `Champ(s) invalide(s) ou trop long(s) : ${details}.`
+  };
+}
+
