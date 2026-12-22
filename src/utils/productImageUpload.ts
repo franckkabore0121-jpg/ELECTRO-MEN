@@ -113,30 +113,118 @@ async function readFileAsDataUrl(file: Blob): Promise<string> {
   });
 }
 
+export class ProductImageUploadError extends Error {
+  readonly status?: number;
+  readonly code?: string;
+  readonly bucket?: string;
+
+  constructor(
+    message: string,
+    meta?: { status?: number; code?: string; bucket?: string }
+  ) {
+    super(message);
+    this.name = 'ProductImageUploadError';
+    this.status = meta?.status;
+    this.code = meta?.code;
+    this.bucket = meta?.bucket;
+  }
+}
+
+const UPLOAD_REQUEST_TIMEOUT_MS = 25_000;
+const DIRECT_PUT_TIMEOUT_MS = 45_000;
+const COMPRESSION_TIMEOUT_MS = 12_000;
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+  timeoutLabel: string
+): Promise<Response> {
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = globalThis.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (timedOut) {
+      throw new ProductImageUploadError(
+        `${timeoutLabel} : délai d’attente dépassé (${Math.round(timeoutMs / 1000)}s). Vérifiez la connexion réseau et le bucket Supabase Storage.`,
+        { status: 408, code: 'UPLOAD_TIMEOUT' }
+      );
+    }
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    throw new ProductImageUploadError(
+      `${timeoutLabel} : erreur réseau (${rawMsg}).`,
+      { status: 0, code: 'NETWORK_ERROR' }
+    );
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
+
+function runWithTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const timer = globalThis.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error(message));
+    }, timeoutMs);
+    promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        globalThis.clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        globalThis.clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 export async function compressAndUploadProductImage(
   rawFile: File,
   options?: {
     maxWidth?: number;
     maxHeight?: number;
     maxSizeBytes?: number;
+    timeoutMs?: number;
     onProgress?: (status: string) => void;
   }
 ): Promise<ProductImageUploadResult> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    throw new Error("Connexion Internet requise pour envoyer l'image vers Supabase Storage.");
+    throw new ProductImageUploadError(
+      "Connexion Internet requise pour envoyer l'image vers Supabase Storage.",
+      { status: 0, code: 'OFFLINE' }
+    );
   }
 
   if (rawFile.type.startsWith('video/') || /\.(mp4|webm|mov)$/i.test(rawFile.name || '')) {
-    throw new Error('Sélectionnez un fichier image (PNG, JPG, WebP) et non une vidéo.');
+    throw new ProductImageUploadError(
+      'Sélectionnez un fichier image (PNG, JPG, WebP) et non une vidéo.',
+      { status: 400, code: 'INVALID_MIME' }
+    );
   }
 
   if (!isValidImageFile(rawFile)) {
-    throw new Error(`Format de fichier non pris en charge pour « ${rawFile.name} ».`);
+    throw new ProductImageUploadError(
+      `Format de fichier non pris en charge pour « ${rawFile.name} ».`,
+      { status: 400, code: 'UNSUPPORTED_FORMAT' }
+    );
   }
 
   const maxWidth = options?.maxWidth ?? PRODUCT_IMAGE_MAX_DIMENSION;
   const maxHeight = options?.maxHeight ?? PRODUCT_IMAGE_MAX_DIMENSION;
   const maxSizeBytes = options?.maxSizeBytes ?? PRODUCT_IMAGE_MAX_BYTES;
+  const requestTimeoutMs = options?.timeoutMs ?? UPLOAD_REQUEST_TIMEOUT_MS;
 
   let fileToUpload: File = rawFile;
   let compressedDataUrl: string | null = null;
@@ -146,19 +234,23 @@ export async function compressAndUploadProductImage(
   if (rawFile.type !== 'image/svg+xml') {
     options?.onProgress?.(`Compression WebP de « ${rawFile.name} »...`);
     try {
-      const compressed = await compressImageFile(rawFile, {
-        maxWidth,
-        maxHeight,
-        quality: 0.72,
-        maxSizeBytes,
-        preferWebP: true
-      });
+      const compressed = await runWithTimeout(
+        compressImageFile(rawFile, {
+          maxWidth,
+          maxHeight,
+          quality: 0.72,
+          maxSizeBytes,
+          preferWebP: true
+        }),
+        COMPRESSION_TIMEOUT_MS,
+        'Délai de compression dépassé'
+      );
       fileToUpload = compressed.file;
       compressedDataUrl = compressed.dataUrl;
       finalWidth = compressed.width;
       finalHeight = compressed.height;
     } catch {
-      // Keep raw file fallback if browser canvas decoding fails
+      // Keep raw file fallback if browser canvas decoding fails or times out
     }
   }
 
@@ -166,27 +258,46 @@ export async function compressAndUploadProductImage(
   options?.onProgress?.(`Envoi vers Supabase Storage (${sizeKb} Ko)...`);
 
   if (fileToUpload.size > 3 * 1024 * 1024) {
-    const prepRes = await fetch('/api/upload/signed-url', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        filename: fileToUpload.name,
-        mimeType: fileToUpload.type || undefined,
-        fileSize: fileToUpload.size
-      })
-    });
+    const prepRes = await fetchWithTimeout(
+      '/api/upload/signed-url',
+      {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          filename: fileToUpload.name,
+          mimeType: fileToUpload.type || undefined,
+          fileSize: fileToUpload.size
+        })
+      },
+      requestTimeoutMs,
+      'Préparation de l’envoi signé'
+    );
     const prepData = await prepRes.json().catch(() => ({}));
     if (prepRes.ok && prepData.success && prepData.signedUrl && prepData.publicUrl) {
-      const putRes = await fetch(prepData.signedUrl, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': prepData.contentType || fileToUpload.type || 'application/octet-stream'
+      const putRes = await fetchWithTimeout(
+        prepData.signedUrl,
+        {
+          method: 'PUT',
+          headers: {
+            'Content-Type': prepData.contentType || fileToUpload.type || 'application/octet-stream'
+          },
+          body: fileToUpload
         },
-        body: fileToUpload
-      });
+        DIRECT_PUT_TIMEOUT_MS,
+        `Téléversement direct vers Supabase Storage${prepData.bucket ? ` (${prepData.bucket})` : ''}`
+      );
       if (!putRes.ok) {
-        throw new Error(`Échec du téléversement direct vers Supabase Storage (HTTP ${putRes.status}).`);
+        const putBody = await putRes.text().catch(() => '');
+        const detail = putBody.trim().slice(0, 240);
+        throw new ProductImageUploadError(
+          `Échec du téléversement direct vers Supabase Storage (HTTP ${putRes.status})${detail ? ` : ${detail}` : ''}`,
+          {
+            status: putRes.status,
+            code: `STORAGE_PUT_${putRes.status}`,
+            bucket: typeof prepData.bucket === 'string' ? prepData.bucket : undefined
+          }
+        );
       }
       return {
         url: prepData.publicUrl as string,
@@ -197,19 +308,32 @@ export async function compressAndUploadProductImage(
         filename: (prepData.filename as string) || fileToUpload.name
       };
     }
+    throw new ProductImageUploadError(
+      prepData?.error || `Échec de préparation de l’envoi signé vers Supabase Storage (HTTP ${prepRes.status}).`,
+      {
+        status: prepRes.status,
+        code: typeof prepData?.code === 'string' ? prepData.code : `HTTP_${prepRes.status}`,
+        bucket: typeof prepData?.bucket === 'string' ? prepData.bucket : undefined
+      }
+    );
   }
 
   const base64 = compressedDataUrl || (await readFileAsDataUrl(fileToUpload));
-  const res = await fetch('/api/upload', {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      filename: fileToUpload.name,
-      fileBase64: base64,
-      mimeType: fileToUpload.type || undefined
-    })
-  });
+  const res = await fetchWithTimeout(
+    '/api/upload',
+    {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        filename: fileToUpload.name,
+        fileBase64: base64,
+        mimeType: fileToUpload.type || undefined
+      })
+    },
+    requestTimeoutMs,
+    'Envoi de l’image vers le serveur'
+  );
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.success || !data.url) {
@@ -227,7 +351,14 @@ export async function compressAndUploadProductImage(
         filename: fileToUpload.name
       };
     }
-    throw new Error(data?.error || `Échec du téléversement vers le serveur (HTTP ${res.status}).`);
+    const bucket = typeof data?.bucket === 'string' ? data.bucket : undefined;
+    const code = typeof data?.code === 'string' ? data.code : `HTTP_${res.status}`;
+    const message = data?.error || `Échec du téléversement vers le serveur (HTTP ${res.status}).`;
+    throw new ProductImageUploadError(message, {
+      status: res.status,
+      code,
+      bucket
+    });
   }
 
   return {

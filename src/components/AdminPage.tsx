@@ -61,7 +61,8 @@ import {
 } from '../utils/imageCompression.ts';
 import {
   compressAndUploadProductImage,
-  isValidImageFile
+  isValidImageFile,
+  ProductImageUploadError
 } from '../utils/productImageUpload.ts';
 import {
   uploadVideoDirect,
@@ -698,10 +699,18 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   // Video URL edit state
   const [videoInput, setVideoInput] = useState(heroVideoUrl);
   const [videoMessage, setVideoMessage] = useState<string | null>(null);
-  const [uploadStatus, setUploadStatus] = useState<{ isUploading: boolean; message: string }>({
+  const [uploadStatus, setUploadStatus] = useState<{
+    isUploading: boolean;
+    isError?: boolean;
+    target?: 'product' | 'course' | 'academy' | 'boutique' | 'media';
+    code?: string;
+    bucket?: string;
+    message: string;
+  }>({
     isUploading: false,
     message: ''
   });
+  const uploadClearTimerRef = useRef<number | null>(null);
   const [videoUploadState, setVideoUploadState] = useState<{
     target: 'product' | 'course' | 'hero' | null;
     isUploading: boolean;
@@ -2321,21 +2330,40 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   // Strict Server-Backed Upload Helper with automatic WebP Canvas compression (< 75 KB, max 760 px) for images
   const uploadFileToServer = async (
     rawFile: File,
-    imageOptions?: { maxWidth?: number; maxHeight?: number; maxSizeBytes?: number }
+    imageOptions?: {
+      maxWidth?: number;
+      maxHeight?: number;
+      maxSizeBytes?: number;
+      target?: 'product' | 'course' | 'academy' | 'boutique' | 'media';
+    }
   ): Promise<string> => {
+    const target = imageOptions?.target ?? 'media';
+    if (uploadClearTimerRef.current !== null) {
+      window.clearTimeout(uploadClearTimerRef.current);
+      uploadClearTimerRef.current = null;
+    }
+
     if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
-      const msg = 'Mode hors ligne : le téléversement de fichiers nécessite une connexion Internet.';
-      setUploadStatus({ isUploading: false, message: msg });
-      alert(msg);
+      const msg = '[OFFLINE] Mode hors ligne : le téléversement de fichiers nécessite une connexion Internet.';
+      setUploadStatus({ isUploading: false, isError: true, target, code: 'OFFLINE', message: msg });
       throw new Error(msg);
     }
 
+    setUploadStatus({
+      isUploading: true,
+      isError: false,
+      target,
+      message: `Préparation de « ${rawFile.name} »...`
+    });
+
+    let succeeded = false;
     try {
       const result = await compressAndUploadProductImage(rawFile, {
         maxWidth: imageOptions?.maxWidth ?? 760,
         maxHeight: imageOptions?.maxHeight ?? 760,
         maxSizeBytes: imageOptions?.maxSizeBytes ?? 75 * 1024,
-        onProgress: (message) => setUploadStatus({ isUploading: true, message })
+        onProgress: (message) =>
+          setUploadStatus({ isUploading: true, isError: false, target, message })
       });
 
       const kb = Math.max(1, Math.round(result.sizeBytes / 1024));
@@ -2346,34 +2374,71 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           ? `Image compressée en WebP (${kb} Ko) prête à être enregistrée.`
           : `Image optimisée (${kb} Ko) enregistrée sur le serveur.`;
 
-      setUploadStatus({ isUploading: false, message });
+      succeeded = true;
+      setUploadStatus({ isUploading: false, isError: false, target, message });
       return result.url;
     } catch (err) {
-      const errMsg = err instanceof Error ? err.message : 'Échec de transmission vers le serveur.';
-      setUploadStatus({ isUploading: false, message: errMsg });
-      alert(errMsg);
-      throw err instanceof Error ? err : new Error(errMsg);
+      const code =
+        err instanceof ProductImageUploadError
+          ? err.code || (typeof err.status === 'number' ? `HTTP_${err.status}` : undefined)
+          : undefined;
+      const bucket = err instanceof ProductImageUploadError ? err.bucket : undefined;
+      const rawMsg = err instanceof Error ? err.message : 'Échec de transmission vers le serveur.';
+      const diagnosticParts = [
+        'Action : Upload image',
+        bucket ? `Bucket : ${bucket}` : '',
+        code ? `Code : ${code}` : '',
+        rawMsg
+      ].filter(Boolean);
+      const diagnosticMsg = diagnosticParts.join(' · ');
+      setUploadStatus({
+        isUploading: false,
+        isError: true,
+        target,
+        code,
+        bucket,
+        message: diagnosticMsg
+      });
+      throw new Error(diagnosticMsg);
     } finally {
-      setTimeout(() => setUploadStatus({ isUploading: false, message: '' }), 3500);
+      setUploadStatus((prev) => (prev.isUploading ? { ...prev, isUploading: false } : prev));
+      if (succeeded) {
+        uploadClearTimerRef.current = window.setTimeout(() => {
+          setUploadStatus((prev) => (prev.isError || prev.isUploading ? prev : { isUploading: false, message: '' }));
+          uploadClearTimerRef.current = null;
+        }, 4000);
+      }
     }
   };
 
   // Handle Real Photo File Upload from Admin Phone or Computer
   const handlePhotoFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
 
     if (!isValidImageFile(file)) {
-      alert('Veuillez sélectionner un fichier image valide.');
+      setUploadStatus({
+        isUploading: false,
+        isError: true,
+        target: 'product',
+        code: 'INVALID_MIME',
+        message: 'Veuillez sélectionner un fichier image valide (JPG, PNG, WebP).'
+      });
       return;
     }
 
     try {
-      const publicUrl = await uploadFileToServer(file, { maxWidth: 760, maxHeight: 760, maxSizeBytes: 75 * 1024 });
+      const publicUrl = await uploadFileToServer(file, {
+        maxWidth: 760,
+        maxHeight: 760,
+        maxSizeBytes: 75 * 1024,
+        target: 'product'
+      });
       setNewProdImage(publicUrl);
       setNewProdHasRealPhoto(true);
     } catch {
-      // Handled in helper
+      // Diagnostic error banner kept persistently in uploadStatus
     }
   };
 
@@ -3384,7 +3449,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
+    if (!isValidImageFile(file)) {
       setCourseImageError('Veuillez sélectionner un fichier image valide (.jpg, .png, .webp).');
       return;
     }
@@ -3393,11 +3458,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       const publicUrl = await uploadFileToServer(file, {
         maxWidth: 800,
         maxHeight: 800,
-        maxSizeBytes: 75 * 1024
+        maxSizeBytes: 75 * 1024,
+        target: 'course'
       });
       setNewCourseImageUrl(publicUrl);
-    } catch {
-      // Error surfaced by uploadFileToServer
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Échec du téléversement de l’affiche.';
+      setCourseImageError(msg);
     }
   };
 
@@ -4997,10 +5064,30 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 </div>
 
                 <div className="flex flex-col sm:flex-row items-center gap-3">
-                  <label className="w-full sm:w-auto px-3 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-800 font-semibold cursor-pointer border border-slate-200 text-center flex items-center justify-center gap-1.5">
-                    <span className="material-symbols-outlined text-sm text-[#8A6304]">upload</span>
-                    <span>Importer &amp; Compresser (WebP &lt; 80 Ko)</span>
-                    <input type="file" accept="image/*" className="hidden" onChange={handlePhotoFileUpload} />
+                  <label
+                    className={`w-full sm:w-auto px-3 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-800 font-semibold cursor-pointer border border-slate-200 text-center flex items-center justify-center gap-1.5 ${
+                      uploadStatus.isUploading && uploadStatus.target === 'product' ? 'opacity-60 pointer-events-none' : ''
+                    }`}
+                  >
+                    <span
+                      className={`material-symbols-outlined text-sm text-[#8A6304] ${
+                        uploadStatus.isUploading && uploadStatus.target === 'product' ? 'animate-spin' : ''
+                      }`}
+                    >
+                      {uploadStatus.isUploading && uploadStatus.target === 'product' ? 'progress_activity' : 'upload'}
+                    </span>
+                    <span>
+                      {uploadStatus.isUploading && uploadStatus.target === 'product'
+                        ? 'Envoi en cours…'
+                        : 'Importer & Compresser (WebP < 80 Ko)'}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={uploadStatus.isUploading && uploadStatus.target === 'product'}
+                      className="hidden"
+                      onChange={handlePhotoFileUpload}
+                    />
                   </label>
 
                   {newProdHasRealPhoto && newProdImage && (
@@ -5031,6 +5118,34 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     Compression automatique en WebP léger (&lt; 75 Ko) ou stockage cloud.
                   </p>
                 </div>
+
+                {uploadStatus.target === 'product' && uploadStatus.message && (
+                  <div
+                    role={uploadStatus.isError ? 'alert' : 'status'}
+                    className={`p-2.5 rounded-xl border text-[11px] font-semibold flex items-start gap-2 ${
+                      uploadStatus.isError
+                        ? 'bg-red-50 border-red-200 text-red-700'
+                        : uploadStatus.isUploading
+                        ? 'bg-[#FBF7EC] border-[#E5D29A] text-[#7A5403]'
+                        : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    }`}
+                  >
+                    <span className={`material-symbols-outlined text-sm shrink-0 mt-0.5 ${uploadStatus.isUploading ? 'animate-spin' : ''}`}>
+                      {uploadStatus.isError ? 'error' : uploadStatus.isUploading ? 'progress_activity' : 'check_circle'}
+                    </span>
+                    <span className="min-w-0 flex-1 break-words whitespace-pre-wrap">{uploadStatus.message}</span>
+                    {!uploadStatus.isUploading && (
+                      <button
+                        type="button"
+                        onClick={() => setUploadStatus({ isUploading: false, message: '' })}
+                        aria-label="Fermer le message"
+                        className="shrink-0 opacity-70 hover:opacity-100 cursor-pointer"
+                      >
+                        <span className="material-symbols-outlined text-sm">close</span>
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* 5. Fiche Technique Officielle (URL ou fichier PDF réel) */}
@@ -5963,7 +6078,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 uploadFileToServer(file, {
                   maxWidth: 1200,
                   maxHeight: 800,
-                  maxSizeBytes: 120 * 1024
+                  maxSizeBytes: 120 * 1024,
+                  target: 'academy'
                 })
               }
             />
@@ -6192,18 +6308,60 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       }`}
                     />
                     <label
-                      className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 font-bold cursor-pointer shrink-0 inline-flex items-center gap-1"
+                      className={`px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 font-bold cursor-pointer shrink-0 inline-flex items-center gap-1 ${
+                        uploadStatus.isUploading && uploadStatus.target === 'course' ? 'opacity-60 pointer-events-none' : ''
+                      }`}
                       title="Importer et compresser l'affiche en WebP (< 75 Ko)"
                     >
-                      <span className="material-symbols-outlined text-sm">image</span>
-                      <span className="text-[11px] hidden sm:inline">Image</span>
-                      <input type="file" accept="image/*" className="hidden" onChange={handleCourseCoverUpload} />
+                      <span
+                        className={`material-symbols-outlined text-sm ${
+                          uploadStatus.isUploading && uploadStatus.target === 'course' ? 'animate-spin text-[#8A6304]' : ''
+                        }`}
+                      >
+                        {uploadStatus.isUploading && uploadStatus.target === 'course' ? 'progress_activity' : 'image'}
+                      </span>
+                      <span className="text-[11px] hidden sm:inline">
+                        {uploadStatus.isUploading && uploadStatus.target === 'course' ? 'Import…' : 'Image'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        disabled={uploadStatus.isUploading && uploadStatus.target === 'course'}
+                        className="hidden"
+                        onChange={handleCourseCoverUpload}
+                      />
                     </label>
                   </div>
+                  {uploadStatus.target === 'course' && uploadStatus.isUploading && (
+                    <div role="status" className="p-2 rounded-lg bg-[#FBF7EC] border border-[#E5D29A] text-[#7A5403] text-[11px] font-semibold flex items-center gap-1.5">
+                      <span className="material-symbols-outlined text-sm animate-spin shrink-0">progress_activity</span>
+                      <span className="min-w-0 flex-1 break-words">{uploadStatus.message || 'Téléversement en cours…'}</span>
+                    </div>
+                  )}
+                  {uploadStatus.target === 'course' && !uploadStatus.isUploading && !uploadStatus.isError && uploadStatus.message && (
+                    <div role="status" className="p-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-semibold flex items-center gap-1.5">
+                      <span className="material-symbols-outlined text-sm shrink-0">check_circle</span>
+                      <span className="min-w-0 flex-1 break-words">{uploadStatus.message}</span>
+                    </div>
+                  )}
                   {courseImageError && (
-                    <p role="alert" className="text-[11px] font-medium text-red-600 leading-snug">
-                      {courseImageError}
-                    </p>
+                    <div role="alert" className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-[11px] font-semibold flex items-start gap-1.5 leading-snug">
+                      <span className="material-symbols-outlined text-sm shrink-0 mt-0.5">error</span>
+                      <span className="min-w-0 flex-1 break-words whitespace-pre-wrap">{courseImageError}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCourseImageError(null);
+                          if (uploadStatus.target === 'course' && uploadStatus.isError) {
+                            setUploadStatus({ isUploading: false, message: '' });
+                          }
+                        }}
+                        aria-label="Fermer l’erreur d’image"
+                        className="shrink-0 opacity-70 hover:opacity-100 cursor-pointer"
+                      >
+                        <span className="material-symbols-outlined text-sm">close</span>
+                      </button>
+                    </div>
                   )}
                   <div className="relative aspect-[4/3] w-full rounded-xl overflow-hidden border border-slate-200 bg-slate-100">
                     {newCourseImageUrl.trim() && !extractYouTubeVideoId(newCourseImageUrl) ? (
@@ -6938,15 +7096,30 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           )}
 
           {uploadStatus.message && (
-            <div className={`p-3 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
-              uploadStatus.isUploading
-                ? 'bg-[#FBF7EC] border-[#E5D29A] text-[#7A5403]'
-                : 'bg-emerald-50 border-emerald-200 text-emerald-900'
-            }`}>
-              <span className="material-symbols-outlined text-sm">
-                {uploadStatus.isUploading ? 'cloud_upload' : 'check_circle'}
+            <div
+              role={uploadStatus.isError ? 'alert' : 'status'}
+              className={`p-3 rounded-xl border text-xs font-semibold flex items-start gap-2 ${
+                uploadStatus.isError
+                  ? 'bg-red-50 border-red-200 text-red-800'
+                  : uploadStatus.isUploading
+                  ? 'bg-[#FBF7EC] border-[#E5D29A] text-[#7A5403]'
+                  : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              }`}
+            >
+              <span className={`material-symbols-outlined text-sm shrink-0 mt-0.5 ${uploadStatus.isUploading ? 'animate-spin' : ''}`}>
+                {uploadStatus.isError ? 'error' : uploadStatus.isUploading ? 'progress_activity' : 'check_circle'}
               </span>
-              <span>{uploadStatus.message}</span>
+              <span className="min-w-0 flex-1 break-words whitespace-pre-wrap">{uploadStatus.message}</span>
+              {!uploadStatus.isUploading && (
+                <button
+                  type="button"
+                  onClick={() => setUploadStatus({ isUploading: false, message: '' })}
+                  aria-label="Fermer le message"
+                  className="shrink-0 opacity-70 hover:opacity-100 cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-sm">close</span>
+                </button>
+              )}
             </div>
           )}
 

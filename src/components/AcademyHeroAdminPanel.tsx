@@ -147,9 +147,10 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
       setHeroImageUrl(publicUrl);
       setFeedback({ type: 'success', message: 'Image principale importée. Cliquez sur « Enregistrer la page Académie ».' });
     } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : 'Échec de l’import de l’image.';
       setFeedback({
         type: 'error',
-        message: err instanceof Error ? err.message : 'Échec de l’import de l’image.'
+        message: rawMsg
       });
     } finally {
       setIsUploading(false);
@@ -420,7 +421,7 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
                 className="flex-1 min-w-0 rounded-xl border border-[#DFD2B0] bg-white px-3 py-2 text-xs text-[#2C1C00] focus:border-[#B8860B] outline-none"
               />
               <label className="px-3.5 py-2 rounded-xl border border-[#DFC98A] bg-[#FFF8E1] hover:bg-[#FFF0BD] text-[#3B2600] font-semibold cursor-pointer inline-flex items-center justify-center gap-1.5 shrink-0">
-                <span className="material-symbols-outlined text-sm text-[#9A6F07]">
+                <span className={`material-symbols-outlined text-sm text-[#9A6F07] ${isUploading ? 'animate-spin' : ''}`}>
                   {isUploading ? 'progress_activity' : 'upload'}
                 </span>
                 <span>{isUploading ? 'Import...' : 'Importer image'}</span>
@@ -744,7 +745,7 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
       {feedback && (
         <div className="px-4 sm:px-5 pb-4 bg-[#FFFDF7]">
           <div
-            role="status"
+            role={feedback.type === 'error' ? 'alert' : 'status'}
             className={`rounded-xl px-3.5 py-2.5 text-xs font-semibold border flex items-start gap-2 ${
               feedback.type === 'success'
                 ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
@@ -757,6 +758,14 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
               {feedback.type === 'success' ? 'check_circle' : feedback.type === 'info' ? 'info' : 'error'}
             </span>
             <span className="min-w-0 flex-1 break-words whitespace-pre-wrap leading-relaxed">{feedback.message}</span>
+            <button
+              type="button"
+              onClick={() => setFeedback(null)}
+              aria-label="Fermer le message"
+              className="shrink-0 opacity-70 hover:opacity-100 cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-sm">close</span>
+            </button>
           </div>
         </div>
       )}

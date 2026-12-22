@@ -58,12 +58,34 @@ function readBlobAsDataUrl(blob: Blob): Promise<string> {
   });
 }
 
+const IMAGE_DECODE_TIMEOUT_MS = 10_000;
+const CANVAS_BLOB_TIMEOUT_MS = 8_000;
+
 function loadImageElement(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
+    let settled = false;
+    const timer = globalThis.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      img.onload = null;
+      img.onerror = null;
+      img.src = '';
+      reject(new Error('Délai dépassé lors du décodage de l’image sélectionnée (10s).'));
+    }, IMAGE_DECODE_TIMEOUT_MS);
     img.crossOrigin = 'anonymous';
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error('Impossible de décoder l’image sélectionnée.'));
+    img.onload = () => {
+      if (settled) return;
+      settled = true;
+      globalThis.clearTimeout(timer);
+      resolve(img);
+    };
+    img.onerror = () => {
+      if (settled) return;
+      settled = true;
+      globalThis.clearTimeout(timer);
+      reject(new Error('Impossible de décoder l’image sélectionnée.'));
+    };
     img.src = src;
   });
 }
@@ -74,10 +96,29 @@ function encodeCanvasToBlob(
   quality: number
 ): Promise<Blob | null> {
   return new Promise((resolve) => {
-    try {
-      canvas.toBlob((blob) => resolve(blob), mimeType, quality);
-    } catch {
+    let settled = false;
+    const timer = globalThis.setTimeout(() => {
+      if (settled) return;
+      settled = true;
       resolve(null);
+    }, CANVAS_BLOB_TIMEOUT_MS);
+    try {
+      canvas.toBlob(
+        (blob) => {
+          if (settled) return;
+          settled = true;
+          globalThis.clearTimeout(timer);
+          resolve(blob);
+        },
+        mimeType,
+        quality
+      );
+    } catch {
+      if (!settled) {
+        settled = true;
+        globalThis.clearTimeout(timer);
+        resolve(null);
+      }
     }
   });
 }

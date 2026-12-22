@@ -25,11 +25,19 @@ export class MediaStorageConfigurationError extends Error {}
 export class InvalidMediaUploadError extends Error {}
 export class SupabaseStorageUploadError extends Error {
   readonly statusCode: number;
+  readonly code?: string;
+  readonly bucket?: string;
 
-  constructor(message: string, statusCode = 502) {
+  constructor(
+    message: string,
+    statusCode = 502,
+    meta?: { code?: string; bucket?: string }
+  ) {
     super(message);
     this.name = 'SupabaseStorageUploadError';
     this.statusCode = statusCode;
+    this.code = meta?.code;
+    this.bucket = meta?.bucket;
   }
 }
 
@@ -176,6 +184,39 @@ export function formatSupabaseUploadErrorMessage(error: unknown, bucket: string)
   return `Échec de l’envoi du fichier vers Supabase Storage (${bucket}).`;
 }
 
+const SUPABASE_UPLOAD_TIMEOUT_MS = 25_000;
+
+function withStorageTimeout<T>(promise: Promise<T>, timeoutMs: number, bucket: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(
+        new SupabaseStorageUploadError(
+          `Délai d’attente dépassé (${Math.round(timeoutMs / 1000)}s) lors de l’envoi vers le bucket Supabase Storage « ${bucket} ».`,
+          504,
+          { code: 'STORAGE_TIMEOUT', bucket }
+        )
+      );
+    }, timeoutMs);
+    promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 export async function uploadMediaToSupabaseBucket(
   storage: SupabaseStorage,
   objectKey: string,
@@ -185,11 +226,15 @@ export async function uploadMediaToSupabaseBucket(
 ): Promise<{ publicUrl: string }> {
   const payload = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
   const doUpload = () =>
-    storage.client.storage.from(storage.bucket).upload(objectKey, payload, {
-      cacheControl,
-      contentType,
-      upsert: false
-    });
+    withStorageTimeout(
+      storage.client.storage.from(storage.bucket).upload(objectKey, payload, {
+        cacheControl,
+        contentType,
+        upsert: false
+      }),
+      SUPABASE_UPLOAD_TIMEOUT_MS,
+      storage.bucket
+    );
 
   let { error } = await doUpload();
   const initialMsg = (error?.message || '').toLowerCase();
@@ -214,14 +259,25 @@ export async function uploadMediaToSupabaseBucket(
   }
 
   if (error) {
-    throw new SupabaseStorageUploadError(formatSupabaseUploadErrorMessage(error, storage.bucket), 502);
+    const errMeta = error as { statusCode?: unknown; status?: unknown; error?: unknown };
+    const rawStatus = Number(errMeta.statusCode ?? errMeta.status);
+    const httpStatus = Number.isFinite(rawStatus) && rawStatus >= 400 && rawStatus <= 599 ? rawStatus : 502;
+    const rawCode = typeof errMeta.error === 'string' && errMeta.error.trim()
+      ? errMeta.error.trim()
+      : `STORAGE_${httpStatus}`;
+    throw new SupabaseStorageUploadError(
+      formatSupabaseUploadErrorMessage(error, storage.bucket),
+      httpStatus,
+      { code: rawCode, bucket: storage.bucket }
+    );
   }
 
   const { data } = storage.client.storage.from(storage.bucket).getPublicUrl(objectKey);
   if (!data?.publicUrl) {
     throw new SupabaseStorageUploadError(
       `Fichier envoyé vers « ${storage.bucket} », mais URL publique introuvable.`,
-      502
+      502,
+      { code: 'PUBLIC_URL_MISSING', bucket: storage.bucket }
     );
   }
   return { publicUrl: data.publicUrl };

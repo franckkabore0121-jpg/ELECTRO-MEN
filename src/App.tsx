@@ -1,20 +1,15 @@
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import React, { Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Header } from './components/Header.tsx';
 import { Navigation, TabType } from './components/Navigation.tsx';
 import { ScreenAccueil } from './components/ScreenAccueil.tsx';
-import { ScreenBoutiqueElectronique } from './components/ScreenBoutiqueElectronique.tsx';
-import { ScreenBoutiqueElectrotechnique } from './components/ScreenBoutiqueElectrotechnique.tsx';
-import { ScreenBoutiqueInformatique } from './components/ScreenBoutiqueInformatique.tsx';
-import { ScreenSolutions } from './components/ScreenSolutions.tsx';
-import {
-  ScreenBourseIR,
+import type {
   RegisteredInvestor,
   InvestorMessage,
   BoutiqueSector,
   ShareAllocation
 } from './components/ScreenBourseIR.tsx';
 import { ScreenProfil } from './components/ScreenProfil.tsx';
-import { AdminPage, AdminRole, AuditAction } from './components/AdminPage.tsx';
+import type { AdminRole, AuditAction } from './components/AdminPage.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { AdminPermission, resolveAdminPermissions } from './data/adminPermissions.ts';
 import { CreateAccountModal } from './components/CreateAccountModal.tsx';
@@ -31,7 +26,28 @@ import { SharePaymentModal } from './components/SharePaymentModal.tsx';
 import { EmailViewerModal } from './components/EmailViewerModal.tsx';
 import { BoutiquesDirectory } from './components/BoutiquesDirectory.tsx';
 import { CustomOrderRecord } from './components/CustomOrderModal.tsx';
-import { CourseEnrollmentModal } from './components/CourseEnrollmentModal.tsx';
+
+const ScreenBoutiqueElectronique = React.lazy(() =>
+  import('./components/ScreenBoutiqueElectronique.tsx').then((m) => ({ default: m.ScreenBoutiqueElectronique }))
+);
+const ScreenBoutiqueElectrotechnique = React.lazy(() =>
+  import('./components/ScreenBoutiqueElectrotechnique.tsx').then((m) => ({ default: m.ScreenBoutiqueElectrotechnique }))
+);
+const ScreenBoutiqueInformatique = React.lazy(() =>
+  import('./components/ScreenBoutiqueInformatique.tsx').then((m) => ({ default: m.ScreenBoutiqueInformatique }))
+);
+const ScreenSolutions = React.lazy(() =>
+  import('./components/ScreenSolutions.tsx').then((m) => ({ default: m.ScreenSolutions }))
+);
+const ScreenBourseIR = React.lazy(() =>
+  import('./components/ScreenBourseIR.tsx').then((m) => ({ default: m.ScreenBourseIR }))
+);
+const AdminPage = React.lazy(() =>
+  import('./components/AdminPage.tsx').then((m) => ({ default: m.AdminPage }))
+);
+const CourseEnrollmentModal = React.lazy(() =>
+  import('./components/CourseEnrollmentModal.tsx').then((m) => ({ default: m.CourseEnrollmentModal }))
+);
 import {
   MarketplaceBoutique,
   CartItem,
@@ -269,16 +285,21 @@ export default function App() {
   });
   const [productsLoadError, setProductsLoadError] = useState<string | null>(null);
   const [syncToast, setSyncToast] = useState<{
-    kind: 'success' | 'warning';
+    kind: 'success' | 'warning' | 'error';
+    action?: string;
+    target?: string;
+    code?: string;
     message: string;
   } | null>(null);
 
   useEffect(() => {
     if (!syncToast) return;
-    const delay = syncToast.kind === 'success' ? 5000 : 9000;
+    // Seuls les messages de succès se ferment automatiquement :
+    // les avertissements et erreurs restent affichés pour diagnostic / capture d'écran.
+    if (syncToast.kind !== 'success') return;
     const timer = window.setTimeout(() => {
       setSyncToast(null);
-    }, delay);
+    }, 5000);
     return () => window.clearTimeout(timer);
   }, [syncToast]);
 
@@ -625,12 +646,11 @@ export default function App() {
         }
       } catch (error) {
         if (!catalogMountedRef.current) return;
-        console.warn('Unable to load live catalog from PostgreSQL — using cached snapshot:', error);
+        const errMsg = error instanceof Error ? error.message : String(error || 'Erreur réseau inconnue');
+        console.warn('Unable to load live catalog from PostgreSQL:', error);
         const restored = hydrateFromOfflineCache();
         if (!restored) {
-          setProductsLoadError(
-            'Connexion au serveur catalogue interrompue. Mode secours local activé.'
-          );
+          setProductsLoadError(`Connexion au serveur catalogue interrompue : ${errMsg}`);
         }
       } finally {
         if (catalogMountedRef.current) {
@@ -1167,6 +1187,8 @@ export default function App() {
               if (!active) return;
               const clean = reconcileTombstones('courses', rows);
               setSiteCourses(clean);
+              invalidateCatalogCache();
+              void fetchProductsNow(false, true);
             })
             .catch(() => {});
         });
@@ -2388,7 +2410,7 @@ export default function App() {
         currentAdminPermissions.includes('manage_funds') ||
         currentAdminPermissions.includes('manage_subscriptions');
 
-      const shouldFetchPublic = forcePublicRefresh || !isCatalogCacheFresh() || Boolean(currentAdminRole);
+      const shouldFetchPublic = forcePublicRefresh || !isCatalogCacheFresh();
 
       const [
         ,
@@ -2829,9 +2851,15 @@ export default function App() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) {
-        const msg = `[HTTP ${res.status}] ${data.error || 'La mise à jour du produit a été refusée par le serveur.'}`;
-        setSyncToast({ kind: 'warning', message: msg });
-        throw new Error(msg);
+        const msg = data.error || 'La mise à jour du produit a été refusée par le serveur.';
+        setSyncToast({
+          kind: 'error',
+          action: 'Modification produit',
+          target: 'products (API)',
+          code: `HTTP_${res.status}`,
+          message: msg
+        });
+        throw new Error(`[HTTP ${res.status}] ${msg}`);
       }
       if (data.product) {
         const normalizedServer = normalizeClientProduct({
@@ -2880,14 +2908,16 @@ export default function App() {
         });
       } catch (err) {
         setSiteProducts(previousSite);
-        const codePrefix =
-          err instanceof SiteSupabaseError && err.code ? `[${err.code}] ` : '';
+        const code = err instanceof SiteSupabaseError && err.code ? err.code : 'SUPABASE_UPDATE_ERROR';
         const msg = err instanceof Error ? err.message : 'Erreur lors de la mise à jour sur siteSupabase.';
         const fullMsg = effectiveTargets.mobile
-          ? `Mis à jour sur l’application mobile, mais échec sur le site officiel (siteSupabase) : ${codePrefix}${msg}`
-          : `${codePrefix}${msg}`;
+          ? `Mis à jour sur l’application mobile, mais échec sur le site officiel (siteSupabase) [${code}] : ${msg}`
+          : `[${code}] ${msg}`;
         setSyncToast({
-          kind: 'warning',
+          kind: 'error',
+          action: 'Modification produit',
+          target: 'public.products (Supabase)',
+          code,
           message: fullMsg
         });
         throw new Error(fullMsg);
@@ -2930,9 +2960,15 @@ export default function App() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) {
-        const msg = `[HTTP ${res.status}] ${data.error || 'L’ajout du produit a été refusé par le serveur.'}`;
-        setSyncToast({ kind: 'warning', message: msg });
-        throw new Error(msg);
+        const msg = data.error || 'L’ajout du produit a été refusé par le serveur.';
+        setSyncToast({
+          kind: 'error',
+          action: 'Création produit',
+          target: 'products (API)',
+          code: `HTTP_${res.status}`,
+          message: msg
+        });
+        throw new Error(`[HTTP ${res.status}] ${msg}`);
       }
       if (data.product) {
         const normalizedServer = normalizeClientProduct({
@@ -2976,14 +3012,16 @@ export default function App() {
         ]);
       } catch (err) {
         setSiteProducts(previousSite);
-        const codePrefix =
-          err instanceof SiteSupabaseError && err.code ? `[${err.code}] ` : '';
+        const code = err instanceof SiteSupabaseError && err.code ? err.code : 'SUPABASE_INSERT_ERROR';
         const msg = err instanceof Error ? err.message : 'Erreur lors de la publication sur siteSupabase.';
         const fullMsg = effectiveTargets.mobile
-          ? `Créé sur l’application mobile, mais échec sur le site officiel (siteSupabase) : ${codePrefix}${msg}`
-          : `${codePrefix}${msg}`;
+          ? `Créé sur l’application mobile, mais échec sur le site officiel (siteSupabase) [${code}] : ${msg}`
+          : `[${code}] ${msg}`;
         setSyncToast({
-          kind: 'warning',
+          kind: 'error',
+          action: 'Création produit',
+          target: 'public.products (Supabase)',
+          code,
           message: fullMsg
         });
         throw new Error(fullMsg);
@@ -3031,16 +3069,23 @@ export default function App() {
         });
         setSelectedProduct((prev) => (prev?.id === id ? null : prev));
         invalidateCatalogCache();
+        void fetchProductsNow(false, true);
       } catch (err) {
-        if (err instanceof AdminApiError) {
-          throw new Error(
-            `${err.message}${err.status > 0 ? ` (HTTP ${err.status})` : ''}`
-          );
-        }
-        if (err instanceof Error && err.message) {
-          throw err;
-        }
-        throw new Error('Erreur réseau lors de la suppression du produit.');
+        const code = err instanceof AdminApiError && err.status > 0 ? `HTTP_${err.status}` : 'DELETE_ERROR';
+        const message =
+          err instanceof AdminApiError
+            ? err.message
+            : err instanceof Error && err.message
+            ? err.message
+            : 'Erreur réseau lors de la suppression du produit.';
+        setSyncToast({
+          kind: 'error',
+          action: 'Suppression produit',
+          target: 'products (API)',
+          code,
+          message
+        });
+        throw new Error(`[${code}] ${message}`);
       }
     }
 
@@ -3082,17 +3127,20 @@ export default function App() {
           });
         }
       } catch (err) {
-        const codePrefix =
-          err instanceof SiteSupabaseError && err.code ? `[${err.code}] ` : '';
+        const code =
+          err instanceof SiteSupabaseError && err.code ? err.code : 'SUPABASE_DELETE_ERROR';
         const msg = err instanceof Error ? err.message : 'Erreur lors de la suppression sur siteSupabase.';
         setSyncToast({
-          kind: 'warning',
-          message: `Échec suppression siteSupabase ${codePrefix}${msg}`
+          kind: 'error',
+          action: 'Suppression produit',
+          target: 'public.products (Supabase)',
+          code,
+          message: msg
         });
         throw new Error(
           effectiveTargets.mobile
-            ? `Supprimé de l’application mobile, mais échec sur le site officiel (siteSupabase) : ${codePrefix}${msg}`
-            : `${codePrefix}${msg}`
+            ? `Supprimé de l’application mobile, mais échec sur le site officiel (siteSupabase) [${code}] : ${msg}`
+            : `[${code}] ${msg}`
         );
       }
     }
@@ -3205,9 +3253,15 @@ export default function App() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) {
-        const msg = `[HTTP ${res.status}] ${data.error || 'Mise à jour de la formation refusée par le serveur principal.'}`;
-        setSyncToast({ kind: 'warning', message: msg });
-        throw new Error(msg);
+        const msg = data.error || 'Mise à jour de la formation refusée par le serveur principal.';
+        setSyncToast({
+          kind: 'error',
+          action: 'Modification formation',
+          target: 'courses (API)',
+          code: `HTTP_${res.status}`,
+          message: msg
+        });
+        throw new Error(`[HTTP ${res.status}] ${msg}`);
       }
       if (data.course) {
         const saved: Course = {
@@ -3276,9 +3330,15 @@ export default function App() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) {
-        const msg = `[HTTP ${res.status}] ${data.error || 'Création de la formation refusée par le serveur principal.'}`;
-        setSyncToast({ kind: 'warning', message: msg });
-        throw new Error(msg);
+        const msg = data.error || 'Création de la formation refusée par le serveur principal.';
+        setSyncToast({
+          kind: 'error',
+          action: 'Création formation',
+          target: 'courses (API)',
+          code: `HTTP_${res.status}`,
+          message: msg
+        });
+        throw new Error(`[HTTP ${res.status}] ${msg}`);
       }
       if (data.course) {
         const saved: Course = {
@@ -3341,25 +3401,45 @@ export default function App() {
         invalidateCatalogCache();
         void fetchProductsNow(false, true);
       } catch (err) {
-        const msg =
+        const code = err instanceof AdminApiError ? `HTTP_${err.status}` : 'DELETE_ERROR';
+        const message =
           err instanceof AdminApiError
-            ? `[HTTP ${err.status}] ${err.message}`
+            ? err.message
             : err instanceof Error && err.message
             ? err.message
             : 'Erreur réseau lors de la suppression de la formation.';
-        setSyncToast({ kind: 'warning', message: msg });
-        throw new Error(msg);
+        setSyncToast({
+          kind: 'error',
+          action: 'Suppression formation',
+          target: 'courses (API)',
+          code,
+          message
+        });
+        throw new Error(`[${code}] ${message}`);
       }
     }
 
     if (effectiveTargets.website) {
-      await deleteCourseFromSiteSupabase(id);
-      markEntityDeleted('courses', id);
-      clearOfflineCourses();
-      setSiteCourses((prev) => prev.filter((c) => c.id !== id));
-      setCourses((prev) => prev.filter((c) => c.id !== id));
-      setAdminCoursesList((prev) => (prev ? prev.filter((c) => c.id !== id) : prev));
-      invalidateCatalogCache();
+      try {
+        await deleteCourseFromSiteSupabase(id);
+        markEntityDeleted('courses', id);
+        clearOfflineCourses();
+        setSiteCourses((prev) => prev.filter((c) => c.id !== id));
+        setCourses((prev) => prev.filter((c) => c.id !== id));
+        setAdminCoursesList((prev) => (prev ? prev.filter((c) => c.id !== id) : prev));
+        invalidateCatalogCache();
+      } catch (err) {
+        const code = err instanceof SiteSupabaseError && err.code ? err.code : 'SUPABASE_DELETE_ERROR';
+        const message = err instanceof Error ? err.message : 'Erreur lors de la suppression de la formation sur Supabase.';
+        setSyncToast({
+          kind: 'error',
+          action: 'Suppression formation',
+          target: 'public.courses (Supabase)',
+          code,
+          message
+        });
+        throw new Error(`[${code}] ${message}`);
+      }
     }
 
     return true;
@@ -3399,14 +3479,16 @@ export default function App() {
         const siteRes = await saveAcademySettingsToSiteSupabase(saved);
         return { siteSynced: siteRes.synced, missingSiteTable: siteRes.missingTable };
       } catch (err) {
-        const codePrefix =
-          err instanceof SiteSupabaseError && err.code ? `[${err.code}] ` : '';
-        const siteError = `${codePrefix}${
-          err instanceof Error ? err.message : 'Erreur inconnue lors de la synchronisation academy_settings.'
-        }`;
+        const code = err instanceof SiteSupabaseError && err.code ? err.code : 'SUPABASE_UPSERT_ERROR';
+        const rawErr =
+          err instanceof Error ? err.message : 'Erreur inconnue lors de la synchronisation academy_settings.';
+        const siteError = `[${code}] ${rawErr}`;
         setSyncToast({
-          kind: 'warning',
-          message: `Académie enregistrée en local, mais échec Supabase academy_settings : ${siteError}`
+          kind: 'error',
+          action: 'Sauvegarde paramètres Académie',
+          target: 'public.academy_settings (Supabase)',
+          code,
+          message: `Enregistré en local, mais échec Supabase : ${rawErr}`
         });
         return { siteSynced: false, siteError };
       }
@@ -3515,9 +3597,15 @@ export default function App() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.success || !data.enrollment) {
-      const msg = `[HTTP ${res.status}] ${data.error || 'Impossible de valider cette inscription.'}`;
-      setSyncToast({ kind: 'warning', message: msg });
-      throw new Error(msg);
+      const msg = data.error || 'Impossible de valider cette inscription.';
+      setSyncToast({
+        kind: 'error',
+        action: 'Validation inscription',
+        target: 'app_course_enrollments (API)',
+        code: `HTTP_${res.status}`,
+        message: msg
+      });
+      throw new Error(`[HTTP ${res.status}] ${msg}`);
     }
     setAdminCourseEnrollments((prev) => prev.map((e) => (e.id === id ? data.enrollment : e)));
     await refreshUserCourseEnrollments();
@@ -3532,9 +3620,15 @@ export default function App() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.success || !data.enrollment) {
-      const msg = `[HTTP ${res.status}] ${data.error || 'Impossible de refuser cette inscription.'}`;
-      setSyncToast({ kind: 'warning', message: msg });
-      throw new Error(msg);
+      const msg = data.error || 'Impossible de refuser cette inscription.';
+      setSyncToast({
+        kind: 'error',
+        action: 'Refus inscription',
+        target: 'app_course_enrollments (API)',
+        code: `HTTP_${res.status}`,
+        message: msg
+      });
+      throw new Error(`[HTTP ${res.status}] ${msg}`);
     }
     setAdminCourseEnrollments((prev) => prev.map((e) => (e.id === id ? data.enrollment : e)));
     await refreshUserCourseEnrollments();
@@ -5119,6 +5213,16 @@ export default function App() {
             }
           }}
         >
+        <Suspense
+          fallback={
+            <div className="flex flex-col items-center justify-center py-20 gap-3 text-slate-500">
+              <span className="material-symbols-outlined text-3xl text-[#C89B2B] animate-spin">
+                progress_activity
+              </span>
+              <span className="text-xs font-semibold">Chargement…</span>
+            </div>
+          }
+        >
         <main className={
           isAdminView
             ? "max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 pt-4 sm:pt-6"
@@ -5498,6 +5602,7 @@ export default function App() {
           </footer>
         )}
       </main>
+        </Suspense>
       </ErrorBoundary>
       )}
 
@@ -5677,24 +5782,26 @@ export default function App() {
         }}
       />
 
-      <CourseEnrollmentModal
-        isOpen={Boolean(enrollingCourse)}
-        course={enrollingCourse}
-        existingEnrollment={
-          enrollingCourse
-            ? userCourseEnrollments.find(
-                (e) =>
-                  e.courseId === enrollingCourse.id &&
-                  (e.status === 'Confirmé' || e.status === 'En attente')
-              ) || null
-            : null
-        }
-        onClose={() => setEnrollingCourse(null)}
-        currentProfile={currentProfile}
-        walletBalance={currentWallet.balance}
-        onEnrollmentCreated={handleCourseEnrollmentCreated}
-        onRefreshEnrollments={refreshUserCourseEnrollments}
-      />
+      <Suspense fallback={null}>
+        <CourseEnrollmentModal
+          isOpen={Boolean(enrollingCourse)}
+          course={enrollingCourse}
+          existingEnrollment={
+            enrollingCourse
+              ? userCourseEnrollments.find(
+                  (e) =>
+                    e.courseId === enrollingCourse.id &&
+                    (e.status === 'Confirmé' || e.status === 'En attente')
+                ) || null
+              : null
+          }
+          onClose={() => setEnrollingCourse(null)}
+          currentProfile={currentProfile}
+          walletBalance={currentWallet.balance}
+          onEnrollmentCreated={handleCourseEnrollmentCreated}
+          onRefreshEnrollments={refreshUserCourseEnrollments}
+        />
+      </Suspense>
 
       {/* ÉCRAN DE MAINTENANCE TECHNIQUE (SI ACTIVÉ PAR L'ADMINISTRATEUR) */}
       {isMaintenanceMode && currentTab !== 'admin' && !retiredRouteBlocked && (
@@ -6036,30 +6143,55 @@ export default function App() {
 
       {syncToast && (
         <div
-          role="status"
-          aria-live="polite"
-          className={`fixed inset-x-3 bottom-20 sm:inset-x-auto sm:bottom-4 sm:right-4 z-[9999] sm:w-full sm:max-w-md max-h-[45vh] overflow-y-auto rounded-xl border bg-[#111318]/95 px-4 py-3 text-xs shadow-2xl backdrop-blur-md ${
+          role={syncToast.kind === 'error' ? 'alert' : 'status'}
+          aria-live={syncToast.kind === 'error' ? 'assertive' : 'polite'}
+          className={`fixed inset-x-3 bottom-20 sm:inset-x-auto sm:bottom-4 sm:right-4 z-[9999] sm:w-full sm:max-w-lg max-h-[55vh] overflow-y-auto rounded-xl border px-4 py-3 text-xs shadow-2xl backdrop-blur-md ${
             syncToast.kind === 'success'
-              ? 'border-[#D4AF37]/45 text-slate-50'
-              : 'border-amber-400/50 text-amber-50'
+              ? 'border-[#D4AF37]/45 bg-[#111318]/95 text-slate-50'
+              : syncToast.kind === 'error'
+              ? 'border-red-500/80 bg-[#2A0E0E]/95 text-red-50'
+              : 'border-amber-400/60 bg-[#241B08]/95 text-amber-50'
           }`}
         >
           <div className="flex items-start gap-2.5">
             <span
               className={`material-symbols-outlined mt-0.5 text-base shrink-0 ${
-                syncToast.kind === 'success' ? 'text-emerald-400' : 'text-amber-400'
+                syncToast.kind === 'success'
+                  ? 'text-emerald-400'
+                  : syncToast.kind === 'error'
+                  ? 'text-red-400'
+                  : 'text-amber-400'
               }`}
             >
-              {syncToast.kind === 'success' ? 'check_circle' : 'warning'}
+              {syncToast.kind === 'success'
+                ? 'check_circle'
+                : syncToast.kind === 'error'
+                ? 'error'
+                : 'warning'}
             </span>
-            <p className="min-w-0 flex-1 leading-relaxed break-words whitespace-pre-wrap">{syncToast.message}</p>
+            <div className="min-w-0 flex-1 space-y-1">
+              {(syncToast.action || syncToast.target || syncToast.code) && (
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] font-bold uppercase tracking-wider opacity-90">
+                  {syncToast.action && <span>{syncToast.action}</span>}
+                  {syncToast.target && <span className="font-mono">· {syncToast.target}</span>}
+                  {syncToast.code && (
+                    <span className="px-1.5 py-0.5 rounded bg-black/30 font-mono text-[10px]">
+                      {syncToast.code}
+                    </span>
+                  )}
+                </div>
+              )}
+              <p className="leading-relaxed break-words whitespace-pre-wrap">{syncToast.message}</p>
+            </div>
             <button
               type="button"
               onClick={() => setSyncToast(null)}
-              aria-label={syncToast.kind === 'success' ? 'Fermer la confirmation' : 'Fermer l’avertissement'}
-              className={`ml-1 shrink-0 rounded-md p-0.5 transition hover:bg-white/10 hover:text-white ${
-                syncToast.kind === 'success' ? 'text-slate-300/80' : 'text-amber-200/80'
-              }`}
+              aria-label={
+                syncToast.kind === 'success'
+                  ? 'Fermer la confirmation'
+                  : 'Fermer le diagnostic d’erreur'
+              }
+              className="ml-1 shrink-0 rounded-md p-0.5 transition hover:bg-white/15 hover:text-white cursor-pointer"
             >
               <span className="material-symbols-outlined text-base">close</span>
             </button>

@@ -9162,14 +9162,20 @@ app.post('/api/upload', uploadAndImportRateLimiter, asyncRoute(async (req: Reque
         url: publicUrl,
         size: parsedUpload.buffer.length,
         filename,
+        bucket: supabaseStorage.bucket,
         storage: 'supabase'
       });
     } catch (error) {
       const message = error instanceof SupabaseStorageUploadError
         ? error.message
+        : error instanceof Error && error.message
+        ? error.message
         : 'Échec de l’envoi du fichier vers Supabase Storage.';
-      console.error('Supabase media upload failed:', error instanceof Error ? error.message : error);
-      return res.status(502).json({ success: false, error: message });
+      const statusCode = error instanceof SupabaseStorageUploadError ? error.statusCode : 502;
+      const code = error instanceof SupabaseStorageUploadError ? (error.code || `STORAGE_${statusCode}`) : 'STORAGE_UPLOAD_ERROR';
+      const bucket = error instanceof SupabaseStorageUploadError ? (error.bucket || supabaseStorage.bucket) : supabaseStorage.bucket;
+      console.error('Supabase media upload failed:', { bucket, statusCode, code, message });
+      return res.status(statusCode).json({ success: false, code, bucket, error: message });
     }
   }
 
@@ -9261,13 +9267,22 @@ app.post('/api/upload/signed-url', uploadAndImportRateLimiter, asyncRoute(async 
     }
   }
   if (signedResult.error || !signedResult.data?.signedUrl) {
-    console.error('Supabase signed upload URL failed:', signedResult.error?.message);
+    console.error('Supabase signed upload URL failed:', {
+      bucket: storage.bucket,
+      message: signedResult.error?.message
+    });
+    const errMeta = (signedResult.error || {}) as { statusCode?: unknown; status?: unknown; error?: unknown };
+    const rawStatus = Number(errMeta.statusCode ?? errMeta.status);
+    const statusCode = Number.isFinite(rawStatus) && rawStatus >= 400 && rawStatus <= 599 ? rawStatus : 502;
+    const code = typeof errMeta.error === 'string' && errMeta.error.trim() ? errMeta.error.trim() : `STORAGE_${statusCode}`;
     const rawDetail = signedResult.error?.message || 'erreur bucket';
     const friendlyBucketError = /bucket/i.test(rawDetail)
-      ? `Le bucket Supabase Storage « ${storage.bucket} » est introuvable ou inaccessible. Vérifiez qu’il existe dans Supabase et que SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY sont valides.`
+      ? `Le bucket Supabase Storage « ${storage.bucket} » est introuvable ou inaccessible (${rawDetail}).`
       : `Impossible de préparer l’envoi vers le bucket Supabase Storage « ${storage.bucket} » (${rawDetail}).`;
-    return res.status(502).json({
+    return res.status(statusCode).json({
       success: false,
+      code,
+      bucket: storage.bucket,
       error: friendlyBucketError
     });
   }
@@ -9280,6 +9295,7 @@ app.post('/api/upload/signed-url', uploadAndImportRateLimiter, asyncRoute(async 
     publicUrl: publicUrlData.publicUrl,
     contentType: uploadSpec.contentType,
     filename,
+    bucket: storage.bucket,
     storage: 'supabase'
   });
 }));
