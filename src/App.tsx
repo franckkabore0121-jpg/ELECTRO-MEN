@@ -112,6 +112,7 @@ import {
   syncProductToSiteSupabase
 } from './utils/siteSupabase.ts';
 import {
+  areEquivalentHeroImageUrls,
   mergeAcademyConfigByRecency,
   mergeRowsByUpdatedAt,
   type AcademySaveOptions,
@@ -3603,7 +3604,7 @@ export default function App() {
         { source: 'save', allowClearHeroImage }
       );
       const serverHeroImage = typeof saved.heroImageUrl === 'string' ? saved.heroImageUrl.trim() : '';
-      if (expectedHeroImageUrl && serverHeroImage !== expectedHeroImageUrl) {
+      if (expectedHeroImageUrl && !areEquivalentHeroImageUrls(serverHeroImage, expectedHeroImageUrl)) {
         const mismatchErr = `L’API a retourné une image Hero différente de celle envoyée (attendu : ${expectedHeroImageUrl}, reçu : ${serverHeroImage || 'vide'}).`;
         setSyncToast({
           kind: 'error',
@@ -3645,7 +3646,11 @@ export default function App() {
             : siteRes.config || saved;
           const rereadHeroImage =
             reread && typeof reread.heroImageUrl === 'string' ? reread.heroImageUrl.trim() : '';
-          if (reread && expectedHeroImageUrl && rereadHeroImage !== expectedHeroImageUrl) {
+          if (
+            reread &&
+            expectedHeroImageUrl &&
+            !areEquivalentHeroImageUrls(rereadHeroImage, expectedHeroImageUrl)
+          ) {
             const siteError = `[PERSISTENCE_MISMATCH] Après relecture de public.academy_settings, hero_image_url vaut « ${rereadHeroImage || 'vide'} » au lieu de « ${expectedHeroImageUrl} ».`;
             setSyncToast({
               kind: 'error',
@@ -3919,7 +3924,14 @@ export default function App() {
 
     if (effectiveTargets.website) {
       try {
-        const savedSiteOp = await saveOperationToSiteSupabase(cleanUpdated);
+        const savedSiteOp = await saveOperationToSiteSupabase(cleanUpdated, undefined, {
+          onSchemaWarning: (message) => {
+            setSyncToast({
+              kind: 'warning',
+              message
+            });
+          }
+        });
         setSiteProjects((prev) => {
           const exists = prev.some((p) => p.id === savedSiteOp.id);
           return exists
@@ -4003,7 +4015,14 @@ export default function App() {
 
     if (effectiveTargets.website) {
       try {
-        const savedSiteOp = await saveOperationToSiteSupabase(persistedProj);
+        const savedSiteOp = await saveOperationToSiteSupabase(persistedProj, undefined, {
+          onSchemaWarning: (message) => {
+            setSyncToast({
+              kind: 'warning',
+              message
+            });
+          }
+        });
         setSiteProjects((prev) => [
           savedSiteOp,
           ...prev.filter((p) => p.id !== savedSiteOp.id)

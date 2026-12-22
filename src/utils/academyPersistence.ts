@@ -34,8 +34,33 @@ export function parseAcademyTimestamp(iso?: string | null): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
 }
 
+export const ACADEMY_SETTINGS_ROW_ID = 'default';
+
 export function normalizeAcademyHeroImageUrl(raw?: string | null): string {
   return typeof raw === 'string' ? raw.trim() : '';
+}
+
+/**
+ * Compare two Hero image URLs safely:
+ * - Both empty -> equivalent
+ * - Exact trimmed match -> equivalent
+ * - Same HTTP(S) origin/pathname/search/hash after canonical URL parsing -> equivalent
+ * - Any genuinely different path, query, filename, or empty vs non-empty -> NOT equivalent
+ */
+export function areEquivalentHeroImageUrls(a?: string | null, b?: string | null): boolean {
+  const cleanA = normalizeAcademyHeroImageUrl(a);
+  const cleanB = normalizeAcademyHeroImageUrl(b);
+  if (cleanA === cleanB) return true;
+  if (!cleanA || !cleanB) return false;
+  try {
+    const urlA = new URL(cleanA);
+    const urlB = new URL(cleanB);
+    if (urlA.protocol !== 'http:' && urlA.protocol !== 'https:') return false;
+    if (urlB.protocol !== 'http:' && urlB.protocol !== 'https:') return false;
+    return urlA.toString() === urlB.toString();
+  } catch {
+    return false;
+  }
 }
 
 function normalizeDomainsForComparison(domains?: AcademyDomainConfig[]): AcademyDomainConfig[] {

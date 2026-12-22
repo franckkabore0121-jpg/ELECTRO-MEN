@@ -15,6 +15,10 @@ import {
   type ProductStockStatus
 } from '../data/mockData.ts';
 import { normalizeClientProduct } from './productFormat.ts';
+import {
+  ACADEMY_SETTINGS_ROW_ID,
+  areEquivalentHeroImageUrls
+} from './academyPersistence.ts';
 
 export interface PublishDestinationSelection {
   mobile: boolean;
@@ -2729,6 +2733,7 @@ function rowToAcademyConfig(row: Record<string, unknown>): AcademyConfig {
   const rawDomains = Array.isArray(row.domains) && row.domains.length > 0
     ? (row.domains as AcademyDomainConfig[])
     : DEFAULT_ACADEMY_DOMAINS;
+  const heroImageRaw = row.hero_image_url ?? row.heroImageUrl;
   return {
     ...DEFAULT_ACADEMY_CONFIG,
     heroTitle: typeof row.hero_title === 'string' && row.hero_title.trim()
@@ -2737,7 +2742,7 @@ function rowToAcademyConfig(row: Record<string, unknown>): AcademyConfig {
     heroSubtitle: typeof row.hero_subtitle === 'string'
       ? row.hero_subtitle
       : DEFAULT_ACADEMY_CONFIG.heroSubtitle,
-    heroImageUrl: typeof row.hero_image_url === 'string' ? row.hero_image_url.trim() : '',
+    heroImageUrl: typeof heroImageRaw === 'string' ? heroImageRaw.trim() : '',
     heroAnimation:
       row.hero_animation === 'floating' ||
       row.hero_animation === 'parallax' ||
@@ -2781,8 +2786,43 @@ function isMissingSchemaError(err: unknown): boolean {
   );
 }
 
+function isMissingTableError(err: unknown): boolean {
+  const rec = err as { code?: string; message?: string } | null;
+  const code = String(rec?.code || '');
+  const msg = String(rec?.message || '').toLowerCase();
+  return (
+    code === 'PGRST205' ||
+    code === '42P01' ||
+    msg.includes('could not find the table') ||
+    (msg.includes('relation') && msg.includes('does not exist'))
+  );
+}
+
+function isPermissionDeniedError(err: unknown): boolean {
+  const rec = err as { code?: string; message?: string } | null;
+  const code = String(rec?.code || '');
+  const msg = String(rec?.message || '').toLowerCase();
+  return (
+    code === '42501' ||
+    msg.includes('permission denied') ||
+    msg.includes('row-level security policy')
+  );
+}
+
 function formatAcademySchemaError(context: string, err: unknown): SiteSupabaseError {
   const formatted = formatSiteSupabaseError(context, err);
+  if (isPermissionDeniedError(err)) {
+    const rec = err as { code?: string; message?: string; details?: string; hint?: string } | null;
+    const rawMsg = typeof rec?.message === 'string' ? rec.message : formatted.message;
+    return new SiteSupabaseError(
+      `${context} : ${rawMsg} (code: 42501) — Droits insuffisants sur public.academy_settings (le client utilise une clé sans session Supabase authentifiée ou une politique RLS bloque INSERT/UPDATE). Exécutez supabase/migrations/20261222_sync_operations_academy_fix.sql sur siteSupabase et vérifiez la session/politique RLS.`,
+      {
+        code: '42501',
+        details: formatted.details || rawMsg,
+        hint: formatted.hint
+      }
+    );
+  }
   if (isMissingSchemaError(err)) {
     const rec = err as { code?: string; message?: string; details?: string; hint?: string } | null;
     const rawMsg = typeof rec?.message === 'string' ? rec.message : formatted.message;
@@ -2791,7 +2831,7 @@ function formatAcademySchemaError(context: string, err: unknown): SiteSupabaseEr
       ? `Colonne manquante : « ${colMatch[1]} » sur public.${colMatch[2] || 'academy_settings'}. `
       : '';
     return new SiteSupabaseError(
-      `${formatted.message} — ${missingHint}Exécutez supabase/migrations/20261222_persist_academy_app_contents.sql puis NOTIFY pgrst, 'reload schema'; sur siteSupabase et Electromen_bf.`,
+      `${formatted.message} — ${missingHint}Exécutez supabase/migrations/20261222_sync_operations_academy_fix.sql puis NOTIFY pgrst, 'reload schema'; sur siteSupabase et Electromen_bf.`,
       {
         code: formatted.code || (typeof rec?.code === 'string' ? rec.code : 'SCHEMA_MISMATCH'),
         details: formatted.details || rawMsg,
@@ -2810,7 +2850,7 @@ export async function fetchAcademySettingsFromSiteSupabase(
     const { data, error } = await client
       .from('academy_settings')
       .select('*')
-      .eq('id', 'default')
+      .eq('id', ACADEMY_SETTINGS_ROW_ID)
       .maybeSingle();
     if (error) {
       throw formatAcademySchemaError('Erreur lecture configuration Académie (public.academy_settings)', error);
@@ -2836,12 +2876,12 @@ export async function saveAcademySettingsToSiteSupabase(
   const expectedHeroImageUrl =
     typeof config.heroImageUrl === 'string' && config.heroImageUrl.trim()
       ? config.heroImageUrl.trim()
-      : null;
+      : '';
   const payload: Record<string, unknown> = {
-    id: 'default',
+    id: ACADEMY_SETTINGS_ROW_ID,
     hero_title: typeof config.heroTitle === 'string' ? config.heroTitle.trim() : DEFAULT_ACADEMY_CONFIG.heroTitle,
     hero_subtitle: typeof config.heroSubtitle === 'string' ? config.heroSubtitle : '',
-    hero_image_url: expectedHeroImageUrl,
+    hero_image_url: expectedHeroImageUrl || null,
     hero_animation: config.heroAnimation || 'none',
     hero_cta: config.heroCta || DEFAULT_ACADEMY_CONFIG.heroCta,
     formations_video_url:
@@ -2864,23 +2904,34 @@ export async function saveAcademySettingsToSiteSupabase(
     if (!data || typeof data !== 'object') {
       throw new SiteSupabaseError(
         'Sauvegarde academy_settings non confirmée par Supabase (aucune ligne retournée — vérifiez les droits GRANT/RLS).',
-        { code: '403' }
+        { code: '42501' }
       );
     }
-    const persisted = rowToAcademyConfig(data as Record<string, unknown>);
-    const persistedHeroUrl = persisted.heroImageUrl && persisted.heroImageUrl.trim()
-      ? persisted.heroImageUrl.trim()
-      : null;
-    if (expectedHeroImageUrl !== persistedHeroUrl) {
+    const rawRow = data as Record<string, unknown>;
+    const returnedId = typeof rawRow.id === 'string' ? rawRow.id.trim() : '';
+    if (returnedId && returnedId !== ACADEMY_SETTINGS_ROW_ID) {
       throw new SiteSupabaseError(
-        `Incohérence de persistance sur public.academy_settings.hero_image_url : attendu « ${expectedHeroImageUrl || '(vide)'} », retourné par Supabase « ${persistedHeroUrl || '(vide)'} ».`,
+        `Incohérence d’identifiant sur public.academy_settings : attendu « ${ACADEMY_SETTINGS_ROW_ID} », retourné « ${returnedId} ».`,
+        { code: 'PERSISTENCE_MISMATCH' }
+      );
+    }
+    const persisted = rowToAcademyConfig(rawRow);
+    const persistedHeroUrl = typeof persisted.heroImageUrl === 'string'
+      ? persisted.heroImageUrl.trim()
+      : '';
+    if (!areEquivalentHeroImageUrls(expectedHeroImageUrl, persistedHeroUrl)) {
+      throw new SiteSupabaseError(
+        `Incohérence de persistance sur public.academy_settings.hero_image_url (ligne id='${ACADEMY_SETTINGS_ROW_ID}') : attendu « ${expectedHeroImageUrl || '(vide)'} », retourné par Supabase « ${persistedHeroUrl || '(vide)'} ».`,
         { code: 'PERSISTENCE_MISMATCH' }
       );
     }
     return {
       synced: true,
-      config: persisted,
-      verifiedHeroImageUrl: persisted.heroImageUrl || ''
+      config: {
+        ...persisted,
+        heroImageUrl: expectedHeroImageUrl || persistedHeroUrl
+      },
+      verifiedHeroImageUrl: expectedHeroImageUrl || persistedHeroUrl
     };
   } catch (err) {
     if (err instanceof SiteSupabaseError) throw err;
@@ -3201,6 +3252,19 @@ export function normalizeSiteSupabaseOperationRow(raw: unknown): InvestmentProje
     ...(typeof (source.openDate ?? source.open_date) === 'string'
       ? { openDate: String(source.openDate ?? source.open_date) }
       : {}),
+    ...(typeof (source.closeDate ?? source.close_date) === 'string'
+      ? { closeDate: String(source.closeDate ?? source.close_date) }
+      : {}),
+    ...(typeof source.privilege === 'string' && source.privilege.trim()
+      ? { privilege: source.privilege.trim() }
+      : {}),
+    ...(Number.isFinite(Number(source.cycleNumber ?? source.cycle_number)) &&
+    Number(source.cycleNumber ?? source.cycle_number) >= 1
+      ? { cycleNumber: Math.floor(Number(source.cycleNumber ?? source.cycle_number)) }
+      : {}),
+    ...(typeof (source.clauseDigest ?? source.clause_digest) === 'string'
+      ? { clauseDigest: String(source.clauseDigest ?? source.clause_digest) }
+      : {}),
     ...(typeof (source.contractClauseText ?? source.contract_clause_text) === 'string'
       ? { contractClauseText: String(source.contractClauseText ?? source.contract_clause_text) }
       : {}),
@@ -3216,6 +3280,18 @@ export function normalizeSiteSupabaseOperationRow(raw: unknown): InvestmentProje
     offers: Array.isArray(source.offers) ? (source.offers as InvestmentOffer[]) : [],
     publishedOnWebsite: true
   };
+}
+
+const CORE_SITE_OPERATION_KEYS = new Set(['id', 'title']);
+const MAX_SITE_OPERATION_SYNC_ATTEMPTS = 25;
+const missingSiteOperationColumns = new Set<string>();
+
+export function clearMissingSiteOperationColumnsCache(): void {
+  missingSiteOperationColumns.clear();
+}
+
+export interface SaveOperationToSiteSupabaseOptions {
+  onSchemaWarning?: (message: string, skippedColumns: string[]) => void;
 }
 
 export async function fetchOperationsFromSiteSupabase(
@@ -3239,35 +3315,122 @@ export async function fetchOperationsFromSiteSupabase(
 
 export async function saveOperationToSiteSupabase(
   project: InvestmentProject,
-  client: SupabaseClient | null = siteSupabase
+  client: SupabaseClient | null = siteSupabase,
+  options?: SaveOperationToSiteSupabaseOptions
 ): Promise<InvestmentProject> {
   const resolvedClient = assertSiteClient(client);
-  const payload = cleanPayloadForSite(toSiteSupabaseOperationPayload(project));
+  const workingPayload: Record<string, unknown> = {
+    ...cleanPayloadForSite(toSiteSupabaseOperationPayload(project))
+  };
+  const skippedColumnsSet = new Set<string>();
+
+  for (const ignoredCol of missingSiteOperationColumns) {
+    if (CORE_SITE_OPERATION_REQUIRED(ignoredCol)) continue;
+    const matchedKey = findPayloadColumnKey(workingPayload, ignoredCol);
+    if (matchedKey) {
+      delete workingPayload[matchedKey];
+      skippedColumnsSet.add(matchedKey);
+    }
+  }
+
+  function CORE_SITE_OPERATION_REQUIRED(col: string): boolean {
+    return CORE_SITE_OPERATION_KEYS.has(col);
+  }
+
+  const seenErrors = new Set<string>();
   try {
-    const { data, error } = await resolvedClient
-      .from('investment_operations')
-      .upsert(payload, { onConflict: 'id' })
-      .select()
-      .maybeSingle();
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt < MAX_SITE_OPERATION_SYNC_ATTEMPTS; attempt += 1) {
+      const { data, error } = await resolvedClient
+        .from('investment_operations')
+        .upsert(workingPayload, { onConflict: 'id' })
+        .select()
+        .maybeSingle();
 
-    if (error) {
-      throw formatSiteSupabaseError(
-        'Erreur enregistrement opération d’investissement sur le site officiel (siteSupabase)',
-        error
-      );
-    }
-    if (!data) {
-      throw new SiteSupabaseError(
-        'Enregistrement opération non confirmé par Supabase (aucune ligne retournée — vérifiez les droits RLS).',
-        { code: '403' }
-      );
+      if (!error) {
+        if (!data) {
+          throw new SiteSupabaseError(
+            'Enregistrement opération non confirmé par Supabase (aucune ligne retournée — vérifiez les droits GRANT/RLS sur public.investment_operations).',
+            { code: '42501' }
+          );
+        }
+        const skippedColumns = Array.from(skippedColumnsSet);
+        if (skippedColumns.length > 0) {
+          const warnMsg = `Opération enregistrée sur siteSupabase en ignorant les colonnes absentes du schéma (${skippedColumns.join(', ')}). Exécutez supabase/migrations/20261222_sync_operations_academy_fix.sql puis NOTIFY pgrst, 'reload schema'; sur siteSupabase.`;
+          console.warn(warnMsg);
+          options?.onSchemaWarning?.(warnMsg, skippedColumns);
+        }
+        const normalized = normalizeSiteSupabaseOperationRow(data);
+        return {
+          ...project,
+          ...(normalized ?? {}),
+          // Conserve les champs locaux absents du schéma distant pour éviter tout effacement UI
+          ...(skippedColumns.includes('availableShares') ? { availableShares: project.availableShares } : {}),
+          ...(skippedColumns.includes('subscribedShares') ? { subscribedShares: project.subscribedShares } : {}),
+          ...(skippedColumns.includes('sharePrice') ? { sharePrice: project.sharePrice } : {}),
+          ...(skippedColumns.includes('clauseDigest') ? { clauseDigest: project.clauseDigest } : {}),
+          ...(skippedColumns.includes('closeDate') ? { closeDate: project.closeDate } : {}),
+          ...(skippedColumns.includes('openDate') ? { openDate: project.openDate } : {}),
+          ...(skippedColumns.includes('contractClauseText') ? { contractClauseText: project.contractClauseText } : {}),
+          ...(skippedColumns.includes('contractClausePdfUrl') ? { contractClausePdfUrl: project.contractClausePdfUrl } : {}),
+          ...(skippedColumns.includes('contractClausePdfName') ? { contractClausePdfName: project.contractClausePdfName } : {}),
+          ...(skippedColumns.includes('contractClauseUpdatedAt') ? { contractClauseUpdatedAt: project.contractClauseUpdatedAt } : {}),
+          publishedOnWebsite: true
+        };
+      }
+
+      lastError = error;
+
+      // Table absente (PGRST205 / 42P01) : arrêt immédiat avec directive SQL claire
+      if (isMissingTableError(error)) {
+        const formatted = formatSiteSupabaseError(
+          'Table public.investment_operations absente sur siteSupabase',
+          error
+        );
+        throw new SiteSupabaseError(
+          `${formatted.message} — Exécutez supabase/migrations/20261222_sync_operations_academy_fix.sql puis NOTIFY pgrst, 'reload schema'; sur siteSupabase.`,
+          {
+            code: formatted.code || 'PGRST205',
+            details: formatted.details,
+            hint: formatted.hint
+          }
+        );
+      }
+
+      // Droits insuffisants / RLS (42501) : arrêt immédiat
+      if (isPermissionDeniedError(error)) {
+        throw formatSiteSupabaseError(
+          'Permissions insuffisantes sur public.investment_operations (siteSupabase)',
+          error
+        );
+      }
+
+      const errObj = error as { code?: unknown; message?: unknown };
+      const errCode = typeof errObj.code === 'string' ? errObj.code.trim() : '';
+      const errMessage = typeof errObj.message === 'string' ? errObj.message.trim() : '';
+      const signature = `${errCode}:${errMessage}`;
+      if (seenErrors.has(signature)) break;
+      seenErrors.add(signature);
+
+      // Colonne absente (PGRST204 / 42703) : retirer la colonne inconnue et réessayer
+      if (isMissingSchemaError(error)) {
+        const missingCol = extractMissingPostgrestColumnName(error);
+        const matchedKey = missingCol ? findPayloadColumnKey(workingPayload, missingCol) : null;
+        if (matchedKey && !CORE_SITE_OPERATION_KEYS.has(matchedKey)) {
+          delete workingPayload[matchedKey];
+          missingSiteOperationColumns.add(matchedKey);
+          skippedColumnsSet.add(matchedKey);
+          continue;
+        }
+      }
+
+      break;
     }
 
-    const normalized = normalizeSiteSupabaseOperationRow(data);
-    return {
-      ...(normalized ?? project),
-      publishedOnWebsite: true
-    };
+    throw formatSiteSupabaseError(
+      'Erreur enregistrement opération d’investissement sur le site officiel (siteSupabase)',
+      lastError
+    );
   } catch (err) {
     if (err instanceof SiteSupabaseError) throw err;
     throw formatSiteSupabaseError(
