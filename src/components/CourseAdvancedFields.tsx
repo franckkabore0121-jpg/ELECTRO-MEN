@@ -4,6 +4,7 @@ import {
   AcademyButtonConfig,
   CourseModule
 } from '../data/mockData.ts';
+import { isSafeExternalOrRelativeUrl } from '../utils/validation.ts';
 
 interface CourseAdvancedFieldsProps {
   summary: string;
@@ -27,11 +28,11 @@ interface CourseAdvancedFieldsProps {
 }
 
 const CTA_ACTIONS: Array<{ id: AcademyActionType; label: string }> = [
-  { id: 'enroll', label: 'Inscription (par défaut)' },
-  { id: 'payment', label: 'Paiement' },
-  { id: 'whatsapp', label: 'WhatsApp' },
-  { id: 'external', label: 'Lien externe' },
-  { id: 'form', label: 'Formulaire externe' }
+  { id: 'whatsapp', label: 'WhatsApp (paiement / inscription recommandé)' },
+  { id: 'enroll', label: 'Inscription (routée vers WhatsApp)' },
+  { id: 'payment', label: 'Paiement (routé vers WhatsApp)' },
+  { id: 'external', label: 'Lien externe (référence)' },
+  { id: 'form', label: 'Formulaire externe (référence)' }
 ];
 
 export const CourseAdvancedFields: React.FC<CourseAdvancedFieldsProps> = ({
@@ -423,15 +424,27 @@ export const CourseAdvancedFields: React.FC<CourseAdvancedFieldsProps> = ({
               </select>
             </div>
             {(cta.actionType === 'external' || cta.actionType === 'form' || cta.actionType === 'payment') && (
-              <div className="sm:col-span-2">
-                <label className="text-[10px] font-semibold text-[#5E4E2B] block mb-1">URL cible</label>
+              <div className="sm:col-span-2 space-y-1">
+                <label className="text-[10px] font-semibold text-[#5E4E2B] block">URL cible (http:// ou https://)</label>
                 <input
                   type="url"
                   value={cta.targetUrl || ''}
                   onChange={(e) => onChangeCta({ ...cta, targetUrl: e.target.value })}
                   placeholder="https://..."
-                  className="w-full rounded-lg border border-[#DFD2B0] bg-white px-2.5 py-1.5 font-mono text-[11px] text-[#2C1C00] outline-none focus:border-[#B8860B]"
+                  className={`w-full rounded-lg border bg-white px-2.5 py-1.5 font-mono text-[11px] text-[#2C1C00] outline-none focus:border-[#B8860B] ${
+                    cta.targetUrl?.trim() && !isSafeExternalOrRelativeUrl(cta.targetUrl)
+                      ? 'border-red-400 bg-red-50/40'
+                      : 'border-[#DFD2B0]'
+                  }`}
                 />
+                {cta.targetUrl?.trim() && !isSafeExternalOrRelativeUrl(cta.targetUrl) && (
+                  <p className="text-[10px] font-semibold text-red-700">
+                    URL refusée : utilisez uniquement un lien http:// ou https:// valide.
+                  </p>
+                )}
+                <p className="text-[10px] text-[#6B5A34]">
+                  Par sécurité, le bouton d’achat côté Académie redirige toujours vers WhatsApp.
+                </p>
               </div>
             )}
             {cta.actionType === 'whatsapp' && (

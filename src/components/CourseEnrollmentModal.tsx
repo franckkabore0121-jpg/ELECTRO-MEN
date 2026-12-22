@@ -5,6 +5,7 @@ import {
   InvestorProfile,
   WalletTransaction
 } from '../data/mockData.ts';
+import { buildSafeWhatsAppUrl, sanitizeSafeNavigationUrl } from '../utils/validation.ts';
 
 interface CourseEnrollmentModalProps {
   isOpen: boolean;
@@ -196,13 +197,20 @@ export const CourseEnrollmentModal: React.FC<CourseEnrollmentModalProps> = ({
       ? existingEnrollment
       : resultEnrollment;
 
+  const safeAccessUrl = sanitizeSafeNavigationUrl(activeResult?.accessUrl);
   const whatsappConfirmUrl = activeResult
-    ? `https://wa.me/${ADMIN_WHATSAPP}?text=${encodeURIComponent(
+    ? buildSafeWhatsAppUrl(
+        course.cta?.whatsappNumber || ADMIN_WHATSAPP,
         `Bonjour ELECTRO-MEN, je viens de soumettre mon inscription à la formation "${course.title}" (${
           coursePrice !== null ? `${coursePrice.toLocaleString('fr-FR')} FCFA` : 'Tarif à confirmer'
-        }).\nRéférence : ${activeResult.reference}\nMode : ${activeResult.paymentMethod}\nNom : ${activeResult.studentName}\nTéléphone : ${activeResult.studentPhone}`
-      )}`
-    : `https://wa.me/${ADMIN_WHATSAPP}`;
+        }).\nRéférence : ${activeResult.reference}\nMode : ${activeResult.paymentMethod}\nNom : ${activeResult.studentName}\nTéléphone : ${activeResult.studentPhone}`,
+        ADMIN_WHATSAPP
+      )
+    : buildSafeWhatsAppUrl(
+        course.cta?.whatsappNumber || ADMIN_WHATSAPP,
+        `Bonjour ELECTRO-MEN, je souhaite des informations sur la formation "${course.title}".`,
+        ADMIN_WHATSAPP
+      );
 
   return (
     <div
@@ -278,7 +286,7 @@ export const CourseEnrollmentModal: React.FC<CourseEnrollmentModalProps> = ({
                     value={studentName}
                     onChange={(e) => setStudentName(e.target.value)}
                     placeholder="Ex: Moussa Ouédraogo"
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-[#0284c7]"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-[#C89B2B]"
                   />
                 </div>
 
@@ -292,7 +300,7 @@ export const CourseEnrollmentModal: React.FC<CourseEnrollmentModalProps> = ({
                       value={studentPhone}
                       onChange={(e) => setStudentPhone(e.target.value)}
                       placeholder="+226 70 00 00 00"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-[#0284c7]"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-[#C89B2B]"
                     />
                   </div>
                   <div>
@@ -304,7 +312,7 @@ export const CourseEnrollmentModal: React.FC<CourseEnrollmentModalProps> = ({
                       value={studentEmail}
                       onChange={(e) => setStudentEmail(e.target.value)}
                       placeholder="nom@exemple.com"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-[#0284c7]"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-[#C89B2B]"
                     />
                   </div>
                 </div>
@@ -323,7 +331,7 @@ export const CourseEnrollmentModal: React.FC<CourseEnrollmentModalProps> = ({
                         onClick={() => setPaymentMethod('Solde Portefeuille Cash')}
                         className={`sm:col-span-2 p-2.5 rounded-xl border text-left transition-colors cursor-pointer flex items-center justify-between gap-2 ${
                           useWallet
-                            ? 'border-[#0284c7] bg-sky-50'
+                            ? 'border-[#C89B2B] bg-[#FFF8E1]'
                             : 'border-slate-200 bg-white hover:border-slate-300'
                         }`}
                       >
@@ -359,7 +367,7 @@ export const CourseEnrollmentModal: React.FC<CourseEnrollmentModalProps> = ({
                         onClick={() => setPaymentMethod(opt.id)}
                         className={`p-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
                           paymentMethod === opt.id
-                            ? 'border-[#0284c7] bg-sky-50'
+                            ? 'border-[#C89B2B] bg-[#FFF8E1]'
                             : 'border-slate-200 bg-white hover:border-slate-300'
                         }`}
                       >
@@ -464,25 +472,25 @@ export const CourseEnrollmentModal: React.FC<CourseEnrollmentModalProps> = ({
                     <span>Accès à la formation débloqué</span>
                   </div>
 
-                  {activeResult.accessUrl ? (
+                  {safeAccessUrl ? (
                     <div className="space-y-2">
                       <div className="p-2.5 rounded-lg bg-white border border-emerald-200 font-mono text-[11px] text-slate-800 break-all">
-                        {activeResult.accessUrl}
+                        {safeAccessUrl}
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
                         <a
-                          href={activeResult.accessUrl}
+                          href={safeAccessUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="px-3.5 py-2 rounded-lg bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                          className="px-3.5 py-2 rounded-lg btn-gold-prestige text-xs font-semibold inline-flex items-center gap-1.5"
                         >
                           <span className="material-symbols-outlined text-sm">open_in_new</span>
                           <span>Suivre la formation</span>
                         </a>
                         <button
                           type="button"
-                          onClick={() => handleCopyAccessUrl(activeResult.accessUrl!)}
+                          onClick={() => handleCopyAccessUrl(safeAccessUrl)}
                           className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                         >
                           <span className="material-symbols-outlined text-sm">

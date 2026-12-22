@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AcademyButtonConfig,
   AcademyConfig,
@@ -9,12 +9,17 @@ import {
   WHATSAPP_CONTACTS
 } from '../data/mockData.ts';
 import { extractYouTubeVideoId, isYouTubeShortsUrl } from '../utils/youtube.ts';
-import { sanitizeSafeNavigationUrl } from '../utils/validation.ts';
+import { buildSafeWhatsAppUrl, sanitizeSafeNavigationUrl } from '../utils/validation.ts';
 import { YouTubeCleanPlayer } from './YouTubeCleanPlayer.tsx';
+
+const DEFAULT_HOME_HERO_IMAGE = '/assets/aistudio/Image_1_397aca35.jpeg';
+const AUTO_ADVANCE_MS = 7000;
+const SWIPE_THRESHOLD_PX = 45;
 
 interface ScreenSolutionsProps {
   courses?: Course[];
   academyConfig?: AcademyConfig;
+  homeHeroImageUrl?: string;
   enrollments?: CourseEnrollment[];
   onOpenEnrollModal: (course: Course) => void;
   onRefreshEnrollments?: () => Promise<void> | void;
@@ -29,7 +34,6 @@ function parseVideoSource(rawUrl?: string): {
   mimeHint: string;
 } {
   const url = (rawUrl || '').trim();
-
   if (
     !url ||
     url.includes('BigBuckBunny') ||
@@ -73,15 +77,7 @@ function parseVideoSource(rawUrl?: string): {
   return { isEmbed: false, cleanUrl: url, mimeHint };
 }
 
-function parseOptionalExcerptVideo(rawUrl?: string): {
-  hasVideo: boolean;
-  isEmbed: boolean;
-  youtubeId?: string;
-  isShorts?: boolean;
-  embedUrl?: string;
-  cleanUrl: string;
-  mimeHint: string;
-} {
+function parseOptionalExcerptVideo(rawUrl?: string) {
   const url = (rawUrl || '').trim();
   if (!url) {
     return { hasVideo: false, isEmbed: false, cleanUrl: '', mimeHint: 'video/mp4' };
@@ -90,10 +86,7 @@ function parseOptionalExcerptVideo(rawUrl?: string): {
   if (!parsed.cleanUrl) {
     return { hasVideo: false, isEmbed: false, cleanUrl: '', mimeHint: 'video/mp4' };
   }
-  return {
-    hasVideo: true,
-    ...parsed
-  };
+  return { hasVideo: true, ...parsed };
 }
 
 function getLatestEnrollmentForCourse(
@@ -109,40 +102,56 @@ function getLatestEnrollmentForCourse(
   return matching[0];
 }
 
-function formatCoursePrice(course: Course): string {
+function formatCoursePrice(course: Course): string | null {
   if (course.isFree || course.price === 0) return 'Gratuit';
   if (typeof course.price === 'number' && Number.isFinite(course.price) && course.price > 0) {
     const currency = course.currency?.trim() || 'FCFA';
     return `${course.price.toLocaleString('fr-FR')} ${currency}`;
   }
-  return '—';
+  return null;
 }
 
-function formatCoursesCount(course: Course): string {
-  const raw = course.coursesCount ?? course.modulesCount;
-  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
-    return `${raw} cours`;
-  }
-  return '—';
+function getSafeImageUrl(raw?: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  if (extractYouTubeVideoId(trimmed)) return '';
+  if (/^blob:/i.test(trimmed)) return '';
+  return trimmed;
 }
 
 function buildWhatsAppUrl(message: string, customNumber?: string): string {
-  const raw = (customNumber || '').replace(/[^\d]/g, '') || WHATSAPP_CONTACTS.general.number.replace(/[^\d]/g, '');
-  const text = encodeURIComponent(message || 'Bonjour ELECTRO-MEN, je souhaite des informations sur vos formations.');
-  return `https://wa.me/${raw}?text=${text}`;
+  return buildSafeWhatsAppUrl(
+    customNumber,
+    message,
+    WHATSAPP_CONTACTS.general.number
+  );
+}
+
+function getDomainDisplayLabel(
+  courseDomain: Course['domain'],
+  domains: typeof DEFAULT_ACADEMY_DOMAINS
+): string {
+  const found = domains.find((d) => d.id === courseDomain);
+  if (found?.label) return found.label;
+  if (courseDomain === 'electronique') return 'Électronique';
+  if (courseDomain === 'electrotechnique') return 'Électrotechnique';
+  return 'Informatique';
 }
 
 export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
   courses = [],
   academyConfig,
+  homeHeroImageUrl,
   enrollments = [],
-  onOpenEnrollModal,
   onRefreshEnrollments
 }) => {
-  const resolvedHero = useMemo<AcademyConfig>(() => ({
-    ...DEFAULT_ACADEMY_CONFIG,
-    ...(academyConfig || {})
-  }), [academyConfig]);
+  const resolvedHero = useMemo<AcademyConfig>(
+    () => ({
+      ...DEFAULT_ACADEMY_CONFIG,
+      ...(academyConfig || {})
+    }),
+    [academyConfig]
+  );
 
   const safeCourses = useMemo(() => (Array.isArray(courses) ? courses : []), [courses]);
   const safeEnrollments = useMemo(
@@ -161,18 +170,33 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
             c.isActive !== false
         )
         .sort((a, b) => {
-          const orderA = typeof a.displayOrder === 'number' && Number.isFinite(a.displayOrder) ? a.displayOrder : 9999;
-          const orderB = typeof b.displayOrder === 'number' && Number.isFinite(b.displayOrder) ? b.displayOrder : 9999;
+          const orderA =
+            typeof a.displayOrder === 'number' && Number.isFinite(a.displayOrder)
+              ? a.displayOrder
+              : 9999;
+          const orderB =
+            typeof b.displayOrder === 'number' && Number.isFinite(b.displayOrder)
+              ? b.displayOrder
+              : 9999;
           return orderA - orderB;
         }),
     [safeCourses]
   );
 
-  const [domainFilter, setDomainFilter] = useState<'all' | 'informatique' | 'electronique' | 'electrotechnique'>('all');
-  const [expandedSyllabusCourseId, setExpandedSyllabusCourseId] = useState<string | null>(null);
-  const catalogSectionRef = useRef<HTMLElement | null>(null);
+  const activeDomains = useMemo(
+    () =>
+      (Array.isArray(resolvedHero.domains) && resolvedHero.domains.length > 0
+        ? resolvedHero.domains
+        : DEFAULT_ACADEMY_DOMAINS
+      ).filter((d) => d.isActive !== false),
+    [resolvedHero.domains]
+  );
 
-  const filteredCatalogCourses = useMemo(
+  const [domainFilter, setDomainFilter] = useState<
+    'all' | 'informatique' | 'electronique' | 'electrotechnique'
+  >('all');
+
+  const filteredCourses = useMemo(
     () =>
       domainFilter === 'all'
         ? publishedCourses
@@ -180,63 +204,142 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
     [publishedCourses, domainFilter]
   );
 
-  // Marquee pause state (hover + finger touch) & strictly click-driven excerpt selection
-  const [isMarqueePaused, setIsMarqueePaused] = useState(false);
-  const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
-  const [copiedCourseId, setCopiedCourseId] = useState<string | null>(null);
-  const [refreshingCourseId, setRefreshingCourseId] = useState<string | null>(null);
-  const touchResumeTimerRef = useRef<number | null>(null);
+  // Opening image priority: 1) Admin Academy image, 2) Site home hero image, 3) Official emblem
+  const dedicatedAcademyImage = getSafeImageUrl(resolvedHero.heroImageUrl);
+  const fallbackSiteImage = getSafeImageUrl(homeHeroImageUrl) || DEFAULT_HOME_HERO_IMAGE;
+  const [heroImgFailed, setHeroImgFailed] = useState(false);
 
   useEffect(() => {
-    if (selectedCourseId && !publishedCourses.some((c) => c.id === selectedCourseId)) {
-      setSelectedCourseId(null);
-    }
-  }, [publishedCourses, selectedCourseId]);
+    setHeroImgFailed(false);
+  }, [dedicatedAcademyImage, fallbackSiteImage]);
 
+  const openingImageSrc =
+    dedicatedAcademyImage && !heroImgFailed ? dedicatedAcademyImage : fallbackSiteImage;
+  const isUsingBrandEmblem = openingImageSrc === DEFAULT_HOME_HERO_IMAGE;
+
+  // Respect prefers-reduced-motion
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
   useEffect(() => {
-    return () => {
-      if (touchResumeTimerRef.current !== null) {
-        window.clearTimeout(touchResumeTimerRef.current);
-      }
-    };
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const apply = () => setPrefersReducedMotion(mq.matches);
+    apply();
+    mq.addEventListener?.('change', apply);
+    return () => mq.removeEventListener?.('change', apply);
   }, []);
 
-  const selectedCourse = useMemo(
-    () => publishedCourses.find((c) => c.id === selectedCourseId) || null,
-    [publishedCourses, selectedCourseId]
+  // 1-by-1 Editorial Carousel State
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [isAutoPlayEnabled, setIsAutoPlayEnabled] = useState(true);
+  const [isHovered, setIsHovered] = useState(false);
+  const [userInteracted, setUserInteracted] = useState(false);
+  const [detailCourseId, setDetailCourseId] = useState<string | null>(null);
+  const [copiedCourseId, setCopiedCourseId] = useState<string | null>(null);
+  const [refreshingCourseId, setRefreshingCourseId] = useState<string | null>(null);
+  const [failedPosterIds, setFailedPosterIds] = useState<Record<string, boolean>>({});
+  const [isMarqueePaused, setIsMarqueePaused] = useState(false);
+
+  const carouselSectionRef = useRef<HTMLElement | null>(null);
+  const touchStartXRef = useRef<number | null>(null);
+  const touchDeltaXRef = useRef<number>(0);
+
+  // Keep active index valid when courses or filters change
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [domainFilter]);
+
+  useEffect(() => {
+    if (activeIndex >= filteredCourses.length) {
+      setActiveIndex(Math.max(0, filteredCourses.length - 1));
+    }
+  }, [filteredCourses.length, activeIndex]);
+
+  useEffect(() => {
+    if (detailCourseId && !publishedCourses.some((c) => c.id === detailCourseId)) {
+      setDetailCourseId(null);
+    }
+  }, [publishedCourses, detailCourseId]);
+
+  const totalSlides = filteredCourses.length;
+  const shouldAutoAdvance =
+    totalSlides > 1 &&
+    isAutoPlayEnabled &&
+    !isHovered &&
+    !userInteracted &&
+    !detailCourseId &&
+    !prefersReducedMotion;
+
+  useEffect(() => {
+    if (!shouldAutoAdvance) return;
+    const id = window.setInterval(() => {
+      setActiveIndex((prev) => (prev + 1) % totalSlides);
+    }, AUTO_ADVANCE_MS);
+    return () => window.clearInterval(id);
+  }, [shouldAutoAdvance, totalSlides]);
+
+  // Close syllabus drawer on Escape
+  useEffect(() => {
+    if (!detailCourseId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDetailCourseId(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [detailCourseId]);
+
+  const goToIndex = useCallback(
+    (next: number, isManual = true) => {
+      if (totalSlides <= 0) return;
+      const wrapped = ((next % totalSlides) + totalSlides) % totalSlides;
+      setActiveIndex(wrapped);
+      if (isManual) {
+        setUserInteracted(true);
+      }
+    },
+    [totalSlides]
   );
 
-  // Repeat real published courses only enough to create a seamless continuous horizontal loop
-  const marqueeLoopCourses = useMemo(() => {
-    if (publishedCourses.length === 0) return [];
-    const half: Course[] = [];
-    while (half.length < Math.max(4, publishedCourses.length)) {
-      half.push(...publishedCourses);
-    }
-    return [...half, ...half];
-  }, [publishedCourses]);
-
-  const marqueeDurationSeconds = useMemo(
-    () => Math.max(18, (marqueeLoopCourses.length / 2) * 6),
-    [marqueeLoopCourses.length]
-  );
-
-  const handleMarqueeTouchStart = () => {
-    if (touchResumeTimerRef.current !== null) {
-      window.clearTimeout(touchResumeTimerRef.current);
-      touchResumeTimerRef.current = null;
-    }
-    setIsMarqueePaused(true);
+  const handleTouchStart = (e: React.TouchEvent) => {
+    if (totalSlides <= 1) return;
+    touchStartXRef.current = e.touches[0]?.clientX ?? null;
+    touchDeltaXRef.current = 0;
   };
 
-  const handleMarqueeTouchEnd = () => {
-    if (touchResumeTimerRef.current !== null) {
-      window.clearTimeout(touchResumeTimerRef.current);
+  const handleTouchMove = (e: React.TouchEvent) => {
+    if (touchStartXRef.current === null) return;
+    const currentX = e.touches[0]?.clientX ?? touchStartXRef.current;
+    touchDeltaXRef.current = currentX - touchStartXRef.current;
+  };
+
+  const handleTouchEnd = () => {
+    if (touchStartXRef.current === null) return;
+    const delta = touchDeltaXRef.current;
+    touchStartXRef.current = null;
+    touchDeltaXRef.current = 0;
+    if (Math.abs(delta) >= SWIPE_THRESHOLD_PX) {
+      if (delta < 0) goToIndex(activeIndex + 1, true);
+      else goToIndex(activeIndex - 1, true);
     }
-    touchResumeTimerRef.current = window.setTimeout(() => {
-      setIsMarqueePaused(false);
-      touchResumeTimerRef.current = null;
-    }, 900);
+  };
+
+  const handleCarouselKeyDown = (e: React.KeyboardEvent) => {
+    if (totalSlides <= 1) return;
+    if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      goToIndex(activeIndex + 1, true);
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      goToIndex(activeIndex - 1, true);
+    }
+  };
+
+  const handleToggleAutoPlay = () => {
+    if (isAutoPlayEnabled && !userInteracted) {
+      setIsAutoPlayEnabled(false);
+    } else {
+      setUserInteracted(false);
+      setIsAutoPlayEnabled(true);
+    }
   };
 
   const handleCopyAccessUrl = async (courseId: string, url: string) => {
@@ -261,19 +364,51 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
     }
   };
 
-  const selectedEnrollment = selectedCourse
-    ? getLatestEnrollmentForCourse(safeEnrollments, selectedCourse.id)
-    : null;
-  const selectedExcerpt = selectedCourse
-    ? parseOptionalExcerptVideo(selectedCourse.videoUrl)
-    : { hasVideo: false, isEmbed: false, cleanUrl: '', mimeHint: 'video/mp4' };
+  const getCourseWhatsAppUrl = useCallback(
+    (course: Course, cta?: AcademyButtonConfig): string => {
+      const domainLabel = getDomainDisplayLabel(course.domain, activeDomains);
+      const priceLabel = formatCoursePrice(course);
+      const customMsg = cta?.whatsappMessage?.trim();
+      const defaultMsg = [
+        `Bonjour ELECTRO-MEN, je souhaite m'inscrire / payer la formation « ${course.title} » (${domainLabel}).`,
+        priceLabel ? `Tarif affiché : ${priceLabel}.` : '',
+        'Merci de me communiquer les modalités de paiement et d’accès.'
+      ]
+        .filter(Boolean)
+        .join('\n');
+      const phone =
+        cta?.whatsappNumber?.trim() ||
+        resolvedHero.heroCta?.whatsappNumber?.trim() ||
+        WHATSAPP_CONTACTS.general.number;
+      return buildWhatsAppUrl(customMsg || defaultMsg, phone);
+    },
+    [activeDomains, resolvedHero.heroCta?.whatsappNumber]
+  );
+
+  const getHeroWhatsAppUrl = useCallback((): string => {
+    const msg =
+      resolvedHero.heroCta?.whatsappMessage?.trim() ||
+      'Bonjour ELECTRO-MEN, je souhaite des informations et les modalités d’inscription à vos formations.';
+    const phone =
+      resolvedHero.heroCta?.whatsappNumber?.trim() || WHATSAPP_CONTACTS.general.number;
+    return buildWhatsAppUrl(msg, phone);
+  }, [resolvedHero.heroCta?.whatsappMessage, resolvedHero.heroCta?.whatsappNumber]);
+
+  const detailCourse = useMemo(
+    () => publishedCourses.find((c) => c.id === detailCourseId) || null,
+    [publishedCourses, detailCourseId]
+  );
 
   const activeUserEnrollments = useMemo(() => {
     const seen = new Set<string>();
     const list: Array<{ course: Course; enrollment: CourseEnrollment }> = [];
     for (const course of publishedCourses) {
       const enr = getLatestEnrollmentForCourse(safeEnrollments, course.id);
-      if (enr && (enr.status === 'Confirmé' || enr.status === 'En attente') && !seen.has(course.id)) {
+      if (
+        enr &&
+        (enr.status === 'Confirmé' || enr.status === 'En attente') &&
+        !seen.has(course.id)
+      ) {
         seen.add(course.id);
         list.push({ course, enrollment: enr });
       }
@@ -281,769 +416,912 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
     return list;
   }, [publishedCourses, safeEnrollments]);
 
-  const handleConfiguredCtaClick = (
-    cta: AcademyButtonConfig | undefined,
-    course?: Course
-  ) => {
-    if (!cta || !cta.enabled) {
-      if (course) {
-        onOpenEnrollModal(course);
-      } else {
-        catalogSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }
-      return;
-    }
-
-    if (cta.actionType === 'whatsapp') {
-      const msg =
-        cta.whatsappMessage?.trim() ||
-        (course
-          ? `Bonjour ELECTRO-MEN, je souhaite des informations sur la formation « ${course.title} ».`
-          : 'Bonjour ELECTRO-MEN, je souhaite des informations sur vos formations.');
-      const url = buildWhatsAppUrl(msg, cta.whatsappNumber);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.target = '_blank';
-      anchor.rel = 'noopener noreferrer';
-      anchor.click();
-      return;
-    }
-
-    if (cta.actionType === 'external' || cta.actionType === 'form' || (cta.actionType === 'payment' && cta.targetUrl?.trim())) {
-      const safeUrl = sanitizeSafeNavigationUrl(cta.targetUrl);
-      if (safeUrl) {
-        const anchor = document.createElement('a');
-        anchor.href = safeUrl;
-        anchor.target = '_blank';
-        anchor.rel = 'noopener noreferrer';
-        anchor.click();
-        return;
-      }
-    }
-
-    if (course) {
-      onOpenEnrollModal(course);
-    } else {
-      catalogSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-  };
-
-  const heroImageClean =
-    resolvedHero.heroImageUrl?.trim() && !extractYouTubeVideoId(resolvedHero.heroImageUrl)
-      ? resolvedHero.heroImageUrl.trim()
-      : '';
-  const heroContainerAnimClass =
-    resolvedHero.heroAnimation === 'gold-shimmer' ? 'academy-hero-gold-shimmer' : '';
-  const heroImgAnimClass =
-    resolvedHero.heroAnimation === 'floating'
-      ? 'academy-hero-floating'
-      : resolvedHero.heroAnimation === 'parallax'
-      ? 'academy-hero-parallax'
-      : '';
+  const filterOptions: Array<{
+    id: 'all' | 'informatique' | 'electronique' | 'electrotechnique';
+    label: string;
+    count: number;
+  }> = useMemo(
+    () => [
+      { id: 'all', label: 'Tous', count: publishedCourses.length },
+      ...activeDomains.map((d) => ({
+        id: d.id,
+        label: d.label,
+        count: publishedCourses.filter((c) => c.domain === d.id).length
+      }))
+    ],
+    [activeDomains, publishedCourses]
+  );
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6 pb-14 text-[#2C1C00] font-sans animate-fadeIn">
+    <div className="max-w-5xl mx-auto px-1 sm:px-0 space-y-8 sm:space-y-10 pb-16 bg-white text-[#111215] font-sans">
       {/* =====================================================================
-          0. HERO CONFIGURABLE (PILOTÉ DEPUIS L'ESPACE ADMIN)
+          1. EN-TÊTE ÉDITORIAL (SOBRE, ÉQUILIBRÉ, SANS COMMENTAIRE PARASITE)
           ===================================================================== */}
-      <section
-        className={`rounded-2xl border border-[#E6DEC8] bg-white p-5 sm:p-7 shadow-xs flex flex-col md:flex-row items-center gap-5 ${heroContainerAnimClass}`}
-      >
-        <div className="flex-1 min-w-0 space-y-2.5 text-center md:text-left">
-          <h1 className="font-syne text-xl sm:text-2xl md:text-3xl font-bold text-[#2C1C00] tracking-tight">
+      <header className="pt-2 sm:pt-4 space-y-5">
+        <div className="text-center max-w-2xl mx-auto space-y-2.5">
+          <h1 className="font-syne text-2xl sm:text-3xl md:text-[34px] font-bold tracking-tight leading-[1.14] text-[#111215]">
             {resolvedHero.heroTitle || DEFAULT_ACADEMY_CONFIG.heroTitle}
           </h1>
-          {resolvedHero.heroSubtitle && (
-            <p className="text-sm sm:text-[15px] text-[#5E4E2B] leading-relaxed max-w-2xl mx-auto md:mx-0">
-              {resolvedHero.heroSubtitle}
+          {(resolvedHero.heroSubtitle || DEFAULT_ACADEMY_CONFIG.heroSubtitle) && (
+            <p className="text-sm sm:text-[15px] text-[#57534E] leading-relaxed">
+              {resolvedHero.heroSubtitle || DEFAULT_ACADEMY_CONFIG.heroSubtitle}
             </p>
           )}
           {resolvedHero.heroCta?.enabled && (
-            <div className="pt-1">
-              <button
-                type="button"
-                onClick={() => handleConfiguredCtaClick(resolvedHero.heroCta)}
-                className="btn-gold-prestige px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+            <div className="pt-2">
+              <a
+                href={getHeroWhatsAppUrl()}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#111215] text-white text-xs sm:text-sm font-semibold tracking-wide hover:bg-[#27272A] transition-colors"
               >
-                <span>{resolvedHero.heroCta.label || 'Découvrir nos formations'}</span>
+                <span>{resolvedHero.heroCta.label || 'S’inscrire via WhatsApp'}</span>
                 <span className="material-symbols-outlined text-base">arrow_forward</span>
-              </button>
+              </a>
             </div>
           )}
         </div>
 
-        {heroImageClean && (
-          <div className="w-full md:w-64 lg:w-72 aspect-[16/10] rounded-2xl bg-white overflow-hidden shrink-0 flex items-center justify-center">
-            <img
-              src={heroImageClean}
-              alt={resolvedHero.heroTitle || 'ELECTRO-MEN Académique'}
-              referrerPolicy="no-referrer"
-              className={`w-full h-full object-contain ${heroImgAnimClass}`}
-            />
-          </div>
-        )}
-      </section>
+        {/* IMAGE D'OUVERTURE : FIXE, PROPRE, COINS NETS, OMBRE DOUCE, ZÉRO ANIMATION / ZÉRO CONTOUR DORÉ */}
+        <div
+          className={`w-full rounded-xl overflow-hidden shadow-[0_14px_38px_rgba(17,18,21,0.08)] border border-[#ECEAE4] ${
+            isUsingBrandEmblem
+              ? 'bg-[#0C0C0E] aspect-[16/9] sm:aspect-[21/9] flex items-center justify-center p-4 sm:p-8'
+              : 'bg-[#F7F6F2] aspect-[16/9] sm:aspect-[21/9]'
+          }`}
+        >
+          <img
+            src={openingImageSrc}
+            alt={resolvedHero.heroTitle || 'ELECTRO-MEN ACADÉMIQUE'}
+            referrerPolicy="no-referrer"
+            onError={() => {
+              if (dedicatedAcademyImage && !heroImgFailed) {
+                setHeroImgFailed(true);
+              }
+            }}
+            className={
+              isUsingBrandEmblem
+                ? 'max-h-full max-w-full w-auto h-full object-contain'
+                : 'w-full h-full object-cover object-center'
+            }
+          />
+        </div>
+      </header>
 
       {/* =====================================================================
-          1. AFFICHES EN DÉFILEMENT CONTINU (UNIQUEMENT FORMATIONS RÉELLES PUBLIÉES)
+          1B. BANDEAU DÉFILANT DE FORMATIONS (TEXTE EN VERRE DÉPOLI TRANSPARENT)
+              Clic direct sur une image -> ouverture immédiate de la fiche détaillée
           ===================================================================== */}
-      {publishedCourses.length === 0 ? (
-        <section className="rounded-2xl border border-[#E6DEC8] bg-white p-8 text-center space-y-2 shadow-xs">
-          <span className="material-symbols-outlined text-4xl text-[#C99714]">school</span>
-          <h3 className="font-syne text-sm sm:text-base font-bold text-[#2C1C00]">
-            {resolvedHero.emptyStateTitle || DEFAULT_ACADEMY_CONFIG.emptyStateTitle}
-          </h3>
-          <p className="text-xs sm:text-sm text-[#6B5A34] max-w-xl mx-auto leading-relaxed">
-            {resolvedHero.emptyStateMessage || DEFAULT_ACADEMY_CONFIG.emptyStateMessage}
-          </p>
-        </section>
-      ) : (
+      {publishedCourses.length > 0 && (
         <section
-          aria-label="Affiches des formations"
-          className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs space-y-3"
+          aria-label="Aperçu défilant des formations"
+          className="space-y-3"
+          onTouchStart={() => setIsMarqueePaused(true)}
+          onTouchEnd={() => setIsMarqueePaused(false)}
+          onTouchCancel={() => setIsMarqueePaused(false)}
         >
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="font-syne text-sm sm:text-base font-bold text-slate-950">
-              Affiches des formations
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="font-syne text-xs sm:text-sm font-bold uppercase tracking-[0.12em] text-[#57534E]">
+              Formations à la une
             </h2>
-            <span className="text-[11px] text-slate-500">
-              Cliquez sur une affiche pour voir l’extrait
+            <span className="text-[11px] text-[#8B8477]">
+              Touchez une affiche pour voir le détail
             </span>
           </div>
 
           <div
-            className="overflow-hidden rounded-xl"
-            onMouseEnter={() => setIsMarqueePaused(true)}
-            onMouseLeave={() => setIsMarqueePaused(false)}
-            onTouchStart={handleMarqueeTouchStart}
-            onTouchEnd={handleMarqueeTouchEnd}
-            onTouchCancel={handleMarqueeTouchEnd}
+            className={`overflow-hidden ${
+              prefersReducedMotion || publishedCourses.length < 2
+                ? 'overflow-x-auto no-scrollbar'
+                : ''
+            }`}
           >
-            <div
-              className={`animate-poster-marquee gap-4 py-1 ${isMarqueePaused ? 'is-paused' : ''}`}
-              style={{ animationDuration: `${marqueeDurationSeconds}s` }}
-            >
-              {marqueeLoopCourses.map((course, idx) => {
-                const isSelected = selectedCourseId === course.id;
-                const cleanPosterUrl =
-                  course.imageUrl?.trim() && !extractYouTubeVideoId(course.imageUrl)
-                    ? course.imageUrl.trim()
-                    : '';
-                const priceLabel = formatCoursePrice(course);
+            {(() => {
+              const shouldMarquee = publishedCourses.length >= 2 && !prefersReducedMotion;
+              const trackCourses = shouldMarquee
+                ? [...publishedCourses, ...publishedCourses]
+                : publishedCourses;
 
-                return (
-                  <button
-                    key={`${course.id}-${idx}`}
-                    type="button"
-                    onClick={() => setSelectedCourseId(course.id)}
-                    className={`w-64 sm:w-72 shrink-0 rounded-xl border overflow-hidden text-left bg-white transition-all cursor-pointer focus:outline-none ${
-                      isSelected
-                        ? 'border-[#D4AF37] ring-2 ring-[#D4AF37]/30 shadow-[0_4px_14px_rgba(212,175,55,0.18)]'
-                        : 'border-[#E6DEC8] hover:border-[#D4AF37]'
-                    }`}
-                  >
-                    <div className="aspect-video w-full bg-[#FAF7EE] overflow-hidden relative">
-                      {cleanPosterUrl ? (
-                        <img
-                          src={cleanPosterUrl}
-                          alt={course.title}
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <div className="w-full h-full flex flex-col items-center justify-center bg-slate-100 text-slate-500 p-3 text-center">
-                          <span className="material-symbols-outlined text-2xl text-slate-400">
-                            image
-                          </span>
+              return (
+                <div
+                  className={
+                    shouldMarquee
+                      ? `animate-poster-marquee gap-4 py-1 ${isMarqueePaused ? 'is-paused' : ''}`
+                      : 'flex gap-4 py-1'
+                  }
+                  style={
+                    shouldMarquee
+                      ? { animationDuration: `${Math.max(22, publishedCourses.length * 7)}s` }
+                      : undefined
+                  }
+                >
+                  {trackCourses.map((course, idx) => {
+                    const posterUrl = failedPosterIds[course.id]
+                      ? ''
+                      : getSafeImageUrl(course.imageUrl);
+                    const isClone = shouldMarquee && idx >= publishedCourses.length;
+                    const priceLabel = formatCoursePrice(course);
+
+                    return (
+                      <button
+                        key={`${course.id}-${idx}`}
+                        type="button"
+                        tabIndex={isClone ? -1 : 0}
+                        aria-hidden={isClone || undefined}
+                        aria-label={`Voir la formation ${course.title}`}
+                        onClick={() => {
+                          setUserInteracted(true);
+                          setDetailCourseId(course.id);
+                        }}
+                        className="card-mirror-sheen group relative w-[248px] sm:w-[290px] aspect-[16/10] shrink-0 rounded-xl overflow-hidden border border-[#EAE6DC] bg-[#FAF9F6] shadow-[0_8px_24px_rgba(17,18,21,0.06)] hover:shadow-[0_12px_30px_rgba(17,18,21,0.11)] hover:border-[#D4AF37]/70 transition-all duration-300 cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4AF37]"
+                      >
+                        {posterUrl ? (
+                          <img
+                            src={posterUrl}
+                            alt={isClone ? '' : course.title}
+                            referrerPolicy="no-referrer"
+                            loading="lazy"
+                            onError={() =>
+                              setFailedPosterIds((prev) => ({ ...prev, [course.id]: true }))
+                            }
+                            className="w-full h-full object-cover object-center transition-transform duration-500 ease-out group-hover:scale-[1.04]"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[#FFFFFF] to-[#F7F3E7] text-[#B89B54]">
+                            <span className="material-symbols-outlined text-4xl">school</span>
+                          </div>
+                        )}
+
+                        {/* Voile très léger pour la lisibilité tout en laissant l'image visible */}
+                        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#111215]/35 via-transparent to-transparent" />
+
+                        {/* Texte superposé en verre dépoli transparent léger */}
+                        <div className="absolute inset-x-2.5 bottom-2.5 flex items-end justify-between gap-2">
+                          <div className="w-full rounded-lg px-3 py-2 bg-white/15 backdrop-blur-[2px] border border-white/35 shadow-[0_2px_12px_rgba(17,18,21,0.12)] transition-colors duration-300 group-hover:bg-white/25">
+                            <p className="font-syne text-xs sm:text-[13px] font-bold text-white leading-snug line-clamp-2 drop-shadow-[0_1px_4px_rgba(17,18,21,0.65)]">
+                              {course.title}
+                            </p>
+                            {priceLabel && (
+                              <span className="mt-0.5 block text-[10px] font-semibold text-white/95 tracking-wide tabular-nums drop-shadow-[0_1px_3px_rgba(17,18,21,0.6)]">
+                                {priceLabel}
+                              </span>
+                            )}
+                          </div>
                         </div>
-                      )}
-                    </div>
-
-                    <div className="p-3 space-y-1">
-                      <p className="text-xs font-bold text-slate-950 truncate">{course.title}</p>
-                      <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
-                        <span className="truncate">{course.duration?.trim() || '—'}</span>
-                        <span className="font-semibold text-slate-900 tabular-nums shrink-0">
-                          {priceLabel}
-                        </span>
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })()}
           </div>
         </section>
       )}
 
       {/* =====================================================================
-          3. ZONE D'EXTRAIT DÉDIÉE (OUVERTE UNIQUEMENT AU CLIC SUR UNE AFFICHE)
+          2. CARROUSEL ÉDITORIAL « UN À UN » DES FORMATIONS PUBLIÉES
           ===================================================================== */}
-      {selectedCourse && (() => {
-        const safeImagePoster =
-          selectedCourse.imageUrl?.trim() && !extractYouTubeVideoId(selectedCourse.imageUrl)
-            ? selectedCourse.imageUrl.trim()
-            : undefined;
-
-        return (
-        <section
-          aria-live="polite"
-          className="rounded-2xl bg-white border border-slate-200 p-4 sm:p-6 space-y-4 shadow-xs animate-fadeIn"
-        >
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="font-syne text-base sm:text-lg font-bold text-slate-950 truncate">
-              {selectedCourse.title}
-            </h2>
-            <button
-              type="button"
-              onClick={() => setSelectedCourseId(null)}
-              className="btn-gold-secondary px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer shrink-0"
-            >
-              Fermer
-            </button>
-          </div>
-
-          {/* Affiche de présentation (+ extrait vidéo uniquement si publié par l'admin) */}
-          <div className={`grid grid-cols-1 ${selectedExcerpt.hasVideo ? 'md:grid-cols-12' : ''} gap-4 items-start`}>
-            {/* Bloc affiche de présentation (image fixe uniquement) */}
-            <div className={`${selectedExcerpt.hasVideo ? 'md:col-span-4' : 'max-w-md mx-auto w-full'} space-y-1.5`}>
-              <span className="text-[11px] font-semibold text-slate-600 block">
-                Affiche de présentation
-              </span>
-              <div className="relative aspect-[4/3] w-full rounded-xl overflow-hidden bg-white border border-[#E6DEC8]">
-                {safeImagePoster ? (
-                  <img
-                    src={safeImagePoster}
-                    alt={`Affiche - ${selectedCourse.title}`}
-                    className="w-full h-full object-contain"
-                  />
-                ) : (
-                  <div className="w-full h-full flex flex-col items-center justify-center text-[#B8860B] bg-[#FAF7EE] p-4 text-center">
-                    <span className="material-symbols-outlined text-3xl">school</span>
-                    <span className="text-[11px] mt-1 text-[#6B5A34]">Aucune affiche ajoutée</span>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {selectedExcerpt.hasVideo && (
-              <div className="md:col-span-8 space-y-1.5">
-                <span className="text-[11px] font-semibold text-slate-600 block">
-                  Extrait de présentation
-                </span>
-                <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-[#FAF7EE] border border-[#E6DEC8]">
-                  {selectedExcerpt.isEmbed && selectedExcerpt.youtubeId ? (
-                    <YouTubeCleanPlayer
-                      videoId={selectedExcerpt.youtubeId}
-                      title={`Vidéo de présentation - ${selectedCourse.title}`}
-                      mode="locked"
-                      isShorts={Boolean(selectedExcerpt.isShorts)}
-                      fitMode="cover-shorts-in-landscape"
-                    />
-                  ) : selectedExcerpt.isEmbed && selectedExcerpt.embedUrl ? (
-                    <iframe
-                      src={selectedExcerpt.embedUrl}
-                      title={`Vidéo de présentation - ${selectedCourse.title}`}
-                      className="w-full h-full border-0"
-                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                      allowFullScreen
-                    />
-                  ) : (
-                    <video
-                      key={selectedExcerpt.cleanUrl}
-                      src={selectedExcerpt.cleanUrl}
-                      poster={safeImagePoster}
-                      controls
-                      playsInline
-                      preload="metadata"
-                      controlsList="nodownload"
-                      className="w-full h-full object-cover bg-[#FAF7EE]"
-                    >
-                      <source src={selectedExcerpt.cleanUrl} type={selectedExcerpt.mimeHint} />
-                    </video>
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Grille compacte d'informations clés */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
-            <div className="col-span-2 sm:col-span-1 min-w-0">
-              <span className="text-[11px] text-slate-500 block">Titre</span>
-              <span className="font-bold text-slate-950 block truncate" title={selectedCourse.title}>
-                {selectedCourse.title}
-              </span>
-            </div>
-
-            <div>
-              <span className="text-[11px] text-slate-500 block">Durée</span>
-              <span className="font-semibold text-slate-900">
-                {selectedCourse.duration?.trim() || '—'}
-              </span>
-            </div>
-
-            <div>
-              <span className="text-[11px] text-slate-500 block">Nombre de cours</span>
-              <span className="font-semibold text-slate-900 tabular-nums">
-                {formatCoursesCount(selectedCourse)}
-              </span>
-            </div>
-
-            <div>
-              <span className="text-[11px] text-slate-500 block">Prix</span>
-              <span
-                className={`font-bold tabular-nums ${
-                  selectedCourse.isFree || selectedCourse.price === 0
-                    ? 'text-emerald-700'
-                    : 'text-slate-950'
-                }`}
-              >
-                {formatCoursePrice(selectedCourse)}
-              </span>
-            </div>
-          </div>
-
-          {/* Bouton simple d'inscription ou lien débloqué après paiement */}
-          <div>
-            {selectedEnrollment?.status === 'Confirmé' ? (() => {
-              const safeSelectedAccessUrl = sanitizeSafeNavigationUrl(selectedEnrollment.accessUrl);
+      <section
+        ref={carouselSectionRef}
+        aria-label="Formations disponibles"
+        tabIndex={totalSlides > 1 ? 0 : undefined}
+        onKeyDown={handleCarouselKeyDown}
+        onMouseEnter={() => setIsHovered(true)}
+        onMouseLeave={() => setIsHovered(false)}
+        onFocus={() => setIsHovered(true)}
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setIsHovered(false);
+          }
+        }}
+        className="space-y-5 focus:outline-none"
+      >
+        {/* Barre sobre de filtrage par domaine */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EAE6DC] pb-3">
+          <nav
+            aria-label="Filtrer par domaine"
+            className="flex items-center gap-4 sm:gap-6 overflow-x-auto no-scrollbar max-w-full"
+          >
+            {filterOptions.map((opt) => {
+              const active = domainFilter === opt.id;
               return (
-              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                <div className="space-y-1 min-w-0">
-                  <span className="font-semibold text-emerald-800 inline-flex items-center gap-1">
-                    <span className="material-symbols-outlined text-sm">check_circle</span>
-                    <span>Accès validé</span>
-                  </span>
-                  {safeSelectedAccessUrl ? (
-                    <p className="font-mono text-[11px] text-slate-700 break-all">
-                      {safeSelectedAccessUrl}
-                    </p>
-                  ) : (
-                    <p className="text-[11px] text-slate-600">
-                      Lien non encore renseigné par l’administration.
-                    </p>
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setDomainFilter(opt.id)}
+                  className={`relative pb-2 -mb-[13px] text-xs sm:text-[13px] whitespace-nowrap transition-colors cursor-pointer ${
+                    active
+                      ? 'font-bold text-[#111215] border-b-2 border-[#D4AF37]'
+                      : 'font-medium text-[#6B655B] hover:text-[#111215] border-b-2 border-transparent'
+                  }`}
+                >
+                  <span>{opt.label}</span>
+                  {opt.count > 0 && (
+                    <span className="ml-1.5 text-[11px] font-normal text-[#8B8477] tabular-nums">
+                      {opt.count}
+                    </span>
                   )}
-                </div>
+                </button>
+              );
+            })}
+          </nav>
 
-                {safeSelectedAccessUrl && (
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <a
-                      href={safeSelectedAccessUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="btn-gold-prestige px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
-                    >
-                      <span className="material-symbols-outlined text-sm">open_in_new</span>
-                      <span>Suivre la formation</span>
-                    </a>
+          {/* Indicateurs discrets + flèches précédent / suivant */}
+          {totalSlides > 0 && (
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-xs font-medium text-[#57534E] tabular-nums min-w-[44px] text-right">
+                {activeIndex + 1} / {totalSlides}
+              </span>
+
+              {totalSlides > 1 && (
+                <>
+                  {!prefersReducedMotion && (
                     <button
                       type="button"
-                      onClick={() =>
-                        handleCopyAccessUrl(selectedCourse.id, safeSelectedAccessUrl)
+                      onClick={handleToggleAutoPlay}
+                      aria-label={
+                        isAutoPlayEnabled && !userInteracted
+                          ? 'Mettre en pause le défilement'
+                          : 'Relancer le défilement automatique'
                       }
-                      className="btn-gold-secondary px-3.5 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                      title={
+                        isAutoPlayEnabled && !userInteracted
+                          ? 'Pause'
+                          : 'Lecture automatique'
+                      }
+                      className="w-8 h-8 rounded-full border border-[#E5E0D5] bg-white text-[#57534E] hover:text-[#111215] hover:border-[#D4AF37] flex items-center justify-center transition-colors cursor-pointer"
                     >
-                      <span className="material-symbols-outlined text-sm text-[#9A6F07]">
-                        {copiedCourseId === selectedCourse.id ? 'check' : 'content_copy'}
-                      </span>
-                      <span>
-                        {copiedCourseId === selectedCourse.id ? 'Lien copié' : 'Copier le lien'}
+                      <span className="material-symbols-outlined text-[16px]">
+                        {isAutoPlayEnabled && !userInteracted ? 'pause' : 'play_arrow'}
                       </span>
                     </button>
-                  </div>
-                )}
-              </div>
-              );
-            })() : selectedEnrollment?.status === 'En attente' ? (
-              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                <div className="space-y-0.5">
-                  <span className="font-semibold text-amber-900 block">
-                    Paiement en attente ({selectedEnrollment.reference})
-                  </span>
-                  <span className="text-[11px] text-slate-600">
-                    Le lien apparaîtra dès validation du paiement.
-                  </span>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  )}
                   <button
                     type="button"
-                    onClick={() => onOpenEnrollModal(selectedCourse)}
-                    className="btn-gold-obsidian px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap"
+                    onClick={() => goToIndex(activeIndex - 1, true)}
+                    aria-label="Formation précédente"
+                    className="w-9 h-9 rounded-full border border-[#E5E0D5] bg-white text-[#111215] hover:border-[#D4AF37] flex items-center justify-center transition-colors cursor-pointer"
                   >
-                    Finaliser
+                    <span className="material-symbols-outlined text-[18px]">chevron_left</span>
                   </button>
-                  {onRefreshEnrollments && (
-                    <button
-                      type="button"
-                      onClick={() => handleRefreshSingle(selectedCourse.id)}
-                      disabled={refreshingCourseId === selectedCourse.id}
-                      className="btn-gold-secondary px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap"
-                    >
-                      {refreshingCourseId === selectedCourse.id ? 'Actualisation...' : 'Actualiser'}
-                    </button>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <div className="flex items-center justify-end">
-                <button
-                  type="button"
-                  onClick={() => handleConfiguredCtaClick(selectedCourse.cta, selectedCourse)}
-                  className="px-4 py-2 rounded-lg btn-gold-prestige text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                >
-                  <span>{selectedCourse.cta?.enabled && selectedCourse.cta.label ? selectedCourse.cta.label : 'S’inscrire'}</span>
-                </button>
-              </div>
-            )}
-          </div>
-        </section>
-        );
-      })()}
-
-      {/* =====================================================================
-          3B. CATALOGUE STRUCTURÉ DES FORMATIONS (FILTRES & PROGRAMME)
-          ===================================================================== */}
-      {publishedCourses.length > 0 && (
-        <section
-          ref={catalogSectionRef}
-          aria-label="Catalogue des formations"
-          className="rounded-2xl border border-[#E6DEC8] bg-white p-4 sm:p-6 shadow-xs space-y-4"
-        >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h2 className="font-syne text-base sm:text-lg font-bold text-[#2C1C00]">
-                Nos programmes de formation
-              </h2>
-              <p className="text-xs text-[#6B5A34]">
-                Parcourez le programme détaillé, les prérequis et les livrables de chaque formation.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(() => {
-                const activeDomains = (Array.isArray(resolvedHero.domains) && resolvedHero.domains.length > 0
-                  ? resolvedHero.domains
-                  : DEFAULT_ACADEMY_DOMAINS
-                ).filter((d) => d.isActive !== false);
-                const filterItems: Array<{ id: 'all' | 'informatique' | 'electronique' | 'electrotechnique'; label: string }> = [
-                  { id: 'all', label: 'Tous' },
-                  ...activeDomains.map((d) => ({ id: d.id, label: d.label }))
-                ];
-                return filterItems.map((dom) => {
-                  const count =
-                    dom.id === 'all'
-                      ? publishedCourses.length
-                      : publishedCourses.filter((c) => c.domain === dom.id).length;
-                  const active = domainFilter === dom.id;
-                  return (
-                    <button
-                      key={dom.id}
-                      type="button"
-                      onClick={() => setDomainFilter(dom.id)}
-                      className={`px-3 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer whitespace-nowrap transition-colors tabular-nums ${
-                        active
-                          ? 'btn-gold-prestige'
-                          : 'bg-[#FFFDF7] border border-[#E6DEC8] text-[#5E4E2B] hover:bg-[#FFF5D6]'
-                      }`}
-                    >
-                      {dom.label} ({count})
-                    </button>
-                  );
-                });
-              })()}
-            </div>
-          </div>
-
-          {filteredCatalogCourses.length === 0 ? (
-            <div className="text-center py-6 space-y-1">
-              <p className="text-xs font-semibold text-[#2C1C00]">
-                {resolvedHero.emptyStateTitle || 'Aucune formation active dans ce domaine pour le moment.'}
-              </p>
-              <p className="text-[11px] text-[#6B5A34]">
-                {resolvedHero.emptyStateMessage || ''}
-              </p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {filteredCatalogCourses.map((course) => {
-                const posterUrl =
-                  course.imageUrl?.trim() && !extractYouTubeVideoId(course.imageUrl)
-                    ? course.imageUrl.trim()
-                    : '';
-                const courseEnr = getLatestEnrollmentForCourse(safeEnrollments, course.id);
-                const isSyllabusOpen = expandedSyllabusCourseId === course.id;
-                const domainObj = (resolvedHero.domains || DEFAULT_ACADEMY_DOMAINS).find((d) => d.id === course.domain);
-                const domainLabel =
-                  domainObj?.label ||
-                  (course.domain === 'electronique'
-                    ? 'Électronique'
-                    : course.domain === 'electrotechnique'
-                    ? 'Électrotechnique'
-                    : 'Informatique');
-                const prereqs = Array.isArray(course.prerequisites) ? course.prerequisites.filter(Boolean) : [];
-                const deliverables = Array.isArray(course.deliverables) ? course.deliverables.filter(Boolean) : [];
-                const syllabusList = Array.isArray(course.syllabus) ? course.syllabus.filter(Boolean) : [];
-
-                return (
-                  <article
-                    key={course.id}
-                    className="rounded-2xl border border-[#E6DEC8] bg-white overflow-hidden flex flex-col justify-between shadow-2xs hover:border-[#D4AF37] transition-colors"
+                  <button
+                    type="button"
+                    onClick={() => goToIndex(activeIndex + 1, true)}
+                    aria-label="Formation suivante"
+                    className="w-9 h-9 rounded-full border border-[#E5E0D5] bg-white text-[#111215] hover:border-[#D4AF37] flex items-center justify-center transition-colors cursor-pointer"
                   >
-                    <div>
-                      <div className="aspect-[16/9] w-full bg-white flex items-center justify-center overflow-hidden">
+                    <span className="material-symbols-outlined text-[18px]">chevron_right</span>
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* État vide minimaliste & rassurant si aucune formation publiée */}
+        {totalSlides === 0 ? (
+          <div className="rounded-xl border border-[#EAE6DC] bg-[#FAF9F6] px-6 py-14 text-center space-y-2">
+            <span className="material-symbols-outlined text-3xl text-[#C89B2B]">school</span>
+            <h2 className="font-syne text-base sm:text-lg font-semibold text-[#111215]">
+              {resolvedHero.emptyStateTitle || DEFAULT_ACADEMY_CONFIG.emptyStateTitle}
+            </h2>
+            <p className="text-xs sm:text-sm text-[#6B655B] max-w-md mx-auto leading-relaxed">
+              {resolvedHero.emptyStateMessage || DEFAULT_ACADEMY_CONFIG.emptyStateMessage}
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {/* Piste de défilement : exactement 1 carte vedette par vue */}
+            <div
+              className="overflow-hidden rounded-2xl"
+              onTouchStart={handleTouchStart}
+              onTouchMove={handleTouchMove}
+              onTouchEnd={handleTouchEnd}
+              onTouchCancel={handleTouchEnd}
+            >
+              <div
+                className={`flex ${
+                  prefersReducedMotion ? '' : 'transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]'
+                }`}
+                style={{ transform: `translateX(-${activeIndex * 100}%)` }}
+              >
+                {filteredCourses.map((course) => {
+                  const posterUrl = failedPosterIds[course.id]
+                    ? ''
+                    : getSafeImageUrl(course.imageUrl);
+                  const domainLabel = getDomainDisplayLabel(course.domain, activeDomains);
+                  const priceLabel = formatCoursePrice(course);
+                  const deliverables = Array.isArray(course.deliverables)
+                    ? course.deliverables.filter(Boolean).slice(0, 3)
+                    : [];
+                  const syllabusList = Array.isArray(course.syllabus)
+                    ? course.syllabus.filter(Boolean)
+                    : [];
+                  const modulesCount =
+                    course.coursesCount || course.modulesCount || syllabusList.length;
+                  const courseEnr = getLatestEnrollmentForCourse(safeEnrollments, course.id);
+                  const ctaLabel =
+                    course.cta?.enabled && course.cta.label?.trim()
+                      ? course.cta.label.trim()
+                      : 'S’inscrire';
+
+                  return (
+                    <article
+                      key={course.id}
+                      aria-label={course.title}
+                      className="card-mirror-sheen w-full shrink-0 bg-white border border-[#EAE6DC] rounded-2xl overflow-hidden shadow-[0_6px_26px_rgba(17,18,21,0.04)] grid grid-cols-1 lg:grid-cols-12"
+                    >
+                      {/* Image de couverture nette */}
+                      <div className="lg:col-span-5 bg-[#FAF9F6] aspect-[4/3] lg:aspect-auto lg:min-h-[340px] flex items-center justify-center overflow-hidden">
                         {posterUrl ? (
                           <img
                             src={posterUrl}
                             alt={course.title}
                             referrerPolicy="no-referrer"
-                            className="w-full h-full object-contain"
+                            onError={() =>
+                              setFailedPosterIds((prev) => ({ ...prev, [course.id]: true }))
+                            }
+                            className="w-full h-full object-cover object-center"
                           />
                         ) : (
-                          <div className="w-full h-full flex items-center justify-center bg-[#FAF7EE] text-[#B8860B]">
+                          <div className="w-full h-full flex flex-col items-center justify-center text-[#B89B54] p-8">
                             <span className="material-symbols-outlined text-4xl">school</span>
                           </div>
                         )}
                       </div>
 
-                      <div className="p-4 space-y-2.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="px-2 py-0.5 rounded bg-[#FFF6D6] border border-[#E5D29A] text-[#7A5403] text-[10px] font-bold">
+                      {/* Contenu éditorial respirant & orienté décision */}
+                      <div className="lg:col-span-7 p-6 sm:p-8 flex flex-col justify-between gap-6">
+                        <div className="space-y-4">
+                          {/* Ligne domaine / catégorie */}
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#8A6D22]">
                               {domainLabel}
+                              {course.category?.trim() ? ` · ${course.category.trim()}` : ''}
                             </span>
-                            {course.category?.trim() && (
-                              <span className="px-2 py-0.5 rounded bg-[#FFFDF7] border border-[#E6DEC8] text-[#5E4E2B] text-[10px] font-semibold">
-                                {course.category.trim()}
+                            {courseEnr?.status === 'Confirmé' && (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
+                                <span className="material-symbols-outlined text-sm">
+                                  check_circle
+                                </span>
+                                Accès validé
                               </span>
                             )}
                           </div>
-                          <span
-                            className={`text-xs font-bold tabular-nums ${
-                              course.isFree || course.price === 0 ? 'text-emerald-700' : 'text-[#2C1C00]'
-                            }`}
-                          >
-                            {formatCoursePrice(course)}
-                          </span>
+
+                          {/* Titre */}
+                          <h2 className="font-syne text-xl sm:text-2xl font-bold tracking-tight text-[#111215] leading-snug">
+                            {course.title}
+                          </h2>
+
+                          {/* Résumé sobre */}
+                          {(course.summary || course.description) && (
+                            <p className="text-sm text-[#57534E] leading-relaxed line-clamp-3">
+                              {course.summary || course.description}
+                            </p>
+                          )}
+
+                          {/* Métadonnées de format */}
+                          {(course.duration || course.level || modulesCount > 0) && (
+                            <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-[#57534E]">
+                              {course.duration?.trim() && (
+                                <span className="inline-flex items-center gap-1.5">
+                                  <span className="material-symbols-outlined text-[15px] text-[#B89B54]">
+                                    schedule
+                                  </span>
+                                  <span>{course.duration.trim()}</span>
+                                </span>
+                              )}
+                              {course.level?.trim() && (
+                                <span className="inline-flex items-center gap-1.5">
+                                  <span className="material-symbols-outlined text-[15px] text-[#B89B54]">
+                                    signal_cellular_alt
+                                  </span>
+                                  <span>{course.level.trim()}</span>
+                                </span>
+                              )}
+                              {modulesCount > 0 && (
+                                <span className="inline-flex items-center gap-1.5 tabular-nums">
+                                  <span className="material-symbols-outlined text-[15px] text-[#B89B54]">
+                                    menu_book
+                                  </span>
+                                  <span>
+                                    {modulesCount} module{modulesCount > 1 ? 's' : ''}
+                                  </span>
+                                </span>
+                              )}
+                            </div>
+                          )}
+
+                          {/* Livrables clés */}
+                          {deliverables.length > 0 && (
+                            <ul className="space-y-1.5 pt-1">
+                              {deliverables.map((item, i) => (
+                                <li
+                                  key={i}
+                                  className="flex items-start gap-2 text-xs sm:text-[13px] text-[#292524]"
+                                >
+                                  <span className="material-symbols-outlined text-[15px] text-[#C89B2B] mt-0.5 shrink-0">
+                                    check
+                                  </span>
+                                  <span>{item}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
                         </div>
 
-                        <h3 className="font-syne text-sm sm:text-base font-bold text-[#2C1C00] leading-snug">
-                          {course.title}
-                        </h3>
-
-                        {(course.summary || course.description) && (
-                          <p className="text-xs text-[#5E4E2B] leading-relaxed line-clamp-3">
-                            {course.summary || course.description}
-                          </p>
-                        )}
-
-                        <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#6B5A34]">
-                          {course.level && (
-                            <span className="inline-flex items-center gap-1">
-                              <span className="material-symbols-outlined text-xs text-[#9A6F07]">signal_cellular_alt</span>
-                              {course.level}
-                            </span>
+                        {/* Pied de carte : tarif + CTA dynamique + programme */}
+                        <div className="pt-5 border-t border-[#F0ECE2] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                          {priceLabel ? (
+                            <div className="space-y-0.5">
+                              <span className="text-[10px] uppercase tracking-wider text-[#8B8477] block">
+                                Tarif
+                              </span>
+                              <span
+                                className={`font-syne text-lg sm:text-xl font-bold tabular-nums ${
+                                  course.isFree || course.price === 0
+                                    ? 'text-emerald-700'
+                                    : 'text-[#111215]'
+                                }`}
+                              >
+                                {priceLabel}
+                              </span>
+                            </div>
+                          ) : (
+                            <div />
                           )}
-                          {course.duration && (
-                            <span className="inline-flex items-center gap-1">
-                              <span className="material-symbols-outlined text-xs text-[#9A6F07]">schedule</span>
-                              {course.duration}
-                            </span>
-                          )}
-                          {(course.coursesCount || course.modulesCount || syllabusList.length > 0) && (
-                            <span className="inline-flex items-center gap-1">
-                              <span className="material-symbols-outlined text-xs text-[#9A6F07]">menu_book</span>
-                              {course.coursesCount || course.modulesCount || syllabusList.length} module(s)
-                            </span>
-                          )}
-                        </div>
 
-                        {(prereqs.length > 0 || deliverables.length > 0) && (
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-[11px]">
-                            {prereqs.length > 0 && (
-                              <div className="p-2.5 rounded-xl bg-[#FFFDF7] border border-[#EFE7D0]">
-                                <span className="font-bold text-[#3B2600] block mb-1">Prérequis</span>
-                                <ul className="space-y-0.5 text-[#5E4E2B] list-disc pl-4">
-                                  {prereqs.slice(0, 3).map((p, i) => (
-                                    <li key={i}>{p}</li>
-                                  ))}
-                                </ul>
-                              </div>
-                            )}
-                            {deliverables.length > 0 && (
-                              <div className="p-2.5 rounded-xl bg-[#FFFDF7] border border-[#EFE7D0]">
-                                <span className="font-bold text-[#3B2600] block mb-1">Livrables</span>
-                                <ul className="space-y-0.5 text-[#5E4E2B] list-disc pl-4">
-                                  {deliverables.slice(0, 3).map((d, i) => (
-                                    <li key={i}>{d}</li>
-                                  ))}
-                                </ul>
-                              </div>
-                            )}
-                          </div>
-                        )}
-
-                        {syllabusList.length > 0 && (
-                          <div className="pt-1">
+                          <div className="flex flex-wrap items-center gap-2.5">
                             <button
                               type="button"
-                              onClick={() =>
-                                setExpandedSyllabusCourseId(isSyllabusOpen ? null : course.id)
-                              }
-                              className="text-[11px] font-semibold text-[#8A6304] hover:text-[#5E4100] inline-flex items-center gap-1 cursor-pointer"
+                              onClick={() => {
+                                setUserInteracted(true);
+                                setDetailCourseId(course.id);
+                              }}
+                              className="px-4 py-2.5 rounded-lg border border-[#E5E0D5] bg-white text-[#111215] text-xs font-semibold hover:border-[#D4AF37] transition-colors cursor-pointer whitespace-nowrap"
                             >
-                              <span className="material-symbols-outlined text-sm">
-                                {isSyllabusOpen ? 'expand_less' : 'expand_more'}
-                              </span>
-                              <span>
-                                {isSyllabusOpen
-                                  ? 'Masquer le programme'
-                                  : `Voir le programme (${syllabusList.length} module${syllabusList.length > 1 ? 's' : ''})`}
-                              </span>
+                              Voir le programme
                             </button>
-                            {isSyllabusOpen && (
-                              <ol className="mt-2 space-y-1.5 text-[11px] text-[#4B3910] bg-[#FFFDF7] border border-[#EFE7D0] rounded-xl p-3">
-                                {syllabusList.map((mod, idx) => (
-                                  <li key={mod.id || idx} className="flex items-start justify-between gap-2">
-                                    <div>
-                                      <span className="font-bold text-[#8A6304] mr-1.5">{idx + 1}.</span>
-                                      <span className="font-semibold">{mod.title}</span>
-                                      {mod.description && (
-                                        <p className="text-[10px] text-[#6B5A34] pl-4">{mod.description}</p>
-                                      )}
-                                    </div>
-                                    {mod.duration && (
-                                      <span className="text-[10px] text-[#6B5A34] shrink-0">{mod.duration}</span>
-                                    )}
-                                  </li>
-                                ))}
-                              </ol>
+
+                            {courseEnr?.status === 'Confirmé' ? (
+                              (() => {
+                                const safeUrl = sanitizeSafeNavigationUrl(courseEnr.accessUrl);
+                                return safeUrl ? (
+                                  <a
+                                    href={safeUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="btn-gold-prestige px-5 py-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                                  >
+                                    <span>Suivre la formation</span>
+                                    <span className="material-symbols-outlined text-sm">
+                                      open_in_new
+                                    </span>
+                                  </a>
+                                ) : (
+                                  <span className="px-4 py-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
+                                    Accès validé
+                                  </span>
+                                );
+                              })()
+                            ) : (
+                              <a
+                                href={getCourseWhatsAppUrl(course, course.cta)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={() => setUserInteracted(true)}
+                                className="btn-gold-prestige px-5 py-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                              >
+                                <span>{ctaLabel === 'S’inscrire' ? 'Payer via WhatsApp' : ctaLabel}</span>
+                                <span className="material-symbols-outlined text-sm">
+                                  chat
+                                </span>
+                              </a>
                             )}
                           </div>
-                        )}
+                        </div>
                       </div>
-                    </div>
-
-                    <div className="px-4 pb-4 pt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[#F4ECD6]">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedCourseId(course.id)}
-                        className="btn-gold-secondary px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer"
-                      >
-                        Voir l’extrait
-                      </button>
-
-                      {courseEnr?.status === 'Confirmé' ? (
-                        <span className="px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-semibold">
-                          Accès validé
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => handleConfiguredCtaClick(course.cta, course)}
-                          className="btn-gold-prestige px-4 py-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <span>
-                            {course.cta?.enabled && course.cta.label ? course.cta.label : 'S’inscrire'}
-                          </span>
-                          <span className="material-symbols-outlined text-xs">arrow_forward</span>
-                        </button>
-                      )}
-                    </div>
-                  </article>
-                );
-              })}
+                    </article>
+                  );
+                })}
+              </div>
             </div>
-          )}
-        </section>
-      )}
+
+            {/* Indicateurs de progression discrets */}
+            {totalSlides > 1 && (
+              <div
+                role="tablist"
+                aria-label="Choisir une formation"
+                className="flex items-center justify-center gap-2 pt-1"
+              >
+                {filteredCourses.map((course, idx) => {
+                  const isActive = idx === activeIndex;
+                  return (
+                    <button
+                      key={course.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      aria-label={`Formation ${idx + 1} sur ${totalSlides} : ${course.title}`}
+                      onClick={() => goToIndex(idx, true)}
+                      className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                        isActive
+                          ? 'w-7 bg-[#D4AF37]'
+                          : 'w-2 bg-[#DFD9CC] hover:bg-[#C8BFA9]'
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
 
       {/* =====================================================================
-          4. ACCÈS AUX FORMATIONS DÉJÀ INSCRITES / VALIDÉES
+          3. MES INSCRIPTIONS (AFFICHÉ UNIQUEMENT SI L'ACHETEUR EST INSCRIT)
           ===================================================================== */}
       {activeUserEnrollments.length > 0 && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs space-y-3">
-          <h2 className="font-syne text-sm sm:text-base font-bold text-slate-950">
-            Mes inscriptions aux formations
+        <section
+          aria-label="Mes inscriptions"
+          className="pt-4 border-t border-[#EAE6DC] space-y-3"
+        >
+          <h2 className="font-syne text-sm sm:text-base font-bold text-[#111215]">
+            Mes inscriptions
           </h2>
 
           <div className="space-y-2.5">
             {activeUserEnrollments.map(({ course, enrollment }) => {
               const safeAccessUrl = sanitizeSafeNavigationUrl(enrollment.accessUrl);
               return (
-              <div
-                key={enrollment.id}
-                className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
-              >
-                <div className="space-y-0.5 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-bold text-slate-950 truncate">{course.title}</span>
-                    <span
-                      className={`px-2 py-0.5 rounded font-semibold text-[10px] ${
-                        enrollment.status === 'Confirmé'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-amber-100 text-amber-900'
-                      }`}
-                    >
-                      {enrollment.status}
-                    </span>
+                <div
+                  key={enrollment.id}
+                  className="p-4 rounded-xl bg-[#FAF9F6] border border-[#EAE6DC] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                >
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-[#111215] truncate">
+                        {course.title}
+                      </span>
+                      <span
+                        className={`text-[11px] font-semibold ${
+                          enrollment.status === 'Confirmé'
+                            ? 'text-emerald-700'
+                            : 'text-[#8A6D22]'
+                        }`}
+                      >
+                        {enrollment.status}
+                      </span>
+                    </div>
+                    {enrollment.status === 'Confirmé' && safeAccessUrl && (
+                      <p className="font-mono text-[11px] text-[#6B655B] break-all">
+                        {safeAccessUrl}
+                      </p>
+                    )}
                   </div>
-                  {enrollment.status === 'Confirmé' && safeAccessUrl && (
-                    <p className="font-mono text-[11px] text-slate-600 break-all">
-                      {safeAccessUrl}
-                    </p>
-                  )}
-                </div>
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  {enrollment.status === 'Confirmé' && safeAccessUrl ? (
-                    <>
-                      <a
-                        href={safeAccessUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="btn-gold-prestige px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
-                      >
-                        <span className="material-symbols-outlined text-sm">open_in_new</span>
-                        <span>Suivre la formation</span>
-                      </a>
-                      <button
-                        type="button"
-                        onClick={() => handleCopyAccessUrl(course.id, safeAccessUrl)}
-                        className="btn-gold-secondary px-3.5 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                      >
-                        <span>
-                          {copiedCourseId === course.id ? 'Lien copié' : 'Copier le lien'}
-                        </span>
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => onOpenEnrollModal(course)}
-                        className="btn-gold-obsidian px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap"
-                      >
-                        Finaliser
-                      </button>
-                      {onRefreshEnrollments && (
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {enrollment.status === 'Confirmé' && safeAccessUrl ? (
+                      <>
+                        <a
+                          href={safeAccessUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn-gold-prestige px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                        >
+                          <span className="material-symbols-outlined text-sm">open_in_new</span>
+                          <span>Suivre</span>
+                        </a>
                         <button
                           type="button"
-                          onClick={() => handleRefreshSingle(course.id)}
-                          disabled={refreshingCourseId === course.id}
-                          className="btn-gold-secondary px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap"
+                          onClick={() => handleCopyAccessUrl(course.id, safeAccessUrl)}
+                          className="px-3.5 py-2 rounded-lg border border-[#E5E0D5] bg-white text-[#111215] text-xs font-semibold hover:border-[#D4AF37] cursor-pointer whitespace-nowrap"
                         >
-                          {refreshingCourseId === course.id ? 'Actualisation...' : 'Actualiser'}
+                          {copiedCourseId === course.id ? 'Copié' : 'Copier le lien'}
                         </button>
-                      )}
-                    </>
-                  )}
+                      </>
+                    ) : (
+                      <>
+                        <a
+                          href={getCourseWhatsAppUrl(course, course.cta)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-4 py-2 rounded-lg bg-[#111215] text-white text-xs font-semibold hover:bg-[#27272A] inline-flex items-center gap-1.5 whitespace-nowrap"
+                        >
+                          <span className="material-symbols-outlined text-sm">chat</span>
+                          <span>Finaliser sur WhatsApp</span>
+                        </a>
+                        {onRefreshEnrollments && (
+                          <button
+                            type="button"
+                            onClick={() => handleRefreshSingle(course.id)}
+                            disabled={refreshingCourseId === course.id}
+                            className="px-3.5 py-2 rounded-lg border border-[#E5E0D5] bg-white text-[#111215] text-xs font-semibold hover:border-[#D4AF37] cursor-pointer whitespace-nowrap"
+                          >
+                            {refreshingCourseId === course.id ? 'Actualisation...' : 'Actualiser'}
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
                 </div>
-              </div>
               );
             })}
           </div>
         </section>
       )}
+
+      {/* =====================================================================
+          4. TIROIR / MODALE DE DÉTAIL DU PROGRAMME (SANS QUITTER LE CARROUSEL)
+          ===================================================================== */}
+      {detailCourse &&
+        (() => {
+          const posterUrl = failedPosterIds[detailCourse.id]
+            ? ''
+            : getSafeImageUrl(detailCourse.imageUrl);
+          const excerpt = parseOptionalExcerptVideo(detailCourse.videoUrl);
+          const domainLabel = getDomainDisplayLabel(detailCourse.domain, activeDomains);
+          const priceLabel = formatCoursePrice(detailCourse);
+          const prereqs = Array.isArray(detailCourse.prerequisites)
+            ? detailCourse.prerequisites.filter(Boolean)
+            : [];
+          const deliverables = Array.isArray(detailCourse.deliverables)
+            ? detailCourse.deliverables.filter(Boolean)
+            : [];
+          const syllabusList = Array.isArray(detailCourse.syllabus)
+            ? detailCourse.syllabus.filter(Boolean)
+            : [];
+          const enr = getLatestEnrollmentForCourse(safeEnrollments, detailCourse.id);
+          const safeEnrUrl = sanitizeSafeNavigationUrl(enr?.accessUrl);
+          const ctaLabel =
+            detailCourse.cta?.enabled && detailCourse.cta.label?.trim()
+              ? detailCourse.cta.label.trim()
+              : 'S’inscrire';
+
+          return (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="academy-detail-title"
+              className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#111215]/45 backdrop-blur-[2px] p-0 sm:p-4"
+              onClick={() => setDetailCourseId(null)}
+            >
+              <div
+                className="w-full sm:max-w-2xl max-h-[90vh] bg-white rounded-t-2xl sm:rounded-2xl border border-[#EAE6DC] shadow-2xl flex flex-col overflow-hidden"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {/* Header */}
+                <div className="px-5 sm:px-6 py-4 border-b border-[#EAE6DC] flex items-start justify-between gap-4 shrink-0">
+                  <div className="min-w-0 space-y-1">
+                    <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#8A6D22] block">
+                      {domainLabel}
+                      {detailCourse.category?.trim() ? ` · ${detailCourse.category.trim()}` : ''}
+                    </span>
+                    <h2
+                      id="academy-detail-title"
+                      className="font-syne text-lg sm:text-xl font-bold text-[#111215] leading-snug"
+                    >
+                      {detailCourse.title}
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setDetailCourseId(null)}
+                    aria-label="Fermer le programme"
+                    className="w-9 h-9 rounded-full border border-[#E5E0D5] bg-white text-[#57534E] hover:text-[#111215] hover:border-[#D4AF37] flex items-center justify-center shrink-0 cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-lg">close</span>
+                  </button>
+                </div>
+
+                {/* Body */}
+                <div className="overflow-y-auto px-5 sm:px-6 py-5 space-y-5 text-sm text-[#292524]">
+                  {excerpt.hasVideo ? (
+                    <div className="aspect-video w-full rounded-xl overflow-hidden bg-[#FAF9F6] border border-[#EAE6DC]">
+                      {excerpt.isEmbed && excerpt.youtubeId ? (
+                        <YouTubeCleanPlayer
+                          videoId={excerpt.youtubeId}
+                          title={`Extrait - ${detailCourse.title}`}
+                          mode="locked"
+                          isShorts={Boolean(excerpt.isShorts)}
+                          fitMode="cover-shorts-in-landscape"
+                        />
+                      ) : excerpt.isEmbed && excerpt.embedUrl ? (
+                        <iframe
+                          src={excerpt.embedUrl}
+                          title={`Extrait - ${detailCourse.title}`}
+                          className="w-full h-full border-0"
+                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                          allowFullScreen
+                        />
+                      ) : (
+                        <video
+                          key={excerpt.cleanUrl}
+                          src={excerpt.cleanUrl}
+                          poster={posterUrl || undefined}
+                          controls
+                          playsInline
+                          preload="metadata"
+                          controlsList="nodownload"
+                          className="w-full h-full object-cover"
+                        >
+                          <source src={excerpt.cleanUrl} type={excerpt.mimeHint} />
+                        </video>
+                      )}
+                    </div>
+                  ) : posterUrl ? (
+                    <div className="aspect-[16/9] w-full rounded-xl overflow-hidden bg-[#FAF9F6] border border-[#EAE6DC]">
+                      <img
+                        src={posterUrl}
+                        alt={detailCourse.title}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover object-center"
+                      />
+                    </div>
+                  ) : null}
+
+                  {(detailCourse.description || detailCourse.summary) && (
+                    <p className="text-sm text-[#57534E] leading-relaxed">
+                      {detailCourse.description || detailCourse.summary}
+                    </p>
+                  )}
+
+                  {/* Format facts */}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 p-4 rounded-xl bg-[#FAF9F6] border border-[#EAE6DC] text-xs">
+                    <div>
+                      <span className="text-[#8B8477] block mb-0.5">Durée</span>
+                      <span className="font-semibold text-[#111215]">
+                        {detailCourse.duration?.trim() || '—'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[#8B8477] block mb-0.5">Niveau</span>
+                      <span className="font-semibold text-[#111215]">
+                        {detailCourse.level?.trim() || '—'}
+                      </span>
+                    </div>
+                    <div className="col-span-2 sm:col-span-1">
+                      <span className="text-[#8B8477] block mb-0.5">Tarif</span>
+                      <span
+                        className={`font-bold tabular-nums ${
+                          detailCourse.isFree || detailCourse.price === 0
+                            ? 'text-emerald-700'
+                            : 'text-[#111215]'
+                        }`}
+                      >
+                        {priceLabel || '—'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Prérequis & Livrables */}
+                  {(prereqs.length > 0 || deliverables.length > 0) && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      {prereqs.length > 0 && (
+                        <div className="space-y-2">
+                          <h3 className="text-xs font-bold uppercase tracking-wider text-[#111215]">
+                            Prérequis
+                          </h3>
+                          <ul className="space-y-1.5 text-xs text-[#57534E]">
+                            {prereqs.map((item, i) => (
+                              <li key={i} className="flex items-start gap-2">
+                                <span className="text-[#B89B54] mt-0.5">•</span>
+                                <span>{item}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                      {deliverables.length > 0 && (
+                        <div className="space-y-2">
+                          <h3 className="text-xs font-bold uppercase tracking-wider text-[#111215]">
+                            Livrables concrets
+                          </h3>
+                          <ul className="space-y-1.5 text-xs text-[#292524]">
+                            {deliverables.map((item, i) => (
+                              <li key={i} className="flex items-start gap-2">
+                                <span className="material-symbols-outlined text-[15px] text-[#C89B2B] mt-0.5 shrink-0">
+                                  check
+                                </span>
+                                <span>{item}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Syllabus complet */}
+                  {syllabusList.length > 0 && (
+                    <div className="space-y-2.5">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-[#111215]">
+                        Programme ({syllabusList.length} module
+                        {syllabusList.length > 1 ? 's' : ''})
+                      </h3>
+                      <ol className="divide-y divide-[#F0ECE2] border border-[#EAE6DC] rounded-xl bg-white">
+                        {syllabusList.map((mod, idx) => (
+                          <li
+                            key={mod.id || idx}
+                            className="p-3.5 flex items-start justify-between gap-3"
+                          >
+                            <div className="space-y-0.5 min-w-0">
+                              <div className="text-xs sm:text-[13px] font-semibold text-[#111215]">
+                                <span className="text-[#B89B54] font-mono mr-2 tabular-nums">
+                                  {String(idx + 1).padStart(2, '0')}
+                                </span>
+                                <span>{mod.title}</span>
+                              </div>
+                              {mod.description && (
+                                <p className="text-xs text-[#6B655B] pl-7 leading-relaxed">
+                                  {mod.description}
+                                </p>
+                              )}
+                            </div>
+                            {mod.duration && (
+                              <span className="text-[11px] text-[#8B8477] whitespace-nowrap shrink-0 tabular-nums">
+                                {mod.duration}
+                              </span>
+                            )}
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
+                  )}
+                </div>
+
+                {/* Sticky Footer Action */}
+                <div className="px-5 sm:px-6 py-4 border-t border-[#EAE6DC] bg-white flex flex-wrap items-center justify-between gap-3 shrink-0">
+                  {priceLabel ? (
+                    <span
+                      className={`font-syne text-base sm:text-lg font-bold tabular-nums ${
+                        detailCourse.isFree || detailCourse.price === 0
+                          ? 'text-emerald-700'
+                          : 'text-[#111215]'
+                      }`}
+                    >
+                      {priceLabel}
+                    </span>
+                  ) : (
+                    <div />
+                  )}
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setDetailCourseId(null)}
+                      className="px-4 py-2.5 rounded-lg border border-[#E5E0D5] bg-white text-[#57534E] text-xs font-semibold hover:text-[#111215] cursor-pointer"
+                    >
+                      Fermer
+                    </button>
+                    {enr?.status === 'Confirmé' && safeEnrUrl ? (
+                      <a
+                        href={safeEnrUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn-gold-prestige px-5 py-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5"
+                      >
+                        <span>Suivre la formation</span>
+                        <span className="material-symbols-outlined text-sm">open_in_new</span>
+                      </a>
+                    ) : (
+                      <a
+                        href={getCourseWhatsAppUrl(detailCourse, detailCourse.cta)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn-gold-prestige px-5 py-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5"
+                      >
+                        <span>{ctaLabel === 'S’inscrire' ? 'Payer via WhatsApp' : ctaLabel}</span>
+                        <span className="material-symbols-outlined text-sm">chat</span>
+                      </a>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
     </div>
   );
 };

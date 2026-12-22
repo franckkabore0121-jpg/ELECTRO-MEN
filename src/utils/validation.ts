@@ -674,3 +674,23 @@ export function sanitizeSafeNavigationUrl(rawUrl: unknown): string | null {
     return null;
   }
 }
+export function isSafeExternalOrRelativeUrl(rawUrl: unknown): boolean {
+  return sanitizeSafeNavigationUrl(rawUrl) !== null;
+}
+
+export function buildSafeWhatsAppUrl(
+  phoneRaw: unknown,
+  messageRaw: unknown,
+  fallbackPhone = '22667314605'
+): string {
+  const cleanDigits = (val: unknown): string =>
+    typeof val === 'string' ? val.replace(/[^\d]/g, '') : '';
+  const primaryDigits = cleanDigits(phoneRaw);
+  const fallbackDigits = cleanDigits(fallbackPhone) || '22667314605';
+  const digits = primaryDigits.length >= 8 ? primaryDigits : fallbackDigits;
+  const safeMessage =
+    typeof messageRaw === 'string' && messageRaw.trim().length > 0
+      ? messageRaw.trim()
+      : 'Bonjour ELECTRO-MEN, je souhaite des informations sur vos formations.';
+  return `https://wa.me/${digits}?text=${encodeURIComponent(safeMessage)}`;
+}

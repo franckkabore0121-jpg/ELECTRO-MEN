@@ -9,6 +9,7 @@ import {
   DEFAULT_ACADEMY_DOMAINS
 } from '../data/mockData.ts';
 import { extractYouTubeVideoId } from '../utils/youtube.ts';
+import { isSafeExternalOrRelativeUrl } from '../utils/validation.ts';
 
 interface AcademyHeroAdminPanelProps {
   academyConfig: AcademyConfig;
@@ -31,11 +32,11 @@ const ANIMATION_OPTIONS: Array<{
 ];
 
 const ACTION_TYPE_OPTIONS: Array<{ id: AcademyActionType; label: string }> = [
-  { id: 'enroll', label: 'Inscription (par défaut)' },
-  { id: 'payment', label: 'Ouvrir le paiement (lien)' },
-  { id: 'whatsapp', label: 'Contacter sur WhatsApp' },
-  { id: 'external', label: 'Lien externe (URL)' },
-  { id: 'form', label: 'Formulaire externe' }
+  { id: 'whatsapp', label: 'Contacter / Payer sur WhatsApp (recommandé)' },
+  { id: 'enroll', label: 'Inscription (routée vers WhatsApp)' },
+  { id: 'payment', label: 'Paiement (routé vers WhatsApp)' },
+  { id: 'external', label: 'Lien externe (référence)' },
+  { id: 'form', label: 'Formulaire externe (référence)' }
 ];
 
 function formatAuditDate(iso?: string): string {
@@ -79,11 +80,11 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
   const [heroTitle, setHeroTitle] = useState(academyConfig.heroTitle || DEFAULT_ACADEMY_CONFIG.heroTitle);
   const [heroSubtitle, setHeroSubtitle] = useState(academyConfig.heroSubtitle || DEFAULT_ACADEMY_CONFIG.heroSubtitle);
   const [heroImageUrl, setHeroImageUrl] = useState(academyConfig.heroImageUrl || '');
-  const [heroAnimation, setHeroAnimation] = useState<AcademyHeroAnimation>(academyConfig.heroAnimation || 'gold-shimmer');
+  const [heroAnimation, setHeroAnimation] = useState<AcademyHeroAnimation>(academyConfig.heroAnimation || 'none');
   const [heroCta, setHeroCta] = useState<AcademyButtonConfig>({
     enabled: Boolean(academyConfig.heroCta?.enabled),
     label: academyConfig.heroCta?.label || 'Découvrir nos formations',
-    actionType: academyConfig.heroCta?.actionType || 'enroll',
+    actionType: academyConfig.heroCta?.actionType || 'whatsapp',
     targetUrl: academyConfig.heroCta?.targetUrl || '',
     whatsappNumber: academyConfig.heroCta?.whatsappNumber || '+22667314605',
     whatsappMessage: academyConfig.heroCta?.whatsappMessage || 'Bonjour ELECTRO-MEN, je souhaite des informations sur vos formations.'
@@ -107,11 +108,11 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
     setHeroTitle(academyConfig.heroTitle || DEFAULT_ACADEMY_CONFIG.heroTitle);
     setHeroSubtitle(academyConfig.heroSubtitle || DEFAULT_ACADEMY_CONFIG.heroSubtitle);
     setHeroImageUrl(academyConfig.heroImageUrl || '');
-    setHeroAnimation(academyConfig.heroAnimation || 'gold-shimmer');
+    setHeroAnimation(academyConfig.heroAnimation || 'none');
     setHeroCta({
       enabled: Boolean(academyConfig.heroCta?.enabled),
       label: academyConfig.heroCta?.label || 'Découvrir nos formations',
-      actionType: academyConfig.heroCta?.actionType || 'enroll',
+      actionType: academyConfig.heroCta?.actionType || 'whatsapp',
       targetUrl: academyConfig.heroCta?.targetUrl || '',
       whatsappNumber: academyConfig.heroCta?.whatsappNumber || '+22667314605',
       whatsappMessage: academyConfig.heroCta?.whatsappMessage || 'Bonjour ELECTRO-MEN, je souhaite des informations sur vos formations.'
@@ -191,8 +192,23 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
       setFeedback({ type: 'error', message: 'L’image du Hero doit être une image fixe (JPG, PNG ou WebP), pas une vidéo.' });
       return;
     }
+    if (cleanImg && !isSafeExternalOrRelativeUrl(cleanImg)) {
+      setFeedback({ type: 'error', message: 'L’URL de l’image du Hero est invalide. Utilisez une URL http:// ou https:// (ou importez un fichier).' });
+      return;
+    }
     if (heroCta.enabled && (heroCta.actionType === 'external' || heroCta.actionType === 'form') && !heroCta.targetUrl?.trim()) {
       setFeedback({ type: 'error', message: 'Renseignez l’URL cible pour ce bouton d’action externe ou formulaire.' });
+      return;
+    }
+    if (
+      heroCta.enabled &&
+      heroCta.targetUrl?.trim() &&
+      !isSafeExternalOrRelativeUrl(heroCta.targetUrl)
+    ) {
+      setFeedback({
+        type: 'error',
+        message: 'URL cible refusée : seuls les liens http:// ou https:// valides sont autorisés.'
+      });
       return;
     }
 
@@ -421,7 +437,7 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
 
           <div className="space-y-2">
             <label className="text-[11px] font-bold text-[#3B2600] block">
-              Animation du Hero (respecte automatiquement « réduire les animations »)
+              Animation du Hero (l’image d’ouverture reste fixe et nette sur la vue acheteur)
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
               {ANIMATION_OPTIONS.map((opt) => {
@@ -494,9 +510,9 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
                   </select>
                 </div>
                 {(heroCta.actionType === 'external' || heroCta.actionType === 'form' || heroCta.actionType === 'payment') && (
-                  <div className="sm:col-span-2">
-                    <label className="text-[11px] font-semibold text-[#5E4E2B] block mb-1">
-                      URL cible {heroCta.actionType === 'payment' ? '(optionnel si paiement interne)' : '*'}
+                  <div className="sm:col-span-2 space-y-1">
+                    <label className="text-[11px] font-semibold text-[#5E4E2B] block">
+                      URL cible (http:// ou https://) {heroCta.actionType === 'payment' ? '(optionnel — redirigé vers WhatsApp)' : '*'}
                     </label>
                     <input
                       type="url"
@@ -504,8 +520,20 @@ export const AcademyHeroAdminPanel: React.FC<AcademyHeroAdminPanelProps> = ({
                       value={heroCta.targetUrl || ''}
                       onChange={(e) => setHeroCta((prev) => ({ ...prev, targetUrl: e.target.value }))}
                       placeholder="https://..."
-                      className="w-full rounded-xl border border-[#DFD2B0] bg-white px-3 py-2 text-xs font-mono text-[#2C1C00] outline-none focus:border-[#B8860B]"
+                      className={`w-full rounded-xl border bg-white px-3 py-2 text-xs font-mono text-[#2C1C00] outline-none focus:border-[#B8860B] ${
+                        heroCta.targetUrl?.trim() && !isSafeExternalOrRelativeUrl(heroCta.targetUrl)
+                          ? 'border-red-400 bg-red-50/40'
+                          : 'border-[#DFD2B0]'
+                      }`}
                     />
+                    {heroCta.targetUrl?.trim() && !isSafeExternalOrRelativeUrl(heroCta.targetUrl) && (
+                      <p className="text-[10px] font-semibold text-red-700">
+                        URL refusée : seuls les liens http:// ou https:// valides sont autorisés.
+                      </p>
+                    )}
+                    <p className="text-[10px] text-[#6B5A34]">
+                      Par sécurité, tous les boutons d’achat / inscription côté Académie ouvrent WhatsApp.
+                    </p>
                   </div>
                 )}
                 {heroCta.actionType === 'whatsapp' && (
