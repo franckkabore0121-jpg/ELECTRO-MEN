@@ -33,8 +33,6 @@ import { BoutiquesDirectory } from './components/BoutiquesDirectory.tsx';
 import { CustomOrderRecord } from './components/CustomOrderModal.tsx';
 import { CourseEnrollmentModal } from './components/CourseEnrollmentModal.tsx';
 import {
-  PROJECTS,
-  MARKETPLACE_BOUTIQUES,
   MarketplaceBoutique,
   CartItem,
   Product,
@@ -687,7 +685,7 @@ export default function App() {
     } catch {
       // fallback
     }
-    return filterTombstonedEntities('projects', PROJECTS);
+    return [];
   });
 
   useEffect(() => {
@@ -699,46 +697,36 @@ export default function App() {
     }
   }, [projects]);
 
-  // Marketplace Boutiques state synced from PostgreSQL config with offline cache fallback
+  // Marketplace Boutiques state synced exclusively from PostgreSQL/Supabase (zero hardcoded seed)
   const [marketplaceBoutiques, setMarketplaceBoutiques] = useState<MarketplaceBoutique[]>(() => {
     const cached = loadOfflineBoutiques();
     if (cached !== null) return filterTombstonedEntities('boutiques', cached);
-    return filterTombstonedEntities('boutiques', MARKETPLACE_BOUTIQUES);
+    return [];
   });
 
   const persistMobileBoutiques = async (
-    nextBoutiques: MarketplaceBoutique[],
-    previousBoutiques: MarketplaceBoutique[]
+    nextBoutiques: MarketplaceBoutique[]
   ): Promise<MarketplaceBoutique[]> => {
-    try {
-      const res = await fetch(withNoCacheParam('/api/admin/boutiques'), {
-        method: 'PUT',
-        ...NO_CACHE_FETCH_INIT,
-        headers: {
-          ...NO_CACHE_FETCH_INIT.headers,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ boutiques: nextBoutiques })
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data?.success) {
-        setMarketplaceBoutiques(previousBoutiques);
-        saveOfflineBoutiques(previousBoutiques);
-        throw new Error(data?.error || 'Mise à jour des boutiques refusée par le serveur principal.');
-      }
-      const persisted = Array.isArray(data.boutiques) ? data.boutiques : nextBoutiques;
-      setMarketplaceBoutiques(persisted);
-      saveOfflineBoutiques(persisted);
-      markCatalogCacheUpdated();
-      return persisted;
-    } catch (err) {
-      setMarketplaceBoutiques(previousBoutiques);
-      saveOfflineBoutiques(previousBoutiques);
-      if (err instanceof Error && err.message) {
-        throw err;
-      }
-      throw new Error('Erreur réseau lors de la sauvegarde des boutiques sur la base principale.');
+    const res = await fetch(withNoCacheParam('/api/admin/boutiques'), {
+      method: 'PUT',
+      ...NO_CACHE_FETCH_INIT,
+      headers: {
+        ...NO_CACHE_FETCH_INIT.headers,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ boutiques: nextBoutiques })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.success) {
+      throw new Error(
+        `[HTTP ${res.status}] ${data?.error || 'Mise à jour des boutiques refusée par le serveur principal.'}`
+      );
     }
+    const persisted = Array.isArray(data.boutiques) ? data.boutiques : nextBoutiques;
+    setMarketplaceBoutiques(persisted);
+    saveOfflineBoutiques(persisted);
+    invalidateCatalogCache();
+    return persisted;
   };
 
   const handleAdminSaveBoutique = async (
@@ -766,18 +754,17 @@ export default function App() {
     };
 
     if (effectiveTargets.mobile) {
-      const previous = marketplaceBoutiques;
-      const exists = previous.some((b) => b.id === cleanBoutique.id);
+      const exists = marketplaceBoutiques.some((b) => b.id === cleanBoutique.id);
       const next = exists
-        ? previous.map((b) => (b.id === cleanBoutique.id ? cleanBoutique : b))
-        : [...previous, cleanBoutique];
-      setMarketplaceBoutiques(next);
-      saveOfflineBoutiques(next);
-      await persistMobileBoutiques(next, previous);
+        ? marketplaceBoutiques.map((b) => (b.id === cleanBoutique.id ? cleanBoutique : b))
+        : [...marketplaceBoutiques, cleanBoutique];
+      await persistMobileBoutiques(next);
+      unmarkEntityDeleted('boutiques', cleanBoutique.id);
     }
 
     if (effectiveTargets.website) {
       const savedSite = await saveBoutiqueToSiteSupabase(cleanBoutique);
+      unmarkEntityDeleted('boutiques', savedSite.id);
       setSiteBoutiques((prev) => {
         const exists = prev.some((b) => b.id === savedSite.id);
         return exists
@@ -805,11 +792,8 @@ export default function App() {
     }
 
     if (effectiveTargets.mobile) {
-      const previous = marketplaceBoutiques;
-      const next = previous.filter((b) => b.id !== boutiqueId);
-      setMarketplaceBoutiques(next);
-      saveOfflineBoutiques(next);
-      await persistMobileBoutiques(next, previous);
+      const next = marketplaceBoutiques.filter((b) => b.id !== boutiqueId);
+      await persistMobileBoutiques(next);
       markEntityDeleted('boutiques', boutiqueId);
     }
 
@@ -817,6 +801,7 @@ export default function App() {
       await deleteBoutiqueFromSiteSupabase(boutiqueId);
       markEntityDeleted('boutiques', boutiqueId);
       setSiteBoutiques((prev) => prev.filter((b) => b.id !== boutiqueId));
+      invalidateCatalogCache();
     }
 
     return true;
@@ -2817,16 +2802,9 @@ export default function App() {
       publishedOnMobile: effectiveTargets.mobile,
       publishedOnWebsite: effectiveTargets.website
     });
-    const previousMobile = products;
     const previousSite = siteProducts;
 
     if (effectiveTargets.mobile) {
-      setProducts((prev) => {
-        const exists = prev.some((p) => p.id === cleanUpdated.id);
-        return exists
-          ? prev.map((p) => (p.id === cleanUpdated.id ? cleanUpdated : p))
-          : [cleanUpdated, ...prev];
-      });
       const putPayload = {
         ...cleanUpdated,
         brand: cleanUpdated.brand ?? null,
@@ -2840,46 +2818,38 @@ export default function App() {
         datasheetUrl: cleanUpdated.datasheetUrl ?? null,
         pdfUrl: cleanUpdated.pdfUrl ?? null
       };
-      try {
-        const res = await fetch(withNoCacheParam(`/api/admin/products/${encodeURIComponent(cleanUpdated.id)}`), {
-          method: 'PUT',
-          ...NO_CACHE_FETCH_INIT,
-          headers: {
-            ...NO_CACHE_FETCH_INIT.headers,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify(putPayload)
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.success) {
-          setProducts(previousMobile);
-          const msg = data.error || 'La mise à jour du produit a été refusée par le serveur.';
-          alert(msg);
-          throw new Error(msg);
-        }
-        if (data.product) {
-          const normalizedServer = normalizeClientProduct({
-            ...data.product,
-            publishedOnMobile: true,
-            publishedOnWebsite: effectiveTargets.website
-          });
-          setProducts((prev) => {
-            const exists = prev.some((p) => p.id === cleanUpdated.id);
-            const next = exists
-              ? prev.map((p) => (p.id === cleanUpdated.id ? normalizedServer : p))
-              : [normalizedServer, ...prev];
-            saveOfflineProducts(next);
-            markCatalogCacheUpdated();
-            return next;
-          });
-        }
-      } catch (err) {
-        setProducts(previousMobile);
-        if (!(err instanceof Error && err.message)) {
-          alert('Impossible de contacter le serveur pour mettre à jour le produit.');
-        }
-        throw err;
+      const res = await fetch(withNoCacheParam(`/api/admin/products/${encodeURIComponent(cleanUpdated.id)}`), {
+        method: 'PUT',
+        ...NO_CACHE_FETCH_INIT,
+        headers: {
+          ...NO_CACHE_FETCH_INIT.headers,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(putPayload)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        const msg = `[HTTP ${res.status}] ${data.error || 'La mise à jour du produit a été refusée par le serveur.'}`;
+        setSyncToast({ kind: 'warning', message: msg });
+        throw new Error(msg);
       }
+      if (data.product) {
+        const normalizedServer = normalizeClientProduct({
+          ...data.product,
+          publishedOnMobile: true,
+          publishedOnWebsite: effectiveTargets.website
+        });
+        setProducts((prev) => {
+          const exists = prev.some((p) => p.id === cleanUpdated.id);
+          const next = exists
+            ? prev.map((p) => (p.id === cleanUpdated.id ? normalizedServer : p))
+            : [normalizedServer, ...prev];
+          saveOfflineProducts(next);
+          return next;
+        });
+      }
+      invalidateCatalogCache();
+      void fetchProductsNow(false, true);
     }
 
     if (effectiveTargets.website) {
@@ -2913,18 +2883,14 @@ export default function App() {
         const codePrefix =
           err instanceof SiteSupabaseError && err.code ? `[${err.code}] ` : '';
         const msg = err instanceof Error ? err.message : 'Erreur lors de la mise à jour sur siteSupabase.';
+        const fullMsg = effectiveTargets.mobile
+          ? `Mis à jour sur l’application mobile, mais échec sur le site officiel (siteSupabase) : ${codePrefix}${msg}`
+          : `${codePrefix}${msg}`;
         setSyncToast({
           kind: 'warning',
-          message: `Avertissement synchro ${codePrefix}${msg}`
+          message: fullMsg
         });
-        if (effectiveTargets.mobile) {
-          alert(
-            `Le produit a bien été enregistré sur l’application mobile, mais la synchronisation vers siteSupabase a échoué.\n${codePrefix}${msg}`
-          );
-          return;
-        }
-        alert(`${codePrefix}${msg}`);
-        throw err instanceof Error ? err : new Error(msg);
+        throw new Error(fullMsg);
       }
     }
   };
@@ -2949,54 +2915,44 @@ export default function App() {
       publishedOnMobile: effectiveTargets.mobile,
       publishedOnWebsite: effectiveTargets.website
     });
-    const previousMobile = products;
     const previousSite = siteProducts;
     let persistedProduct = cleanNewProd;
 
     if (effectiveTargets.mobile) {
-      setProducts((prev) => [cleanNewProd, ...prev]);
-      try {
-        const res = await fetch(withNoCacheParam('/api/admin/products'), {
-          method: 'POST',
-          ...NO_CACHE_FETCH_INIT,
-          headers: {
-            ...NO_CACHE_FETCH_INIT.headers,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify(cleanNewProd)
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.success) {
-          setProducts(previousMobile);
-          const msg = data.error || 'L’ajout du produit a été refusé par le serveur.';
-          alert(msg);
-          throw new Error(msg);
-        }
-        if (data.product) {
-          const normalizedServer = normalizeClientProduct({
-            ...data.product,
-            publishedOnMobile: true,
-            publishedOnWebsite: effectiveTargets.website
-          });
-          persistedProduct = normalizedServer;
-          unmarkEntityDeleted('products', normalizedServer.id);
-          setProducts((prev) => {
-            const next = [
-              normalizedServer,
-              ...prev.filter((p) => p.id !== cleanNewProd.id && p.id !== normalizedServer.id)
-            ];
-            saveOfflineProducts(next);
-            markCatalogCacheUpdated();
-            return next;
-          });
-        }
-      } catch (err) {
-        setProducts(previousMobile);
-        if (!(err instanceof Error && err.message)) {
-          alert('Impossible de contacter le serveur pour enregistrer le produit.');
-        }
-        throw err;
+      const res = await fetch(withNoCacheParam('/api/admin/products'), {
+        method: 'POST',
+        ...NO_CACHE_FETCH_INIT,
+        headers: {
+          ...NO_CACHE_FETCH_INIT.headers,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(cleanNewProd)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        const msg = `[HTTP ${res.status}] ${data.error || 'L’ajout du produit a été refusé par le serveur.'}`;
+        setSyncToast({ kind: 'warning', message: msg });
+        throw new Error(msg);
       }
+      if (data.product) {
+        const normalizedServer = normalizeClientProduct({
+          ...data.product,
+          publishedOnMobile: true,
+          publishedOnWebsite: effectiveTargets.website
+        });
+        persistedProduct = normalizedServer;
+        unmarkEntityDeleted('products', normalizedServer.id);
+        setProducts((prev) => {
+          const next = [
+            normalizedServer,
+            ...prev.filter((p) => p.id !== cleanNewProd.id && p.id !== normalizedServer.id)
+          ];
+          saveOfflineProducts(next);
+          return next;
+        });
+      }
+      invalidateCatalogCache();
+      void fetchProductsNow(false, true);
     }
 
     if (effectiveTargets.website) {
@@ -3023,18 +2979,14 @@ export default function App() {
         const codePrefix =
           err instanceof SiteSupabaseError && err.code ? `[${err.code}] ` : '';
         const msg = err instanceof Error ? err.message : 'Erreur lors de la publication sur siteSupabase.';
+        const fullMsg = effectiveTargets.mobile
+          ? `Créé sur l’application mobile, mais échec sur le site officiel (siteSupabase) : ${codePrefix}${msg}`
+          : `${codePrefix}${msg}`;
         setSyncToast({
           kind: 'warning',
-          message: `Avertissement synchro ${codePrefix}${msg}`
+          message: fullMsg
         });
-        if (effectiveTargets.mobile) {
-          alert(
-            `Le produit a bien été enregistré sur l’application mobile, mais la publication vers siteSupabase a échoué.\n${codePrefix}${msg}`
-          );
-          return;
-        }
-        alert(`${codePrefix}${msg}`);
-        throw err instanceof Error ? err : new Error(msg);
+        throw new Error(fullMsg);
       }
     }
   };
@@ -3245,67 +3197,42 @@ export default function App() {
     };
 
     if (effectiveTargets.mobile) {
-      const previous = courses;
-      const previousAdmin = adminCoursesList;
-      const publicSafeUpdated: Course = {
-        ...cleanUpdated,
-        accessUrl: undefined,
-        hasAccessUrl: Boolean(cleanUpdated.accessUrl || cleanUpdated.hasAccessUrl)
-      };
-      setCourses((prev) => {
-        const exists = prev.some((c) => c.id === cleanUpdated.id);
-        return exists
-          ? prev.map((c) => (c.id === cleanUpdated.id ? publicSafeUpdated : c))
-          : [publicSafeUpdated, ...prev];
+      const res = await fetch(`/api/admin/courses/${encodeURIComponent(cleanUpdated.id)}`, {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(cleanUpdated)
       });
-      setAdminCoursesList((prev) => {
-        if (!prev) return prev;
-        const exists = prev.some((c) => c.id === cleanUpdated.id);
-        return exists
-          ? prev.map((c) => (c.id === cleanUpdated.id ? cleanUpdated : c))
-          : [cleanUpdated, ...prev];
-      });
-      try {
-        const res = await fetch(`/api/admin/courses/${encodeURIComponent(cleanUpdated.id)}`, {
-          method: 'PUT',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(cleanUpdated)
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.success) {
-          setCourses(previous);
-          setAdminCoursesList(previousAdmin);
-          throw new Error(data.error || 'Mise à jour de la formation refusée par le serveur principal.');
-        }
-        if (data.course) {
-          const saved: Course = {
-            ...data.course,
-            publishedOnMobile: true,
-            publishedOnWebsite: effectiveTargets.website
-          };
-          const savedPublic: Course = {
-            ...saved,
-            accessUrl: undefined,
-            hasAccessUrl: Boolean(saved.accessUrl)
-          };
-          setCourses((prev) => {
-            const exists = prev.some((c) => c.id === saved.id);
-            return exists ? prev.map((c) => (c.id === saved.id ? savedPublic : c)) : [savedPublic, ...prev];
-          });
-          setAdminCoursesList((prev) => {
-            if (!prev) return prev;
-            const exists = prev.some((c) => c.id === saved.id);
-            return exists ? prev.map((c) => (c.id === saved.id ? saved : c)) : [saved, ...prev];
-          });
-        }
-        invalidateCatalogCache();
-      } catch (err) {
-        setCourses(previous);
-        setAdminCoursesList(previousAdmin);
-        if (err instanceof Error && err.message) throw err;
-        throw new Error('Erreur réseau lors de la mise à jour de la formation sur la base principale.');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        const msg = `[HTTP ${res.status}] ${data.error || 'Mise à jour de la formation refusée par le serveur principal.'}`;
+        setSyncToast({ kind: 'warning', message: msg });
+        throw new Error(msg);
       }
+      if (data.course) {
+        const saved: Course = {
+          ...data.course,
+          publishedOnMobile: true,
+          publishedOnWebsite: effectiveTargets.website
+        };
+        const savedPublic: Course = {
+          ...saved,
+          accessUrl: undefined,
+          hasAccessUrl: Boolean(saved.accessUrl)
+        };
+        setCourses((prev) => {
+          const exists = prev.some((c) => c.id === saved.id);
+          return exists ? prev.map((c) => (c.id === saved.id ? savedPublic : c)) : [savedPublic, ...prev];
+        });
+        setAdminCoursesList((prev) => {
+          if (!prev) return prev;
+          const exists = prev.some((c) => c.id === saved.id);
+          return exists ? prev.map((c) => (c.id === saved.id ? saved : c)) : [saved, ...prev];
+        });
+      }
+      clearOfflineCourses();
+      invalidateCatalogCache();
+      void fetchProductsNow(false, true);
     }
 
     if (effectiveTargets.website) {
@@ -3341,54 +3268,41 @@ export default function App() {
     let persistedCourse = cleanNewCourse;
 
     if (effectiveTargets.mobile) {
-      const previous = courses;
-      const previousAdmin = adminCoursesList;
-      const publicSafeNew: Course = {
-        ...cleanNewCourse,
-        accessUrl: undefined,
-        hasAccessUrl: Boolean(cleanNewCourse.accessUrl || cleanNewCourse.hasAccessUrl)
-      };
-      setCourses((prev) => [publicSafeNew, ...prev]);
-      setAdminCoursesList((prev) => (prev ? [cleanNewCourse, ...prev] : [cleanNewCourse, ...previous]));
-      try {
-        const res = await fetch('/api/admin/courses', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(cleanNewCourse)
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.success) {
-          setCourses(previous);
-          setAdminCoursesList(previousAdmin);
-          throw new Error(data.error || 'Création de la formation refusée par le serveur principal.');
-        }
-        if (data.course) {
-          const saved: Course = {
-            ...data.course,
-            publishedOnMobile: true,
-            publishedOnWebsite: effectiveTargets.website
-          };
-          persistedCourse = saved;
-          const savedPublic: Course = {
-            ...saved,
-            accessUrl: undefined,
-            hasAccessUrl: Boolean(saved.accessUrl)
-          };
-          setCourses((prev) => [savedPublic, ...prev.filter((c) => c.id !== cleanNewCourse.id && c.id !== saved.id)]);
-          setAdminCoursesList((prev) =>
-            prev
-              ? [saved, ...prev.filter((c) => c.id !== cleanNewCourse.id && c.id !== saved.id)]
-              : [saved, ...previous]
-          );
-        }
-        invalidateCatalogCache();
-      } catch (err) {
-        setCourses(previous);
-        setAdminCoursesList(previousAdmin);
-        if (err instanceof Error && err.message) throw err;
-        throw new Error('Erreur réseau lors de l’ajout de la formation sur la base principale.');
+      const res = await fetch('/api/admin/courses', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(cleanNewCourse)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        const msg = `[HTTP ${res.status}] ${data.error || 'Création de la formation refusée par le serveur principal.'}`;
+        setSyncToast({ kind: 'warning', message: msg });
+        throw new Error(msg);
       }
+      if (data.course) {
+        const saved: Course = {
+          ...data.course,
+          publishedOnMobile: true,
+          publishedOnWebsite: effectiveTargets.website
+        };
+        persistedCourse = saved;
+        unmarkEntityDeleted('courses', saved.id);
+        const savedPublic: Course = {
+          ...saved,
+          accessUrl: undefined,
+          hasAccessUrl: Boolean(saved.accessUrl)
+        };
+        setCourses((prev) => [savedPublic, ...prev.filter((c) => c.id !== cleanNewCourse.id && c.id !== saved.id)]);
+        setAdminCoursesList((prev) =>
+          prev
+            ? [saved, ...prev.filter((c) => c.id !== cleanNewCourse.id && c.id !== saved.id)]
+            : [saved]
+        );
+      }
+      clearOfflineCourses();
+      invalidateCatalogCache();
+      void fetchProductsNow(false, true);
     }
 
     if (effectiveTargets.website) {
@@ -3422,19 +3336,19 @@ export default function App() {
         await adminApiDelete(`/api/admin/courses/${encodeURIComponent(id)}`);
         markEntityDeleted('courses', id);
         clearOfflineCourses();
-        setCourses((prev) => {
-          const next = prev.filter((c) => c.id !== id);
-          if (next.length > 0) saveOfflineCourses(next);
-          return next;
-        });
+        setCourses((prev) => prev.filter((c) => c.id !== id));
         setAdminCoursesList((prev) => (prev ? prev.filter((c) => c.id !== id) : prev));
         invalidateCatalogCache();
+        void fetchProductsNow(false, true);
       } catch (err) {
-        if (err instanceof AdminApiError) {
-          throw new Error(`${err.message}${err.status > 0 ? ` (HTTP ${err.status})` : ''}`);
-        }
-        if (err instanceof Error && err.message) throw err;
-        throw new Error('Erreur réseau lors de la suppression de la formation.');
+        const msg =
+          err instanceof AdminApiError
+            ? `[HTTP ${err.status}] ${err.message}`
+            : err instanceof Error && err.message
+            ? err.message
+            : 'Erreur réseau lors de la suppression de la formation.';
+        setSyncToast({ kind: 'warning', message: msg });
+        throw new Error(msg);
       }
     }
 
@@ -3601,11 +3515,12 @@ export default function App() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.success || !data.enrollment) {
-      alert(data.error || 'Impossible de valider cette inscription.');
-      return;
+      const msg = `[HTTP ${res.status}] ${data.error || 'Impossible de valider cette inscription.'}`;
+      setSyncToast({ kind: 'warning', message: msg });
+      throw new Error(msg);
     }
     setAdminCourseEnrollments((prev) => prev.map((e) => (e.id === id ? data.enrollment : e)));
-    void refreshUserCourseEnrollments();
+    await refreshUserCourseEnrollments();
   };
 
   const handleAdminRejectCourseEnrollment = async (id: string, reason: string) => {
@@ -3617,11 +3532,12 @@ export default function App() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.success || !data.enrollment) {
-      alert(data.error || 'Impossible de refuser cette inscription.');
-      return;
+      const msg = `[HTTP ${res.status}] ${data.error || 'Impossible de refuser cette inscription.'}`;
+      setSyncToast({ kind: 'warning', message: msg });
+      throw new Error(msg);
     }
     setAdminCourseEnrollments((prev) => prev.map((e) => (e.id === id ? data.enrollment : e)));
-    void refreshUserCourseEnrollments();
+    await refreshUserCourseEnrollments();
   };
 
   const handleAdminDeleteCourseEnrollment = async (id: string): Promise<boolean> => {
@@ -3662,30 +3578,26 @@ export default function App() {
     };
 
     if (effectiveTargets.mobile) {
-      const previous = projects;
-      setProjects((prev) => {
-        const exists = prev.some((p) => p.id === cleanUpdated.id);
-        return exists
-          ? prev.map((p) => (p.id === cleanUpdated.id ? cleanUpdated : p))
-          : [cleanUpdated, ...prev];
+      const res = await fetch(`/api/admin/operations/${encodeURIComponent(cleanUpdated.id)}`, {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(cleanUpdated)
       });
-      try {
-        const res = await fetch(`/api/admin/operations/${encodeURIComponent(cleanUpdated.id)}`, {
-          method: 'PUT',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(cleanUpdated)
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.success) {
-          setProjects(previous);
-          throw new Error(data.error || 'Mise à jour de l’opération refusée par le serveur principal.');
-        }
-      } catch (err) {
-        setProjects(previous);
-        if (err instanceof Error && err.message) throw err;
-        throw new Error('Erreur réseau lors de la mise à jour de l’opération sur la base principale.');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        const msg = `[HTTP ${res.status}] ${data.error || 'Mise à jour de l’opération refusée par le serveur principal.'}`;
+        setSyncToast({ kind: 'warning', message: msg });
+        throw new Error(msg);
       }
+      const persisted = (data.operation as InvestmentProject) || cleanUpdated;
+      setProjects((prev) => {
+        const exists = prev.some((p) => p.id === persisted.id);
+        return exists
+          ? prev.map((p) => (p.id === persisted.id ? persisted : p))
+          : [persisted, ...prev];
+      });
+      invalidateCatalogCache();
     }
 
     if (effectiveTargets.website) {
@@ -3721,36 +3633,31 @@ export default function App() {
     let persistedProj = cleanNewProj;
 
     if (effectiveTargets.mobile) {
-      const previous = projects;
-      setProjects((prev) => [cleanNewProj, ...prev]);
-      try {
-        const res = await fetch('/api/admin/operations', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(cleanNewProj)
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.success) {
-          setProjects(previous);
-          throw new Error(data.error || 'Création de l’opération refusée par le serveur principal.');
-        }
-        if (data.operation) {
-          persistedProj = {
-            ...data.operation,
-            publishedOnMobile: true,
-            publishedOnWebsite: effectiveTargets.website
-          };
-          setProjects((prev) => [
-            persistedProj,
-            ...prev.filter((p) => p.id !== cleanNewProj.id && p.id !== persistedProj.id)
-          ]);
-        }
-      } catch (err) {
-        setProjects(previous);
-        if (err instanceof Error && err.message) throw err;
-        throw new Error('Erreur réseau lors de la création de l’opération sur la base principale.');
+      const res = await fetch('/api/admin/operations', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(cleanNewProj)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        const msg = `[HTTP ${res.status}] ${data.error || 'Création de l’opération refusée par le serveur principal.'}`;
+        setSyncToast({ kind: 'warning', message: msg });
+        throw new Error(msg);
       }
+      if (data.operation) {
+        persistedProj = {
+          ...data.operation,
+          publishedOnMobile: true,
+          publishedOnWebsite: effectiveTargets.website
+        };
+      }
+      unmarkEntityDeleted('projects', persistedProj.id);
+      setProjects((prev) => [
+        persistedProj,
+        ...prev.filter((p) => p.id !== cleanNewProj.id && p.id !== persistedProj.id)
+      ]);
+      invalidateCatalogCache();
     }
 
     if (effectiveTargets.website) {
@@ -5645,6 +5552,7 @@ export default function App() {
         onClose={() => setIsSearchOpen(false)}
         products={products}
         courses={courses}
+        projects={projects}
         onSelectProduct={(prod) => setSelectedProduct(prod)}
         onSelectCourse={handleSelectCourse}
         onSelectProject={handleSelectProject}

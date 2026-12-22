@@ -3161,7 +3161,7 @@ export async function saveOperationToSiteSupabase(
   try {
     const { data, error } = await resolvedClient
       .from('investment_operations')
-      .upsert(cleanPayloadForSite(payload), { onConflict: 'id' })
+      .upsert(payload, { onConflict: 'id' })
       .select()
       .maybeSingle();
 
@@ -3171,8 +3171,14 @@ export async function saveOperationToSiteSupabase(
         error
       );
     }
+    if (!data) {
+      throw new SiteSupabaseError(
+        'Enregistrement opération non confirmé par Supabase (aucune ligne retournée — vérifiez les droits RLS).',
+        { code: '403' }
+      );
+    }
 
-    const normalized = normalizeSiteSupabaseOperationRow(data ?? payload);
+    const normalized = normalizeSiteSupabaseOperationRow(data);
     return {
       ...(normalized ?? project),
       publishedOnWebsite: true
@@ -3200,12 +3206,26 @@ export async function deleteOperationFromSiteSupabase(
     if (error) {
       throw formatSiteSupabaseError(
         'Erreur suppression opération d’investissement sur le site officiel (siteSupabase)',
-        error
+        error,
+        { operation: 'delete' }
       );
     }
     if (!Array.isArray(deletedRows) || deletedRows.length === 0) {
+      const { data: existingRow, error: checkError } = await resolvedClient
+        .from('investment_operations')
+        .select('id')
+        .eq('id', projectId)
+        .maybeSingle();
+      if (checkError) {
+        throw formatSiteSupabaseError(
+          'Impossible de vérifier la suppression de l’opération sur siteSupabase',
+          checkError,
+          { operation: 'delete' }
+        );
+      }
+      if (!existingRow) return;
       throw new SiteSupabaseError(
-        `Suppression refusée par le site officiel (403/404) : opération « ${projectId} » non supprimée.`,
+        `Suppression refusée par le site officiel (RLS) : opération « ${projectId} » toujours présente sur siteSupabase.`,
         { code: '403' }
       );
     }
@@ -3285,7 +3305,7 @@ export async function saveActivityToSiteSupabase(
   try {
     const { data, error } = await resolvedClient
       .from('investor_activities')
-      .upsert(cleanPayloadForSite(payload), { onConflict: 'id' })
+      .upsert(payload, { onConflict: 'id' })
       .select()
       .maybeSingle();
 
@@ -3295,8 +3315,14 @@ export async function saveActivityToSiteSupabase(
         error
       );
     }
+    if (!data) {
+      throw new SiteSupabaseError(
+        'Enregistrement activité non confirmé par Supabase (aucune ligne retournée — vérifiez les droits RLS).',
+        { code: '403' }
+      );
+    }
 
-    const normalized = normalizeSiteSupabaseActivityRow(data ?? payload);
+    const normalized = normalizeSiteSupabaseActivityRow(data);
     return {
       ...(normalized ?? activity),
       publishedOnWebsite: true
@@ -3324,12 +3350,26 @@ export async function deleteActivityFromSiteSupabase(
     if (error) {
       throw formatSiteSupabaseError(
         'Erreur suppression activité investisseur sur le site officiel (siteSupabase)',
-        error
+        error,
+        { operation: 'delete' }
       );
     }
     if (!Array.isArray(deletedRows) || deletedRows.length === 0) {
+      const { data: existingRow, error: checkError } = await resolvedClient
+        .from('investor_activities')
+        .select('id')
+        .eq('id', activityId)
+        .maybeSingle();
+      if (checkError) {
+        throw formatSiteSupabaseError(
+          'Impossible de vérifier la suppression de l’activité sur siteSupabase',
+          checkError,
+          { operation: 'delete' }
+        );
+      }
+      if (!existingRow) return;
       throw new SiteSupabaseError(
-        `Suppression refusée par le site officiel (403/404) : activité « ${activityId} » non supprimée.`,
+        `Suppression refusée par le site officiel (RLS) : activité « ${activityId} » toujours présente sur siteSupabase.`,
         { code: '403' }
       );
     }
@@ -3405,7 +3445,7 @@ export async function saveDocumentToSiteSupabase(
   try {
     const { data, error } = await resolvedClient
       .from('investor_documents')
-      .upsert(cleanPayloadForSite(payload), { onConflict: 'id' })
+      .upsert(payload, { onConflict: 'id' })
       .select()
       .maybeSingle();
 
@@ -3415,8 +3455,14 @@ export async function saveDocumentToSiteSupabase(
         error
       );
     }
+    if (!data) {
+      throw new SiteSupabaseError(
+        'Enregistrement document non confirmé par Supabase (aucune ligne retournée — vérifiez les droits RLS).',
+        { code: '403' }
+      );
+    }
 
-    const normalized = normalizeSiteSupabaseDocumentRow(data ?? payload);
+    const normalized = normalizeSiteSupabaseDocumentRow(data);
     return {
       ...(normalized ?? doc),
       publishedOnWebsite: true
@@ -3444,12 +3490,26 @@ export async function deleteDocumentFromSiteSupabase(
     if (error) {
       throw formatSiteSupabaseError(
         'Erreur suppression document investisseur sur le site officiel (siteSupabase)',
-        error
+        error,
+        { operation: 'delete' }
       );
     }
     if (!Array.isArray(deletedRows) || deletedRows.length === 0) {
+      const { data: existingRow, error: checkError } = await resolvedClient
+        .from('investor_documents')
+        .select('id')
+        .eq('id', docId)
+        .maybeSingle();
+      if (checkError) {
+        throw formatSiteSupabaseError(
+          'Impossible de vérifier la suppression du document sur siteSupabase',
+          checkError,
+          { operation: 'delete' }
+        );
+      }
+      if (!existingRow) return;
       throw new SiteSupabaseError(
-        `Suppression refusée par le site officiel (403/404) : document « ${docId} » non supprimé.`,
+        `Suppression refusée par le site officiel (RLS) : document « ${docId} » toujours présent sur siteSupabase.`,
         { code: '403' }
       );
     }

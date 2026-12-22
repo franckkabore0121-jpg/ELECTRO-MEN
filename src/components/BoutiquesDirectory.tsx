@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { MarketplaceBoutique, MARKETPLACE_BOUTIQUES } from '../data/mockData.ts';
+import { MarketplaceBoutique } from '../data/mockData.ts';
 import { COUNTRY_OPTIONS, resolveCountryMeta } from '../utils/countries.ts';
 import { CountryFlagBadge, CountryFlagSvg } from './CountryFlagBadge.tsx';
 
@@ -14,7 +14,7 @@ interface BoutiquesDirectoryProps {
 }
 
 export const BoutiquesDirectory: React.FC<BoutiquesDirectoryProps> = ({
-  boutiques = MARKETPLACE_BOUTIQUES,
+  boutiques = [],
   currentBoutique,
   onSelectBoutique,
   onRefresh,
@@ -41,7 +41,7 @@ export const BoutiquesDirectory: React.FC<BoutiquesDirectoryProps> = ({
     setEditingBoutique(null);
   };
 
-  const safeBoutiques = Array.isArray(boutiques) ? boutiques : MARKETPLACE_BOUTIQUES;
+  const safeBoutiques = Array.isArray(boutiques) ? boutiques : [];
 
   return (
     <div className="space-y-4 animate-fadeIn pb-12">
@@ -79,6 +79,17 @@ export const BoutiquesDirectory: React.FC<BoutiquesDirectoryProps> = ({
       </div>
 
       {/* GRILLE 2 COLONNES SUR MOBILE */}
+      {safeBoutiques.length === 0 ? (
+        <div className="rounded-2xl border border-[#EAE3D2] bg-white px-6 py-10 text-center space-y-1.5">
+          <span className="material-symbols-outlined text-3xl text-[#C89B2B]">storefront</span>
+          <p className="font-syne text-sm font-bold text-slate-900">
+            Aucune boutique publiée pour le moment
+          </p>
+          <p className="text-xs text-slate-500">
+            Les boutiques publiées par l’administration apparaîtront ici automatiquement.
+          </p>
+        </div>
+      ) : (
       <div className="grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4">
         {safeBoutiques.map((b, idx) => {
           const isSelected = currentBoutique === b.category;
@@ -183,6 +194,7 @@ export const BoutiquesDirectory: React.FC<BoutiquesDirectoryProps> = ({
           );
         })}
       </div>
+      )}
 
       {/* =========================================================================
           MODAL DE CONFIGURATION DU DRAPEAU PAR L'ADMINISTRATEUR

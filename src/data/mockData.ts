@@ -388,17 +388,7 @@ export interface InvestorDocument {
 }
 
 export const INITIAL_INVESTOR_ACTIVITIES: InvestorActivity[] = [];
-export const INITIAL_INVESTOR_DOCUMENTS: InvestorDocument[] = [
-  {
-    id: 'doc-note-regles',
-    title: "Règles & Statuts du Groupe d'Investissement ELECTRO-MEN (11 Pages)",
-    desc: 'Document officiel signé par M. PARE Badra Aliyou Haidara, Technicien Supérieur.',
-    fileUrl: '/assets/aistudio/Note_Regle_f4d3053f.pdf',
-    format: 'PDF',
-    size: '178 Ko',
-    date: '20 août 2026'
-  }
-];
+export const INITIAL_INVESTOR_DOCUMENTS: InvestorDocument[] = [];
 
 export const HEADQUARTERS = {
   siegeSocial: 'Ouagadougou / Burkina Faso',
@@ -679,51 +669,5 @@ export interface MarketplaceBoutique {
   publishedOnWebsite?: boolean;
 }
 
-export const MARKETPLACE_BOUTIQUES: MarketplaceBoutique[] = [
-  {
-    id: 'boutique-electronique',
-    name: 'Électronique',
-    category: 'electronique',
-    categoryLabel: 'Électronique',
-    location: 'Ouagadougou',
-    country: '',
-    countryCode: '',
-    flag: '',
-    activities: 'Composants, IoT, Prototypage & Capteurs',
-    tabId: 'boutique_electronique',
-    status: 'Actif',
-    logoUrl: '/assets/aistudio/Image_1_397aca35.jpeg',
-    phone: '+226 65 48 47 38'
-  },
-  {
-    id: 'boutique-electrotechnique',
-    name: 'Électrotechnique',
-    category: 'electrotechnique',
-    categoryLabel: 'Électrotechnique',
-    location: 'Ouagadougou',
-    country: '',
-    countryCode: '',
-    flag: '',
-    activities: 'Appareillage Industriel, Puissance & Variateurs',
-    tabId: 'boutique_electrotechnique',
-    status: 'Actif',
-    logoUrl: '/assets/aistudio/Image_1_397aca35.jpeg',
-    phone: '+226 07 31 57 34'
-  },
-  {
-    id: 'boutique-informatique',
-    name: 'Informatique',
-    category: 'informatique',
-    categoryLabel: 'Informatique',
-    location: 'Ouagadougou',
-    country: '',
-    countryCode: '',
-    flag: '',
-    activities: 'Matériels & Réseaux, Serveurs & Périphériques',
-    tabId: 'boutique_informatique',
-    status: 'Actif',
-    logoUrl: '/assets/aistudio/Image_1_397aca35.jpeg',
-    phone: '+226 56 28 35 26'
-  }
-];
+export const MARKETPLACE_BOUTIQUES: MarketplaceBoutique[] = [];
 

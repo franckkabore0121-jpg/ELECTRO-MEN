@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { PROJECTS, Product, Course, InvestmentProject } from '../data/mockData.ts';
+import { Product, Course, InvestmentProject } from '../data/mockData.ts';
 import { formatProductTitle, getRealProductRef } from '../utils/productFormat.ts';
 import { ProductImage } from './ProductImage.tsx';
 
@@ -8,6 +8,7 @@ interface SearchModalProps {
   onClose: () => void;
   products?: Product[];
   courses?: Course[];
+  projects?: InvestmentProject[];
   onSelectProduct: (p: Product) => void;
   onSelectCourse: (c: Course) => void;
   onSelectProject: (p: InvestmentProject) => void;
@@ -19,6 +20,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({
   onClose,
   products = [],
   courses = [],
+  projects = [],
   onSelectProduct,
   onSelectCourse,
   onSelectProject,
@@ -51,7 +53,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({
         (c.description || '').toLowerCase().includes(q))
   );
 
-  const matchingProjects = PROJECTS.filter(
+  const matchingProjects = (Array.isArray(projects) ? projects : []).filter(
     (pr) =>
       pr.title.toLowerCase().includes(q) ||
       pr.category.toLowerCase().includes(q) ||

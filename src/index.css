@@ -430,7 +430,8 @@
 }
 
 .animate-flash-scroll:hover,
-.animate-flash-scroll:active {
+.animate-flash-scroll:active,
+.animate-flash-scroll.is-paused {
   animation-play-state: paused;
 }
 

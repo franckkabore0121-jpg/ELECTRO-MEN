@@ -4807,14 +4807,7 @@ app.delete('/api/admin/operations/:opId/offers/:offerId', asyncRoute(async (req:
 // COURSES & ACADEMY MANAGEMENT API (ADMIN CONTROL & APPRENANT STREAM)
 // =========================================================================
 
-const DEFAULT_COURSE_CATEGORIES = [
-  { id: 'cat-elec-1', label: 'IoT & Systèmes Embarqués', domain: 'electronique', isActive: true },
-  { id: 'cat-elec-2', label: 'Microcontrôleurs & Capteurs', domain: 'electronique', isActive: true },
-  { id: 'cat-electrotech-1', label: 'Armoires Industrielles & VFD', domain: 'electrotechnique', isActive: true },
-  { id: 'cat-electrotech-2', label: 'Solaire & Onduleurs 380V', domain: 'electrotechnique', isActive: true },
-  { id: 'cat-info-1', label: 'Réseaux & Télécoms', domain: 'informatique', isActive: true },
-  { id: 'cat-info-2', label: 'Maintenance & Systèmes', domain: 'informatique', isActive: true }
-];
+const DEFAULT_COURSE_CATEGORIES: Array<{ id: string; label: string; domain: string; isActive: boolean }> = [];
 
 // =========================================================================
 // CATALOGUE PRODUITS CRUD (PERSISTANCE POSTGRESQL)

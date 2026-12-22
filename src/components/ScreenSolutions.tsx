@@ -143,6 +143,7 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
   academyConfig,
   homeHeroImageUrl,
   enrollments = [],
+  onOpenEnrollModal,
   onRefreshEnrollments
 }) => {
   const resolvedHero = useMemo<AcademyConfig>(
@@ -238,6 +239,7 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
   const [refreshingCourseId, setRefreshingCourseId] = useState<string | null>(null);
   const [failedPosterIds, setFailedPosterIds] = useState<Record<string, boolean>>({});
   const [isMarqueePaused, setIsMarqueePaused] = useState(false);
+  const [isBottomMarqueePaused, setIsBottomMarqueePaused] = useState(false);
 
   const carouselSectionRef = useRef<HTMLElement | null>(null);
   const touchStartXRef = useRef<number | null>(null);
@@ -415,6 +417,21 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
     }
     return list;
   }, [publishedCourses, safeEnrollments]);
+
+  // Même logique de duplication que le carrousel « Ventes flash » de l'accueil mobile
+  const bottomPosterCourses = useMemo(() => {
+    if (publishedCourses.length === 0) return [];
+    if (publishedCourses.length < 2 || prefersReducedMotion) return publishedCourses;
+    if (publishedCourses.length < 5) {
+      return [
+        ...publishedCourses,
+        ...publishedCourses,
+        ...publishedCourses,
+        ...publishedCourses
+      ];
+    }
+    return [...publishedCourses, ...publishedCourses];
+  }, [publishedCourses, prefersReducedMotion]);
 
   const filterOptions: Array<{
     id: 'all' | 'informatique' | 'electronique' | 'electrotechnique';
@@ -905,19 +922,34 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
                                   </span>
                                 );
                               })()
-                            ) : (
-                              <a
-                                href={getCourseWhatsAppUrl(course, course.cta)}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                onClick={() => setUserInteracted(true)}
-                                className="btn-gold-prestige px-5 py-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                            ) : courseEnr?.status === 'En attente' ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setUserInteracted(true);
+                                  onOpenEnrollModal(course);
+                                }}
+                                className="btn-gold-secondary px-5 py-2.5 rounded-lg text-xs font-semibold text-[#8A6304] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                               >
-                                <span>{ctaLabel === 'S’inscrire' ? 'Payer via WhatsApp' : ctaLabel}</span>
                                 <span className="material-symbols-outlined text-sm">
-                                  chat
+                                  hourglass_top
                                 </span>
-                              </a>
+                                <span>En attente · Suivi</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setUserInteracted(true);
+                                  onOpenEnrollModal(course);
+                                }}
+                                className="btn-gold-prestige px-5 py-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                              >
+                                <span>{ctaLabel}</span>
+                                <span className="material-symbols-outlined text-sm">
+                                  arrow_forward
+                                </span>
+                              </button>
                             )}
                           </div>
                         </div>
@@ -958,6 +990,159 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
           </div>
         )}
       </section>
+
+      {/* =====================================================================
+          2B. CARROUSEL DÉFILANT DES AFFICHES DE FORMATIONS (BAS DE PAGE)
+              Même style et même défilement continu que « Ventes flash » accueil
+              Données 100 % issues de la base publiée (aucun mock)
+          ===================================================================== */}
+      {publishedCourses.length > 0 && (
+        <section
+          aria-label="Affiches des formations publiées"
+          className="pt-4 border-t border-[#EAE6DC] space-y-3"
+          onTouchStart={() => setIsBottomMarqueePaused(true)}
+          onTouchEnd={() => setIsBottomMarqueePaused(false)}
+          onTouchCancel={() => setIsBottomMarqueePaused(false)}
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-1.5">
+              <span className="material-symbols-outlined text-[#d4af37] text-lg">
+                school
+              </span>
+              <h2 className="font-syne text-xs sm:text-sm font-extrabold text-slate-950 uppercase tracking-wider">
+                Toutes nos formations
+              </h2>
+            </div>
+            <span className="text-[11px] text-[#8B8477]">
+              {publishedCourses.length} formation{publishedCourses.length > 1 ? 's' : ''}
+            </span>
+          </div>
+
+          <div
+            className={`relative overflow-hidden w-full pb-2 ${
+              prefersReducedMotion || publishedCourses.length < 2
+                ? 'overflow-x-auto no-scrollbar'
+                : ''
+            }`}
+          >
+            <div
+              className={
+                publishedCourses.length >= 2 && !prefersReducedMotion
+                  ? `animate-flash-scroll flex items-stretch gap-3 ${
+                      isBottomMarqueePaused ? 'is-paused' : ''
+                    }`
+                  : 'flex items-stretch gap-3'
+              }
+            >
+              {bottomPosterCourses.map((course, idx) => {
+                const posterUrl = failedPosterIds[course.id]
+                  ? ''
+                  : getSafeImageUrl(course.imageUrl);
+                const isClone =
+                  publishedCourses.length >= 2 &&
+                  !prefersReducedMotion &&
+                  idx >= publishedCourses.length;
+                const priceLabel = formatCoursePrice(course);
+                const courseEnr = getLatestEnrollmentForCourse(safeEnrollments, course.id);
+                const safeAccessUrl = sanitizeSafeNavigationUrl(courseEnr?.accessUrl);
+                const isConfirmed = courseEnr?.status === 'Confirmé';
+                const isPending = courseEnr?.status === 'En attente';
+
+                return (
+                  <article
+                    key={`${course.id}-poster-${idx}`}
+                    aria-hidden={isClone || undefined}
+                    className="boutique-card-hover relative w-40 sm:w-48 shrink-0 rounded-2xl bg-white border border-[#E6DEC8] p-2.5 shadow-[0_2px_10px_rgba(184,134,11,0.06)] flex flex-col justify-between gap-2.5 group"
+                  >
+                    <button
+                      type="button"
+                      tabIndex={isClone ? -1 : 0}
+                      onClick={() => {
+                        setUserInteracted(true);
+                        setDetailCourseId(course.id);
+                      }}
+                      className="text-left space-y-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4AF37] rounded-xl"
+                    >
+                      <div className="aspect-[4/3] w-full overflow-hidden rounded-xl bg-[#FAF9F6] border border-[#F0ECE2] flex items-center justify-center">
+                        {posterUrl ? (
+                          <img
+                            src={posterUrl}
+                            alt={isClone ? '' : course.title}
+                            referrerPolicy="no-referrer"
+                            loading="lazy"
+                            onError={() =>
+                              setFailedPosterIds((prev) => ({ ...prev, [course.id]: true }))
+                            }
+                            className="w-full h-full object-cover object-center transition-transform duration-300 group-hover:scale-[1.03]"
+                          />
+                        ) : (
+                          <span className="material-symbols-outlined text-3xl text-[#B89B54]">
+                            school
+                          </span>
+                        )}
+                      </div>
+
+                      {priceLabel && (
+                        <div className="text-[11px] font-bold font-mono tabular-nums text-[#9A6F07]">
+                          {priceLabel}
+                        </div>
+                      )}
+
+                      <h3 className="font-syne text-[11px] sm:text-xs font-bold text-slate-900 group-hover:text-[#9A6F07] transition-colors line-clamp-2 leading-snug min-h-[2.4em]">
+                        {course.title}
+                      </h3>
+                    </button>
+
+                    {isConfirmed && safeAccessUrl ? (
+                      <a
+                        href={safeAccessUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        tabIndex={isClone ? -1 : 0}
+                        className="w-full py-2 px-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold inline-flex items-center justify-center gap-1 hover:bg-emerald-100 transition-colors"
+                      >
+                        <span className="material-symbols-outlined text-sm">check_circle</span>
+                        <span>Suivre</span>
+                      </a>
+                    ) : isConfirmed ? (
+                      <span className="w-full py-2 px-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold inline-flex items-center justify-center gap-1">
+                        <span className="material-symbols-outlined text-sm">check_circle</span>
+                        <span>Accès validé</span>
+                      </span>
+                    ) : isPending ? (
+                      <button
+                        type="button"
+                        tabIndex={isClone ? -1 : 0}
+                        onClick={() => {
+                          setUserInteracted(true);
+                          onOpenEnrollModal(course);
+                        }}
+                        className="btn-gold-secondary w-full py-2 px-2.5 rounded-xl text-[#8A6304] text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
+                      >
+                        <span className="material-symbols-outlined text-sm">hourglass_top</span>
+                        <span>Suivi</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        tabIndex={isClone ? -1 : 0}
+                        onClick={() => {
+                          setUserInteracted(true);
+                          onOpenEnrollModal(course);
+                        }}
+                        className="btn-gold-prestige w-full py-2 px-2.5 rounded-xl text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
+                      >
+                        <span>S’inscrire</span>
+                        <span className="material-symbols-outlined text-sm">arrow_forward</span>
+                      </button>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* =====================================================================
           3. MES INSCRIPTIONS (AFFICHÉ UNIQUEMENT SI L'ACHETEUR EST INSCRIT)
@@ -1023,6 +1208,14 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
                       </>
                     ) : (
                       <>
+                        <button
+                          type="button"
+                          onClick={() => onOpenEnrollModal(course)}
+                          className="btn-gold-prestige px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                        >
+                          <span className="material-symbols-outlined text-sm">receipt_long</span>
+                          <span>Voir le suivi</span>
+                        </button>
                         <a
                           href={getCourseWhatsAppUrl(course, course.cta)}
                           target="_blank"
@@ -1305,16 +1498,32 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
                         <span>Suivre la formation</span>
                         <span className="material-symbols-outlined text-sm">open_in_new</span>
                       </a>
-                    ) : (
-                      <a
-                        href={getCourseWhatsAppUrl(detailCourse, detailCourse.cta)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="btn-gold-prestige px-5 py-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5"
+                    ) : enr?.status === 'En attente' ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = detailCourse;
+                          setDetailCourseId(null);
+                          onOpenEnrollModal(target);
+                        }}
+                        className="btn-gold-secondary px-5 py-2.5 rounded-lg text-xs font-semibold text-[#8A6304] inline-flex items-center gap-1.5 cursor-pointer"
                       >
-                        <span>{ctaLabel === 'S’inscrire' ? 'Payer via WhatsApp' : ctaLabel}</span>
-                        <span className="material-symbols-outlined text-sm">chat</span>
-                      </a>
+                        <span className="material-symbols-outlined text-sm">hourglass_top</span>
+                        <span>En attente · Voir le suivi</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = detailCourse;
+                          setDetailCourseId(null);
+                          onOpenEnrollModal(target);
+                        }}
+                        className="btn-gold-prestige px-5 py-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <span>{ctaLabel}</span>
+                        <span className="material-symbols-outlined text-sm">arrow_forward</span>
+                      </button>
                     )}
                   </div>
                 </div>
