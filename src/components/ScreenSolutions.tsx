@@ -533,13 +533,13 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
 
         {/* IMAGE D'OUVERTURE : UNIQUEMENT L'AFFICHE ENREGISTRÉE PAR L'ADMIN (AUCUN FALLBACK D'AFFICHE PAR DÉFAUT) */}
         {openingImageSrc && !heroImgFailed ? (
-          <div className="w-full rounded-xl overflow-hidden shadow-[0_14px_38px_rgba(17,18,21,0.08)] border border-[#ECEAE4] bg-[#F7F6F2] aspect-[16/9] sm:aspect-[21/9]">
+          <div className="w-full rounded-xl overflow-hidden shadow-[0_14px_38px_rgba(17,18,21,0.08)] border border-[#ECEAE4] bg-[#F7F6F2] aspect-[16/9] sm:aspect-[21/9] flex items-center justify-center p-1 sm:p-2">
             <img
               src={openingImageSrc}
               alt={resolvedHero.heroTitle || 'ELECTRO-MEN ACADÉMIQUE'}
               referrerPolicy="no-referrer"
               onError={() => setHeroImgFailed(true)}
-              className="w-full h-full object-cover object-center"
+              className="w-full h-full object-contain object-center"
             />
           </div>
         ) : heroImgFailed && openingImageSrc ? (
@@ -624,40 +624,35 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
                           setUserInteracted(true);
                           setDetailCourseId(course.id);
                         }}
-                        className="card-mirror-sheen group relative w-[248px] sm:w-[290px] aspect-[16/10] shrink-0 rounded-xl overflow-hidden border border-[#EAE6DC] bg-[#FAF9F6] shadow-[0_8px_24px_rgba(17,18,21,0.06)] hover:shadow-[0_12px_30px_rgba(17,18,21,0.11)] hover:border-[#D4AF37]/70 transition-all duration-300 cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4AF37]"
+                        className="group w-[248px] sm:w-[290px] shrink-0 rounded-xl overflow-hidden border border-[#EAE6DC] bg-white shadow-[0_6px_20px_rgba(17,18,21,0.05)] hover:shadow-[0_10px_28px_rgba(17,18,21,0.1)] hover:border-[#D4AF37]/70 transition-all duration-300 cursor-pointer text-left flex flex-col focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4AF37]"
                       >
-                        {posterUrl ? (
-                          <img
-                            src={posterUrl}
-                            alt={isClone ? '' : course.title}
-                            referrerPolicy="no-referrer"
-                            loading="lazy"
-                            onError={() =>
-                              setFailedPosterIds((prev) => ({ ...prev, [course.id]: true }))
-                            }
-                            className="w-full h-full object-cover object-center transition-transform duration-500 ease-out group-hover:scale-[1.04]"
-                          />
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[#FFFFFF] to-[#F7F3E7] text-[#B89B54]">
-                            <span className="material-symbols-outlined text-4xl">school</span>
-                          </div>
-                        )}
-
-                        {/* Voile très léger pour la lisibilité tout en laissant l'image visible */}
-                        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#111215]/35 via-transparent to-transparent" />
-
-                        {/* Texte superposé en verre dépoli transparent léger */}
-                        <div className="absolute inset-x-2.5 bottom-2.5 flex items-end justify-between gap-2">
-                          <div className="w-full rounded-lg px-3 py-2 bg-white/15 backdrop-blur-[2px] border border-white/35 shadow-[0_2px_12px_rgba(17,18,21,0.12)] transition-colors duration-300 group-hover:bg-white/25">
-                            <p className="font-syne text-xs sm:text-[13px] font-bold text-white leading-snug line-clamp-2 drop-shadow-[0_1px_4px_rgba(17,18,21,0.65)]">
-                              {course.title}
-                            </p>
-                            {priceLabel && (
-                              <span className="mt-0.5 block text-[10px] font-semibold text-white/95 tracking-wide tabular-nums drop-shadow-[0_1px_3px_rgba(17,18,21,0.6)]">
-                                {priceLabel}
-                              </span>
-                            )}
-                          </div>
+                        <div className="w-full aspect-[16/10] bg-[#FAF9F6] flex items-center justify-center overflow-hidden p-1.5">
+                          {posterUrl ? (
+                            <img
+                              src={posterUrl}
+                              alt={isClone ? '' : course.title}
+                              referrerPolicy="no-referrer"
+                              loading="lazy"
+                              onError={() =>
+                                setFailedPosterIds((prev) => ({ ...prev, [course.id]: true }))
+                              }
+                              className="w-full h-full object-contain object-center transition-transform duration-300 group-hover:scale-[1.02]"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center bg-[#FAF9F6] text-[#B89B54]">
+                              <span className="material-symbols-outlined text-4xl">school</span>
+                            </div>
+                          )}
+                        </div>
+                        <div className="px-3 py-2 border-t border-[#F0ECE2] bg-white space-y-0.5">
+                          <p className="font-syne text-xs sm:text-[13px] font-bold text-[#111215] leading-snug line-clamp-1">
+                            {course.title}
+                          </p>
+                          {priceLabel && (
+                            <span className="block text-[11px] font-semibold text-[#8A6D22] tabular-nums">
+                              {priceLabel}
+                            </span>
+                          )}
                         </div>
                       </button>
                     );
@@ -822,8 +817,8 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
                       aria-label={course.title}
                       className="card-mirror-sheen w-full shrink-0 bg-white border border-[#EAE6DC] rounded-2xl overflow-hidden shadow-[0_6px_26px_rgba(17,18,21,0.04)] grid grid-cols-1 lg:grid-cols-12"
                     >
-                      {/* Image de couverture nette */}
-                      <div className="lg:col-span-5 bg-[#FAF9F6] aspect-[4/3] lg:aspect-auto lg:min-h-[340px] flex items-center justify-center overflow-hidden">
+                      {/* Affiche 100 % visible sans recadrage ni superposition */}
+                      <div className="lg:col-span-5 bg-[#FAF9F6] aspect-[4/3] lg:aspect-auto lg:min-h-[340px] flex items-center justify-center overflow-hidden p-2">
                         {posterUrl ? (
                           <img
                             src={posterUrl}
@@ -832,7 +827,7 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
                             onError={() =>
                               setFailedPosterIds((prev) => ({ ...prev, [course.id]: true }))
                             }
-                            className="w-full h-full object-cover object-center"
+                            className="w-full h-full object-contain object-center"
                           />
                         ) : (
                           <div className="w-full h-full flex flex-col items-center justify-center text-[#B89B54] p-8">
@@ -1117,7 +1112,7 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
                       }}
                       className="text-left space-y-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4AF37] rounded-xl"
                     >
-                      <div className="aspect-[4/3] w-full overflow-hidden rounded-xl bg-[#FAF9F6] border border-[#F0ECE2] flex items-center justify-center">
+                      <div className="aspect-[4/3] w-full overflow-hidden rounded-xl bg-[#FAF9F6] border border-[#F0ECE2] flex items-center justify-center p-1.5">
                         {posterUrl ? (
                           <img
                             src={posterUrl}
@@ -1127,7 +1122,7 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
                             onError={() =>
                               setFailedPosterIds((prev) => ({ ...prev, [course.id]: true }))
                             }
-                            className="w-full h-full object-cover object-center transition-transform duration-300 group-hover:scale-[1.03]"
+                            className="w-full h-full object-contain object-center transition-transform duration-300 group-hover:scale-[1.02]"
                           />
                         ) : (
                           <span className="material-symbols-outlined text-3xl text-[#B89B54]">
@@ -1391,19 +1386,19 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
                           playsInline
                           preload="metadata"
                           controlsList="nodownload"
-                          className="w-full h-full object-cover"
+                          className="w-full h-full object-contain"
                         >
                           <source src={excerpt.cleanUrl} type={excerpt.mimeHint} />
                         </video>
                       )}
                     </div>
                   ) : posterUrl ? (
-                    <div className="aspect-[16/9] w-full rounded-xl overflow-hidden bg-[#FAF9F6] border border-[#EAE6DC]">
+                    <div className="aspect-[16/9] w-full rounded-xl overflow-hidden bg-[#FAF9F6] border border-[#EAE6DC] flex items-center justify-center p-1.5">
                       <img
                         src={posterUrl}
                         alt={detailCourse.title}
                         referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover object-center"
+                        className="w-full h-full object-contain object-center"
                       />
                     </div>
                   ) : null}
