@@ -11,8 +11,16 @@ import {
 import { extractYouTubeVideoId, isYouTubeShortsUrl } from '../utils/youtube.ts';
 import { buildSafeWhatsAppUrl, sanitizeSafeNavigationUrl } from '../utils/validation.ts';
 import { YouTubeCleanPlayer } from './YouTubeCleanPlayer.tsx';
+import {
+  fetchAcademySettingsFromSiteSupabase,
+  fetchCoursesFromSiteSupabase,
+  isSiteSupabaseConfigured
+} from '../utils/siteSupabase.ts';
+import {
+  mergeAcademyConfigByRecency,
+  mergeRowsByUpdatedAt
+} from '../utils/academyPersistence.ts';
 
-const DEFAULT_HOME_HERO_IMAGE = '/assets/aistudio/Image_1_397aca35.jpeg';
 const AUTO_ADVANCE_MS = 7000;
 const SWIPE_THRESHOLD_PX = 45;
 
@@ -146,15 +154,61 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
   onOpenEnrollModal,
   onRefreshEnrollments
 }) => {
-  const resolvedHero = useMemo<AcademyConfig>(
-    () => ({
-      ...DEFAULT_ACADEMY_CONFIG,
-      ...(academyConfig || {})
-    }),
-    [academyConfig]
+  // Lecture directe depuis siteSupabase (academy_settings / app_contents + courses)
+  const [liveSiteConfig, setLiveSiteConfig] = useState<AcademyConfig | null>(null);
+  const [liveSiteCourses, setLiveSiteCourses] = useState<Course[] | null>(null);
+  const [isLoadingSiteHero, setIsLoadingSiteHero] = useState<boolean>(() =>
+    isSiteSupabaseConfigured()
   );
 
-  const safeCourses = useMemo(() => (Array.isArray(courses) ? courses : []), [courses]);
+  useEffect(() => {
+    if (!isSiteSupabaseConfigured()) {
+      setIsLoadingSiteHero(false);
+      return;
+    }
+    let active = true;
+    const loadFromSiteSupabase = async () => {
+      try {
+        const [siteCfg, siteRows] = await Promise.all([
+          fetchAcademySettingsFromSiteSupabase().catch(() => null),
+          fetchCoursesFromSiteSupabase().catch(() => null)
+        ]);
+        if (!active) return;
+        if (siteCfg) {
+          setLiveSiteConfig((prev) =>
+            prev
+              ? mergeAcademyConfigByRecency(prev, siteCfg, { source: 'poll' })
+              : siteCfg
+          );
+        }
+        if (Array.isArray(siteRows)) {
+          setLiveSiteCourses(siteRows);
+        }
+      } finally {
+        if (active) setIsLoadingSiteHero(false);
+      }
+    };
+    void loadFromSiteSupabase();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const resolvedHero = useMemo<AcademyConfig>(() => {
+    const base: AcademyConfig = {
+      ...DEFAULT_ACADEMY_CONFIG,
+      ...(academyConfig || {})
+    };
+    if (!liveSiteConfig) return base;
+    return mergeAcademyConfigByRecency(base, liveSiteConfig, { source: 'poll' });
+  }, [academyConfig, liveSiteConfig]);
+
+  const safeCourses = useMemo(() => {
+    const propList = Array.isArray(courses) ? courses : [];
+    if (liveSiteCourses === null) return propList;
+    if (liveSiteCourses.length === 0 && propList.length === 0) return [];
+    return mergeRowsByUpdatedAt(propList, liveSiteCourses);
+  }, [courses, liveSiteCourses]);
   const safeEnrollments = useMemo(
     () => (Array.isArray(enrollments) ? enrollments : []),
     [enrollments]
@@ -205,18 +259,16 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
     [publishedCourses, domainFilter]
   );
 
-  // Opening image priority: 1) Admin Academy image, 2) Site home hero image, 3) Official emblem
+  // Source unique : uniquement l'affiche enregistrée par l'Admin (zéro image par défaut qui masque l'affiche)
   const dedicatedAcademyImage = getSafeImageUrl(resolvedHero.heroImageUrl);
-  const fallbackSiteImage = getSafeImageUrl(homeHeroImageUrl) || DEFAULT_HOME_HERO_IMAGE;
+  const explicitHomeHeroImage = getSafeImageUrl(homeHeroImageUrl);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
 
   useEffect(() => {
     setHeroImgFailed(false);
-  }, [dedicatedAcademyImage, fallbackSiteImage]);
+  }, [dedicatedAcademyImage, explicitHomeHeroImage]);
 
-  const openingImageSrc =
-    dedicatedAcademyImage && !heroImgFailed ? dedicatedAcademyImage : fallbackSiteImage;
-  const isUsingBrandEmblem = openingImageSrc === DEFAULT_HOME_HERO_IMAGE;
+  const openingImageSrc = dedicatedAcademyImage || explicitHomeHeroImage;
 
   // Respect prefers-reduced-motion
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
@@ -479,30 +531,32 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
           )}
         </div>
 
-        {/* IMAGE D'OUVERTURE : FIXE, PROPRE, COINS NETS, OMBRE DOUCE, ZÉRO ANIMATION / ZÉRO CONTOUR DORÉ */}
-        <div
-          className={`w-full rounded-xl overflow-hidden shadow-[0_14px_38px_rgba(17,18,21,0.08)] border border-[#ECEAE4] ${
-            isUsingBrandEmblem
-              ? 'bg-[#0C0C0E] aspect-[16/9] sm:aspect-[21/9] flex items-center justify-center p-4 sm:p-8'
-              : 'bg-[#F7F6F2] aspect-[16/9] sm:aspect-[21/9]'
-          }`}
-        >
-          <img
-            src={openingImageSrc}
-            alt={resolvedHero.heroTitle || 'ELECTRO-MEN ACADÉMIQUE'}
-            referrerPolicy="no-referrer"
-            onError={() => {
-              if (dedicatedAcademyImage && !heroImgFailed) {
-                setHeroImgFailed(true);
-              }
-            }}
-            className={
-              isUsingBrandEmblem
-                ? 'max-h-full max-w-full w-auto h-full object-contain'
-                : 'w-full h-full object-cover object-center'
-            }
-          />
-        </div>
+        {/* IMAGE D'OUVERTURE : UNIQUEMENT L'AFFICHE ENREGISTRÉE PAR L'ADMIN (AUCUN FALLBACK D'AFFICHE PAR DÉFAUT) */}
+        {openingImageSrc && !heroImgFailed ? (
+          <div className="w-full rounded-xl overflow-hidden shadow-[0_14px_38px_rgba(17,18,21,0.08)] border border-[#ECEAE4] bg-[#F7F6F2] aspect-[16/9] sm:aspect-[21/9]">
+            <img
+              src={openingImageSrc}
+              alt={resolvedHero.heroTitle || 'ELECTRO-MEN ACADÉMIQUE'}
+              referrerPolicy="no-referrer"
+              onError={() => setHeroImgFailed(true)}
+              className="w-full h-full object-cover object-center"
+            />
+          </div>
+        ) : heroImgFailed && openingImageSrc ? (
+          <div className="w-full rounded-xl border border-red-200 bg-red-50/70 aspect-[16/9] sm:aspect-[21/9] flex flex-col items-center justify-center p-6 text-center gap-2">
+            <span className="material-symbols-outlined text-3xl text-red-500">broken_image</span>
+            <p className="text-xs sm:text-sm font-semibold text-red-800">
+              Impossible de charger l’affiche enregistrée pour l’Académie.
+            </p>
+            <p className="text-[11px] text-red-700/80 break-all max-w-xl">
+              {openingImageSrc}
+            </p>
+          </div>
+        ) : isLoadingSiteHero ? (
+          <div className="w-full rounded-xl border border-[#ECEAE4] bg-[#F7F6F2] aspect-[16/9] sm:aspect-[21/9] flex items-center justify-center p-6">
+            <div className="w-6 h-6 rounded-full border-2 border-[#111215]/20 border-t-[#111215] animate-spin" />
+          </div>
+        ) : null}
       </header>
 
       {/* =====================================================================

@@ -1079,7 +1079,7 @@ export default function App() {
       if (isSavingAcademyRef.current) return;
       try {
         let siteReadError: unknown = null;
-        const [coursesRes, configRes, siteSettings] = await Promise.all([
+        const [coursesRes, configRes, siteSettings, siteCourseRows] = await Promise.all([
           fetch(withNoCacheParam('/api/courses'), NO_CACHE_FETCH_INIT).catch(() => null),
           fetch(withNoCacheParam('/api/academy-config'), NO_CACHE_FETCH_INIT).catch(() => null),
           siteSupabaseConfigured
@@ -1087,6 +1087,9 @@ export default function App() {
                 siteReadError = err;
                 return null;
               })
+            : Promise.resolve(null),
+          siteSupabaseConfigured
+            ? fetchCoursesFromSiteSupabase().catch(() => null)
             : Promise.resolve(null)
         ]);
         if (!active || isSavingAcademyRef.current) return;
@@ -1115,13 +1118,24 @@ export default function App() {
           lastAcademySyncErrorRef.current = null;
         }
 
+        let apiCourses: Course[] | null = null;
         if (coursesRes && coursesRes.ok) {
           const data = await coursesRes.json().catch(() => null);
           if (data && Array.isArray(data.courses)) {
-            const clean = reconcileTombstones('courses', data.courses as Course[]);
-            setCourses(clean);
-            saveOfflineCourses(clean);
+            apiCourses = reconcileTombstones('courses', data.courses as Course[]);
           }
+        }
+        if (Array.isArray(siteCourseRows)) {
+          const cleanSiteCourses = reconcileTombstones('courses', siteCourseRows);
+          setSiteCourses((prev) => mergeRowsByUpdatedAt(prev, cleanSiteCourses));
+          const combined = apiCourses
+            ? mergeRowsByUpdatedAt(apiCourses, cleanSiteCourses)
+            : cleanSiteCourses;
+          setCourses(combined);
+          if (combined.length > 0) saveOfflineCourses(combined);
+        } else if (apiCourses) {
+          setCourses(apiCourses);
+          saveOfflineCourses(apiCourses);
         }
         let apiConfig: AcademyConfig | null = null;
         if (configRes && configRes.ok) {
@@ -1254,6 +1268,22 @@ export default function App() {
       },
       onAcademySettingsChange: () => {
         schedule('academy_settings', () => {
+          if (isSavingAcademyRef.current) return;
+          void fetchAcademySettingsFromSiteSupabase()
+            .then((cfg) => {
+              if (!active || !cfg || isSavingAcademyRef.current) return;
+              setAcademyConfig((prev) => {
+                const merged = mergeAcademyConfigByRecency(prev, cfg, { source: 'realtime' });
+                const prevCfg = loadOfflineConfig() || {};
+                saveOfflineConfig({ ...prevCfg, academyConfig: merged });
+                return merged;
+              });
+            })
+            .catch(() => {});
+        });
+      },
+      onAppContentsChange: () => {
+        schedule('app_contents', () => {
           if (isSavingAcademyRef.current) return;
           void fetchAcademySettingsFromSiteSupabase()
             .then((cfg) => {

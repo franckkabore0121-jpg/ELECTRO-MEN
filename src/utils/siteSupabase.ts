@@ -19,6 +19,12 @@ import {
   ACADEMY_SETTINGS_ROW_ID,
   areEquivalentHeroImageUrls
 } from './academyPersistence.ts';
+import {
+  clearMissingColumnsCache,
+  executeNormalizedSiteUpsert,
+  isUuidString,
+  mergeRowWithMetadataPayload
+} from './sitePayloadNormalizer.ts';
 
 export interface PublishDestinationSelection {
   mobile: boolean;
@@ -60,20 +66,26 @@ function isOpaqueSupabaseApiKey(key: string): boolean {
   return key.startsWith('sb_publishable_') || key.startsWith('sb_secret_');
 }
 
-function createSiteSupabaseFetch(apiKey: string): typeof fetch | undefined {
-  if (!isOpaqueSupabaseApiKey(apiKey)) {
-    return undefined;
-  }
+function createSiteSupabaseFetch(apiKey: string): typeof fetch {
+  const opaque = isOpaqueSupabaseApiKey(apiKey);
   return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const headers = new Headers(init?.headers);
-    if (!headers.has('apikey')) {
-      headers.set('apikey', apiKey);
+    if (opaque) {
+      if (!headers.has('apikey')) {
+        headers.set('apikey', apiKey);
+      }
+      const authHeader = headers.get('authorization');
+      if (authHeader && authHeader.trim() === `Bearer ${apiKey}`) {
+        headers.delete('authorization');
+      }
     }
-    const authHeader = headers.get('authorization');
-    if (authHeader && authHeader.trim() === `Bearer ${apiKey}`) {
-      headers.delete('authorization');
-    }
-    return fetch(input, { ...init, headers });
+    const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const isRestApi = urlStr.includes('/rest/v1/');
+    return fetch(input, {
+      ...init,
+      headers,
+      ...(isRestApi ? { cache: 'no-store' } : {})
+    });
   };
 }
 
@@ -96,7 +108,7 @@ export function createSiteSupabaseClient(
       detectSessionInUrl: false,
       persistSession: false
     },
-    ...(customFetch ? { global: { fetch: customFetch } } : {})
+    global: { fetch: customFetch }
   });
 }
 
@@ -2420,7 +2432,7 @@ export function toSiteSupabaseBoutiquePayload(boutique: MarketplaceBoutique): Re
 
 export function normalizeSiteSupabaseBoutiqueRow(raw: unknown): MarketplaceBoutique | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const source = raw as Record<string, unknown>;
+  const source = mergeRowWithMetadataPayload(raw as Record<string, unknown>);
   if (isSoftDeletedRow(source)) return null;
   const id = typeof source.id === 'string' ? source.id.trim() : '';
   const name = typeof source.name === 'string' ? source.name.trim() : '';
@@ -2502,19 +2514,13 @@ export async function saveBoutiqueToSiteSupabase(
 ): Promise<MarketplaceBoutique> {
   const resolvedClient = assertSiteClient(client);
   const rawPayload = toSiteSupabaseBoutiquePayload(boutique);
-  const payload = cleanPayloadForSite(rawPayload);
-  // Conserve les champs texte explicitement effacés (sinon cleanPayloadForSite les ignore)
-  for (const key of ['location', 'country', 'countryCode', 'flag', 'activities'] as const) {
-    if (rawPayload[key] === '') {
-      payload[key] = '';
-    }
-  }
   try {
-    const { data, error } = await resolvedClient
-      .from('boutiques')
-      .upsert(payload, { onConflict: 'id' })
-      .select()
-      .maybeSingle();
+    const { data, error } = await executeNormalizedSiteUpsert(
+      resolvedClient,
+      'boutiques',
+      rawPayload,
+      { onConflict: 'id', selectClause: '*' }
+    );
 
     if (error) {
       throw formatSiteSupabaseError('Erreur enregistrement boutique sur le site officiel (siteSupabase)', error);
@@ -2616,7 +2622,7 @@ export function toSiteSupabaseCoursePayload(course: Course): Record<string, unkn
 
 export function normalizeSiteSupabaseCourseRow(raw: unknown): Course | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const source = raw as Record<string, unknown>;
+  const source = mergeRowWithMetadataPayload(raw as Record<string, unknown>);
   if (isSoftDeletedRow(source)) return null;
   const id = typeof source.id === 'string' ? source.id.trim() : '';
   const title = typeof source.title === 'string' ? source.title.trim() : '';
@@ -2729,11 +2735,23 @@ export async function fetchCoursesFromSiteSupabase(
   }
 }
 
-function rowToAcademyConfig(row: Record<string, unknown>): AcademyConfig {
+function rowToAcademyConfig(rawRow: Record<string, unknown>): AcademyConfig {
+  const row = mergeRowWithMetadataPayload(rawRow);
   const rawDomains = Array.isArray(row.domains) && row.domains.length > 0
     ? (row.domains as AcademyDomainConfig[])
     : DEFAULT_ACADEMY_DOMAINS;
   const heroImageRaw = row.hero_image_url ?? row.heroImageUrl;
+  const heroCtaBase =
+    row.hero_cta && typeof row.hero_cta === 'object' && !Array.isArray(row.hero_cta)
+      ? (row.hero_cta as AcademyConfig['heroCta'])
+      : DEFAULT_ACADEMY_CONFIG.heroCta;
+  const hasCtaHiddenFlag = typeof row.hero_cta_hidden === 'boolean';
+  const heroCtaResolved = hasCtaHiddenFlag
+    ? {
+        ...(heroCtaBase || DEFAULT_ACADEMY_CONFIG.heroCta!),
+        enabled: !row.hero_cta_hidden
+      }
+    : heroCtaBase;
   return {
     ...DEFAULT_ACADEMY_CONFIG,
     heroTitle: typeof row.hero_title === 'string' && row.hero_title.trim()
@@ -2750,10 +2768,7 @@ function rowToAcademyConfig(row: Record<string, unknown>): AcademyConfig {
       row.hero_animation === 'none'
         ? row.hero_animation
         : DEFAULT_ACADEMY_CONFIG.heroAnimation,
-    heroCta:
-      row.hero_cta && typeof row.hero_cta === 'object' && !Array.isArray(row.hero_cta)
-        ? (row.hero_cta as AcademyConfig['heroCta'])
-        : DEFAULT_ACADEMY_CONFIG.heroCta,
+    heroCta: heroCtaResolved,
     formationsVideoUrl:
       typeof row.formations_video_url === 'string' && row.formations_video_url.trim()
         ? row.formations_video_url.trim()
@@ -2815,7 +2830,7 @@ function formatAcademySchemaError(context: string, err: unknown): SiteSupabaseEr
     const rec = err as { code?: string; message?: string; details?: string; hint?: string } | null;
     const rawMsg = typeof rec?.message === 'string' ? rec.message : formatted.message;
     return new SiteSupabaseError(
-      `${context} : ${rawMsg} (code: 42501) — Droits insuffisants sur public.academy_settings (le client utilise une clé sans session Supabase authentifiée ou une politique RLS bloque INSERT/UPDATE). Exécutez supabase/migrations/20261222_sync_operations_academy_fix.sql sur siteSupabase et vérifiez la session/politique RLS.`,
+      `${context} : ${rawMsg} (code: 42501) — Droits insuffisants sur public.academy_settings (le client utilise une clé sans session Supabase authentifiée ou une politique RLS bloque INSERT/UPDATE). Exécutez supabase/migrations/20261223_real_schema_alignment.sql sur siteSupabase et vérifiez la session/politique RLS.`,
       {
         code: '42501',
         details: formatted.details || rawMsg,
@@ -2828,10 +2843,10 @@ function formatAcademySchemaError(context: string, err: unknown): SiteSupabaseEr
     const rawMsg = typeof rec?.message === 'string' ? rec.message : formatted.message;
     const colMatch = rawMsg.match(/could not find the ['"]([^'"]+)['"] column of ['"]([^'"]+)['"]/i);
     const missingHint = colMatch?.[1]
-      ? `Colonne manquante : « ${colMatch[1]} » sur public.${colMatch[2] || 'academy_settings'}. `
+      ? `Colonne manquante : public.${colMatch[2] || 'academy_settings'}.${colMatch[1]}. `
       : '';
     return new SiteSupabaseError(
-      `${formatted.message} — ${missingHint}Exécutez supabase/migrations/20261222_sync_operations_academy_fix.sql puis NOTIFY pgrst, 'reload schema'; sur siteSupabase et Electromen_bf.`,
+      `${formatted.message} — ${missingHint}Exécutez supabase/migrations/20261223_real_schema_alignment.sql puis NOTIFY pgrst, 'reload schema'; sur siteSupabase.`,
       {
         code: formatted.code || (typeof rec?.code === 'string' ? rec.code : 'SCHEMA_MISMATCH'),
         details: formatted.details || rawMsg,
@@ -2840,6 +2855,119 @@ function formatAcademySchemaError(context: string, err: unknown): SiteSupabaseEr
     );
   }
   return formatted;
+}
+
+export async function fetchAppContentFromSiteSupabase(
+  id: string,
+  client: SupabaseClient | null = siteSupabase
+): Promise<Record<string, unknown> | null> {
+  if (!client || !id.trim()) return null;
+  try {
+    const { data, error } = await client
+      .from('app_contents')
+      .select('*')
+      .eq('id', id.trim())
+      .maybeSingle();
+    if (error) {
+      if (isMissingTableError(error)) return null;
+      throw formatSiteSupabaseError(`Erreur lecture public.app_contents (id='${id}')`, error);
+    }
+    if (!data || typeof data !== 'object') return null;
+    return mergeRowWithMetadataPayload(data as Record<string, unknown>);
+  } catch (err) {
+    if (err instanceof SiteSupabaseError) throw err;
+    throw formatSiteSupabaseError(`Erreur réseau lecture public.app_contents (id='${id}')`, err);
+  }
+}
+
+export async function saveAppContentToSiteSupabase(
+  id: string,
+  payloadData: Record<string, unknown>,
+  options?: { section?: string; client?: SupabaseClient | null }
+): Promise<Record<string, unknown> | null> {
+  const resolvedClient = assertSiteClient(options?.client ?? siteSupabase);
+  const { data, error, failedColumn } = await executeNormalizedSiteUpsert(
+    resolvedClient,
+    'app_contents',
+    {
+      id: id.trim(),
+      section: (options?.section || id).trim(),
+      payload: payloadData,
+      updated_at: new Date().toISOString()
+    },
+    { onConflict: 'id', selectClause: '*', protectedKeys: ['id'] }
+  );
+  if (error) {
+    const colHint = failedColumn ? ` (colonne public.app_contents.${failedColumn})` : '';
+    throw formatSiteSupabaseError(`Erreur sauvegarde public.app_contents (${id})${colHint}`, error);
+  }
+  return data && typeof data === 'object' ? (data as Record<string, unknown>) : null;
+}
+
+export interface SiteSupabaseCategory {
+  id?: string;
+  name: string;
+  slug: string;
+  display_order?: number;
+  created_at?: string;
+}
+
+export async function fetchCategoriesFromSiteSupabase(
+  client: SupabaseClient | null = siteSupabase
+): Promise<SiteSupabaseCategory[]> {
+  if (!client) return [];
+  try {
+    const { data, error } = await client
+      .from('categories')
+      .select('id, name, slug, display_order, created_at')
+      .order('display_order', { ascending: true });
+    if (error) {
+      throw formatSiteSupabaseError('Erreur lecture public.categories sur siteSupabase', error);
+    }
+    if (!Array.isArray(data)) return [];
+    return (data as unknown[]).filter(
+      (row): row is SiteSupabaseCategory =>
+        Boolean(row && typeof row === 'object' && typeof (row as { name?: unknown }).name === 'string')
+    );
+  } catch (err) {
+    if (err instanceof SiteSupabaseError) throw err;
+    throw formatSiteSupabaseError('Erreur réseau lecture public.categories sur siteSupabase', err);
+  }
+}
+
+/**
+ * Enregistre une catégorie sur public.categories (ID UUID strict) :
+ * - Si `id` n'est pas un UUID valide, ne l'envoie jamais et fait un lookup/update par `slug` ou insert.
+ */
+export async function saveCategoryToSiteSupabase(
+  category: SiteSupabaseCategory,
+  client: SupabaseClient | null = siteSupabase
+): Promise<SiteSupabaseCategory> {
+  const resolvedClient = assertSiteClient(client);
+  const { data, error, failedColumn } = await executeNormalizedSiteUpsert(
+    resolvedClient,
+    'categories',
+    {
+      ...(isUuidString(category.id) ? { id: category.id } : {}),
+      name: category.name.trim(),
+      slug: category.slug.trim().toLowerCase(),
+      ...(typeof category.display_order === 'number' && Number.isFinite(category.display_order)
+        ? { display_order: Math.floor(category.display_order) }
+        : {})
+    },
+    { onConflict: 'id', lookupKey: 'slug', selectClause: 'id, name, slug, display_order, created_at' }
+  );
+  if (error) {
+    const colHint = failedColumn ? ` (colonne public.categories.${failedColumn})` : '';
+    throw formatSiteSupabaseError(`Erreur sauvegarde public.categories${colHint}`, error);
+  }
+  if (!data || typeof data !== 'object') {
+    throw new SiteSupabaseError(
+      'Sauvegarde public.categories non confirmée par Supabase (vérifiez GRANT/RLS).',
+      { code: '42501' }
+    );
+  }
+  return data as SiteSupabaseCategory;
 }
 
 export async function fetchAcademySettingsFromSiteSupabase(
@@ -2855,8 +2983,15 @@ export async function fetchAcademySettingsFromSiteSupabase(
     if (error) {
       throw formatAcademySchemaError('Erreur lecture configuration Académie (public.academy_settings)', error);
     }
-    if (!data || typeof data !== 'object') return null;
-    return rowToAcademyConfig(data as Record<string, unknown>);
+    if (data && typeof data === 'object') {
+      return rowToAcademyConfig(data as Record<string, unknown>);
+    }
+    // Repli propre sur public.app_contents (id = 'academy') si la ligne academy_settings n'est pas encore créée
+    const appContent = await fetchAppContentFromSiteSupabase('academy', client).catch(() => null);
+    if (appContent) {
+      return rowToAcademyConfig(appContent);
+    }
+    return null;
   } catch (err) {
     if (err instanceof SiteSupabaseError) throw err;
     throw formatAcademySchemaError('Erreur réseau lecture configuration Académie (public.academy_settings)', err);
@@ -2879,27 +3014,36 @@ export async function saveAcademySettingsToSiteSupabase(
       : '';
   const payload: Record<string, unknown> = {
     id: ACADEMY_SETTINGS_ROW_ID,
+    domains: Array.isArray(config.domains) ? config.domains : DEFAULT_ACADEMY_DOMAINS,
+    empty_state_message: typeof config.emptyStateMessage === 'string' ? config.emptyStateMessage : '',
     hero_title: typeof config.heroTitle === 'string' ? config.heroTitle.trim() : DEFAULT_ACADEMY_CONFIG.heroTitle,
     hero_subtitle: typeof config.heroSubtitle === 'string' ? config.heroSubtitle : '',
     hero_image_url: expectedHeroImageUrl || null,
     hero_animation: config.heroAnimation || 'none',
+    hero_cta_hidden: !(config.heroCta?.enabled),
+    // Champs variables rangés automatiquement dans payload JSONB par normalizeSiteWritePayload :
     hero_cta: config.heroCta || DEFAULT_ACADEMY_CONFIG.heroCta,
     formations_video_url:
       config.formationsVideoUrl && config.formationsVideoUrl.trim() ? config.formationsVideoUrl.trim() : null,
-    domains: Array.isArray(config.domains) ? config.domains : DEFAULT_ACADEMY_DOMAINS,
     empty_state_title: typeof config.emptyStateTitle === 'string' ? config.emptyStateTitle : '',
-    empty_state_message: typeof config.emptyStateMessage === 'string' ? config.emptyStateMessage : '',
     updated_by: config.updatedBy || null,
     updated_at: config.updatedAt || new Date().toISOString()
   };
   try {
-    const { data, error } = await client
-      .from('academy_settings')
-      .upsert(payload, { onConflict: 'id' })
-      .select('*')
-      .maybeSingle();
+    const { data, error, failedColumn } = await executeNormalizedSiteUpsert(
+      client,
+      'academy_settings',
+      payload,
+      {
+        onConflict: 'id',
+        selectClause: '*',
+        protectedKeys: ['id'],
+        preserveEmptyKeys: ['hero_subtitle', 'empty_state_message']
+      }
+    );
     if (error) {
-      throw formatAcademySchemaError('Erreur sauvegarde public.academy_settings', error);
+      const colHint = failedColumn ? ` (colonne public.academy_settings.${failedColumn})` : '';
+      throw formatAcademySchemaError(`Erreur sauvegarde public.academy_settings${colHint}`, error);
     }
     if (!data || typeof data !== 'object') {
       throw new SiteSupabaseError(
@@ -2946,27 +3090,10 @@ export async function saveCourseToSiteSupabase(
 ): Promise<Course> {
   const resolvedClient = assertSiteClient(client);
   const rawBase = toSiteSupabaseCoursePayload(course);
-  const basePayload = cleanPayloadForSite(rawBase);
-  // Conserve les champs explicitement effacés (category, description) afin qu'ils soient bien mis à jour en base
-  if (typeof course.category === 'string') {
-    basePayload.category = course.category;
-  }
-  if (typeof course.description === 'string') {
-    basePayload.description = course.description;
-  }
-  const extendedOnlyKeys = [
-    'summary',
-    'currency',
-    'prerequisites',
-    'deliverables',
-    'cta',
-    'display_order',
-    'is_active',
-    'updated_by',
-    'updated_at'
-  ];
   const extendedPayload: Record<string, unknown> = {
-    ...basePayload,
+    ...rawBase,
+    category: typeof course.category === 'string' ? course.category : '',
+    description: typeof course.description === 'string' ? course.description : '',
     summary: typeof course.summary === 'string' ? (course.summary.trim() ? course.summary : null) : null,
     currency: course.currency || 'FCFA',
     prerequisites: Array.isArray(course.prerequisites) ? course.prerequisites : [],
@@ -2978,30 +3105,17 @@ export async function saveCourseToSiteSupabase(
     updated_at: course.updatedAt || new Date().toISOString()
   };
   try {
-    const firstAttempt = await resolvedClient
-      .from('courses')
-      .upsert(extendedPayload, { onConflict: 'id' })
-      .select()
-      .maybeSingle();
-
-    let data = firstAttempt.data;
-    let error = firstAttempt.error;
-    let usedBaseFallback = false;
-
-    if (error && isMissingSchemaError(error)) {
-      usedBaseFallback = true;
-      const warnMsg =
-        `Colonnes étendues absentes sur public.courses (${extendedOnlyKeys.join(', ')}) : repli sur les colonnes de base. Exécutez supabase/migrations/20261222_full_persistence_catchup.sql puis rechargez le cache PostgREST.`;
-      console.warn(warnMsg);
-      options?.onSchemaWarning?.(warnMsg, extendedOnlyKeys);
-      const fallbackAttempt = await resolvedClient
-        .from('courses')
-        .upsert(basePayload, { onConflict: 'id' })
-        .select()
-        .maybeSingle();
-      data = fallbackAttempt.data;
-      error = fallbackAttempt.error;
-    }
+    const { data, error, skippedColumns } = await executeNormalizedSiteUpsert(
+      resolvedClient,
+      'courses',
+      extendedPayload,
+      {
+        onConflict: 'id',
+        selectClause: '*',
+        preserveEmptyKeys: ['category', 'description'],
+        onSchemaWarning: options?.onSchemaWarning
+      }
+    );
 
     if (error) {
       throw formatSiteSupabaseError('Erreur enregistrement formation sur le site officiel (siteSupabase)', error);
@@ -3016,17 +3130,13 @@ export async function saveCourseToSiteSupabase(
     const normalized = normalizeSiteSupabaseCourseRow(data);
     return {
       ...(normalized ?? course),
-      ...(usedBaseFallback
-        ? {
-            summary: course.summary ?? normalized?.summary,
-            currency: course.currency ?? normalized?.currency,
-            prerequisites: course.prerequisites ?? normalized?.prerequisites,
-            deliverables: course.deliverables ?? normalized?.deliverables,
-            cta: course.cta ?? normalized?.cta,
-            displayOrder: course.displayOrder ?? normalized?.displayOrder,
-            isActive: course.isActive ?? normalized?.isActive
-          }
-        : {}),
+      ...(skippedColumns.includes('summary') ? { summary: course.summary ?? normalized?.summary } : {}),
+      ...(skippedColumns.includes('currency') ? { currency: course.currency ?? normalized?.currency } : {}),
+      ...(skippedColumns.includes('prerequisites') ? { prerequisites: course.prerequisites ?? normalized?.prerequisites } : {}),
+      ...(skippedColumns.includes('deliverables') ? { deliverables: course.deliverables ?? normalized?.deliverables } : {}),
+      ...(skippedColumns.includes('cta') ? { cta: course.cta ?? normalized?.cta } : {}),
+      ...(skippedColumns.includes('display_order') ? { displayOrder: course.displayOrder ?? normalized?.displayOrder } : {}),
+      ...(skippedColumns.includes('is_active') ? { isActive: course.isActive ?? normalized?.isActive } : {}),
       publishedOnWebsite: true
     };
   } catch (err) {
@@ -3166,7 +3276,7 @@ export function toSiteSupabaseOperationPayload(project: InvestmentProject): Reco
 
 export function normalizeSiteSupabaseOperationRow(raw: unknown): InvestmentProject | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const source = raw as Record<string, unknown>;
+  const source = mergeRowWithMetadataPayload(raw as Record<string, unknown>);
   const id = typeof source.id === 'string' ? source.id.trim() : '';
   const title = typeof source.title === 'string' ? source.title.trim() : '';
   if (!id || !title) return null;
@@ -3202,7 +3312,7 @@ export function normalizeSiteSupabaseOperationRow(raw: unknown): InvestmentProje
       ? 'draft'
       : 'published';
 
-  const targetAmount = Number(source.targetAmount ?? source.target_amount ?? 0) || 0;
+  const targetAmount = Number(source.target ?? source.targetAmount ?? source.target_amount ?? 0) || 0;
   const collectedAmount = Number(source.collectedAmount ?? source.collected_amount ?? 0) || 0;
   const percent =
     typeof source.percent === 'number' && Number.isFinite(source.percent)
@@ -3210,15 +3320,22 @@ export function normalizeSiteSupabaseOperationRow(raw: unknown): InvestmentProje
       : targetAmount > 0
       ? Math.min(100, Math.round((collectedAmount / targetAmount) * 100))
       : 0;
+  const resolvedRef =
+    typeof source.reference === 'string' && source.reference.trim()
+      ? source.reference.trim()
+      : typeof source.ref === 'string' && source.ref.trim()
+      ? source.ref.trim()
+      : `OP-${id.slice(-4)}`;
+  const resolvedSector = source.domain ?? source.sector;
 
   return {
     id,
-    ref: typeof source.ref === 'string' && source.ref.trim() ? source.ref.trim() : `OP-${id.slice(-4)}`,
+    ref: resolvedRef,
     title,
     category,
-    ...(typeof source.sector === 'string' &&
-    ['Électronique', 'Électrotechnique', 'Informatique'].includes(source.sector)
-      ? { sector: source.sector as InvestmentProject['sector'] }
+    ...(typeof resolvedSector === 'string' &&
+    ['Électronique', 'Électrotechnique', 'Informatique'].includes(resolvedSector)
+      ? { sector: resolvedSector as InvestmentProject['sector'] }
       : {}),
     categoryStyle,
     yield: typeof source.yield === 'string' && source.yield.trim() ? source.yield.trim() : '15% à 18%',
@@ -3287,7 +3404,7 @@ const MAX_SITE_OPERATION_SYNC_ATTEMPTS = 25;
 const missingSiteOperationColumns = new Set<string>();
 
 export function clearMissingSiteOperationColumnsCache(): void {
-  missingSiteOperationColumns.clear();
+  clearMissingColumnsCache('investment_operations');
 }
 
 export interface SaveOperationToSiteSupabaseOptions {
@@ -3319,117 +3436,72 @@ export async function saveOperationToSiteSupabase(
   options?: SaveOperationToSiteSupabaseOptions
 ): Promise<InvestmentProject> {
   const resolvedClient = assertSiteClient(client);
-  const workingPayload: Record<string, unknown> = {
-    ...cleanPayloadForSite(toSiteSupabaseOperationPayload(project))
-  };
-  const skippedColumnsSet = new Set<string>();
-
-  for (const ignoredCol of missingSiteOperationColumns) {
-    if (CORE_SITE_OPERATION_REQUIRED(ignoredCol)) continue;
-    const matchedKey = findPayloadColumnKey(workingPayload, ignoredCol);
-    if (matchedKey) {
-      delete workingPayload[matchedKey];
-      skippedColumnsSet.add(matchedKey);
-    }
-  }
-
-  function CORE_SITE_OPERATION_REQUIRED(col: string): boolean {
-    return CORE_SITE_OPERATION_KEYS.has(col);
-  }
-
-  const seenErrors = new Set<string>();
   try {
-    let lastError: unknown = null;
-    for (let attempt = 0; attempt < MAX_SITE_OPERATION_SYNC_ATTEMPTS; attempt += 1) {
-      const { data, error } = await resolvedClient
-        .from('investment_operations')
-        .upsert(workingPayload, { onConflict: 'id' })
-        .select()
-        .maybeSingle();
-
-      if (!error) {
-        if (!data) {
-          throw new SiteSupabaseError(
-            'Enregistrement opération non confirmé par Supabase (aucune ligne retournée — vérifiez les droits GRANT/RLS sur public.investment_operations).',
-            { code: '42501' }
-          );
-        }
-        const skippedColumns = Array.from(skippedColumnsSet);
-        if (skippedColumns.length > 0) {
-          const warnMsg = `Opération enregistrée sur siteSupabase en ignorant les colonnes absentes du schéma (${skippedColumns.join(', ')}). Exécutez supabase/migrations/20261222_sync_operations_academy_fix.sql puis NOTIFY pgrst, 'reload schema'; sur siteSupabase.`;
-          console.warn(warnMsg);
-          options?.onSchemaWarning?.(warnMsg, skippedColumns);
-        }
-        const normalized = normalizeSiteSupabaseOperationRow(data);
-        return {
-          ...project,
-          ...(normalized ?? {}),
-          // Conserve les champs locaux absents du schéma distant pour éviter tout effacement UI
-          ...(skippedColumns.includes('availableShares') ? { availableShares: project.availableShares } : {}),
-          ...(skippedColumns.includes('subscribedShares') ? { subscribedShares: project.subscribedShares } : {}),
-          ...(skippedColumns.includes('sharePrice') ? { sharePrice: project.sharePrice } : {}),
-          ...(skippedColumns.includes('clauseDigest') ? { clauseDigest: project.clauseDigest } : {}),
-          ...(skippedColumns.includes('closeDate') ? { closeDate: project.closeDate } : {}),
-          ...(skippedColumns.includes('openDate') ? { openDate: project.openDate } : {}),
-          ...(skippedColumns.includes('contractClauseText') ? { contractClauseText: project.contractClauseText } : {}),
-          ...(skippedColumns.includes('contractClausePdfUrl') ? { contractClausePdfUrl: project.contractClausePdfUrl } : {}),
-          ...(skippedColumns.includes('contractClausePdfName') ? { contractClausePdfName: project.contractClausePdfName } : {}),
-          ...(skippedColumns.includes('contractClauseUpdatedAt') ? { contractClauseUpdatedAt: project.contractClauseUpdatedAt } : {}),
-          publishedOnWebsite: true
-        };
+    const { data, error, skippedColumns, failedColumn } = await executeNormalizedSiteUpsert(
+      resolvedClient,
+      'investment_operations',
+      toSiteSupabaseOperationPayload(project),
+      {
+        onConflict: 'id',
+        lookupKey: 'reference',
+        selectClause: '*',
+        onSchemaWarning: options?.onSchemaWarning
       }
+    );
 
-      lastError = error;
-
-      // Table absente (PGRST205 / 42P01) : arrêt immédiat avec directive SQL claire
-      if (isMissingTableError(error)) {
-        const formatted = formatSiteSupabaseError(
-          'Table public.investment_operations absente sur siteSupabase',
-          error
-        );
+    if (!error) {
+      if (!data) {
         throw new SiteSupabaseError(
-          `${formatted.message} — Exécutez supabase/migrations/20261222_sync_operations_academy_fix.sql puis NOTIFY pgrst, 'reload schema'; sur siteSupabase.`,
-          {
-            code: formatted.code || 'PGRST205',
-            details: formatted.details,
-            hint: formatted.hint
-          }
+          'Enregistrement opération non confirmé par Supabase (aucune ligne retournée — vérifiez les droits GRANT/RLS sur public.investment_operations).',
+          { code: '42501' }
         );
       }
-
-      // Droits insuffisants / RLS (42501) : arrêt immédiat
-      if (isPermissionDeniedError(error)) {
-        throw formatSiteSupabaseError(
-          'Permissions insuffisantes sur public.investment_operations (siteSupabase)',
-          error
-        );
-      }
-
-      const errObj = error as { code?: unknown; message?: unknown };
-      const errCode = typeof errObj.code === 'string' ? errObj.code.trim() : '';
-      const errMessage = typeof errObj.message === 'string' ? errObj.message.trim() : '';
-      const signature = `${errCode}:${errMessage}`;
-      if (seenErrors.has(signature)) break;
-      seenErrors.add(signature);
-
-      // Colonne absente (PGRST204 / 42703) : retirer la colonne inconnue et réessayer
-      if (isMissingSchemaError(error)) {
-        const missingCol = extractMissingPostgrestColumnName(error);
-        const matchedKey = missingCol ? findPayloadColumnKey(workingPayload, missingCol) : null;
-        if (matchedKey && !CORE_SITE_OPERATION_KEYS.has(matchedKey)) {
-          delete workingPayload[matchedKey];
-          missingSiteOperationColumns.add(matchedKey);
-          skippedColumnsSet.add(matchedKey);
-          continue;
-        }
-      }
-
-      break;
+      const normalized = normalizeSiteSupabaseOperationRow(data);
+      return {
+        ...project,
+        ...(normalized ?? {}),
+        // Conserve toujours l'id local si siteSupabase a attribué son propre UUID (mapping via reference)
+        id: isUuidString(project.id) ? (normalized?.id || project.id) : project.id,
+        ...(skippedColumns.includes('availableShares') ? { availableShares: project.availableShares } : {}),
+        ...(skippedColumns.includes('subscribedShares') ? { subscribedShares: project.subscribedShares } : {}),
+        ...(skippedColumns.includes('sharePrice') ? { sharePrice: project.sharePrice } : {}),
+        ...(skippedColumns.includes('clauseDigest') ? { clauseDigest: project.clauseDigest } : {}),
+        ...(skippedColumns.includes('closeDate') ? { closeDate: project.closeDate } : {}),
+        ...(skippedColumns.includes('openDate') ? { openDate: project.openDate } : {}),
+        ...(skippedColumns.includes('contractClauseText') ? { contractClauseText: project.contractClauseText } : {}),
+        ...(skippedColumns.includes('contractClausePdfUrl') ? { contractClausePdfUrl: project.contractClausePdfUrl } : {}),
+        ...(skippedColumns.includes('contractClausePdfName') ? { contractClausePdfName: project.contractClausePdfName } : {}),
+        ...(skippedColumns.includes('contractClauseUpdatedAt') ? { contractClauseUpdatedAt: project.contractClauseUpdatedAt } : {}),
+        publishedOnWebsite: true
+      };
     }
 
+    if (isMissingTableError(error)) {
+      const formatted = formatSiteSupabaseError(
+        'Table public.investment_operations absente sur siteSupabase',
+        error
+      );
+      throw new SiteSupabaseError(
+        `${formatted.message} — Exécutez supabase/migrations/20261223_real_schema_alignment.sql puis NOTIFY pgrst, 'reload schema'; sur siteSupabase.`,
+        {
+          code: formatted.code || 'PGRST205',
+          details: formatted.details,
+          hint: formatted.hint
+        }
+      );
+    }
+
+    if (isPermissionDeniedError(error)) {
+      throw formatSiteSupabaseError(
+        'Permissions insuffisantes sur public.investment_operations (siteSupabase)',
+        error
+      );
+    }
+
+    const colHint = failedColumn ? ` (colonne public.investment_operations.${failedColumn})` : '';
     throw formatSiteSupabaseError(
-      'Erreur enregistrement opération d’investissement sur le site officiel (siteSupabase)',
-      lastError
+      `Erreur enregistrement opération sur public.investment_operations${colHint}`,
+      error
     );
   } catch (err) {
     if (err instanceof SiteSupabaseError) throw err;
@@ -3445,11 +3517,12 @@ export async function deleteOperationFromSiteSupabase(
   client: SupabaseClient | null = siteSupabase
 ): Promise<void> {
   const resolvedClient = assertSiteClient(client);
+  const matchColumn = isUuidString(projectId) ? 'id' : 'reference';
   try {
     const { data: deletedRows, error } = await resolvedClient
       .from('investment_operations')
       .delete()
-      .eq('id', projectId)
+      .eq(matchColumn, projectId)
       .select('id');
     if (error) {
       throw formatSiteSupabaseError(
@@ -3462,7 +3535,7 @@ export async function deleteOperationFromSiteSupabase(
       const { data: existingRow, error: checkError } = await resolvedClient
         .from('investment_operations')
         .select('id')
-        .eq('id', projectId)
+        .eq(matchColumn, projectId)
         .maybeSingle();
       if (checkError) {
         throw formatSiteSupabaseError(
@@ -3505,7 +3578,7 @@ export function toSiteSupabaseActivityPayload(activity: InvestorActivity): Recor
 
 export function normalizeSiteSupabaseActivityRow(raw: unknown): InvestorActivity | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const source = raw as Record<string, unknown>;
+  const source = mergeRowWithMetadataPayload(raw as Record<string, unknown>);
   const id = typeof source.id === 'string' ? source.id.trim() : '';
   const title = typeof source.title === 'string' ? source.title.trim() : '';
   if (!id || !title) return null;
@@ -3549,13 +3622,13 @@ export async function saveActivityToSiteSupabase(
   client: SupabaseClient | null = siteSupabase
 ): Promise<InvestorActivity> {
   const resolvedClient = assertSiteClient(client);
-  const payload = cleanPayloadForSite(toSiteSupabaseActivityPayload(activity));
   try {
-    const { data, error } = await resolvedClient
-      .from('investor_activities')
-      .upsert(payload, { onConflict: 'id' })
-      .select()
-      .maybeSingle();
+    const { data, error } = await executeNormalizedSiteUpsert(
+      resolvedClient,
+      'investor_activities',
+      toSiteSupabaseActivityPayload(activity),
+      { onConflict: 'id', selectClause: '*' }
+    );
 
     if (error) {
       throw formatSiteSupabaseError(
@@ -3645,7 +3718,7 @@ export function toSiteSupabaseDocumentPayload(doc: InvestorDocument): Record<str
 
 export function normalizeSiteSupabaseDocumentRow(raw: unknown): InvestorDocument | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const source = raw as Record<string, unknown>;
+  const source = mergeRowWithMetadataPayload(raw as Record<string, unknown>);
   const id = typeof source.id === 'string' ? source.id.trim() : '';
   const title = typeof source.title === 'string' ? source.title.trim() : '';
   if (!id || !title) return null;
@@ -3689,13 +3762,13 @@ export async function saveDocumentToSiteSupabase(
   client: SupabaseClient | null = siteSupabase
 ): Promise<InvestorDocument> {
   const resolvedClient = assertSiteClient(client);
-  const payload = cleanPayloadForSite(toSiteSupabaseDocumentPayload(doc));
   try {
-    const { data, error } = await resolvedClient
-      .from('investor_documents')
-      .upsert(payload, { onConflict: 'id' })
-      .select()
-      .maybeSingle();
+    const { data, error } = await executeNormalizedSiteUpsert(
+      resolvedClient,
+      'investor_documents',
+      toSiteSupabaseDocumentPayload(doc),
+      { onConflict: 'id', selectClause: '*' }
+    );
 
     if (error) {
       throw formatSiteSupabaseError(
@@ -3785,6 +3858,7 @@ export interface SiteRealtimeHandlers {
   onBoutiquesChange?: (event: SiteRealtimeChangeEvent) => void;
   onCoursesChange?: (event: SiteRealtimeChangeEvent) => void;
   onAcademySettingsChange?: (event: SiteRealtimeChangeEvent) => void;
+  onAppContentsChange?: (event: SiteRealtimeChangeEvent) => void;
 }
 
 function extractRealtimeEvent(payload: {
@@ -3843,6 +3917,14 @@ export function subscribeToSiteSupabaseRealtime(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'academy_settings' },
       (payload) => handlers.onAcademySettingsChange?.(extractRealtimeEvent(payload))
+    );
+  }
+
+  if (handlers.onAppContentsChange) {
+    channel.on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'app_contents' },
+      (payload) => handlers.onAppContentsChange?.(extractRealtimeEvent(payload))
     );
   }
 

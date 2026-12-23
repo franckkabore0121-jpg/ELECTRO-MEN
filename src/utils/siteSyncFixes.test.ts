@@ -64,64 +64,48 @@ describe('areEquivalentHeroImageUrls', () => {
   });
 });
 
-describe('saveOperationToSiteSupabase schema resilience', () => {
+describe('saveOperationToSiteSupabase real schema alignment', () => {
   beforeEach(() => {
     clearMissingSiteOperationColumnsCache();
   });
 
-  it('strips missing PGRST204 camelCase columns iteratively, succeeds, and emits a schema warning', async () => {
-    const sentPayloads: Array<Record<string, unknown>> = [];
+  it('never sends non-UUID id, maps reference/domain/target, and packs variable fields in payload JSONB', async () => {
+    const insertedPayloads: Array<Record<string, unknown>> = [];
     const client = {
       from: vi.fn(() => ({
-        upsert: vi.fn((payload: Record<string, unknown>) => {
-          sentPayloads.push({ ...payload });
+        select: vi.fn(() => ({
+          eq: vi.fn(() => ({
+            maybeSingle: vi.fn(async () => ({ data: null, error: null }))
+          }))
+        })),
+        insert: vi.fn((payload: Record<string, unknown>) => {
+          insertedPayloads.push(JSON.parse(JSON.stringify(payload)));
           return {
             select: vi.fn(() => ({
-              maybeSingle: vi.fn(async () => {
-                if ('availableShares' in payload) {
-                  return {
-                    data: null,
-                    error: {
-                      code: 'PGRST204',
-                      message: "Could not find the 'availableShares' column of 'investment_operations' in the schema cache"
-                    }
-                  };
-                }
-                if ('clauseDigest' in payload) {
-                  return {
-                    data: null,
-                    error: {
-                      code: 'PGRST204',
-                      message: "Could not find the 'clauseDigest' column of 'investment_operations' in the schema cache"
-                    }
-                  };
-                }
-                if ('closeDate' in payload) {
-                  return {
-                    data: null,
-                    error: {
-                      code: 'PGRST204',
-                      message: "Could not find the 'closeDate' column of 'investment_operations' in the schema cache"
-                    }
-                  };
-                }
-                return { data: { ...payload }, error: null };
-              })
+              maybeSingle: vi.fn(async () => ({
+                data: { id: '22222222-3333-4444-8555-666666666666', ...payload },
+                error: null
+              }))
             }))
           };
         })
       }))
     } as unknown as SupabaseClient;
 
-    const warnSpy = vi.fn();
-    const saved = await saveOperationToSiteSupabase(buildProject(), client, {
-      onSchemaWarning: warnSpy
-    });
+    const saved = await saveOperationToSiteSupabase(buildProject(), client);
 
-    expect(sentPayloads.length).toBe(4);
-    expect(warnSpy).toHaveBeenCalledTimes(1);
-    const skipped = warnSpy.mock.calls[0][1] as string[];
-    expect(skipped).toEqual(expect.arrayContaining(['availableShares', 'clauseDigest', 'closeDate']));
+    expect(insertedPayloads).toHaveLength(1);
+    const sent = insertedPayloads[0];
+    expect(sent.id).toBeUndefined();
+    expect(sent.reference).toBe('OP-TEST-1');
+    expect(sent.domain).toBe('Électronique');
+    expect(sent.target).toBe(10000000);
+    expect(sent.availableShares).toBeUndefined();
+    expect(sent.clauseDigest).toBeUndefined();
+    expect((sent.payload as Record<string, unknown>).availableShares).toBe(200);
+    expect((sent.payload as Record<string, unknown>).clauseDigest).toBe('sha256-abc123');
+    expect((sent.payload as Record<string, unknown>).closeDate).toBe('2027-06-30');
+    expect(saved.id).toBe('op-test-1');
     expect(saved.availableShares).toBe(200);
     expect(saved.clauseDigest).toBe('sha256-abc123');
     expect(saved.closeDate).toBe('2027-06-30');
@@ -131,7 +115,12 @@ describe('saveOperationToSiteSupabase schema resilience', () => {
   it('fails loudly on PGRST205 missing table with SQL migration guidance', async () => {
     const client = {
       from: vi.fn(() => ({
-        upsert: vi.fn(() => ({
+        select: vi.fn(() => ({
+          eq: vi.fn(() => ({
+            maybeSingle: vi.fn(async () => ({ data: null, error: null }))
+          }))
+        })),
+        insert: vi.fn(() => ({
           select: vi.fn(() => ({
             maybeSingle: vi.fn(async () => ({
               data: null,
