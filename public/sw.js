@@ -1,10 +1,15 @@
-const CACHE_VERSION = 'electromen-pwa-v8';
+const CACHE_VERSION = 'electromen-pwa-v9';
 const APP_SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const MEDIA_CACHE = `${CACHE_VERSION}-media`;
 const MAX_MEDIA_CACHE_ENTRIES = 180;
 const VALID_CACHES = new Set([APP_SHELL_CACHE, RUNTIME_CACHE, MEDIA_CACHE]);
 
+function shouldBypassCache(request) {
+  if (request.method !== 'GET') return true;
+  const url = new URL(request.url);
+  return url.hostname.endsWith('.supabase.co') || url.hostname === 'supabase.co';
+}
 async function trimCacheEntries(cacheName, maxEntries) {
   try {
     const cache = await caches.open(cacheName);
@@ -31,6 +36,18 @@ const APP_SHELL_URLS = [
   '/assets/aistudio/Image_1_397aca35.jpeg'
 ];
 
+const { request } = event;
+  if (shouldBypassCache(request)) return;
+
+  if (request.mode === 'navigate') {
+    event.respondWith(
+      fetch(request).catch(async () => {
+        const shellCache = await caches.open(APP_SHELL_CACHE);
+        return (await shellCache.match('/index.html')) || (await shellCache.match('/'));
+      })
+    );
+    return;
+  }
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(APP_SHELL_CACHE).then(async (cache) => {
@@ -80,7 +97,20 @@ self.addEventListener('fetch', (event) => {
   } catch {
     return;
   }
+  
+if (shouldBypassCache(request)) {
+    return;
+  }
 
+  if (request.mode === 'navigate') {
+    event.respondWith(
+      fetch(request).catch(async () => {
+        const shellCache = await caches.open(APP_SHELL_CACHE);
+        return (await shellCache.match('/index.html')) || (await shellCache.match('/'));
+      })
+    );
+    return;
+  }
   // Only handle http/https
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     return;
