@@ -285,5 +285,81 @@ describe('executeNormalizedSiteUpsert (UUID lookup & PGRST204 handling)', () => 
     expect(result.error).toBeTruthy();
     expect(result.failedColumn).toBe('hero_image_url');
     expect(result.attempts).toBe(1);
+    expect(result.lastErrorCode).toBe('PGRST204');
+    expect(result.columnErrors).toEqual([
+      {
+        table: 'academy_settings',
+        column: 'hero_image_url',
+        code: 'PGRST204',
+        message: "Could not find the 'hero_image_url' column of 'academy_settings' in the schema cache"
+      }
+    ]);
+  });
+
+  it('preserves exact Supabase code, message, and public.investment_operations.target on recovered PGRST204', async () => {
+    const warnings: Array<{ message: string; skipped: string[]; errors?: unknown[] }> = [];
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const rawMsg = "Could not find the 'target' column of 'investment_operations' in the schema cache";
+
+    const client = {
+      from: vi.fn(() => ({
+        insert: vi.fn((payload: Record<string, unknown>) => ({
+          select: vi.fn(() => ({
+            maybeSingle: vi.fn(async () => {
+              if ('target' in payload) {
+                return {
+                  data: null,
+                  error: {
+                    code: 'PGRST204',
+                    message: rawMsg
+                  }
+                };
+              }
+              return {
+                data: { id: '11111111-2222-4333-8444-555555555555', ...payload },
+                error: null
+              };
+            })
+          }))
+        }))
+      }))
+    } as unknown as SupabaseClient;
+
+    try {
+      const result = await executeNormalizedSiteUpsert(
+        client,
+        'investment_operations',
+        {
+          id: 'op-local-99',
+          title: 'Recrutement de fonds',
+          target: 10000000
+        },
+        {
+          onSchemaWarning: (message, skipped, columnErrors) => {
+            warnings.push({ message, skipped, errors: columnErrors });
+          }
+        }
+      );
+
+      expect(result.error).toBeNull();
+      expect(result.lastErrorCode).toBe('PGRST204');
+      expect(result.columnErrors).toEqual([
+        {
+          table: 'investment_operations',
+          column: 'target',
+          code: 'PGRST204',
+          message: rawMsg
+        }
+      ]);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0].message).toContain('[PGRST204]');
+      expect(warnings[0].message).toContain('public.investment_operations.target');
+      expect(warnings[0].message).toContain(rawMsg);
+      expect(warnSpy).toHaveBeenCalled();
+      expect(String(warnSpy.mock.calls[0]?.[0])).toContain('[PGRST204]');
+      expect(String(warnSpy.mock.calls[0]?.[0])).toContain('public.investment_operations.target');
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 });

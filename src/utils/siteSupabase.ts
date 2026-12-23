@@ -23,8 +23,11 @@ import {
   clearMissingColumnsCache,
   executeNormalizedSiteUpsert,
   isUuidString,
-  mergeRowWithMetadataPayload
+  mergeRowWithMetadataPayload,
+  type SiteSchemaColumnError
 } from './sitePayloadNormalizer.ts';
+
+export type { SiteSchemaColumnError };
 
 export interface PublishDestinationSelection {
   mobile: boolean;
@@ -2899,7 +2902,9 @@ export async function saveAppContentToSiteSupabase(
   );
   if (error) {
     const colHint = failedColumn ? ` (colonne public.app_contents.${failedColumn})` : '';
-    throw formatSiteSupabaseError(`Erreur sauvegarde public.app_contents (${id})${colHint}`, error);
+    const formatted = formatSiteSupabaseError(`Erreur sauvegarde public.app_contents (${id})${colHint}`, error);
+    console.error(`[siteSupabase] public.app_contents${failedColumn ? `.${failedColumn}` : ''} [${formatted.code || 'UNKNOWN'}] : ${formatted.message}`, error);
+    throw formatted;
   }
   return data && typeof data === 'object' ? (data as Record<string, unknown>) : null;
 }
@@ -2959,7 +2964,9 @@ export async function saveCategoryToSiteSupabase(
   );
   if (error) {
     const colHint = failedColumn ? ` (colonne public.categories.${failedColumn})` : '';
-    throw formatSiteSupabaseError(`Erreur sauvegarde public.categories${colHint}`, error);
+    const formatted = formatSiteSupabaseError(`Erreur sauvegarde public.categories${colHint}`, error);
+    console.error(`[siteSupabase] public.categories${failedColumn ? `.${failedColumn}` : ''} [${formatted.code || 'UNKNOWN'}] : ${formatted.message}`, error);
+    throw formatted;
   }
   if (!data || typeof data !== 'object') {
     throw new SiteSupabaseError(
@@ -3043,7 +3050,9 @@ export async function saveAcademySettingsToSiteSupabase(
     );
     if (error) {
       const colHint = failedColumn ? ` (colonne public.academy_settings.${failedColumn})` : '';
-      throw formatAcademySchemaError(`Erreur sauvegarde public.academy_settings${colHint}`, error);
+      const formatted = formatAcademySchemaError(`Erreur sauvegarde public.academy_settings${colHint}`, error);
+      console.error(`[siteSupabase] public.academy_settings${failedColumn ? `.${failedColumn}` : ''} [${formatted.code || 'UNKNOWN'}] : ${formatted.message}`, error);
+      throw formatted;
     }
     if (!data || typeof data !== 'object') {
       throw new SiteSupabaseError(
@@ -3086,7 +3095,13 @@ export async function saveAcademySettingsToSiteSupabase(
 export async function saveCourseToSiteSupabase(
   course: Course,
   client: SupabaseClient | null = siteSupabase,
-  options?: { onSchemaWarning?: (message: string, skippedColumns: string[]) => void }
+  options?: {
+    onSchemaWarning?: (
+      message: string,
+      skippedColumns: string[],
+      columnErrors?: SiteSchemaColumnError[]
+    ) => void;
+  }
 ): Promise<Course> {
   const resolvedClient = assertSiteClient(client);
   const rawBase = toSiteSupabaseCoursePayload(course);
@@ -3105,7 +3120,7 @@ export async function saveCourseToSiteSupabase(
     updated_at: course.updatedAt || new Date().toISOString()
   };
   try {
-    const { data, error, skippedColumns } = await executeNormalizedSiteUpsert(
+    const { data, error, skippedColumns, failedColumn } = await executeNormalizedSiteUpsert(
       resolvedClient,
       'courses',
       extendedPayload,
@@ -3118,7 +3133,16 @@ export async function saveCourseToSiteSupabase(
     );
 
     if (error) {
-      throw formatSiteSupabaseError('Erreur enregistrement formation sur le site officiel (siteSupabase)', error);
+      const colHint = failedColumn ? ` (colonne public.courses.${failedColumn})` : '';
+      const formatted = formatSiteSupabaseError(
+        `Erreur enregistrement formation sur public.courses${colHint}`,
+        error
+      );
+      console.error(
+        `[siteSupabase] public.courses${failedColumn ? `.${failedColumn}` : ''} [${formatted.code || 'UNKNOWN'}] : ${formatted.message}`,
+        error
+      );
+      throw formatted;
     }
     if (!data) {
       throw new SiteSupabaseError(
@@ -3408,7 +3432,11 @@ export function clearMissingSiteOperationColumnsCache(): void {
 }
 
 export interface SaveOperationToSiteSupabaseOptions {
-  onSchemaWarning?: (message: string, skippedColumns: string[]) => void;
+  onSchemaWarning?: (
+    message: string,
+    skippedColumns: string[],
+    columnErrors?: SiteSchemaColumnError[]
+  ) => void;
 }
 
 export async function fetchOperationsFromSiteSupabase(
@@ -3481,7 +3509,7 @@ export async function saveOperationToSiteSupabase(
         'Table public.investment_operations absente sur siteSupabase',
         error
       );
-      throw new SiteSupabaseError(
+      const errOut = new SiteSupabaseError(
         `${formatted.message} — Exécutez supabase/migrations/20261223_real_schema_alignment.sql puis NOTIFY pgrst, 'reload schema'; sur siteSupabase.`,
         {
           code: formatted.code || 'PGRST205',
@@ -3489,20 +3517,35 @@ export async function saveOperationToSiteSupabase(
           hint: formatted.hint
         }
       );
+      console.error(
+        `[siteSupabase] public.investment_operations [${errOut.code || 'PGRST205'}] : ${errOut.message}`,
+        error
+      );
+      throw errOut;
     }
 
     if (isPermissionDeniedError(error)) {
-      throw formatSiteSupabaseError(
+      const formatted = formatSiteSupabaseError(
         'Permissions insuffisantes sur public.investment_operations (siteSupabase)',
         error
       );
+      console.error(
+        `[siteSupabase] public.investment_operations [${formatted.code || '42501'}] : ${formatted.message}`,
+        error
+      );
+      throw formatted;
     }
 
     const colHint = failedColumn ? ` (colonne public.investment_operations.${failedColumn})` : '';
-    throw formatSiteSupabaseError(
+    const formatted = formatSiteSupabaseError(
       `Erreur enregistrement opération sur public.investment_operations${colHint}`,
       error
     );
+    console.error(
+      `[siteSupabase] public.investment_operations${failedColumn ? `.${failedColumn}` : ''} [${formatted.code || 'UNKNOWN'}] : ${formatted.message}`,
+      error
+    );
+    throw formatted;
   } catch (err) {
     if (err instanceof SiteSupabaseError) throw err;
     throw formatSiteSupabaseError(

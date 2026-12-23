@@ -3384,9 +3384,18 @@ export default function App() {
     if (effectiveTargets.website) {
       try {
         const savedSiteCourse = await saveCourseToSiteSupabase(cleanUpdated, undefined, {
-          onSchemaWarning: (message) => {
+          onSchemaWarning: (message, skippedColumns, columnErrors) => {
+            const code = columnErrors?.[0]?.code || 'PGRST204';
+            const target =
+              skippedColumns && skippedColumns.length > 0
+                ? skippedColumns.map((c) => `public.courses.${c}`).join(', ')
+                : 'public.courses (Site officiel)';
+            console.warn(`[siteSupabase] ${target} [${code}] : ${message}`, { columnErrors });
             setSyncToast({
               kind: 'warning',
+              action: 'Mise à jour formation',
+              target,
+              code,
               message
             });
           }
@@ -3400,6 +3409,7 @@ export default function App() {
       } catch (err) {
         const code = err instanceof SiteSupabaseError && err.code ? err.code : 'SITE_SYNC_ERROR';
         const message = err instanceof Error ? err.message : 'Erreur lors de la synchronisation siteSupabase.';
+        console.error(`[siteSupabase] public.courses [${code}] : ${message}`, err);
         setSyncToast({
           kind: 'error',
           action: 'Mise à jour formation',
@@ -3486,9 +3496,18 @@ export default function App() {
     if (effectiveTargets.website) {
       try {
         const savedSiteCourse = await saveCourseToSiteSupabase(persistedCourse, undefined, {
-          onSchemaWarning: (message) => {
+          onSchemaWarning: (message, skippedColumns, columnErrors) => {
+            const code = columnErrors?.[0]?.code || 'PGRST204';
+            const target =
+              skippedColumns && skippedColumns.length > 0
+                ? skippedColumns.map((c) => `public.courses.${c}`).join(', ')
+                : 'public.courses (Site officiel)';
+            console.warn(`[siteSupabase] ${target} [${code}] : ${message}`, { columnErrors });
             setSyncToast({
               kind: 'warning',
+              action: 'Création formation',
+              target,
+              code,
               message
             });
           }
@@ -3500,6 +3519,7 @@ export default function App() {
       } catch (err) {
         const code = err instanceof SiteSupabaseError && err.code ? err.code : 'SITE_SYNC_ERROR';
         const message = err instanceof Error ? err.message : 'Erreur lors de la synchronisation siteSupabase.';
+        console.error(`[siteSupabase] public.courses [${code}] : ${message}`, err);
         setSyncToast({
           kind: 'error',
           action: 'Création formation',
@@ -3953,9 +3973,18 @@ export default function App() {
     if (effectiveTargets.website) {
       try {
         const savedSiteOp = await saveOperationToSiteSupabase(cleanUpdated, undefined, {
-          onSchemaWarning: (message) => {
+          onSchemaWarning: (message, skippedColumns, columnErrors) => {
+            const code = columnErrors?.[0]?.code || 'PGRST204';
+            const target =
+              skippedColumns && skippedColumns.length > 0
+                ? skippedColumns.map((c) => `public.investment_operations.${c}`).join(', ')
+                : 'public.investment_operations (Site officiel)';
+            console.warn(`[siteSupabase] ${target} [${code}] : ${message}`, { columnErrors });
             setSyncToast({
               kind: 'warning',
+              action: 'Mise à jour opération',
+              target,
+              code,
               message
             });
           }
@@ -3969,6 +3998,7 @@ export default function App() {
       } catch (err) {
         const code = err instanceof SiteSupabaseError && err.code ? err.code : 'SITE_SYNC_ERROR';
         const message = err instanceof Error ? err.message : 'Erreur lors de la synchronisation siteSupabase.';
+        console.error(`[siteSupabase] public.investment_operations [${code}] : ${message}`, err);
         setSyncToast({
           kind: 'error',
           action: 'Mise à jour opération',
@@ -4044,9 +4074,18 @@ export default function App() {
     if (effectiveTargets.website) {
       try {
         const savedSiteOp = await saveOperationToSiteSupabase(persistedProj, undefined, {
-          onSchemaWarning: (message) => {
+          onSchemaWarning: (message, skippedColumns, columnErrors) => {
+            const code = columnErrors?.[0]?.code || 'PGRST204';
+            const target =
+              skippedColumns && skippedColumns.length > 0
+                ? skippedColumns.map((c) => `public.investment_operations.${c}`).join(', ')
+                : 'public.investment_operations (Site officiel)';
+            console.warn(`[siteSupabase] ${target} [${code}] : ${message}`, { columnErrors });
             setSyncToast({
               kind: 'warning',
+              action: 'Création opération',
+              target,
+              code,
               message
             });
           }
@@ -4058,6 +4097,7 @@ export default function App() {
       } catch (err) {
         const code = err instanceof SiteSupabaseError && err.code ? err.code : 'SITE_SYNC_ERROR';
         const message = err instanceof Error ? err.message : 'Erreur lors de la synchronisation siteSupabase.';
+        console.error(`[siteSupabase] public.investment_operations [${code}] : ${message}`, err);
         setSyncToast({
           kind: 'error',
           action: 'Création opération',

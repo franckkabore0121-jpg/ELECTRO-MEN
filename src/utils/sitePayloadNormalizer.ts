@@ -445,6 +445,15 @@ export function clearMissingColumnsCache(table?: SiteManagedTableName): void {
   }
 }
 
+export interface SiteSchemaColumnError {
+  table: SiteManagedTableName;
+  column: string;
+  code: string;
+  message: string;
+  details?: string;
+  hint?: string;
+}
+
 export interface ExecuteNormalizedSiteUpsertOptions extends NormalizeSitePayloadOptions {
   onConflict?: string;
   selectClause?: string;
@@ -453,7 +462,11 @@ export interface ExecuteNormalizedSiteUpsertOptions extends NormalizeSitePayload
   protectedKeys?: readonly string[];
   /** Colonne métier pour retrouver/mettre à jour une ligne lorsque `id` n'est pas un UUID (ex: `reference`, `slug`). */
   lookupKey?: string;
-  onSchemaWarning?: (message: string, skippedColumns: string[]) => void;
+  onSchemaWarning?: (
+    message: string,
+    skippedColumns: string[],
+    columnErrors?: SiteSchemaColumnError[]
+  ) => void;
 }
 
 export interface ExecuteNormalizedSiteUpsertResult {
@@ -465,6 +478,28 @@ export interface ExecuteNormalizedSiteUpsertResult {
   operation: 'upsert' | 'insert' | 'update';
   table: SiteManagedTableName;
   failedColumn?: string;
+  lastErrorCode?: string;
+  columnErrors: SiteSchemaColumnError[];
+}
+
+function readErrorMeta(error: unknown): {
+  code: string;
+  message: string;
+  details?: string;
+  hint?: string;
+} {
+  if (!error || typeof error !== 'object') {
+    return { code: 'UNKNOWN', message: String(error ?? 'Erreur Supabase inconnue') };
+  }
+  const rec = error as { code?: unknown; message?: unknown; details?: unknown; hint?: unknown };
+  const code = typeof rec.code === 'string' && rec.code.trim() ? rec.code.trim() : 'UNKNOWN';
+  const message =
+    typeof rec.message === 'string' && rec.message.trim()
+      ? rec.message.trim()
+      : 'Erreur Supabase sans message';
+  const details = typeof rec.details === 'string' && rec.details.trim() ? rec.details.trim() : undefined;
+  const hint = typeof rec.hint === 'string' && rec.hint.trim() ? rec.hint.trim() : undefined;
+  return { code, message, details, hint };
 }
 
 async function runSingleWriteAttempt(
@@ -491,7 +526,7 @@ async function runSingleWriteAttempt(
  *   cherche une ligne existante par `lookupKey` (`reference` ou `slug`) puis fait `UPDATE` ou `INSERT`
  *   sans jamais envoyer d'ID non-UUID à PostgreSQL.
  * - Si PostgREST retourne `PGRST204` pour une colonne pas encore ajoutée, la déplace dans `payload` JSONB
- *   et retente automatiquement en indiquant le nom exact `public.<table>.<colonne>`.
+ *   et retente automatiquement en conservant le code exact, le message Supabase et `public.<table>.<colonne>`.
  */
 export async function executeNormalizedSiteUpsert(
   client: SupabaseClient,
@@ -528,6 +563,7 @@ export async function executeNormalizedSiteUpsert(
 
   const skippedColumnsSet = new Set<string>();
   const packedIntoPayloadSet = new Set<string>(packedKeys);
+  const columnErrors: SiteSchemaColumnError[] = [];
   const metadataObj: Record<string, unknown> = { ...extraMetadata };
   const onConflict = options.onConflict ?? 'id';
   const selectClause = options.selectClause ?? '*';
@@ -581,6 +617,7 @@ export async function executeNormalizedSiteUpsert(
   }
 
   let lastError: unknown = null;
+  let lastErrorCode: string | undefined;
   let failedColumn: string | undefined;
   let attempts = 0;
 
@@ -598,10 +635,20 @@ export async function executeNormalizedSiteUpsert(
       const skippedColumns = Array.from(skippedColumnsSet);
       if (skippedColumns.length > 0) {
         const qualifiedCols = skippedColumns.map((c) => `public.${table}.${c}`).join(', ');
-        const msg =
-          `Synchronisation partielle sur public.${table} (siteSupabase) : colonne(s) absente(s) déplacée(s) dans payload JSONB ou ignorée(s) (${qualifiedCols}). Exécutez supabase/migrations/20261223_real_schema_alignment.sql puis NOTIFY pgrst, 'reload schema'; sur siteSupabase.`;
-        console.warn(msg);
-        options.onSchemaWarning?.(msg, skippedColumns);
+        const diagDetails = columnErrors
+          .map((entry) => `[${entry.code}] public.${entry.table}.${entry.column} : ${entry.message}`)
+          .join(' | ');
+        const fallbackCode = lastErrorCode || 'PGRST204';
+        const msg = diagDetails
+          ? `Synchronisation partielle sur public.${table} (siteSupabase) — ${diagDetails}. Colonne(s) déplacée(s) dans payload JSONB ou ignorée(s) (${qualifiedCols}). Exécutez supabase/migrations/20261223_real_schema_alignment.sql puis NOTIFY pgrst, 'reload schema'; sur siteSupabase.`
+          : `Synchronisation partielle sur public.${table} (siteSupabase) [${fallbackCode}] : colonne(s) déjà en cache absente(s) déplacée(s) dans payload JSONB ou ignorée(s) (${qualifiedCols}). Exécutez supabase/migrations/20261223_real_schema_alignment.sql puis NOTIFY pgrst, 'reload schema'; sur siteSupabase.`;
+        console.warn(`[siteSupabase] public.${table} [${fallbackCode}] ${msg}`, {
+          table: `public.${table}`,
+          operation: writeMode.kind,
+          skippedColumns,
+          columnErrors
+        });
+        options.onSchemaWarning?.(msg, skippedColumns, columnErrors);
       }
       return {
         data,
@@ -610,28 +657,83 @@ export async function executeNormalizedSiteUpsert(
         packedIntoPayload: Array.from(packedIntoPayloadSet),
         attempts,
         operation: writeMode.kind,
-        table
+        table,
+        lastErrorCode,
+        columnErrors
       };
     }
 
     lastError = error;
+    const meta = readErrorMeta(error);
+    lastErrorCode = meta.code;
 
     if (isPostgrestMissingTableError(error) || isPostgrestPermissionError(error)) {
+      console.error(`[siteSupabase] public.${table} [${meta.code}] : ${meta.message}`, {
+        table: `public.${table}`,
+        operation: writeMode.kind,
+        code: meta.code,
+        details: meta.details,
+        hint: meta.hint,
+        rawError: error
+      });
       break;
     }
 
-    const errRec = error as { code?: unknown; message?: unknown };
-    const sig = `${String(errRec.code || '')}:${String(errRec.message || '')}`;
-    if (seenErrors.has(sig)) break;
+    const sig = `${meta.code}:${meta.message}`;
+    if (seenErrors.has(sig)) {
+      console.error(`[siteSupabase] public.${table} [${meta.code}] : ${meta.message}`, {
+        table: `public.${table}`,
+        operation: writeMode.kind,
+        code: meta.code,
+        details: meta.details,
+        hint: meta.hint,
+        rawError: error
+      });
+      break;
+    }
     seenErrors.add(sig);
 
     if (isPostgrestMissingColumnError(error)) {
       const missingCol = extractMissingColumnFromPostgrestError(error);
-      if (!missingCol) break;
+      if (!missingCol) {
+        console.error(`[siteSupabase] public.${table} [${meta.code}] : ${meta.message}`, {
+          table: `public.${table}`,
+          operation: writeMode.kind,
+          code: meta.code,
+          details: meta.details,
+          hint: meta.hint,
+          rawError: error
+        });
+        break;
+      }
       failedColumn = missingCol;
+      columnErrors.push({
+        table,
+        column: missingCol,
+        code: meta.code,
+        message: meta.message,
+        ...(meta.details ? { details: meta.details } : {}),
+        ...(meta.hint ? { hint: meta.hint } : {})
+      });
+      console.warn(
+        `[siteSupabase] public.${table}.${missingCol} [${meta.code}] : ${meta.message}`,
+        {
+          table: `public.${table}`,
+          column: missingCol,
+          operation: writeMode.kind,
+          code: meta.code,
+          details: meta.details,
+          hint: meta.hint,
+          rawError: error
+        }
+      );
 
       const matchedKey = findKeyInsensitive(workingPayload, missingCol);
       if (!matchedKey || protectedSet.has(matchedKey)) {
+        console.error(
+          `[siteSupabase] public.${table}.${missingCol} [${meta.code}] (colonne protégée ou introuvable dans payload) : ${meta.message}`,
+          { rawError: error }
+        );
         break;
       }
 
@@ -663,6 +765,14 @@ export async function executeNormalizedSiteUpsert(
       continue;
     }
 
+    console.error(`[siteSupabase] public.${table} [${meta.code}] : ${meta.message}`, {
+      table: `public.${table}`,
+      operation: writeMode.kind,
+      code: meta.code,
+      details: meta.details,
+      hint: meta.hint,
+      rawError: error
+    });
     break;
   }
 
@@ -674,6 +784,8 @@ export async function executeNormalizedSiteUpsert(
     attempts,
     operation: writeMode.kind,
     table,
-    failedColumn
+    failedColumn,
+    lastErrorCode,
+    columnErrors
   };
 }
