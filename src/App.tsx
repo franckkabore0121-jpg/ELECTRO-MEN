@@ -2526,9 +2526,13 @@ export default function App() {
         if (data.customAdminUrl) {
           const normalizedPath = (window.location.pathname.replace(/\/+$/, '') || '/').toLowerCase();
           const normalizedActive = (String(data.customAdminUrl).replace(/\/+$/, '') || '/').toLowerCase();
-          if (normalizedPath !== '/' && normalizedPath !== normalizedActive) {
+          if (
+            normalizedPath !== '/' &&
+            normalizedPath !== normalizedActive &&
+            !isKnownPublicRoutePath(normalizedPath)
+          ) {
             setRetiredRouteBlocked(true);
-            setCurrentTab((prev) => (prev === 'admin' ? 'accueil' : prev));
+            setCurrentTab((prev) => (prev === 'admin' ? 'accueil' : prev), 'admin-refresh-non-active-route');
           }
         }
       } catch {
