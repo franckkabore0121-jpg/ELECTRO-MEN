@@ -24,6 +24,7 @@ import { ProductDetailModal } from './components/ProductDetailModal.tsx';
 import { WalletModal } from './components/WalletModal.tsx';
 import { SharePaymentModal } from './components/SharePaymentModal.tsx';
 import { EmailViewerModal } from './components/EmailViewerModal.tsx';
+import { CourseEnrollmentModal } from './components/CourseEnrollmentModal.tsx';
 import { BoutiquesDirectory } from './components/BoutiquesDirectory.tsx';
 import { CustomOrderRecord } from './components/CustomOrderModal.tsx';
 
@@ -44,9 +45,6 @@ const ScreenBourseIR = React.lazy(() =>
 );
 const AdminPage = React.lazy(() =>
   import('./components/AdminPage.tsx').then((m) => ({ default: m.AdminPage }))
-);
-const CourseEnrollmentModal = React.lazy(() =>
-  import('./components/CourseEnrollmentModal.tsx').then((m) => ({ default: m.CourseEnrollmentModal }))
 );
 import {
   MarketplaceBoutique,
@@ -6085,26 +6083,24 @@ export default function App() {
         }}
       />
 
-      <Suspense fallback={null}>
-        <CourseEnrollmentModal
-          isOpen={Boolean(enrollingCourse)}
-          course={enrollingCourse}
-          existingEnrollment={
-            enrollingCourse
-              ? userCourseEnrollments.find(
-                  (e) =>
-                    e.courseId === enrollingCourse.id &&
-                    (e.status === 'Confirmé' || e.status === 'En attente')
-                ) || null
-              : null
-          }
-          onClose={() => setEnrollingCourse(null)}
-          currentProfile={currentProfile}
-          walletBalance={currentWallet.balance}
-          onEnrollmentCreated={handleCourseEnrollmentCreated}
-          onRefreshEnrollments={refreshUserCourseEnrollments}
-        />
-      </Suspense>
+      <CourseEnrollmentModal
+        isOpen={Boolean(enrollingCourse)}
+        course={enrollingCourse}
+        existingEnrollment={
+          enrollingCourse
+            ? userCourseEnrollments.find(
+                (e) =>
+                  e.courseId === enrollingCourse.id &&
+                  (e.status === 'Confirmé' || e.status === 'En attente')
+              ) || null
+            : null
+        }
+        onClose={() => setEnrollingCourse(null)}
+        currentProfile={currentProfile}
+        walletBalance={currentWallet.balance}
+        onEnrollmentCreated={handleCourseEnrollmentCreated}
+        onRefreshEnrollments={refreshUserCourseEnrollments}
+      />
 
       {/* ÉCRAN DE MAINTENANCE TECHNIQUE (SI ACTIVÉ PAR L'ADMINISTRATEUR) */}
       {isMaintenanceMode && currentTab !== 'admin' && !retiredRouteBlocked && (

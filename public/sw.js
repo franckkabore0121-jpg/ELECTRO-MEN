@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'electromen-pwa-v6';
+const CACHE_VERSION = 'electromen-pwa-v7';
 const APP_SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const MEDIA_CACHE = `${CACHE_VERSION}-media`;
@@ -95,9 +95,19 @@ self.addEventListener('fetch', (event) => {
     lowerPath.endsWith('.webm') ||
     lowerPath.endsWith('.mov');
 
-  // Never cache or intercept API calls or video streams (local, /uploads/, or Supabase Storage)
+  const isViteDevAsset =
+    isSameOrigin &&
+    (url.pathname.startsWith('/node_modules/') ||
+      url.pathname.startsWith('/src/') ||
+      url.pathname.startsWith('/@vite/') ||
+      url.pathname.startsWith('/@fs/') ||
+      url.pathname.startsWith('/@id/') ||
+      url.pathname.startsWith('/@react-refresh'));
+
+  // Never cache or intercept API calls, Vite dev modules, or video streams
   if (
     isVideoAsset ||
+    isViteDevAsset ||
     (isSameOrigin && (url.pathname.startsWith('/api/') || url.pathname.startsWith('/assets/videos/')))
   ) {
     return;
@@ -133,13 +143,26 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Uploaded media (/uploads/*) & external/Supabase product images: Cache-First so images are downloaded once
+  const isSupabaseHost =
+    url.hostname.endsWith('.supabase.co') || url.hostname.endsWith('.supabase.in');
+
+  // Never cache Supabase REST/Auth/Realtime/Functions API calls
+  if (
+    isSupabaseHost &&
+    (url.pathname.startsWith('/rest/') ||
+      url.pathname.startsWith('/auth/') ||
+      url.pathname.startsWith('/realtime/') ||
+      url.pathname.startsWith('/functions/'))
+  ) {
+    return;
+  }
+
+  // Uploaded media (/uploads/*) & external/Supabase Storage public images: Cache-First so images are downloaded once
   const isExternalProductImage =
     !isSameOrigin &&
     url.protocol === 'https:' &&
     (request.destination === 'image' ||
-      url.hostname.endsWith('.supabase.co') ||
-      url.hostname.endsWith('.supabase.in'));
+      (isSupabaseHost && url.pathname.startsWith('/storage/v1/object/public/')));
 
   if ((isSameOrigin && url.pathname.startsWith('/uploads/')) || isExternalProductImage) {
     event.respondWith(
