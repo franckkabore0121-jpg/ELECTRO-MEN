@@ -7,12 +7,16 @@ export default async function handler(
   res: ServerResponse
 ) {
   if (typeof req.url === 'string') {
+    const originalUrl = req.url;
     const parsed = new URL(req.url, 'http://localhost');
     const targetPath = parsed.searchParams.get('__pathname');
     if (targetPath && targetPath.startsWith('/') && !targetPath.startsWith('//')) {
       parsed.searchParams.delete('__pathname');
       const remainingQuery = parsed.searchParams.toString();
       req.url = remainingQuery ? `${targetPath}?${remainingQuery}` : targetPath;
+      if (!targetPath.startsWith('/api/') && !targetPath.startsWith('/uploads/') && !targetPath.startsWith('/assets/')) {
+        console.info('[ROUTE-TRACE][api/index]', { originalUrl, restoredUrl: req.url });
+      }
     }
   }
 

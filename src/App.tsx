@@ -1,6 +1,7 @@
 import React, { Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Header } from './components/Header.tsx';
 import { Navigation, TabType } from './components/Navigation.tsx';
+import { isKnownPublicRoutePath, resolvePublicTabFromLocation } from './utils/publicRoute.ts';
 import { ScreenAccueil } from './components/ScreenAccueil.tsx';
 import type {
   RegisteredInvestor,
@@ -198,36 +199,64 @@ function saveCourseReceipts(receipts: CourseEnrollmentReceipt[]): void {
   }
 }
 
-const VALID_PUBLIC_TABS: ReadonlySet<TabType> = new Set<TabType>([
-  'accueil',
-  'boutiques',
-  'boutique_electronique',
-  'boutique_electrotechnique',
-  'boutique_informatique',
-  'solutions',
-  'bourse',
-  'profil',
-  'composants'
-]);
-
 export default function App() {
-  // Flagship Accueil is the default landing tab (or ?tab= deep link)
-  const [currentTab, setCurrentTab] = useState<TabType>(() => {
+  const initialPublicTabRef = useRef<TabType | null | undefined>(undefined);
+  if (initialPublicTabRef.current === undefined) {
     try {
-      const tabParam = new URLSearchParams(window.location.search).get('tab') as TabType | null;
-      if (tabParam && VALID_PUBLIC_TABS.has(tabParam)) {
-        return tabParam;
-      }
+      const resolved = resolvePublicTabFromLocation(window.location);
+      initialPublicTabRef.current = resolved;
+      console.info('[ROUTE-TRACE] init', {
+        pathname: window.location.pathname,
+        search: window.location.search,
+        hash: window.location.hash,
+        resolvedTab: resolved,
+        finalTab: resolved || 'accueil'
+      });
     } catch {
-      // ignore
+      initialPublicTabRef.current = null;
     }
-    return 'accueil';
-  });
+  }
+  const openedViaInvestmentUrlRef = useRef<boolean>(initialPublicTabRef.current === 'bourse');
+  const lastTabTraceSourceRef = useRef<string>('init');
+
+  // Flagship Accueil is the default landing tab (or /investissement, #investissement, ?tab= deep link)
+  const [currentTab, setCurrentTabState] = useState<TabType>(() => initialPublicTabRef.current || 'accueil');
+  const setCurrentTab = useCallback(
+    (next: TabType | ((prev: TabType) => TabType), source = 'manual') => {
+      lastTabTraceSourceRef.current = source;
+      setCurrentTabState((prev) => {
+        const target = typeof next === 'function' ? next(prev) : next;
+        if (target !== prev) {
+          try {
+            console.info('[ROUTE-TRACE] setCurrentTab', {
+              from: prev,
+              to: target,
+              source,
+              pathname: window.location.pathname,
+              search: window.location.search,
+              hash: window.location.hash
+            });
+          } catch {
+            // ignore
+          }
+        }
+        return target;
+      });
+    },
+    []
+  );
   const [currentAdminRole, setCurrentAdminRole] = useState<AdminRole | null>(null);
-  const [bourseSectionTrigger, setBourseSectionTrigger] = useState<{
-    section: 'operations' | 'dashboard' | 'activities' | 'messages';
-    nonce: number;
-  } | undefined>(undefined);
+  const [bourseSectionTrigger, setBourseSectionTrigger] = useState<
+    | {
+        section: 'operations' | 'dashboard' | 'activities' | 'messages';
+        nonce: number;
+      }
+    | undefined
+  >(() =>
+    initialPublicTabRef.current === 'bourse'
+      ? { section: 'operations', nonce: Date.now() }
+      : undefined
+  );
   const currentAdminRoleRef = useRef<AdminRole | null>(null);
   currentAdminRoleRef.current = currentAdminRole;
   const [currentAdminName, setCurrentAdminName] = useState<string>('');
@@ -497,6 +526,7 @@ export default function App() {
       }
       if (typeof configData.isInvestmentsOpen === 'boolean') {
         setIsInvestmentsOpen(configData.isInvestmentsOpen);
+        setInvestmentsConfigLoaded(true);
       }
       if (Array.isArray(configData.boutiques)) {
         const normalizedBoutiques = reconcileTombstones(
@@ -1613,6 +1643,13 @@ export default function App() {
         return;
       }
 
+      if (isKnownPublicRoutePath(candidatePath)) {
+        if (!cancelled) {
+          setRetiredRouteBlocked(false);
+        }
+        return;
+      }
+
       try {
         const response = await fetch(
           `/api/admin/route-status?path=${encodeURIComponent(candidatePath)}`,
@@ -1636,7 +1673,7 @@ export default function App() {
         if (response.status === 404 || response.status === 403 || data?.retired) {
           setRetiredRouteBlocked(true);
           setIsAdminAuthModalOpen(false);
-          setCurrentTab((prev) => (prev === 'admin' ? 'accueil' : prev));
+          setCurrentTab((prev) => (prev === 'admin' ? 'accueil' : prev), 'admin-route-retired');
           return;
         }
 
@@ -1644,7 +1681,7 @@ export default function App() {
         if (response.ok && data?.active) {
           setAdminCustomUrl(candidatePath);
           if (currentAdminRoleRef.current) {
-            setCurrentTab('admin');
+            setCurrentTab('admin', 'admin-route-active');
             setIsAdminAuthModalOpen(false);
           } else {
             setIsAdminAuthModalOpen(true);
@@ -1655,8 +1692,24 @@ export default function App() {
       }
     };
 
+    const syncPublicRouteFromUrl = () => {
+      try {
+        const resolved = resolvePublicTabFromLocation(window.location);
+        if (resolved) {
+          if (resolved === 'bourse') {
+            openedViaInvestmentUrlRef.current = true;
+            setBourseSectionTrigger({ section: 'operations', nonce: Date.now() });
+          }
+          setCurrentTab(resolved, 'popstate-or-hashchange');
+        }
+      } catch {
+        // ignore
+      }
+    };
+
     void checkPath();
     const handleRouteChange = () => {
+      syncPublicRouteFromUrl();
       void checkPath();
     };
     window.addEventListener('popstate', handleRouteChange);
@@ -1805,7 +1858,7 @@ export default function App() {
       case 'bourse':
         pageTitle = 'Bourse IR & Projets Industriels | Investissement Participatif - ELECTRO-MEN';
         metaDesc = 'Consultez les opérations d’investissement ELECTRO-MEN, leurs prix unitaires et quotas de parts définis individuellement.';
-        canonicalUrl = `${cleanBase}/?tab=bourse`;
+        canonicalUrl = `${cleanBase}/investissement`;
         break;
       case 'boutiques':
         pageTitle = 'Les Boutiques Spécialisées | Électronique, Électrotechnique & Informatique - ELECTRO-MEN';
@@ -2220,6 +2273,7 @@ export default function App() {
   });
 
   // Investments Availability (ouvert/fermé)
+  const [investmentsConfigLoaded, setInvestmentsConfigLoaded] = useState<boolean>(false);
   const [isInvestmentsOpen, setIsInvestmentsOpen] = useState<boolean>(() => {
     try {
       return localStorage.getItem('electromen_investments_open') !== 'false';
@@ -2267,9 +2321,31 @@ export default function App() {
 
   useEffect(() => {
     if (!areInvestmentsAvailable && currentTab === 'bourse') {
-      setCurrentTab(currentProfile ? 'profil' : 'accueil');
+      if (openedViaInvestmentUrlRef.current) {
+        console.info('[ROUTE-TRACE] keeping bourse on explicit /investissement route', {
+          isInvestmentsOpen,
+          hasExplicitlyClosedAllProjects,
+          investmentsConfigLoaded,
+          projectsCount: projects.length
+        });
+        return;
+      }
+      if (!investmentsConfigLoaded) {
+        console.info('[ROUTE-TRACE] waiting for /api/public/config before redirecting bourse');
+        return;
+      }
+      setCurrentTab(currentProfile ? 'profil' : 'accueil', 'areInvestmentsAvailable-guard');
     }
-  }, [areInvestmentsAvailable, currentTab, currentProfile]);
+  }, [
+    areInvestmentsAvailable,
+    currentTab,
+    currentProfile,
+    isInvestmentsOpen,
+    hasExplicitlyClosedAllProjects,
+    investmentsConfigLoaded,
+    projects.length,
+    setCurrentTab
+  ]);
 
   const handleToggleMaintenanceMode = async (active: boolean) => {
     const previous = isMaintenanceMode;
@@ -2435,7 +2511,7 @@ export default function App() {
           setCurrentAdminRole(null);
           setCurrentAdminName('');
           setCurrentAdminPermissions([]);
-          setCurrentTab('accueil');
+          setCurrentTab((prev) => (prev === 'admin' ? 'accueil' : prev), 'admin-session-expired');
           return;
         }
         setCurrentAdminRole(data.user.role);
@@ -5732,14 +5808,15 @@ export default function App() {
         )}
 
         {/* PAGE 3 : BOURSE IR & ACTIONNARIAT (ESPACE INVESTISSEURS) */}
-        {currentTab === 'bourse' && areInvestmentsAvailable && (
+        {currentTab === 'bourse' && (areInvestmentsAvailable || openedViaInvestmentUrlRef.current) && (
           <ScreenBourseIR
             currentProfile={currentProfile}
             isAdminAuthenticated={Boolean(currentAdminRole)}
+            allowUnauthenticatedOnRoute={openedViaInvestmentUrlRef.current}
             initialSectionRequest={bourseSectionTrigger}
             onInvestorSessionChange={setCurrentProfile}
             onOpenPdfContract={handleOpenPdfContract}
-            onGoTab={(tab) => setCurrentTab(tab)}
+            onGoTab={(tab) => setCurrentTab(tab, 'ScreenBourseIR.onGoTab')}
             onRequestSubscription={handleRequestSubscription}
             onOpenPayment={handleOpenPayment}
             onOpenWallet={(action = 'depot') => {

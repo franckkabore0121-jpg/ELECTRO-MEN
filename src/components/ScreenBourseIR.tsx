@@ -132,6 +132,7 @@ interface ScreenBourseIRProps {
     section: 'operations' | 'dashboard' | 'activities' | 'messages';
     nonce: number;
   };
+  allowUnauthenticatedOnRoute?: boolean;
 }
 
 const investorFailedLoginByEmailCache = new Map<string, number>();
@@ -154,7 +155,8 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
   projects = [],
   activities = [],
   documents = [],
-  initialSectionRequest
+  initialSectionRequest,
+  allowUnauthenticatedOnRoute = false
 }) => {
   const [isPdfRulesModalOpen, setIsPdfRulesModalOpen] = useState(false);
   const [showAccountModal, setShowAccountModal] = useState(false);
@@ -331,7 +333,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
           setActiveInvestor(data.investor);
           setIsLoggedIn(true);
           clearTemporaryResetFlowState();
-          replaceHistoryCleanAfterReset('profil');
+          replaceHistoryCleanAfterReset('bourse');
           onInvestorSessionChange?.({
             id: data.investor.id,
             name: data.investor.name,
@@ -382,12 +384,33 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
   }, [hasExistingSession, authMode, forgotStep, forgotOtp, forgotResetToken, forgotEmail]);
 
   useEffect(() => {
-    if (!authLoading && (!isLoggedIn || !activeInvestor) && hasExistingSession) {
+    if (authLoading) return;
+    console.info('[ROUTE-TRACE] ScreenBourseIR auth', {
+      authLoading,
+      isLoggedIn,
+      hasActiveInvestor: Boolean(activeInvestor),
+      hasExistingSession,
+      allowUnauthenticatedOnRoute,
+      investmentsOpen,
+      projectsCount: projects.length
+    });
+    if ((!isLoggedIn || !activeInvestor) && hasExistingSession && !allowUnauthenticatedOnRoute) {
       clearTemporaryResetFlowState();
       replaceHistoryCleanAfterReset('profil');
       onGoTab(currentProfile ? 'profil' : isAdminAuthenticated ? 'admin' : 'profil');
     }
-  }, [authLoading, isLoggedIn, activeInvestor, hasExistingSession, currentProfile, isAdminAuthenticated, onGoTab]);
+  }, [
+    authLoading,
+    isLoggedIn,
+    activeInvestor,
+    hasExistingSession,
+    allowUnauthenticatedOnRoute,
+    investmentsOpen,
+    projects.length,
+    currentProfile,
+    isAdminAuthenticated,
+    onGoTab
+  ]);
 
   useEffect(() => {
     if (forgotResendCooldown <= 0) return;
@@ -1325,7 +1348,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
               Vérification de votre session...
             </div>
           </div>
-        ) : hasExistingSession ? null : (
+        ) : hasExistingSession && !allowUnauthenticatedOnRoute ? null : (
         <div className="pt-3 sm:pt-6 pb-6 px-2 sm:px-4">
           <section className="max-w-[440px] mx-auto bg-white rounded-2xl border-2 border-amber-400/80 shadow-[0_8px_28px_rgba(15,23,42,0.07)] overflow-hidden">
             {/* Barre d'onglets en haut de la carte */}
