@@ -357,40 +357,62 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
 
   useEffect(() => {
     let isMounted = true;
-    fetch('/api/investor/me', { credentials: 'same-origin' })
-      .then(async (res) => {
-        const data = await res.json();
-        if (!isMounted) return;
-        if (res.ok && data.success && data.investor) {
-          setActiveInvestor(data.investor);
-          setIsLoggedIn(true);
-          clearTemporaryResetFlowState();
-          replaceHistoryCleanAfterReset('bourse');
-          onInvestorSessionChange?.({
-            id: data.investor.id,
-            name: data.investor.name,
-            email: data.investor.email,
-            phone: data.investor.phone,
-            isVerified: Boolean(data.investor.isVerified),
-            registeredDate: data.investor.createdAt || ''
-          });
-          rememberInvestorAccount();
-        } else {
+    const revalidateSession = (isInitial: boolean) => {
+      fetch('/api/investor/me', {
+        credentials: 'same-origin',
+        cache: 'no-store'
+      })
+        .then(async (res) => {
+          const data = await res.json();
+          if (!isMounted) return;
+          if (res.ok && data.success && data.investor) {
+            setActiveInvestor(data.investor);
+            setIsLoggedIn(true);
+            clearTemporaryResetFlowState();
+            replaceHistoryCleanAfterReset('bourse');
+            onInvestorSessionChange?.({
+              id: data.investor.id,
+              name: data.investor.name,
+              email: data.investor.email,
+              phone: data.investor.phone,
+              isVerified: Boolean(data.investor.isVerified),
+              registeredDate: data.investor.createdAt || ''
+            });
+            rememberInvestorAccount();
+          } else if (res.status === 401 || isInitial) {
+            setActiveInvestor(null);
+            setIsLoggedIn(false);
+          }
+        })
+        .catch(() => {
+          if (!isMounted || !isInitial) return;
           setActiveInvestor(null);
           setIsLoggedIn(false);
-        }
-      })
-      .catch(() => {
-        if (!isMounted) return;
-        setActiveInvestor(null);
-        setIsLoggedIn(false);
-      })
-      .finally(() => {
-        if (isMounted) setAuthLoading(false);
-      });
+        })
+        .finally(() => {
+          if (isMounted && isInitial) setAuthLoading(false);
+        });
+    };
+
+    revalidateSession(true);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        revalidateSession(false);
+      }
+    };
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        revalidateSession(false);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pageshow', handlePageShow);
 
     return () => {
       isMounted = false;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pageshow', handlePageShow);
     };
   }, []);
 
@@ -466,7 +488,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
     let isActive = true;
     setSubscriptionHistoryLoading(true);
     setSubscriptionHistoryError(null);
-    fetch('/api/investor/subscriptions', { credentials: 'same-origin' })
+    fetch('/api/investor/subscriptions', { credentials: 'same-origin', cache: 'no-store' })
       .then(async (response) => {
         const data = await response.json() as {
           success?: boolean;
@@ -486,7 +508,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
         if (isActive) setSubscriptionHistoryLoading(false);
       });
 
-    fetch('/api/investor/clause-acceptances', { credentials: 'same-origin' })
+    fetch('/api/investor/clause-acceptances', { credentials: 'same-origin', cache: 'no-store' })
       .then(async (response) => {
         if (!response.ok) return;
         const data = await response.json() as { success?: boolean; acceptances?: InvestorClauseAcceptance[] };
@@ -510,7 +532,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
       try {
         const queryId = activeInvestor.id || activeInvestor.email;
         if (!queryId) return;
-        const res = await fetch(`/api/investor/status/${encodeURIComponent(queryId)}`);
+        const res = await fetch(`/api/investor/status/${encodeURIComponent(queryId)}`, { cache: 'no-store' });
         if (res.ok && isMounted) {
           const data = await res.json();
           if (data.success && data.investor) {
@@ -522,6 +544,12 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                 prev.sharesCount !== serverInv.sharesCount ||
                 prev.totalInvested !== serverInv.totalInvested ||
                 prev.dividendsEarned !== serverInv.dividendsEarned ||
+                prev.avatarUrl !== serverInv.avatarUrl ||
+                prev.shortCode !== serverInv.shortCode ||
+                prev.whatsapp !== serverInv.whatsapp ||
+                prev.city !== serverInv.city ||
+                prev.country !== serverInv.country ||
+                JSON.stringify(prev.exitReference || null) !== JSON.stringify(serverInv.exitReference || null) ||
                 JSON.stringify(prev.shareAllocations || []) !== JSON.stringify(serverInv.shareAllocations || [])
               ) {
                 const nextInv = { ...prev, ...serverInv };
@@ -1445,7 +1473,35 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
             </div>
           </div>
         ) : hasExistingSession && !allowUnauthenticatedOnRoute ? null : (
-        <div className="pt-3 sm:pt-6 pb-8 px-2 sm:px-4">
+        <div className="pt-3 sm:pt-6 pb-8 px-2 sm:px-4 space-y-5">
+          <section className="max-w-[440px] mx-auto rounded-2xl bg-gradient-to-b from-[#FFFEFA] to-[#FAF5E6] border border-[#E6D59D] shadow-[0_8px_24px_rgba(212,175,55,0.08)] p-6 text-center space-y-3.5">
+            <h1 className="font-syne text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
+              Investir avec ELECTRO-MEN
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+              Rejoignez un espace investisseur transparent, sécurisé et suivi en direct.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                cancelPendingForgotRequest();
+                setAuthMode('register');
+                setLoginError(null);
+                setLoginSuccessBanner(null);
+                setRegError(null);
+                setRegDuplicateEmail(false);
+                setForgotError(null);
+                window.setTimeout(() => {
+                  const card = document.getElementById('investor-auth-card');
+                  card?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }, 40);
+              }}
+              className="w-full min-h-[48px] px-6 rounded-xl bg-gradient-to-r from-[#C99B23] via-[#F3D06B] to-[#D4AF37] text-[#1E1603] font-bold text-sm shadow-[0_8px_22px_rgba(212,175,55,0.34)] transition-all hover:-translate-y-0.5 hover:brightness-[1.03] active:scale-[0.985] cursor-pointer"
+            >
+              Investir
+            </button>
+          </section>
+
           <section id="investor-auth-card" className="max-w-[440px] mx-auto bg-white rounded-2xl border-2 border-amber-400/80 shadow-[0_8px_28px_rgba(15,23,42,0.07)] overflow-hidden">
             {/* Barre d'onglets en haut de la carte */}
             <div
@@ -2057,14 +2113,23 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
             };
           });
 
+          const hasActiveOpenOp =
+            Boolean(investmentsOpen) &&
+            signatureOperations.some(
+              (op) =>
+                op.offerStatus === 'Ouvert' &&
+                op.sharePrice > 0 &&
+                Math.max(0, op.availableShares - op.subscribedShares) > 0
+            );
+
           const needsOnboardingClause =
+            hasActiveOpenOp &&
             Number(activeInvestor.sharesCount || 0) === 0 &&
-            signatureOperations.length > 0 &&
             !signatureOperations.some((op) => Boolean(op.clauseAcceptedAt));
 
           const resolvedInitialTab: InvestorSpaceTab =
             initialSectionRequest?.section === 'dashboard'
-              ? 'profile'
+              ? 'account'
               : needsOnboardingClause
               ? 'buy_shares'
               : 'profile';
@@ -2212,7 +2277,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                     ok: true,
                     referenceCode: result.referenceCode || result.exitReference.referenceCode,
                     exitReference: result.exitReference,
-                    message: result.message || 'Référence de sortie enregistrée.'
+                    message: result.message || 'Coordonnées de réception enregistrées.'
                   };
                 })
               }
@@ -2449,16 +2514,10 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                   <span className="text-slate-800">{activeInvestor.email}</span>
                 </div>
                 {hasActiveInvestment ? (
-                  <>
-                    <div className="flex justify-between items-center py-1.5 border-b border-slate-100">
-                      <span className="text-slate-500">Parts Détenues :</span>
-                      <span className="font-bold text-emerald-700">{activeInvestor.sharesCount} part(s)</span>
-                    </div>
-                    <div className="flex justify-between items-center py-1.5">
-                      <span className="text-slate-500">Total Investi Validé :</span>
-                      <span className="font-extrabold text-slate-900 tabular-nums">{Number(activeInvestor?.totalInvested || 0).toLocaleString('fr-FR')} FCFA</span>
-                    </div>
-                  </>
+                  <div className="flex justify-between items-center py-1.5">
+                    <span className="text-slate-500">Total Investi Validé :</span>
+                    <span className="font-extrabold text-slate-900 tabular-nums">{Number(activeInvestor?.totalInvested || 0).toLocaleString('fr-FR')} FCFA</span>
+                  </div>
                 ) : (
                   <div className="flex justify-between items-center py-1.5 text-amber-800">
                     <span>Statut financier :</span>

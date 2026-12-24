@@ -1,5 +1,6 @@
 export type InvestorSpaceTab =
   | 'profile'
+  | 'account'
   | 'contact'
   | 'password'
   | 'exit_reference'

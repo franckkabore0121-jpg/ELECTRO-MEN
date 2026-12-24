@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'electromen-pwa-v10';
+const CACHE_VERSION = 'electromen-pwa-v11';
 const APP_SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const MEDIA_CACHE = `${CACHE_VERSION}-media`;
