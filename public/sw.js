@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'electromen-pwa-v9';
+const CACHE_VERSION = 'electromen-pwa-v10';
 const APP_SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const MEDIA_CACHE = `${CACHE_VERSION}-media`;
@@ -36,18 +36,6 @@ const APP_SHELL_URLS = [
   '/assets/aistudio/Image_1_397aca35.jpeg'
 ];
 
-const { request } = event;
-  if (shouldBypassCache(request)) return;
-
-  if (request.mode === 'navigate') {
-    event.respondWith(
-      fetch(request).catch(async () => {
-        const shellCache = await caches.open(APP_SHELL_CACHE);
-        return (await shellCache.match('/index.html')) || (await shellCache.match('/'));
-      })
-    );
-    return;
-  }
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(APP_SHELL_CACHE).then(async (cache) => {
@@ -98,17 +86,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
   
-if (shouldBypassCache(request)) {
-    return;
-  }
-
-  if (request.mode === 'navigate') {
-    event.respondWith(
-      fetch(request).catch(async () => {
-        const shellCache = await caches.open(APP_SHELL_CACHE);
-        return (await shellCache.match('/index.html')) || (await shellCache.match('/'));
-      })
-    );
+  if (shouldBypassCache(request)) {
     return;
   }
   // Only handle http/https
