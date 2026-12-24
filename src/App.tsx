@@ -5835,6 +5835,10 @@ export default function App() {
             projects={Array.isArray(projects) ? projects : []}
             activities={Array.isArray(investorActivities) ? investorActivities : []}
             documents={Array.isArray(investorDocuments) ? investorDocuments : []}
+            walletBalance={Number(currentWallet?.balance || 0)}
+            availableWithdrawalBalance={Number(
+              currentWallet?.availableWithdrawalBalance ?? currentWallet?.balance ?? 0
+            )}
           />
         )}
 

@@ -133,6 +133,8 @@ interface ScreenBourseIRProps {
     nonce: number;
   };
   allowUnauthenticatedOnRoute?: boolean;
+  walletBalance?: number;
+  availableWithdrawalBalance?: number;
 }
 
 const investorFailedLoginByEmailCache = new Map<string, number>();
@@ -156,7 +158,9 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
   activities = [],
   documents = [],
   initialSectionRequest,
-  allowUnauthenticatedOnRoute = false
+  allowUnauthenticatedOnRoute = false,
+  walletBalance = 0,
+  availableWithdrawalBalance
 }) => {
   const [isPdfRulesModalOpen, setIsPdfRulesModalOpen] = useState(false);
   const [showAccountModal, setShowAccountModal] = useState(false);
@@ -616,6 +620,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
       };
       setActiveInvestor(investor);
       setIsLoggedIn(true);
+      setActiveSection('dashboard');
       setAuthMode('login');
       onInvestorSessionChange?.({
         id: investor.id,
@@ -1347,10 +1352,50 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
     };
   }, [activeInvestor, projects]);
 
+  const pendingSubscriptions = React.useMemo(
+    () =>
+      subscriptionHistory.filter(
+        (sub) => sub.status !== 'paid_and_issued' && sub.status !== 'rejected'
+      ),
+    [subscriptionHistory]
+  );
+
+  const pendingSharesCount = React.useMemo(
+    () => pendingSubscriptions.reduce((sum, sub) => sum + Math.max(0, Number(sub.shares || 0)), 0),
+    [pendingSubscriptions]
+  );
+
+  const pendingAmountTotal = React.useMemo(
+    () => pendingSubscriptions.reduce((sum, sub) => sum + Math.max(0, Number(sub.totalAmount || 0)), 0),
+    [pendingSubscriptions]
+  );
+
   const hasActiveInvestment =
     dashboardStats.totalInvested > 0 ||
     dashboardStats.sharesCount > 0 ||
     subscriptionHistory.some((sub) => sub.status === 'paid_and_issued');
+
+  const hasAnyPortfolioActivity = hasActiveInvestment || pendingSubscriptions.length > 0;
+
+  const availableBalanceDisplay = Number(
+    typeof availableWithdrawalBalance === 'number' && Number.isFinite(availableWithdrawalBalance)
+      ? availableWithdrawalBalance
+      : walletBalance || 0
+  );
+
+  const upcomingDividendHint = React.useMemo(() => {
+    const matchedIds = new Set<string>([
+      ...dashboardStats.enrichedAllocations.map((a) => a.operationId).filter(Boolean),
+      ...pendingSubscriptions.map((s) => s.operationId || '').filter(Boolean)
+    ]);
+    for (const op of operationsList) {
+      if (matchedIds.has(op.id)) {
+        const label = [op.yieldAnnual, op.distribution].filter(Boolean).join(' · ');
+        if (label) return label;
+      }
+    }
+    return 'Selon résultats du cycle';
+  }, [dashboardStats.enrichedAllocations, pendingSubscriptions, operationsList]);
 
   return (
     <div
@@ -1372,160 +1417,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
             </div>
           </div>
         ) : hasExistingSession && !allowUnauthenticatedOnRoute ? null : (
-        <div className="pt-3 sm:pt-6 pb-8 px-2 sm:px-4 space-y-5">
-          {selectedOp && (() => {
-            const previewContact = getSectorContact(selectedOp.category, selectedOp.sector);
-            const isPreviewClosed = selectedOp.offerStatus === 'Fermé';
-            const isPreviewSuspended = selectedOp.offerStatus === 'Suspendu';
-            const statusText = isPreviewClosed ? 'Clôturé' : isPreviewSuspended ? 'Suspendu' : 'Ouvert';
-            const statusClass = isPreviewClosed
-              ? 'text-slate-600'
-              : isPreviewSuspended
-              ? 'text-amber-700'
-              : 'text-emerald-700';
-            const previewMinTicket =
-              selectedOp.sharePrice > 0 ? selectedOp.sharePrice * (selectedOp.minShares || 1) : 0;
-            const previewRule = [selectedOp.yieldAnnual, selectedOp.distribution]
-              .filter(Boolean)
-              .join(' · ');
-
-            return (
-              <section className="max-w-[440px] mx-auto bg-white rounded-2xl border border-slate-200 shadow-[0_4px_20px_rgba(15,23,42,0.05)] p-5 space-y-4">
-                {operationsList.length > 1 && (
-                  <div className="flex gap-1.5 overflow-x-auto pb-1">
-                    {operationsList.map((op) => {
-                      const active = op.id === selectedOp.id;
-                      return (
-                        <button
-                          key={op.id}
-                          type="button"
-                          onClick={() => {
-                            setSelectedOperationId(op.id);
-                            if (op.offers?.[0]?.id) setSelectedOfferId(op.offers[0].id);
-                          }}
-                          className={`min-h-[38px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-slate-900 text-white'
-                              : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                          }`}
-                        >
-                          {op.title}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="text-slate-500 font-medium">{selectedOp.sector || selectedOp.category}</span>
-                    <span className={`font-semibold ${statusClass}`}>{statusText}</span>
-                  </div>
-                  <h1 className="font-syne text-lg font-extrabold text-slate-900 leading-snug">
-                    {selectedOp.title}
-                  </h1>
-                </div>
-
-                {/* 4 chiffres clés essentiels */}
-                <div className="grid grid-cols-2 gap-3 pt-1">
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
-                    <span className="block text-[11px] font-medium text-slate-500">Objectif</span>
-                    <span className="block mt-0.5 text-sm font-bold text-slate-900 tabular-nums">
-                      {selectedOp.targetAmount > 0
-                        ? `${selectedOp.targetAmount.toLocaleString('fr-FR')} FCFA`
-                        : 'Non précisé'}
-                    </span>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-[11px] font-medium text-slate-500">Collecté</span>
-                      <span className="text-[11px] font-bold text-[#9a720e] tabular-nums">
-                        {selectedOp.percent}%
-                      </span>
-                    </div>
-                    <span className="block mt-0.5 text-sm font-bold text-slate-900 tabular-nums">
-                      {selectedOp.collectedAmount.toLocaleString('fr-FR')} FCFA
-                    </span>
-                    <div className="mt-2 h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
-                      <div
-                        className="h-full rounded-full bg-[#b8860b] transition-all duration-300"
-                        style={{ width: `${selectedOp.percent}%` }}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
-                    <span className="block text-[11px] font-medium text-slate-500">Ticket minimum</span>
-                    <span className="block mt-0.5 text-sm font-bold text-slate-900 tabular-nums">
-                      {previewMinTicket > 0
-                        ? `${previewMinTicket.toLocaleString('fr-FR')} FCFA`
-                        : 'Sur demande'}
-                    </span>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
-                    <span className="block text-[11px] font-medium text-slate-500">Durée</span>
-                    <span className="block mt-0.5 text-sm font-bold text-slate-900">
-                      {selectedOp.duration || 'Non précisée'}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Rendement / règle simple + mention de risque courte */}
-                <div className="pt-2 border-t border-slate-100 space-y-1.5 text-xs text-slate-700 leading-relaxed">
-                  <p>
-                    <strong className="text-slate-900">Règle simple :</strong>{' '}
-                    {previewRule || 'Répartition proportionnelle aux parts détenues selon les conditions de l’opération.'}
-                  </p>
-                  <p className="text-[11px] text-slate-500">
-                    {selectedOp.risk
-                      ? `Risque : ${selectedOp.risk}. `
-                      : ''}
-                    Tout investissement comporte un risque de perte partielle ou totale.
-                  </p>
-                </div>
-
-                {/* Confiance / contact direct */}
-                <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-3 text-xs">
-                  <div className="min-w-0">
-                    <span className="block text-[11px] text-slate-500">Contact direct ({previewContact.name})</span>
-                    <span className="font-semibold text-slate-900 tabular-nums">{previewContact.display}</span>
-                  </div>
-                  <a
-                    href={`https://wa.me/${previewContact.raw}?text=${encodeURIComponent(
-                      `Bonjour ELECTRO-MEN (${previewContact.name}), je souhaite des informations sur "${selectedOp.title}".`
-                    )}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="min-h-[40px] px-3 rounded-lg bg-[#25D366] hover:bg-[#20ba59] text-white font-semibold text-xs inline-flex items-center gap-1.5 shrink-0 transition-colors"
-                  >
-                    <span className="material-symbols-outlined text-base">chat</span>
-                    <span>WhatsApp</span>
-                  </a>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    cancelPendingForgotRequest();
-                    setAuthMode('register');
-                    setLoginError(null);
-                    setRegError(null);
-                    setForgotError(null);
-                    document.getElementById('investor-auth-card')?.scrollIntoView({
-                      behavior: 'smooth',
-                      block: 'center'
-                    });
-                  }}
-                  className="w-full min-h-[46px] px-4 rounded-lg btn-gold-prestige font-semibold text-sm cursor-pointer flex items-center justify-center gap-2 active:scale-[0.99]"
-                >
-                  <span>Créer un compte et investir</span>
-                </button>
-              </section>
-            );
-          })()}
-
+        <div className="pt-3 sm:pt-6 pb-8 px-2 sm:px-4">
           <section id="investor-auth-card" className="max-w-[440px] mx-auto bg-white rounded-2xl border-2 border-amber-400/80 shadow-[0_8px_28px_rgba(15,23,42,0.07)] overflow-hidden">
             {/* Barre d'onglets en haut de la carte */}
             <div
@@ -2461,21 +2353,30 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                               </div>
 
                               {subSuccess && (
-                                <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-950 text-xs space-y-2.5">
-                                  <p className="font-medium">
+                                <div className="p-4 bg-emerald-50/90 border border-emerald-200 rounded-xl text-emerald-950 text-xs space-y-3">
+                                  <p className="font-medium leading-relaxed">
                                     Demande <strong>{subSuccess}</strong> enregistrée ({selectedShares} part{selectedShares > 1 ? 's' : ''} · {(selectedShares * selectedSharePrice).toLocaleString('fr-FR')} FCFA).
                                   </p>
-                                  <a
-                                    href={`https://wa.me/${sectorContact.raw}?text=${encodeURIComponent(
-                                      `Bonjour ELECTRO-MEN, j'ai enregistré ma demande de souscription ${subSuccess} pour ${selectedShares} parts (${(selectedShares * selectedSharePrice).toLocaleString('fr-FR')} FCFA) à l'opération "${selectedOp.title}".`
-                                    )}`}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="min-h-[42px] px-3.5 rounded-xl bg-[#25D366] text-white font-semibold text-xs inline-flex items-center gap-1.5"
-                                  >
-                                    <span className="material-symbols-outlined text-base">chat</span>
-                                    <span>Finaliser sur WhatsApp</span>
-                                  </a>
+                                  <div className="flex flex-wrap gap-2">
+                                    <a
+                                      href={`https://wa.me/${sectorContact.raw}?text=${encodeURIComponent(
+                                        `Bonjour ELECTRO-MEN, j'ai enregistré ma demande de souscription ${subSuccess} pour ${selectedShares} parts (${(selectedShares * selectedSharePrice).toLocaleString('fr-FR')} FCFA) à l'opération "${selectedOp.title}".`
+                                      )}`}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="min-h-[42px] px-3.5 rounded-xl bg-[#25D366] text-white font-semibold text-xs inline-flex items-center gap-1.5"
+                                    >
+                                      <span className="material-symbols-outlined text-base">chat</span>
+                                      <span>Finaliser sur WhatsApp</span>
+                                    </a>
+                                    <button
+                                      type="button"
+                                      onClick={() => setActiveSection('dashboard')}
+                                      className="min-h-[42px] px-3.5 rounded-xl bg-white border border-emerald-300 text-emerald-900 font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer hover:bg-emerald-50"
+                                    >
+                                      <span>Voir mon portefeuille</span>
+                                    </button>
+                                  </div>
                                 </div>
                               )}
 
@@ -2517,52 +2418,160 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
           )}
 
           {/* =========================================================================
-              CONTENU 2 : MON SUIVI — MINIMALISTE
+              CONTENU 2 : MON SUIVI — COMPTE, ÉTAT VIDE & PORTEFEUILLE LUMINEUX
               ========================================================================= */}
           {activeSection === 'dashboard' && (
             <div className="space-y-4 animate-fadeIn">
-              {!hasActiveInvestment ? (
-                <div className="p-7 rounded-2xl bg-white border border-slate-200 text-center space-y-3">
-                  <h3 className="font-syne text-base font-bold text-slate-900">
-                    Aucune opération active
-                  </h3>
-                  <p className="text-xs text-slate-500 max-w-sm mx-auto leading-relaxed">
-                    Vos montants investis et vos souscriptions apparaîtront ici dès votre première participation.
-                  </p>
-                  {hasOpenOffers && (
+              {/* Informations du compte investisseur */}
+              <section className="p-5 rounded-2xl bg-white border border-[#E6DEC8] shadow-[0_4px_20px_rgba(17,18,21,0.04)] space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#9A6F07]">
+                      Mon compte investisseur
+                    </span>
+                    <h3 className="font-syne text-base sm:text-lg font-extrabold text-slate-900 mt-0.5">
+                      {activeInvestor?.name || 'Investisseur'}
+                    </h3>
+                  </div>
+                  <span
+                    className={`text-[11px] font-semibold px-2.5 py-1 rounded-lg border shrink-0 ${
+                      activeInvestor?.status === 'approuve'
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                        : 'bg-[#FBF8F0] text-[#8A6D22] border-[#E6DEC8]'
+                    }`}
+                  >
+                    {activeInvestor?.status === 'approuve'
+                      ? 'Compte validé'
+                      : activeInvestor?.status === 'en_attente'
+                      ? 'En attente de validation'
+                      : activeInvestor?.status || 'En attente'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-[#F0ECE2] text-xs">
+                  <div className="space-y-0.5 min-w-0">
+                    <span className="block text-[11px] text-slate-500">E-mail</span>
+                    <span className="block font-semibold text-slate-900 truncate">
+                      {activeInvestor?.email || 'Non renseigné'}
+                    </span>
+                  </div>
+                  <div className="space-y-0.5">
+                    <span className="block text-[11px] text-slate-500">Téléphone</span>
+                    <span className="block font-semibold text-slate-900 tabular-nums">
+                      {activeInvestor?.phone || 'Non renseigné'}
+                    </span>
+                  </div>
+                  <div className="space-y-0.5">
+                    <span className="block text-[11px] text-slate-500">Inscription</span>
+                    <span className="block font-semibold text-slate-900 tabular-nums">
+                      {activeInvestor?.createdAt || '—'}
+                    </span>
+                  </div>
+                </div>
+              </section>
+
+              {!hasAnyPortfolioActivity ? (
+                /* État vide clair, soigné et élégant */
+                <section className="p-8 sm:p-10 rounded-2xl bg-white border border-[#E6DEC8] shadow-[0_6px_26px_rgba(17,18,21,0.04)] text-center space-y-4">
+                  <div className="w-12 h-12 mx-auto rounded-2xl bg-[#FBF8F0] border border-[#E6DEC8] flex items-center justify-center text-[#9A6F07]">
+                    <span className="material-symbols-outlined text-2xl">account_balance_wallet</span>
+                  </div>
+                  <div className="space-y-1.5 max-w-sm mx-auto">
+                    <h3 className="font-syne text-base sm:text-lg font-bold text-slate-900">
+                      Aucun investissement pour le moment
+                    </h3>
+                    <p className="text-xs sm:text-sm text-slate-500 leading-relaxed">
+                      Votre compte est prêt. Dès qu’une opération active est ouverte, vous pourrez consulter la clause et investir en quelques instants.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                    {hasOpenOffers && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection('operations')}
+                        className="min-h-[44px] px-5 rounded-xl btn-gold-prestige font-semibold text-xs cursor-pointer"
+                      >
+                        Investir
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => setActiveSection('operations')}
-                      className="min-h-[44px] px-5 rounded-xl btn-gold-prestige font-semibold text-xs cursor-pointer"
+                      onClick={() => onOpenWallet('depot')}
+                      className="min-h-[44px] px-5 rounded-xl bg-white hover:bg-[#FBF8F0] border border-[#D4AF37]/50 text-[#7A5908] font-semibold text-xs cursor-pointer transition-colors"
                     >
-                      Voir les opérations
+                      Solde disponible : {availableBalanceDisplay.toLocaleString('fr-FR')} FCFA
                     </button>
-                  )}
-                </div>
+                  </div>
+                </section>
               ) : (
+                /* Portefeuille sobre, clair et haut de gamme */
                 <>
-                  {/* 2 chiffres essentiels */}
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="p-4 rounded-2xl bg-white border border-slate-200 space-y-1">
-                      <span className="block text-[11px] font-medium text-slate-500">Capital investi</span>
-                      <span className="block font-syne text-lg sm:text-xl font-extrabold text-slate-900 tabular-nums">
-                        {dashboardStats.totalInvested.toLocaleString('fr-FR')} <span className="text-xs font-medium text-slate-500">FCFA</span>
+                  <section className="grid grid-cols-2 gap-3">
+                    <div className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E6DEC8] shadow-[0_4px_18px_rgba(17,18,21,0.03)] space-y-1">
+                      <span className="block text-[11px] font-medium text-slate-500">
+                        Parts achetées
+                      </span>
+                      <span className="block font-syne text-xl sm:text-2xl font-extrabold text-slate-900 tabular-nums">
+                        {dashboardStats.sharesCount}
+                      </span>
+                      <span className="block text-[11px] text-[#8A6D22] tabular-nums">
+                        {pendingSharesCount > 0
+                          ? `+ ${pendingSharesCount} en attente`
+                          : dashboardStats.globalOwnershipPct !== null
+                          ? `${dashboardStats.globalOwnershipPct.toFixed(1)}% du pool`
+                          : 'Parts confirmées'}
+                      </span>
+                    </div>
+
+                    <div className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E6DEC8] shadow-[0_4px_18px_rgba(17,18,21,0.03)] space-y-1">
+                      <span className="block text-[11px] font-medium text-slate-500">
+                        Montant engagé
+                      </span>
+                      <span className="block font-syne text-lg sm:text-2xl font-extrabold text-slate-900 tabular-nums leading-tight">
+                        {(dashboardStats.totalInvested > 0
+                          ? dashboardStats.totalInvested
+                          : pendingAmountTotal
+                        ).toLocaleString('fr-FR')}{' '}
+                        <span className="text-xs font-medium text-slate-500">FCFA</span>
                       </span>
                       <span className="block text-[11px] text-slate-500 tabular-nums">
-                        {dashboardStats.sharesCount} part{dashboardStats.sharesCount > 1 ? 's' : ''}
+                        {dashboardStats.totalInvested > 0 && pendingAmountTotal > 0
+                          ? `+ ${pendingAmountTotal.toLocaleString('fr-FR')} F en attente`
+                          : dashboardStats.totalInvested > 0
+                          ? 'Capital confirmé'
+                          : 'Souscription en cours'}
                       </span>
                     </div>
 
-                    <div className="p-4 rounded-2xl bg-white border border-slate-200 space-y-1">
-                      <span className="block text-[11px] font-medium text-slate-500">Dividendes perçus</span>
-                      <span className="block font-syne text-lg sm:text-xl font-extrabold text-emerald-700 tabular-nums">
-                        +{dashboardStats.dividendsEarned.toLocaleString('fr-FR')} <span className="text-xs font-medium text-slate-500">FCFA</span>
+                    <div className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E6DEC8] shadow-[0_4px_18px_rgba(17,18,21,0.03)] space-y-1">
+                      <span className="block text-[11px] font-medium text-slate-500">
+                        Solde disponible
+                      </span>
+                      <span className="block font-syne text-lg sm:text-2xl font-extrabold text-slate-900 tabular-nums leading-tight">
+                        {availableBalanceDisplay.toLocaleString('fr-FR')}{' '}
+                        <span className="text-xs font-medium text-slate-500">FCFA</span>
+                      </span>
+                      <span className="block text-[11px] text-slate-500">
+                        Portefeuille liquide
                       </span>
                     </div>
-                  </div>
 
-                  {/* Actions portefeuille essentielles */}
-                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="p-4 sm:p-5 rounded-2xl bg-[#FBF8F0] border border-[#D4AF37]/45 shadow-[0_4px_18px_rgba(184,134,11,0.06)] space-y-1">
+                      <span className="block text-[11px] font-medium text-[#7A5908]">
+                        Dividendes perçus
+                      </span>
+                      <span className="block font-syne text-lg sm:text-2xl font-extrabold text-emerald-700 tabular-nums leading-tight">
+                        +{dashboardStats.dividendsEarned.toLocaleString('fr-FR')}{' '}
+                        <span className="text-xs font-medium text-slate-600">FCFA</span>
+                      </span>
+                      <span className="block text-[11px] text-[#7A5908] line-clamp-1">
+                        À venir : {upcomingDividendHint}
+                      </span>
+                    </div>
+                  </section>
+
+                  {/* Actions portefeuille */}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                     <button
                       type="button"
                       onClick={() => onOpenWallet('depot')}
@@ -2577,63 +2586,110 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                     >
                       Retirer
                     </button>
+                    {hasOpenOffers && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection('operations')}
+                        className="col-span-2 sm:col-span-1 min-h-[44px] px-3 rounded-xl bg-white hover:bg-[#FBF8F0] border border-[#D4AF37]/50 text-[#7A5908] font-semibold text-xs cursor-pointer transition-colors"
+                      >
+                        Nouvelle opération
+                      </button>
+                    )}
                   </div>
 
-                  {/* Suivi minimal des souscriptions */}
-                  <section className="p-4 rounded-2xl bg-white border border-slate-200 space-y-3">
+                  {/* Détail et statut des opérations */}
+                  <section className="p-5 rounded-2xl bg-white border border-[#E6DEC8] shadow-[0_4px_20px_rgba(17,18,21,0.03)] space-y-3">
                     <div className="flex items-center justify-between gap-2">
-                      <h3 className="font-syne text-sm font-bold text-slate-900">Mes opérations</h3>
-                      <span className="text-[11px] text-slate-500 tabular-nums">
-                        {subscriptionHistory.length}
+                      <h3 className="font-syne text-sm font-bold text-slate-900">
+                        Récapitulatif de mes opérations
+                      </h3>
+                      <span className="text-[11px] font-medium text-[#8A6D22] tabular-nums">
+                        {subscriptionHistory.length || dashboardStats.enrichedAllocations.length} ligne{(subscriptionHistory.length || dashboardStats.enrichedAllocations.length) > 1 ? 's' : ''}
                       </span>
                     </div>
                     {subscriptionHistoryLoading ? (
                       <p className="text-xs text-slate-500">Chargement…</p>
                     ) : subscriptionHistoryError ? (
-                      <p role="alert" className="text-xs font-semibold text-red-700">{subscriptionHistoryError}</p>
-                    ) : subscriptionHistory.length === 0 ? (
-                      <p className="text-xs text-slate-500">Aucune souscription enregistrée.</p>
-                    ) : (
-                      <ul className="divide-y divide-slate-100">
-                        {subscriptionHistory.map((subscription) => (
-                          <li key={subscription.id} className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
-                            <div className="min-w-0">
-                              <p className="text-xs font-bold text-slate-900 truncate">
-                                {subscription.operationTitle || subscription.offerTitle || 'Souscription'}
+                      <p role="alert" className="text-xs font-semibold text-red-700">
+                        {subscriptionHistoryError}
+                      </p>
+                    ) : subscriptionHistory.length > 0 ? (
+                      <ul className="divide-y divide-[#F0ECE2]">
+                        {subscriptionHistory.map((subscription) => {
+                          const statusMeta =
+                            subscription.status === 'paid_and_issued'
+                              ? { label: 'Validée · Parts attribuées', cls: 'text-emerald-700' }
+                              : subscription.status === 'approved_pending_payment'
+                              ? { label: 'À régler', cls: 'text-[#9A6F07]' }
+                              : subscription.status === 'rejected'
+                              ? { label: 'Refusée', cls: 'text-red-700' }
+                              : { label: 'En attente de validation', cls: 'text-[#9A6F07]' };
+
+                          return (
+                            <li
+                              key={subscription.id}
+                              className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
+                            >
+                              <div className="min-w-0 space-y-0.5">
+                                <p className="text-xs sm:text-[13px] font-bold text-slate-900 truncate">
+                                  {subscription.operationTitle || subscription.offerTitle || 'Souscription'}
+                                </p>
+                                <p className="text-[11px] text-slate-500 tabular-nums">
+                                  {subscription.shares} part{subscription.shares > 1 ? 's' : ''} · {subscription.requestedAt}
+                                </p>
+                              </div>
+                              <div className="text-right shrink-0 space-y-0.5">
+                                <p className="text-xs sm:text-[13px] font-bold text-slate-900 tabular-nums">
+                                  {(subscription.totalAmount || 0).toLocaleString('fr-FR')} FCFA
+                                </p>
+                                <p className={`text-[11px] font-semibold ${statusMeta.cls}`}>
+                                  {statusMeta.label}
+                                </p>
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    ) : dashboardStats.enrichedAllocations.length > 0 ? (
+                      <ul className="divide-y divide-[#F0ECE2]">
+                        {dashboardStats.enrichedAllocations.map((alloc) => (
+                          <li
+                            key={alloc.id}
+                            className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
+                          >
+                            <div className="min-w-0 space-y-0.5">
+                              <p className="text-xs sm:text-[13px] font-bold text-slate-900 truncate">
+                                {alloc.operationTitle}
                               </p>
                               <p className="text-[11px] text-slate-500 tabular-nums">
-                                {subscription.shares} part{subscription.shares > 1 ? 's' : ''} · {subscription.requestedAt}
+                                {alloc.shares} part{alloc.shares > 1 ? 's' : ''} · {alloc.sector}
                               </p>
                             </div>
-                            <div className="text-right shrink-0">
-                              <p className="text-xs font-bold text-slate-900 tabular-nums">
-                                {(subscription.totalAmount || 0).toLocaleString('fr-FR')} FCFA
+                            <div className="text-right shrink-0 space-y-0.5">
+                              <p className="text-xs sm:text-[13px] font-bold text-slate-900 tabular-nums">
+                                {(alloc.amount || 0).toLocaleString('fr-FR')} FCFA
                               </p>
-                              <p className="text-[11px] text-amber-800 font-medium">
-                                {subscription.status === 'paid_and_issued'
-                                  ? 'Validée'
-                                  : subscription.status === 'approved_pending_payment'
-                                  ? 'À régler'
-                                  : subscription.status === 'rejected'
-                                  ? 'Refusée'
-                                  : 'En attente'}
+                              <p className="text-[11px] font-semibold text-emerald-700">
+                                Validée · Parts attribuées
                               </p>
                             </div>
                           </li>
                         ))}
                       </ul>
+                    ) : (
+                      <p className="text-xs text-slate-500">Aucune opération détaillée disponible.</p>
                     )}
                   </section>
                 </>
               )}
 
               {/* Paramètres de sécurité repliés */}
-              <details className="rounded-2xl bg-white border border-slate-200">
+              <details className="rounded-2xl bg-white border border-[#E6DEC8]">
                 <summary className="min-h-[48px] px-4 flex items-center justify-between text-xs font-semibold text-slate-700 cursor-pointer select-none">
                   <span>Sécurité du compte (mot de passe)</span>
                   <span className="material-symbols-outlined text-base text-slate-400">expand_more</span>
                 </summary>
-                <form onSubmit={handleChangePassword} className="px-4 pb-4 pt-2 border-t border-slate-100 space-y-3">
+                <form onSubmit={handleChangePassword} className="px-4 pb-4 pt-2 border-t border-[#F0ECE2] space-y-3">
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
                     <InvestorPasswordInput
                       id="investor-current-password"
