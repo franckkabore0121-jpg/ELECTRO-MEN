@@ -31,6 +31,16 @@ import {
 import { downloadClausePdf } from '../utils/clausePdf.ts';
 import { InvestorPasswordInput } from './InvestorPasswordInput.tsx';
 import { CustomOrderModal } from './CustomOrderModal.tsx';
+import { InvestorSignatureSpace } from './investor/InvestorSignatureSpace.tsx';
+import type {
+  InvestorContactPayload,
+  InvestorExitReferencePayload,
+  InvestorOperationSummary,
+  InvestorPasswordChangePayload,
+  InvestorSharePurchasePayload,
+  InvestorSpaceTab,
+  InvestorSubscriptionEntry
+} from './investor/types.ts';
 
 export type InvestorStatus = 'demande_non_soumise' | 'en_attente' | 'approuve' | 'refuse' | 'suspendu' | 'bloque';
 
@@ -135,6 +145,10 @@ interface ScreenBourseIRProps {
   allowUnauthenticatedOnRoute?: boolean;
   walletBalance?: number;
   availableWithdrawalBalance?: number;
+  onSaveContact?: (payload: InvestorContactPayload) => Promise<{ ok: boolean; error?: string; message?: string }>;
+  onSubmitExitReference?: (
+    payload: InvestorExitReferencePayload
+  ) => Promise<{ ok: boolean; referenceCode?: string; error?: string; message?: string }>;
 }
 
 const investorFailedLoginByEmailCache = new Map<string, number>();
@@ -160,7 +174,9 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
   initialSectionRequest,
   allowUnauthenticatedOnRoute = false,
   walletBalance = 0,
-  availableWithdrawalBalance
+  availableWithdrawalBalance,
+  onSaveContact,
+  onSubmitExitReference
 }) => {
   const [isPdfRulesModalOpen, setIsPdfRulesModalOpen] = useState(false);
   const [showAccountModal, setShowAccountModal] = useState(false);
@@ -1401,7 +1417,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
     <div
       className={
         isLoggedIn && activeInvestor
-          ? 'space-y-6 pb-12 animate-fadeIn text-[#0f172a] bg-white'
+          ? 'pb-12 pt-2 px-1 sm:px-2 animate-fadeIn'
           : 'pb-12 animate-fadeIn text-[#0f172a]'
       }
     >
@@ -1997,1081 +2013,233 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
         </div>
         )
       ) : (
-        /* =========================================================================
-            SI CONNECTÉ : VUE ALLÉGÉE (2 ONGLETS : OPÉRATIONS & MON SUIVI)
-            ========================================================================= */
-        <div className="space-y-5">
-          {/* En-tête épuré */}
-          <div className="flex items-center justify-between gap-3 px-1">
-            <div>
-              <h2 className="font-syne text-lg sm:text-xl font-extrabold text-slate-900 leading-tight">
-                Espace Investissement
-              </h2>
-              <p className="text-xs text-slate-500">{activeInvestor?.name}</p>
-            </div>
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="min-h-[44px] px-3.5 rounded-xl bg-slate-100 hover:bg-red-50 text-slate-700 hover:text-red-700 border border-slate-200 hover:border-red-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
-            >
-              <span className="material-symbols-outlined text-base">logout</span>
-              <span>Déconnexion</span>
-            </button>
-          </div>
+        (() => {
+          const signatureOperations: InvestorOperationSummary[] = operationsList.map((op) => {
+            const firstOffer = op.offers?.[0];
+            const contact = getSectorContact(op.category, op.sector);
+            const acceptance = getAcceptanceForOperation(op);
+            return {
+              id: op.id,
+              title: op.title,
+              category: op.category,
+              sector: op.sector,
+              offerId: firstOffer?.id || `off-${op.id}-std`,
+              offerTitle: firstOffer?.title || `Offre Principale - ${op.title}`,
+              sharePrice: Number(op.sharePrice || firstOffer?.sharePrice || 0),
+              availableShares: Number(op.availableShares || 0),
+              subscribedShares: Number(op.subscribedShares || 0),
+              minShares: Math.max(1, Number(op.minShares || firstOffer?.minShares || 1)),
+              maxShares: Math.max(1, Number(firstOffer?.maxShares || op.availableShares || 1000)),
+              offerStatus: (op.offerStatus || 'Ouvert') as InvestorOperationSummary['offerStatus'],
+              duration: op.duration || '',
+              yieldLabel: op.yieldAnnual || '',
+              distribution: op.distribution || '',
+              risk: op.risk || '',
+              clauseText: op.contractClauseText || firstOffer?.contractClauseText || '',
+              clausePdfUrl: op.contractClausePdfUrl || firstOffer?.contractClausePdfUrl || '',
+              clausePdfName: op.contractClausePdfName || firstOffer?.contractClausePdfName || '',
+              clauseDigest: op.clauseDigest,
+              clauseAcceptedAt: acceptance?.acceptedAt,
+              whatsappRaw: contact.raw.startsWith('226') ? contact.raw : `226${contact.raw}`,
+              whatsappDisplay: contact.display
+            };
+          });
 
-          {/* Barre de navigation minimaliste à 2 onglets */}
-          <div
-            role="tablist"
-            aria-label="Navigation Espace Investissement"
-            className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 border border-slate-200"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeSection !== 'dashboard'}
-              onClick={() => setActiveSection('operations')}
-              className={`min-h-[44px] px-3 rounded-lg text-sm font-semibold transition-all cursor-pointer ${
-                activeSection !== 'dashboard'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Opérations
-            </button>
+          const needsOnboardingClause =
+            Number(activeInvestor.sharesCount || 0) === 0 &&
+            signatureOperations.length > 0 &&
+            !signatureOperations.some((op) => Boolean(op.clauseAcceptedAt));
 
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeSection === 'dashboard'}
-              onClick={() => setActiveSection('dashboard')}
-              className={`min-h-[44px] px-3 rounded-lg text-sm font-semibold transition-all cursor-pointer ${
-                activeSection === 'dashboard'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Mon suivi
-            </button>
-          </div>
+          const resolvedInitialTab: InvestorSpaceTab =
+            initialSectionRequest?.section === 'dashboard'
+              ? 'profile'
+              : needsOnboardingClause
+              ? 'buy_shares'
+              : 'profile';
 
-          {/* =========================================================================
-              CONTENU 1 : OPÉRATIONS — ESSENTIELS UNIQUEMENT
-              ========================================================================= */}
-          {activeSection === 'operations' && (
-            <div className="space-y-4 animate-fadeIn">
-              {operationsList.length === 0 ? (
-                <div className="p-8 text-center bg-slate-50 border border-dashed border-slate-300 rounded-2xl space-y-2">
-                  <h3 className="font-syne text-base font-bold text-slate-800">
-                    Aucune opération ouverte pour le moment
-                  </h3>
-                  <p className="text-xs text-slate-500 max-w-sm mx-auto leading-relaxed">
-                    Les nouvelles opérations s’afficheront ici dès leur publication.
-                  </p>
-                </div>
-              ) : (
-                <>
-                  {/* Sélecteur compact uniquement si plusieurs opérations */}
-                  {operationsList.length > 1 && (
-                    <div className="flex gap-2 overflow-x-auto pb-1">
-                      {operationsList.map((op) => {
-                        const isSelected =
-                          selectedOperationId === op.id || (!selectedOperationId && op.id === operationsList[0]?.id);
-                        return (
-                          <button
-                            key={op.id}
-                            type="button"
-                            onClick={() => {
-                              setSelectedOperationId(op.id);
-                              if (op.offers?.[0]?.id) setSelectedOfferId(op.offers[0].id);
-                            }}
-                            className={`min-h-[40px] px-3.5 rounded-xl text-xs font-semibold whitespace-nowrap border transition-colors cursor-pointer ${
-                              isSelected
-                                ? 'bg-slate-900 text-white border-slate-900'
-                                : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
-                            }`}
-                          >
-                            {op.title}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
+          const mappedSubscriptions: InvestorSubscriptionEntry[] = subscriptionHistory.map((sub) => ({
+            id: sub.id,
+            operationId: sub.operationId,
+            operationTitle: sub.operationTitle,
+            offerTitle: sub.offerTitle,
+            shares: Number(sub.shares || 0),
+            sharePrice: sub.sharePrice,
+            totalAmount: Number(sub.totalAmount || 0),
+            status: sub.status,
+            requestedAt: sub.requestedAt,
+            paymentMethod: sub.paymentMethod
+          }));
 
-                  {selectedOp && (() => {
-                    const sectorContact = getSectorContact(selectedOp.category, selectedOp.sector);
-                    const isOpClosed = selectedOp.offerStatus === 'Fermé';
-                    const isOpSuspended = selectedOp.offerStatus === 'Suspendu';
-                    const statusLabel = isOpClosed ? 'Clôturé' : isOpSuspended ? 'Suspendu' : 'Ouvert';
-                    const statusColor = isOpClosed
-                      ? 'text-slate-600'
-                      : isOpSuspended
-                      ? 'text-amber-700'
-                      : 'text-emerald-700';
-                    const minTicket =
-                      selectedSharePrice > 0 ? selectedSharePrice * (selectedOp.minShares || 1) : 0;
-                    const ruleText = [selectedOp.yieldAnnual, selectedOp.distribution]
-                      .filter(Boolean)
-                      .join(' · ');
-                    const canInvest =
-                      Boolean(investmentsOpen) &&
-                      (selectedOp.offerStatus === 'Ouvert' || !selectedOp.offerStatus) &&
-                      selectedSharePrice > 0 &&
-                      remainingShares > 0;
-                    const opAcceptance = getAcceptanceForOperation(selectedOp);
-                    const hasDefinedClause = Boolean(
-                      selectedOp.contractClauseText?.trim() || selectedOp.contractClausePdfUrl?.trim()
-                    );
-                    const isClauseStepUnlocked =
-                      Boolean(opAcceptance) && unlockedOperationId === selectedOp.id;
-
-                    return (
-                      <div
-                        id="investment-action-section"
-                        className="p-5 rounded-2xl bg-white border border-slate-200 shadow-[0_4px_20px_rgba(15,23,42,0.05)] space-y-5"
-                      >
-                        {/* Titre & statut */}
-                        <div className="space-y-1">
-                          <div className="flex items-center justify-between gap-2 text-xs">
-                            <span className="text-slate-500 font-medium">
-                              {selectedOp.sector || selectedOp.category}
-                            </span>
-                            <span className={`font-semibold ${statusColor}`}>{statusLabel}</span>
-                          </div>
-                          <h3 className="font-syne text-lg sm:text-xl font-extrabold text-slate-900 leading-snug">
-                            {selectedOp.title}
-                          </h3>
-                        </div>
-
-                        {/* 4 chiffres clés essentiels */}
-                        <div className="grid grid-cols-2 gap-3">
-                          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
-                            <span className="block text-[11px] font-medium text-slate-500">Objectif</span>
-                            <span className="block mt-1 text-sm sm:text-base font-bold text-slate-900 tabular-nums">
-                              {selectedOp.targetAmount > 0
-                                ? `${selectedOp.targetAmount.toLocaleString('fr-FR')} FCFA`
-                                : 'Non précisé'}
-                            </span>
-                          </div>
-
-                          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
-                            <div className="flex items-center justify-between gap-1">
-                              <span className="text-[11px] font-medium text-slate-500">Collecté</span>
-                              <span className="text-[11px] font-bold text-[#9a720e] tabular-nums">
-                                {selectedOp.percent}%
-                              </span>
-                            </div>
-                            <span className="block mt-1 text-sm sm:text-base font-bold text-slate-900 tabular-nums">
-                              {selectedOp.collectedAmount.toLocaleString('fr-FR')} FCFA
-                            </span>
-                            <div className="mt-2 h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
-                              <div
-                                className="h-full rounded-full bg-[#b8860b] transition-all duration-300"
-                                style={{ width: `${selectedOp.percent}%` }}
-                              />
-                            </div>
-                          </div>
-
-                          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
-                            <span className="block text-[11px] font-medium text-slate-500">Ticket minimum</span>
-                            <span className="block mt-1 text-sm sm:text-base font-bold text-slate-900 tabular-nums">
-                              {minTicket > 0
-                                ? `${minTicket.toLocaleString('fr-FR')} FCFA`
-                                : 'Sur demande'}
-                            </span>
-                          </div>
-
-                          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
-                            <span className="block text-[11px] font-medium text-slate-500">Durée</span>
-                            <span className="block mt-1 text-sm sm:text-base font-bold text-slate-900">
-                              {selectedOp.duration || 'Non précisée'}
-                            </span>
-                          </div>
-                        </div>
-
-                        {/* Rendement / règle simple + risque */}
-                        <div className="pt-3 border-t border-slate-100 space-y-1.5 text-xs text-slate-700 leading-relaxed">
-                          <p>
-                            <strong className="text-slate-900">Rendement / règle :</strong>{' '}
-                            {ruleText || 'Répartition proportionnelle aux parts détenues selon les règles de l’opération.'}
-                          </p>
-                          <p className="text-[11px] text-slate-500">
-                            {selectedOp.risk ? `Risque : ${selectedOp.risk}. ` : ''}
-                            Tout investissement comporte un risque de perte partielle ou totale.
-                          </p>
-                        </div>
-
-                        {/* Infos de confiance / contact direct WhatsApp */}
-                        <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
-                          <div className="text-xs min-w-0">
-                            <span className="block text-[11px] text-slate-500">
-                              Contact direct ({sectorContact.name})
-                            </span>
-                            <span className="font-semibold text-slate-900 tabular-nums">
-                              {sectorContact.display}
-                            </span>
-                          </div>
-                          <a
-                            href={`https://wa.me/${sectorContact.raw}?text=${encodeURIComponent(
-                              `Bonjour ELECTRO-MEN (${sectorContact.name}),\nJe vous contacte concernant l'opération "${selectedOp.title}".`
-                            )}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="min-h-[44px] px-3.5 rounded-xl bg-[#25D366] hover:bg-[#20ba59] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors shrink-0"
-                          >
-                            <span className="material-symbols-outlined text-base">chat</span>
-                            <span>WhatsApp</span>
-                          </a>
-                        </div>
-
-                        {/* Action principale d'investissement */}
-                        <div className="pt-3 border-t border-slate-100">
-                          {!canInvest ? (
-                            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-center space-y-1">
-                              <p className="text-xs font-bold text-slate-800">
-                                {isOpClosed ? 'Opération clôturée' : isOpSuspended ? 'Opération suspendue' : 'Souscription indisponible'}
-                              </p>
-                              <p className="text-[11px] text-slate-500">
-                                Les nouvelles souscriptions ne sont pas ouvertes actuellement pour cette opération.
-                              </p>
-                            </div>
-                          ) : activeInvestor?.status !== 'approuve' ? (
-                            <div className="p-4 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 space-y-1.5">
-                              <div className="flex items-center gap-2 text-xs font-bold">
-                                <Lock className="w-4 h-4 text-amber-700 shrink-0" />
-                                <span>
-                                  {activeInvestor?.status === 'en_attente'
-                                    ? 'Compte en attente de validation'
-                                    : `Compte : ${activeInvestor?.status || 'Non approuvé'}`}
-                                </span>
-                              </div>
-                              <p className="text-xs text-amber-900 leading-relaxed">
-                                {activeInvestor?.status === 'en_attente'
-                                  ? 'Votre compte est enregistré. La souscription sera ouverte dès validation par l’administrateur.'
-                                  : activeInvestor?.statusReason || 'L’accès à la souscription nécessite une validation administrative.'}
-                              </p>
-                            </div>
-                          ) : !hasDefinedClause ? (
-                            <div className="p-4 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 flex items-start gap-2.5 text-xs">
-                              <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                              <p>La clause contractuelle de cette opération n’est pas encore publiée.</p>
-                            </div>
-                          ) : !isClauseStepUnlocked ? (
-                            <div className="space-y-2.5">
-                              <p className="text-xs text-slate-600 leading-relaxed">
-                                Lisez et acceptez la clause de l’opération avant de choisir votre nombre de parts.
-                              </p>
-                              <div className="flex flex-col sm:flex-row gap-2.5">
-                                <button
-                                  type="button"
-                                  onClick={() => openClauseStep(selectedOp.id, selectedOffer?.id || selectedOfferId)}
-                                  className="flex-1 min-h-[46px] px-4 rounded-xl btn-gold-prestige font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer active:scale-[0.99]"
-                                >
-                                  <span>Investir</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    downloadClausePdf({
-                                      operationTitle: selectedOp.title,
-                                      offerTitle: selectedOffer?.title,
-                                      category: selectedOp.category,
-                                      sharePrice: selectedSharePrice,
-                                      clauseText: selectedOp.contractClauseText,
-                                      clausePdfUrl: selectedOp.contractClausePdfUrl,
-                                      clausePdfName: selectedOp.contractClausePdfName,
-                                      investorName: activeInvestor?.name
-                                    })
-                                  }
-                                  className="min-h-[46px] px-4 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
-                                >
-                                  <Download className="w-4 h-4 text-[#9a720e]" />
-                                  <span>Télécharger la clause</span>
-                                </button>
-                              </div>
-                            </div>
-                          ) : (
-                            <form onSubmit={handleParticipate} className="space-y-4">
-                              {opAcceptance && (
-                                <div className="flex items-center justify-between gap-2 text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5">
-                                  <span className="font-medium flex items-center gap-1.5">
-                                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                    Clause acceptée
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => openClauseStep(selectedOp.id, selectedOffer?.id || selectedOfferId)}
-                                    className="font-semibold underline cursor-pointer"
-                                  >
-                                    Relire
-                                  </button>
-                                </div>
-                              )}
-
-                              {/* Sélecteur de parts épuré */}
-                              <div className="space-y-2">
-                                <div className="flex items-baseline justify-between text-xs">
-                                  <label htmlFor="investor-shares-input" className="font-semibold text-slate-700">
-                                    Nombre de parts
-                                  </label>
-                                  <span className="font-bold text-slate-900 tabular-nums">
-                                    {(selectedShares * selectedSharePrice).toLocaleString('fr-FR')} FCFA
-                                  </span>
-                                </div>
-
-                                <div className="flex items-center gap-2">
-                                  <button
-                                    type="button"
-                                    aria-label="Retirer une part"
-                                    onClick={() => setSelectedShares((prev) => Math.max(1, prev - 1))}
-                                    className="min-w-[44px] min-h-[44px] rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-900 font-bold text-lg cursor-pointer"
-                                  >
-                                    −
-                                  </button>
-                                  <input
-                                    id="investor-shares-input"
-                                    type="number"
-                                    min="1"
-                                    max={remainingShares}
-                                    value={Math.min(selectedShares, remainingShares)}
-                                    onChange={(e) => {
-                                      const val = parseInt(e.target.value, 10);
-                                      setSelectedShares(isNaN(val) || val < 1 ? 1 : Math.min(val, remainingShares));
-                                    }}
-                                    className="flex-1 min-h-[44px] bg-slate-50 border border-slate-300 rounded-xl px-3 text-center text-base font-bold text-slate-900 tabular-nums focus:bg-white focus:border-amber-500 outline-none"
-                                  />
-                                  <button
-                                    type="button"
-                                    aria-label="Ajouter une part"
-                                    onClick={() =>
-                                      setSelectedShares((prev) => Math.min(remainingShares, prev + 1))
-                                    }
-                                    className="min-w-[44px] min-h-[44px] rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-900 font-bold text-lg cursor-pointer"
-                                  >
-                                    +
-                                  </button>
-                                </div>
-                              </div>
-
-                              {subSuccess && (
-                                <div className="p-4 bg-emerald-50/90 border border-emerald-200 rounded-xl text-emerald-950 text-xs space-y-3">
-                                  <p className="font-medium leading-relaxed">
-                                    Demande <strong>{subSuccess}</strong> enregistrée ({selectedShares} part{selectedShares > 1 ? 's' : ''} · {(selectedShares * selectedSharePrice).toLocaleString('fr-FR')} FCFA).
-                                  </p>
-                                  <div className="flex flex-wrap gap-2">
-                                    <a
-                                      href={`https://wa.me/${sectorContact.raw}?text=${encodeURIComponent(
-                                        `Bonjour ELECTRO-MEN, j'ai enregistré ma demande de souscription ${subSuccess} pour ${selectedShares} parts (${(selectedShares * selectedSharePrice).toLocaleString('fr-FR')} FCFA) à l'opération "${selectedOp.title}".`
-                                      )}`}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="min-h-[42px] px-3.5 rounded-xl bg-[#25D366] text-white font-semibold text-xs inline-flex items-center gap-1.5"
-                                    >
-                                      <span className="material-symbols-outlined text-base">chat</span>
-                                      <span>Finaliser sur WhatsApp</span>
-                                    </a>
-                                    <button
-                                      type="button"
-                                      onClick={() => setActiveSection('dashboard')}
-                                      className="min-h-[42px] px-3.5 rounded-xl bg-white border border-emerald-300 text-emerald-900 font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer hover:bg-emerald-50"
-                                    >
-                                      <span>Voir mon portefeuille</span>
-                                    </button>
-                                  </div>
-                                </div>
-                              )}
-
-                              <div className="flex flex-col sm:flex-row gap-2.5">
-                                <button
-                                  type="submit"
-                                  disabled={submittingSub || !canInvest || selectedShares > remainingShares}
-                                  className="flex-1 min-h-[46px] px-4 rounded-xl btn-gold-prestige font-semibold text-sm flex items-center justify-center cursor-pointer active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed"
-                                >
-                                  {submittingSub ? 'Envoi…' : 'Confirmer ma demande'}
-                                </button>
-
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    onOpenPdfContract({
-                                      name: activeInvestor?.name || '',
-                                      phone: activeInvestor?.phone || '',
-                                      shares: selectedShares,
-                                      total: selectedShares * selectedSharePrice,
-                                      id: activeInvestor?.id || ''
-                                    })
-                                  }
-                                  className="min-h-[46px] px-4 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
-                                >
-                                  <FileText className="w-4 h-4 text-[#9a720e]" />
-                                  <span>Contrat</span>
-                                </button>
-                              </div>
-                            </form>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })()}
-                </>
-              )}
-            </div>
-          )}
-
-          {/* =========================================================================
-              CONTENU 2 : MON SUIVI — COMPTE, ÉTAT VIDE & PORTEFEUILLE LUMINEUX
-              ========================================================================= */}
-          {activeSection === 'dashboard' && (
-            <div className="space-y-4 animate-fadeIn">
-              {/* Informations du compte investisseur */}
-              <section className="p-5 rounded-2xl bg-white border border-[#E6DEC8] shadow-[0_4px_20px_rgba(17,18,21,0.04)] space-y-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#9A6F07]">
-                      Mon compte investisseur
-                    </span>
-                    <h3 className="font-syne text-base sm:text-lg font-extrabold text-slate-900 mt-0.5">
-                      {activeInvestor?.name || 'Investisseur'}
-                    </h3>
-                  </div>
-                  <span
-                    className={`text-[11px] font-semibold px-2.5 py-1 rounded-lg border shrink-0 ${
-                      activeInvestor?.status === 'approuve'
-                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                        : 'bg-[#FBF8F0] text-[#8A6D22] border-[#E6DEC8]'
-                    }`}
-                  >
-                    {activeInvestor?.status === 'approuve'
-                      ? 'Compte validé'
-                      : activeInvestor?.status === 'en_attente'
-                      ? 'En attente de validation'
-                      : activeInvestor?.status || 'En attente'}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-[#F0ECE2] text-xs">
-                  <div className="space-y-0.5 min-w-0">
-                    <span className="block text-[11px] text-slate-500">E-mail</span>
-                    <span className="block font-semibold text-slate-900 truncate">
-                      {activeInvestor?.email || 'Non renseigné'}
-                    </span>
-                  </div>
-                  <div className="space-y-0.5">
-                    <span className="block text-[11px] text-slate-500">Téléphone</span>
-                    <span className="block font-semibold text-slate-900 tabular-nums">
-                      {activeInvestor?.phone || 'Non renseigné'}
-                    </span>
-                  </div>
-                  <div className="space-y-0.5">
-                    <span className="block text-[11px] text-slate-500">Inscription</span>
-                    <span className="block font-semibold text-slate-900 tabular-nums">
-                      {activeInvestor?.createdAt || '—'}
-                    </span>
-                  </div>
-                </div>
-              </section>
-
-              {!hasAnyPortfolioActivity ? (
-                /* État vide clair, soigné et élégant */
-                <section className="p-8 sm:p-10 rounded-2xl bg-white border border-[#E6DEC8] shadow-[0_6px_26px_rgba(17,18,21,0.04)] text-center space-y-4">
-                  <div className="w-12 h-12 mx-auto rounded-2xl bg-[#FBF8F0] border border-[#E6DEC8] flex items-center justify-center text-[#9A6F07]">
-                    <span className="material-symbols-outlined text-2xl">account_balance_wallet</span>
-                  </div>
-                  <div className="space-y-1.5 max-w-sm mx-auto">
-                    <h3 className="font-syne text-base sm:text-lg font-bold text-slate-900">
-                      Aucun investissement pour le moment
-                    </h3>
-                    <p className="text-xs sm:text-sm text-slate-500 leading-relaxed">
-                      Votre compte est prêt. Dès qu’une opération active est ouverte, vous pourrez consulter la clause et investir en quelques instants.
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
-                    {hasOpenOffers && (
-                      <button
-                        type="button"
-                        onClick={() => setActiveSection('operations')}
-                        className="min-h-[44px] px-5 rounded-xl btn-gold-prestige font-semibold text-xs cursor-pointer"
-                      >
-                        Investir
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => onOpenWallet('depot')}
-                      className="min-h-[44px] px-5 rounded-xl bg-white hover:bg-[#FBF8F0] border border-[#D4AF37]/50 text-[#7A5908] font-semibold text-xs cursor-pointer transition-colors"
-                    >
-                      Solde disponible : {availableBalanceDisplay.toLocaleString('fr-FR')} FCFA
-                    </button>
-                  </div>
-                </section>
-              ) : (
-                /* Portefeuille sobre, clair et haut de gamme */
-                <>
-                  <section className="grid grid-cols-2 gap-3">
-                    <div className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E6DEC8] shadow-[0_4px_18px_rgba(17,18,21,0.03)] space-y-1">
-                      <span className="block text-[11px] font-medium text-slate-500">
-                        Parts achetées
-                      </span>
-                      <span className="block font-syne text-xl sm:text-2xl font-extrabold text-slate-900 tabular-nums">
-                        {dashboardStats.sharesCount}
-                      </span>
-                      <span className="block text-[11px] text-[#8A6D22] tabular-nums">
-                        {pendingSharesCount > 0
-                          ? `+ ${pendingSharesCount} en attente`
-                          : dashboardStats.globalOwnershipPct !== null
-                          ? `${dashboardStats.globalOwnershipPct.toFixed(1)}% du pool`
-                          : 'Parts confirmées'}
-                      </span>
-                    </div>
-
-                    <div className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E6DEC8] shadow-[0_4px_18px_rgba(17,18,21,0.03)] space-y-1">
-                      <span className="block text-[11px] font-medium text-slate-500">
-                        Montant engagé
-                      </span>
-                      <span className="block font-syne text-lg sm:text-2xl font-extrabold text-slate-900 tabular-nums leading-tight">
-                        {(dashboardStats.totalInvested > 0
-                          ? dashboardStats.totalInvested
-                          : pendingAmountTotal
-                        ).toLocaleString('fr-FR')}{' '}
-                        <span className="text-xs font-medium text-slate-500">FCFA</span>
-                      </span>
-                      <span className="block text-[11px] text-slate-500 tabular-nums">
-                        {dashboardStats.totalInvested > 0 && pendingAmountTotal > 0
-                          ? `+ ${pendingAmountTotal.toLocaleString('fr-FR')} F en attente`
-                          : dashboardStats.totalInvested > 0
-                          ? 'Capital confirmé'
-                          : 'Souscription en cours'}
-                      </span>
-                    </div>
-
-                    <div className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E6DEC8] shadow-[0_4px_18px_rgba(17,18,21,0.03)] space-y-1">
-                      <span className="block text-[11px] font-medium text-slate-500">
-                        Solde disponible
-                      </span>
-                      <span className="block font-syne text-lg sm:text-2xl font-extrabold text-slate-900 tabular-nums leading-tight">
-                        {availableBalanceDisplay.toLocaleString('fr-FR')}{' '}
-                        <span className="text-xs font-medium text-slate-500">FCFA</span>
-                      </span>
-                      <span className="block text-[11px] text-slate-500">
-                        Portefeuille liquide
-                      </span>
-                    </div>
-
-                    <div className="p-4 sm:p-5 rounded-2xl bg-[#FBF8F0] border border-[#D4AF37]/45 shadow-[0_4px_18px_rgba(184,134,11,0.06)] space-y-1">
-                      <span className="block text-[11px] font-medium text-[#7A5908]">
-                        Dividendes perçus
-                      </span>
-                      <span className="block font-syne text-lg sm:text-2xl font-extrabold text-emerald-700 tabular-nums leading-tight">
-                        +{dashboardStats.dividendsEarned.toLocaleString('fr-FR')}{' '}
-                        <span className="text-xs font-medium text-slate-600">FCFA</span>
-                      </span>
-                      <span className="block text-[11px] text-[#7A5908] line-clamp-1">
-                        À venir : {upcomingDividendHint}
-                      </span>
-                    </div>
-                  </section>
-
-                  {/* Actions portefeuille */}
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => onOpenWallet('depot')}
-                      className="min-h-[44px] px-3 rounded-xl btn-gold-whatsapp font-semibold text-xs cursor-pointer"
-                    >
-                      Déposer
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onOpenWallet('retrait')}
-                      className="min-h-[44px] px-3 rounded-xl btn-gold-prestige font-semibold text-xs cursor-pointer"
-                    >
-                      Retirer
-                    </button>
-                    {hasOpenOffers && (
-                      <button
-                        type="button"
-                        onClick={() => setActiveSection('operations')}
-                        className="col-span-2 sm:col-span-1 min-h-[44px] px-3 rounded-xl bg-white hover:bg-[#FBF8F0] border border-[#D4AF37]/50 text-[#7A5908] font-semibold text-xs cursor-pointer transition-colors"
-                      >
-                        Nouvelle opération
-                      </button>
-                    )}
-                  </div>
-
-                  {/* Détail et statut des opérations */}
-                  <section className="p-5 rounded-2xl bg-white border border-[#E6DEC8] shadow-[0_4px_20px_rgba(17,18,21,0.03)] space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="font-syne text-sm font-bold text-slate-900">
-                        Récapitulatif de mes opérations
-                      </h3>
-                      <span className="text-[11px] font-medium text-[#8A6D22] tabular-nums">
-                        {subscriptionHistory.length || dashboardStats.enrichedAllocations.length} ligne{(subscriptionHistory.length || dashboardStats.enrichedAllocations.length) > 1 ? 's' : ''}
-                      </span>
-                    </div>
-                    {subscriptionHistoryLoading ? (
-                      <p className="text-xs text-slate-500">Chargement…</p>
-                    ) : subscriptionHistoryError ? (
-                      <p role="alert" className="text-xs font-semibold text-red-700">
-                        {subscriptionHistoryError}
-                      </p>
-                    ) : subscriptionHistory.length > 0 ? (
-                      <ul className="divide-y divide-[#F0ECE2]">
-                        {subscriptionHistory.map((subscription) => {
-                          const statusMeta =
-                            subscription.status === 'paid_and_issued'
-                              ? { label: 'Validée · Parts attribuées', cls: 'text-emerald-700' }
-                              : subscription.status === 'approved_pending_payment'
-                              ? { label: 'À régler', cls: 'text-[#9A6F07]' }
-                              : subscription.status === 'rejected'
-                              ? { label: 'Refusée', cls: 'text-red-700' }
-                              : { label: 'En attente de validation', cls: 'text-[#9A6F07]' };
-
-                          return (
-                            <li
-                              key={subscription.id}
-                              className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
-                            >
-                              <div className="min-w-0 space-y-0.5">
-                                <p className="text-xs sm:text-[13px] font-bold text-slate-900 truncate">
-                                  {subscription.operationTitle || subscription.offerTitle || 'Souscription'}
-                                </p>
-                                <p className="text-[11px] text-slate-500 tabular-nums">
-                                  {subscription.shares} part{subscription.shares > 1 ? 's' : ''} · {subscription.requestedAt}
-                                </p>
-                              </div>
-                              <div className="text-right shrink-0 space-y-0.5">
-                                <p className="text-xs sm:text-[13px] font-bold text-slate-900 tabular-nums">
-                                  {(subscription.totalAmount || 0).toLocaleString('fr-FR')} FCFA
-                                </p>
-                                <p className={`text-[11px] font-semibold ${statusMeta.cls}`}>
-                                  {statusMeta.label}
-                                </p>
-                              </div>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    ) : dashboardStats.enrichedAllocations.length > 0 ? (
-                      <ul className="divide-y divide-[#F0ECE2]">
-                        {dashboardStats.enrichedAllocations.map((alloc) => (
-                          <li
-                            key={alloc.id}
-                            className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
-                          >
-                            <div className="min-w-0 space-y-0.5">
-                              <p className="text-xs sm:text-[13px] font-bold text-slate-900 truncate">
-                                {alloc.operationTitle}
-                              </p>
-                              <p className="text-[11px] text-slate-500 tabular-nums">
-                                {alloc.shares} part{alloc.shares > 1 ? 's' : ''} · {alloc.sector}
-                              </p>
-                            </div>
-                            <div className="text-right shrink-0 space-y-0.5">
-                              <p className="text-xs sm:text-[13px] font-bold text-slate-900 tabular-nums">
-                                {(alloc.amount || 0).toLocaleString('fr-FR')} FCFA
-                              </p>
-                              <p className="text-[11px] font-semibold text-emerald-700">
-                                Validée · Parts attribuées
-                              </p>
-                            </div>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <p className="text-xs text-slate-500">Aucune opération détaillée disponible.</p>
-                    )}
-                  </section>
-                </>
-              )}
-
-              {/* Paramètres de sécurité repliés */}
-              <details className="rounded-2xl bg-white border border-[#E6DEC8]">
-                <summary className="min-h-[48px] px-4 flex items-center justify-between text-xs font-semibold text-slate-700 cursor-pointer select-none">
-                  <span>Sécurité du compte (mot de passe)</span>
-                  <span className="material-symbols-outlined text-base text-slate-400">expand_more</span>
-                </summary>
-                <form onSubmit={handleChangePassword} className="px-4 pb-4 pt-2 border-t border-[#F0ECE2] space-y-3">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
-                    <InvestorPasswordInput
-                      id="investor-current-password"
-                      value={currentPassword}
-                      onChange={setCurrentPassword}
-                      placeholder="Mot de passe actuel"
-                      autoComplete="current-password"
-                      showHint={false}
-                      inputClassName="bg-white border-slate-300 rounded-lg p-2"
-                    />
-                    <InvestorPasswordInput
-                      id="investor-new-password"
-                      value={newPassword}
-                      onChange={(value) => {
-                        setNewPassword(value);
-                        if (changeNewPasswordError) setChangeNewPasswordError(null);
-                      }}
-                      placeholder="Nouveau mot de passe"
-                      autoComplete="new-password"
-                      showHint={true}
-                      error={changeNewPasswordError}
-                      inputClassName="bg-white border-slate-300 rounded-lg p-2"
-                    />
-                    <InvestorPasswordInput
-                      id="investor-confirm-new-password"
-                      value={confirmNewPassword}
-                      onChange={setConfirmNewPassword}
-                      placeholder="Confirmer"
-                      autoComplete="new-password"
-                      showHint={false}
-                      inputClassName="bg-white border-slate-300 rounded-lg p-2"
-                    />
-                  </div>
-                  {passwordChangeError && <p role="alert" className="text-xs font-semibold text-red-700">{passwordChangeError}</p>}
-                  {passwordChangeMessage && <p role="status" className="text-xs font-semibold text-emerald-700">{passwordChangeMessage}</p>}
-                  <button
-                    type="submit"
-                    disabled={isChangingPassword}
-                    className="min-h-[42px] btn-gold-obsidian rounded-xl px-4 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
-                  >
-                    {isChangingPassword ? 'Modification…' : 'Changer mon mot de passe'}
-                  </button>
-                </form>
-              </details>
-            </div>
-          )}
-
-          {/* =========================================================================
-              CONTENU 3 : ACTIVITÉS DE L'ENTREPRISE (PHOTOS DE RÉUSSITE & DOCUMENTS)
-              ========================================================================= */}
-          {activeSection === 'activities' && (
-            <div className="space-y-5 animate-fadeIn">
-              <div className="space-y-1">
-                <span className="text-[11px] font-bold text-amber-800 uppercase tracking-wider block">
-                  Réalisations &amp; Transparence
-                </span>
-                <h2 className="font-syne text-xl font-black text-slate-900">
-                  Activités de l'Entreprise, Photos de Réussite &amp; Documents
-                </h2>
-                <p className="text-xs text-slate-600">
-                  Consultez les photos des projets concrétisés et téléchargez les documents légaux et financiers.
-                </p>
-              </div>
-
-              {/* Réalisations Certifiées des Projets Industriels (Sans images non autorisées) */}
-              <div className="space-y-2">
-                <h3 className="font-syne text-sm font-bold text-slate-900 flex items-center gap-1.5">
-                  <span className="material-symbols-outlined text-amber-600">verified</span>
-                  <span>Jalons &amp; Réalisations Officielles des Projets Industriels</span>
-                </h3>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  {activities.length === 0 ? (
-                    <div className="sm:col-span-2 p-8 text-center bg-slate-50 border-2 border-dashed border-slate-200 rounded-2xl space-y-2">
-                      <span className="material-symbols-outlined text-4xl text-slate-300">photo_library</span>
-                      <h4 className="font-syne text-sm font-bold text-slate-800">Aucune activité publiée</h4>
-                      <p className="text-xs text-slate-500 max-w-md mx-auto">
-                        Les réalisations, photos de projets et jalons industriels apparaîtront ici dès leur publication par l'administrateur.
-                      </p>
-                    </div>
-                  ) : (
-                    activities.map((act) => (
-                      <div
-                        key={act.id}
-                        className="rounded-2xl border-2 border-amber-300 bg-amber-50/30 p-4 flex flex-col justify-between gap-3 shadow-xs transition-all hover:shadow-sm"
-                      >
-                        {(act.imageUrl || act.photoUrl) && (
-                          <div className="aspect-video w-full rounded-xl overflow-hidden bg-slate-100 border border-slate-200 mb-1">
-                            <img src={act.imageUrl || act.photoUrl} alt={act.title} className="w-full h-full object-cover" />
-                          </div>
-                        )}
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="w-10 h-10 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-slate-800 shadow-2xs shrink-0">
-                            <span className="material-symbols-outlined text-2xl text-amber-600">{act.icon || 'precision_manufacturing'}</span>
-                          </div>
-                          <div className="flex flex-col items-end gap-1">
-                            {act.badge && (
-                              <span className="px-2.5 py-0.5 rounded-full bg-[#F5E8C3] text-[#3B2600] border border-[#D4AF37] text-[10px] font-bold">
-                                {act.badge}
-                              </span>
-                            )}
-                            {act.sector && (
-                              <span className="text-[10px] font-mono text-slate-500 font-semibold">{act.sector}</span>
-                            )}
-                          </div>
-                        </div>
-                        <div className="space-y-1">
-                          <h4 className="font-syne text-sm font-bold text-slate-900">{act.title}</h4>
-                          <p className="text-xs text-slate-600 leading-relaxed">{act.description || act.desc}</p>
-                          {act.date && (
-                            <span className="text-[10px] text-slate-400 font-mono block mt-1">Date : {act.date}</span>
-                          )}
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-
-              {/* Documents Légaux & Financiers Téléchargeables */}
-              <div className="space-y-3 pt-2">
-                <div className="flex items-center justify-between">
-                  <h3 className="font-syne text-sm font-bold text-slate-900 flex items-center gap-1.5">
-                    <span className="material-symbols-outlined text-amber-700">description</span>
-                    <span>Documents Juridiques &amp; Règlement Officiel</span>
-                  </h3>
-                  <span className="text-[11px] font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-300">
-                    Règlement Officiel &amp; RCCM
-                  </span>
-                </div>
-
-                {/* CARTE VEDETTE : RÈGLEMENT OFFICIEL ELECTRO-MEN (11 PAGES) FOURNI PAR LA DIRECTION */}
-                <div className="p-4 sm:p-5 rounded-2xl bg-linear-to-br from-amber-50 via-white to-amber-100/40 border-2 border-amber-400 shadow-md space-y-3.5">
-                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      <div className="w-12 h-12 rounded-2xl bg-amber-500 text-slate-950 flex items-center justify-center font-bold shadow-sm shrink-0">
-                        <span className="material-symbols-outlined text-2xl">gavel</span>
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <h4 className="font-syne text-sm sm:text-base font-black text-slate-900">
-                            Règles &amp; Statuts du Groupe d'Investissement ELECTRO-MEN
-                          </h4>
-                          <span className="px-2 py-0.2 rounded bg-amber-200 text-amber-950 text-[10px] font-mono font-bold">
-                            11 Pages Officielles
-                          </span>
-                        </div>
-                        <p className="text-xs text-slate-700 font-medium">
-                          Signé à Bobo-Dioulasso par <strong className="text-slate-900">M. PARE Badra Aliyou Haidara</strong>, Technicien Supérieur.
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="p-3 bg-white/90 rounded-xl border border-amber-200 text-xs text-slate-700 space-y-1.5 leading-relaxed">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
-                      <div>• <strong>Valeur unitaire :</strong> variable selon l'opération sélectionnée</div>
-                      <div>• <strong>Modalité :</strong> Versement direct des dividendes validés</div>
-                      <div>• <strong>Droit de vote :</strong> 1 Part = 1 Voix en Assemblée</div>
-                      <div>• <strong>Modalités :</strong> Suivi des cycles de commande, rachat &amp; sortie</div>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                    <a
-                      href="/assets/aistudio/Note_Regle_f4d3053f.pdf"
-                      download="Regles_Officielles_ELECTRO-MEN.pdf"
-                      className="px-4 py-2 rounded-xl btn-gold-prestige font-bold text-xs flex items-center gap-2 cursor-pointer shadow-sm active:scale-95"
-                    >
-                      <span className="material-symbols-outlined text-base">download</span>
-                      <span>Télécharger le PDF</span>
-                    </a>
-
-                    <button
-                      type="button"
-                      onClick={() => setIsPdfRulesModalOpen(true)}
-                      className="px-4 py-2 rounded-xl btn-gold-obsidian font-bold text-xs flex items-center gap-2 cursor-pointer shadow-sm"
-                    >
-                      <span className="material-symbols-outlined text-base text-amber-400">visibility</span>
-                      <span>Lire le Document</span>
-                    </button>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                  {documents.length === 0 ? (
-                    <div className="sm:col-span-2 p-6 text-center bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-400 italic">
-                      Aucun document additionnel publié. L'administrateur publiera ici les rapports et bilans officiels.
-                    </div>
-                  ) : (
-                    documents.map((doc) => (
-                      <div
-                        key={doc.id}
-                        onClick={() => {
-                          const safeDocUrl = sanitizeSafeNavigationUrl(doc.url || doc.fileUrl);
-                          if (safeDocUrl) {
-                            window.open(safeDocUrl, '_blank', 'noopener,noreferrer');
-                          } else if (doc.url || doc.fileUrl) {
-                            alert('Ce lien de document n’est pas autorisé.');
-                          } else if (activeInvestor) {
-                            onOpenPdfContract({
-                              name: activeInvestor.name,
-                              phone: activeInvestor.phone,
-                              shares: activeInvestor.sharesCount || 0,
-                              total: activeInvestor.totalInvested || 0,
-                              id: activeInvestor.id
-                            });
-                          } else {
-                            alert(`Document "${doc.title}" disponible auprès de la Direction.`);
-                          }
-                        }}
-                        className="p-3.5 rounded-xl bg-white border border-slate-200 hover:border-amber-400 hover:shadow-sm transition-all flex items-center justify-between cursor-pointer group"
-                      >
-                        <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0">
-                            <span className="material-symbols-outlined text-xl">picture_as_pdf</span>
-                          </div>
-                          <div>
-                            <h5 className="font-syne text-xs font-bold text-slate-900 group-hover:text-amber-700 transition-colors">
-                              {doc.title}
-                            </h5>
-                            <span className="text-[10px] text-slate-500">
-                              {doc.format || 'PDF Juridique'} • {doc.size || '1.0 Mo'}
-                            </span>
-                          </div>
-                        </div>
-                        <span className="material-symbols-outlined text-slate-400 group-hover:text-amber-700 text-lg">
-                          download
-                        </span>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* =========================================================================
-              CONTENU 4 : MESSAGERIE ENTRE INVESTISSEURS (RÉSEAU COMMUNAUTAIRE)
-              ========================================================================= */}
-          {activeSection === 'messages' && (
-            <div className="space-y-4 animate-fadeIn">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="space-y-1">
-                  <span className="text-[11px] font-bold text-amber-800 uppercase tracking-wider block">
-                    Espace d'Échange Exclusif
-                  </span>
-                  <h2 className="font-syne text-xl font-black text-slate-900">
-                    Messagerie &amp; Discussion des Investisseurs
-                  </h2>
-                  <p className="text-xs text-slate-600">
-                    Échangez par écrit avec les autres associés, posez vos questions et recevez les réponses de la Direction.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setIsCustomOrderOpen(true)}
-                  className="px-3.5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs cursor-pointer shrink-0 transition-colors"
-                >
-                  <span className="material-symbols-outlined text-base">edit_note</span>
-                  <span>Commander un article non listé / Écrire ma commande</span>
-                </button>
-              </div>
-
-              {/* BANNIÈRE SI LA MESSAGERIE EST FERMÉE PAR L'ADMINISTRATEUR */}
-              {!isMessagingOpen && (
-                <div className="p-3.5 rounded-2xl bg-amber-50 border-2 border-amber-400 text-amber-950 flex items-center gap-3 shadow-sm animate-fadeIn">
-                  <span className="material-symbols-outlined text-2xl text-amber-600 shrink-0">lock</span>
-                  <div className="text-xs">
-                    <strong className="block font-bold">Messagerie Suspendue / Fermée par l'Administrateur</strong>
-                    <span>
-                      Les nouveaux envois de messages sont temporairement fermés par la Direction. La lecture des messages et annonces officielles reste accessible.
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              {/* Boîte de discussion */}
-              <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-sm flex flex-col h-[430px]">
-                {/* Header du Chat */}
-                <div className="p-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`w-2.5 h-2.5 rounded-full ${
-                        isMessagingOpen ? 'bg-emerald-500 animate-pulse' : 'bg-red-500'
-                      }`}
-                    ></span>
-                    <span className="font-bold text-slate-800">
-                      Canal Général des Investisseurs ELECTRO-MEN
-                    </span>
-                    <span
-                      className={`px-2 py-0.2 rounded text-[10px] font-bold ${
-                        isMessagingOpen
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-red-100 text-red-800'
-                      }`}
-                    >
-                      {isMessagingOpen ? 'Ouvert' : 'Fermé'}
-                    </span>
-                  </div>
-                  <span className="text-[10px] text-slate-500 font-mono">
-                    {activeMessages.length} messages
-                  </span>
-                </div>
-
-                {/* Messages scrollables */}
-                <div className="flex-1 p-4 overflow-y-auto space-y-3 bg-slate-50/50">
-                  {activeMessages.length === 0 ? (
-                    <div className="text-center text-xs text-slate-400 italic py-10">
-                      Aucun message dans le canal pour le moment. Soyez le premier à écrire !
-                    </div>
-                  ) : (
-                    activeMessages.map((msg) => {
-                      const isMe = activeInvestor ? msg.senderName === activeInvestor.name : false;
-                      return (
-                        <div
-                          key={msg.id}
-                          className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}
-                        >
-                          <div className="flex items-center gap-1.5 mb-0.5">
-                            <span
-                              className={`text-[11px] font-bold ${
-                                msg.isOfficial ? 'text-amber-800' : 'text-slate-800'
-                              }`}
-                            >
-                              {msg.senderName}
-                            </span>
-                            {msg.isOfficial && (
-                              <span className="px-1.5 py-0.2 rounded bg-amber-100 text-amber-900 text-[9px] font-bold flex items-center gap-0.5">
-                                <span className="material-symbols-outlined text-[11px]">verified</span>
-                                <span>Direction / Admin</span>
-                              </span>
-                            )}
-                            <span className="text-[9px] text-slate-400">{msg.timestamp}</span>
-                          </div>
-                          <div
-                            className={`p-3 rounded-2xl max-w-sm sm:max-w-md text-xs leading-relaxed shadow-xs space-y-2 ${
-                              isMe
-                                ? 'bg-gradient-to-br from-[#FBF1CE] to-[#F2D272] text-[#2E1E00] border border-[#D4AF37] rounded-tr-none font-medium'
-                                : msg.isOfficial
-                                ? 'bg-amber-100 text-amber-950 border border-amber-300 rounded-tl-none font-medium'
-                                : 'bg-white text-slate-800 border border-slate-200 rounded-tl-none'
-                            }`}
-                          >
-                            <span>{msg.text}</span>
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-
-                {/* Input d'envoi de message écrit */}
-                <form
-                  onSubmit={handleSendMessage}
-                  className="p-3 bg-white border-t border-slate-200 flex items-center gap-2"
-                >
-                  <input
-                    type="text"
-                    disabled={!isMessagingOpen || isSendingMessage}
-                    value={newMessageText}
-                    onChange={(e) => setNewMessageText(e.target.value)}
-                    placeholder={
-                      isMessagingOpen
-                        ? 'Écrire un message aux autres associés et à l’administrateur...'
-                        : 'La messagerie est actuellement fermée par l’administrateur.'
-                    }
-                    className="flex-1 bg-slate-50 border border-slate-200 rounded-xl py-2 px-3 text-xs text-slate-900 focus:bg-white focus:border-amber-500 outline-none disabled:opacity-60 disabled:cursor-not-allowed"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!isMessagingOpen || !newMessageText.trim() || isSendingMessage}
-                    className="py-2 px-4 rounded-xl btn-gold-prestige font-bold text-xs flex items-center gap-1 cursor-pointer active:scale-95 shadow-xs disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
-                  >
-                    <span>{isSendingMessage ? 'En attente...' : 'Envoyer'}</span>
-                    <span className="material-symbols-outlined text-sm">send</span>
-                  </button>
-                </form>
-              </div>
-            </div>
-          )}
-        </div>
+          return (
+            <InvestorSignatureSpace
+              investor={{
+                id: activeInvestor.id,
+                name: activeInvestor.name,
+                firstName: activeInvestor.firstName,
+                lastName: activeInvestor.lastName,
+                email: activeInvestor.email,
+                phone: activeInvestor.phone,
+                status: activeInvestor.status,
+                statusReason: activeInvestor.statusReason,
+                createdAt: activeInvestor.createdAt,
+                totalInvested: Number(activeInvestor.totalInvested || 0),
+                sharesCount: Number(activeInvestor.sharesCount || 0),
+                dividendsEarned: Number(activeInvestor.dividendsEarned || 0),
+                shareAllocations: activeInvestor.shareAllocations
+              }}
+              operations={signatureOperations}
+              subscriptions={mappedSubscriptions}
+              subscriptionsLoading={subscriptionHistoryLoading}
+              subscriptionsError={subscriptionHistoryError}
+              walletBalance={availableBalanceDisplay}
+              investmentsOpen={Boolean(investmentsOpen)}
+              initialTab={resolvedInitialTab}
+              initialOperationId={selectedOperationId || signatureOperations[0]?.id}
+              onSaveContact={onSaveContact}
+              onSubmitExitReference={onSubmitExitReference}
+              onChangePassword={async ({ currentPassword: curPwd, newPassword: nextPwd, confirmPassword: confPwd }) => {
+                const strengthCheck = validateStrongPassword(nextPwd, {
+                  email: activeInvestor.email,
+                  firstName: activeInvestor.firstName,
+                  lastName: activeInvestor.lastName
+                });
+                if (!strengthCheck.isValid) {
+                  return { ok: false, error: INVESTOR_PASSWORD_ERROR };
+                }
+                if (nextPwd !== confPwd) {
+                  return { ok: false, error: 'La confirmation du nouveau mot de passe ne correspond pas.' };
+                }
+                const response = await fetch('/api/investor/change-password', {
+                  method: 'POST',
+                  credentials: 'same-origin',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ currentPassword: curPwd, newPassword: nextPwd })
+                });
+                const result = await response.json().catch(() => ({})) as {
+                  success?: boolean;
+                  error?: string;
+                  message?: string;
+                };
+                if (!response.ok || !result.success) {
+                  return { ok: false, error: result.error || 'Le changement de mot de passe a échoué.' };
+                }
+                return { ok: true, message: result.message || 'Mot de passe mis à jour.' };
+              }}
+              onAcceptClause={async (op) => {
+                const res = await fetch('/api/investor/clause-acceptances', {
+                  method: 'POST',
+                  credentials: 'same-origin',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    operationId: op.id,
+                    offerId: op.offerId,
+                    accepted: true
+                  })
+                });
+                const data = await res.json().catch(() => ({})) as {
+                  success?: boolean;
+                  error?: string;
+                  acceptance?: InvestorClauseAcceptance;
+                };
+                if (!res.ok || !data.success || !data.acceptance) {
+                  return { ok: false, error: data.error || 'Impossible de valider la clause.' };
+                }
+                const saved = data.acceptance;
+                setClauseAcceptances((prev) => [
+                  saved,
+                  ...prev.filter((item) => !(item.operationId === saved.operationId && item.clauseDigest === saved.clauseDigest))
+                ]);
+                setUnlockedOperationId(op.id);
+                return { ok: true, acceptedAt: saved.acceptedAt };
+              }}
+              onSubmitPurchase={async ({ operation, shares, unitPrice, totalAmount, paymentMethod }) => {
+                const idempotencyKey =
+                  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+                    ? crypto.randomUUID()
+                    : `sub-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+                const response = await fetch('/api/investor/subscribe-shares', {
+                  method: 'POST',
+                  credentials: 'same-origin',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    'X-Idempotency-Key': idempotencyKey
+                  },
+                  body: JSON.stringify({
+                    idempotencyKey,
+                    investorId: activeInvestor.id,
+                    operationId: operation.id,
+                    offerId: operation.offerId,
+                    sharesCount: shares,
+                    amount: totalAmount,
+                    paymentMethod
+                  })
+                });
+                const result = await response.json().catch(() => ({})) as {
+                  success?: boolean;
+                  error?: string;
+                  subscription?: InvestorSubscriptionHistory;
+                };
+                if (!response.ok || !result.success || !result.subscription) {
+                  return { ok: false, error: result.error || 'Souscription refusée. Veuillez réessayer.' };
+                }
+                const created = result.subscription;
+                setSubscriptionHistory((previous) => [
+                  created,
+                  ...previous.filter((item) => item.id !== created.id)
+                ]);
+                onRequestSubscription({
+                  id: created.id,
+                  name: activeInvestor.name,
+                  email: activeInvestor.email,
+                  phone: activeInvestor.phone,
+                  shares,
+                  total: totalAmount,
+                  operationId: operation.id,
+                  operationTitle: operation.title
+                });
+                return {
+                  ok: true,
+                  receipt: {
+                    referenceId: created.id,
+                    operationTitle: operation.title,
+                    shares,
+                    unitPrice,
+                    totalAmount,
+                    paymentMethod,
+                    issuedAt: created.requestedAt || new Date().toLocaleDateString('fr-FR'),
+                    statusLabel:
+                      created.status === 'paid_and_issued' ? 'Validée & enregistrée' : 'Souscription enregistrée',
+                    whatsappRaw: operation.whatsappRaw,
+                    whatsappDisplay: operation.whatsappDisplay
+                  }
+                };
+              }}
+              onDownloadClause={(op) => {
+                downloadClausePdf({
+                  operationTitle: op.title,
+                  offerTitle: op.offerTitle,
+                  category: op.category,
+                  sharePrice: op.sharePrice,
+                  clauseText: op.clauseText,
+                  clausePdfUrl: op.clausePdfUrl,
+                  clausePdfName: op.clausePdfName,
+                  investorName: activeInvestor.name
+                });
+              }}
+              onOpenContract={(shares, total) => {
+                onOpenPdfContract({
+                  name: activeInvestor.name,
+                  phone: activeInvestor.phone,
+                  shares,
+                  total,
+                  id: activeInvestor.id
+                });
+              }}
+              onOpenWallet={onOpenWallet}
+              onLogout={handleLogout}
+            />
+          );
+        })()
       )}
 
       {/* =========================================================================
