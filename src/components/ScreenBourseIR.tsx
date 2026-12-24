@@ -74,6 +74,10 @@ export interface RegisteredInvestor {
   passwordAlgorithm?: string;
   passwordUpdatedAt?: string;
   shareAllocations?: ShareAllocation[];
+  whatsapp?: string;
+  city?: string;
+  country?: string;
+  exitReference?: InvestorExitReferencePayload;
 }
 
 export interface InvestorMessage {
@@ -148,7 +152,13 @@ interface ScreenBourseIRProps {
   onSaveContact?: (payload: InvestorContactPayload) => Promise<{ ok: boolean; error?: string; message?: string }>;
   onSubmitExitReference?: (
     payload: InvestorExitReferencePayload
-  ) => Promise<{ ok: boolean; referenceCode?: string; error?: string; message?: string }>;
+  ) => Promise<{
+    ok: boolean;
+    referenceCode?: string;
+    exitReference?: InvestorExitReferencePayload;
+    error?: string;
+    message?: string;
+  }>;
 }
 
 const investorFailedLoginByEmailCache = new Map<string, number>();
@@ -2079,13 +2089,17 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                 lastName: activeInvestor.lastName,
                 email: activeInvestor.email,
                 phone: activeInvestor.phone,
+                whatsapp: activeInvestor.whatsapp,
+                city: activeInvestor.city,
+                country: activeInvestor.country,
                 status: activeInvestor.status,
                 statusReason: activeInvestor.statusReason,
                 createdAt: activeInvestor.createdAt,
                 totalInvested: Number(activeInvestor.totalInvested || 0),
                 sharesCount: Number(activeInvestor.sharesCount || 0),
                 dividendsEarned: Number(activeInvestor.dividendsEarned || 0),
-                shareAllocations: activeInvestor.shareAllocations
+                shareAllocations: activeInvestor.shareAllocations,
+                exitReference: activeInvestor.exitReference
               }}
               operations={signatureOperations}
               subscriptions={mappedSubscriptions}
@@ -2095,8 +2109,76 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
               investmentsOpen={Boolean(investmentsOpen)}
               initialTab={resolvedInitialTab}
               initialOperationId={selectedOperationId || signatureOperations[0]?.id}
-              onSaveContact={onSaveContact}
-              onSubmitExitReference={onSubmitExitReference}
+              onSaveContact={
+                onSaveContact ||
+                (async (payload) => {
+                  const response = await fetch('/api/investor/contact', {
+                    method: 'PATCH',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                  });
+                  const result = (await response.json().catch(() => ({}))) as {
+                    success?: boolean;
+                    error?: string;
+                    message?: string;
+                    investor?: RegisteredInvestor;
+                  };
+                  if (!response.ok || !result.success || !result.investor) {
+                    return {
+                      ok: false,
+                      error: result.error || 'Échec de l’enregistrement des coordonnées.'
+                    };
+                  }
+                  setActiveInvestor(result.investor);
+                  onInvestorSessionChange?.({
+                    id: result.investor.id,
+                    name: result.investor.name,
+                    email: result.investor.email,
+                    phone: result.investor.phone,
+                    isVerified: Boolean(result.investor.status === 'approuve'),
+                    registeredDate: result.investor.createdAt || ''
+                  });
+                  return {
+                    ok: true,
+                    message: result.message || 'Coordonnées enregistrées.'
+                  };
+                })
+              }
+              onSubmitExitReference={
+                onSubmitExitReference ||
+                (async (payload) => {
+                  const response = await fetch('/api/investor/exit-reference', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                  });
+                  const result = (await response.json().catch(() => ({}))) as {
+                    success?: boolean;
+                    error?: string;
+                    message?: string;
+                    referenceCode?: string;
+                    exitReference?: InvestorExitReferencePayload;
+                    investor?: RegisteredInvestor;
+                  };
+                  if (!response.ok || !result.success || !result.exitReference) {
+                    return {
+                      ok: false,
+                      error: result.error || 'Validation de la référence impossible.'
+                    };
+                  }
+                  if (result.investor) {
+                    setActiveInvestor(result.investor);
+                  }
+                  return {
+                    ok: true,
+                    referenceCode: result.referenceCode || result.exitReference.referenceCode,
+                    exitReference: result.exitReference,
+                    message: result.message || 'Référence de sortie enregistrée.'
+                  };
+                })
+              }
               onChangePassword={async ({ currentPassword: curPwd, newPassword: nextPwd, confirmPassword: confPwd }) => {
                 const strengthCheck = validateStrongPassword(nextPwd, {
                   email: activeInvestor.email,

@@ -128,23 +128,6 @@ function getSubscriptionStatusMeta(status: string): { label: string; className: 
   return { label: 'En attente', className: 'text-[#F3D06B]' };
 }
 
-function loadStoredJson<T>(key: string): T | null {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : null;
-  } catch {
-    return null;
-  }
-}
-
-function saveStoredJson(key: string, value: unknown): void {
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // Ignore storage quota restrictions
-  }
-}
-
 const NAV_TABS: Array<{ id: InvestorSpaceTab; label: string }> = [
   { id: 'profile', label: 'Compte & Profil' },
   { id: 'contact', label: 'Contact' },
@@ -182,9 +165,6 @@ export const InvestorSignatureSpace: React.FC<InvestorSignatureSpaceProps> = ({
   onOpenWallet,
   onLogout
 }) => {
-  const contactStorageKey = `electromen_investor_contact_${investor.id}`;
-  const exitStorageKey = `electromen_investor_exit_${investor.id}`;
-
   const [activeTab, setActiveTab] = useState<InvestorSpaceTab>(initialTab || 'profile');
   const [selectedOpId, setSelectedOpId] = useState<string>(initialOperationId || operations[0]?.id || '');
 
@@ -204,17 +184,23 @@ export const InvestorSignatureSpace: React.FC<InvestorSignatureSpaceProps> = ({
     [operations, selectedOpId]
   );
 
-  // Contact state
-  const [contact, setContact] = useState<InvestorContactPayload>(() => {
-    const cached = loadStoredJson<InvestorContactPayload>(contactStorageKey);
-    return {
-      email: cached?.email || investor.email || '',
-      phone: cached?.phone || investor.phone || '',
-      whatsapp: cached?.whatsapp || investor.whatsapp || investor.phone || '',
-      city: cached?.city || investor.city || '',
-      country: cached?.country || investor.country || 'Burkina Faso'
-    };
-  });
+  // Contact state (source de vérité : serveur / base de données)
+  const [contact, setContact] = useState<InvestorContactPayload>(() => ({
+    email: investor.email || '',
+    phone: investor.phone || '',
+    whatsapp: investor.whatsapp || investor.phone || '',
+    city: investor.city || '',
+    country: investor.country || 'Burkina Faso'
+  }));
+  useEffect(() => {
+    setContact({
+      email: investor.email || '',
+      phone: investor.phone || '',
+      whatsapp: investor.whatsapp || investor.phone || '',
+      city: investor.city || '',
+      country: investor.country || 'Burkina Faso'
+    });
+  }, [investor.id, investor.email, investor.phone, investor.whatsapp, investor.city, investor.country]);
   const [contactSaving, setContactSaving] = useState(false);
   const [contactError, setContactError] = useState<string | null>(null);
   const [contactSuccess, setContactSuccess] = useState<string | null>(null);
@@ -228,19 +214,28 @@ export const InvestorSignatureSpace: React.FC<InvestorSignatureSpaceProps> = ({
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
 
-  // Exit reference state
-  const [exitRef, setExitRef] = useState<InvestorExitReferencePayload>(() => {
-    const cached = loadStoredJson<InvestorExitReferencePayload>(exitStorageKey);
-    return {
-      provider: cached?.provider || 'Orange Money',
-      accountNumber: cached?.accountNumber || investor.phone || '',
-      accountHolder: cached?.accountHolder || investor.name || '',
-      sharesCount: cached?.sharesCount || Math.max(0, investor.sharesCount || 0),
-      reason: cached?.reason || '',
-      referenceCode: cached?.referenceCode,
-      updatedAt: cached?.updatedAt
-    };
-  });
+  // Exit reference state (source de vérité : serveur / base de données)
+  const [exitRef, setExitRef] = useState<InvestorExitReferencePayload>(() => ({
+    provider: investor.exitReference?.provider || 'Orange Money',
+    accountNumber: investor.exitReference?.accountNumber || investor.phone || '',
+    accountHolder: investor.exitReference?.accountHolder || investor.name || '',
+    sharesCount: investor.exitReference?.sharesCount ?? Math.max(0, investor.sharesCount || 0),
+    reason: investor.exitReference?.reason || '',
+    referenceCode: investor.exitReference?.referenceCode,
+    updatedAt: investor.exitReference?.updatedAt
+  }));
+  useEffect(() => {
+    if (!investor.exitReference) return;
+    setExitRef({
+      provider: investor.exitReference.provider || 'Orange Money',
+      accountNumber: investor.exitReference.accountNumber || investor.phone || '',
+      accountHolder: investor.exitReference.accountHolder || investor.name || '',
+      sharesCount: investor.exitReference.sharesCount ?? Math.max(0, investor.sharesCount || 0),
+      reason: investor.exitReference.reason || '',
+      referenceCode: investor.exitReference.referenceCode,
+      updatedAt: investor.exitReference.updatedAt
+    });
+  }, [investor.id, investor.exitReference, investor.name, investor.phone, investor.sharesCount]);
   const [exitSaving, setExitSaving] = useState(false);
   const [exitError, setExitError] = useState<string | null>(null);
   const [exitSuccess, setExitSuccess] = useState<string | null>(null);
@@ -323,26 +318,26 @@ export const InvestorSignatureSpace: React.FC<InvestorSignatureSpaceProps> = ({
       setContactError('Numéro de téléphone requis.');
       return;
     }
+    if (!onSaveContact) {
+      setContactError('Service de sauvegarde des coordonnées indisponible.');
+      return;
+    }
     setContactSaving(true);
     try {
-      if (onSaveContact) {
-        const res = await onSaveContact({
-          email: contact.email.trim().toLowerCase(),
-          phone: contact.phone.trim(),
-          whatsapp: contact.whatsapp.trim() || contact.phone.trim(),
-          city: contact.city.trim(),
-          country: contact.country.trim()
-        });
-        if (!res.ok) {
-          setContactError(res.error || 'Échec de l’enregistrement.');
-          return;
-        }
-        saveStoredJson(contactStorageKey, contact);
-        setContactSuccess(res.message || 'Contact mis à jour.');
-      } else {
-        saveStoredJson(contactStorageKey, contact);
-        setContactSuccess('Contact enregistré.');
+      const normalizedContact: InvestorContactPayload = {
+        email: contact.email.trim().toLowerCase(),
+        phone: contact.phone.trim(),
+        whatsapp: contact.whatsapp.trim() || contact.phone.trim(),
+        city: contact.city.trim(),
+        country: contact.country.trim()
+      };
+      const res = await onSaveContact(normalizedContact);
+      if (!res.ok) {
+        setContactError(res.error || 'Échec de l’enregistrement.');
+        return;
       }
+      setContact(normalizedContact);
+      setContactSuccess(res.message || 'Coordonnées enregistrées.');
     } catch {
       setContactError('Impossible de sauvegarder pour le moment.');
     } finally {
@@ -404,39 +399,35 @@ export const InvestorSignatureSpace: React.FC<InvestorSignatureSpaceProps> = ({
       setExitError('Nom du titulaire requis.');
       return;
     }
+    if (!onSubmitExitReference) {
+      setExitError('Service de référence de sortie indisponible.');
+      return;
+    }
     setExitSaving(true);
     try {
-      const generatedCode =
-        exitRef.referenceCode ||
-        `SRT-${investor.id.slice(-4).toUpperCase()}-${String(Date.now()).slice(-4)}`;
       const payload: InvestorExitReferencePayload = {
         ...exitRef,
         accountNumber: exitRef.accountNumber.trim(),
         accountHolder: exitRef.accountHolder.trim(),
         sharesCount: Math.max(0, Number(exitRef.sharesCount || 0)),
-        reason: exitRef.reason.trim(),
-        referenceCode: generatedCode,
-        updatedAt: new Date().toLocaleDateString('fr-FR')
+        reason: exitRef.reason.trim()
       };
-
-      if (onSubmitExitReference) {
-        const res = await onSubmitExitReference(payload);
-        if (!res.ok) {
-          setExitError(res.error || 'Validation impossible.');
-          return;
-        }
-        const saved: InvestorExitReferencePayload = {
-          ...payload,
-          referenceCode: res.referenceCode || generatedCode
-        };
-        setExitRef(saved);
-        saveStoredJson(exitStorageKey, saved);
-        setExitSuccess(res.message || `Référence ${saved.referenceCode} enregistrée.`);
-      } else {
-        setExitRef(payload);
-        saveStoredJson(exitStorageKey, payload);
-        setExitSuccess(`Référence ${generatedCode} enregistrée.`);
+      const res = await onSubmitExitReference(payload);
+      if (!res.ok) {
+        setExitError(res.error || 'Validation impossible.');
+        return;
       }
+      const saved: InvestorExitReferencePayload = res.exitReference || {
+        ...payload,
+        referenceCode: res.referenceCode || exitRef.referenceCode
+      };
+      setExitRef(saved);
+      setExitSuccess(
+        res.message ||
+          (saved.referenceCode
+            ? `Référence ${saved.referenceCode} enregistrée.`
+            : 'Référence de sortie enregistrée.')
+      );
     } catch {
       setExitError('Erreur lors de l’enregistrement.');
     } finally {

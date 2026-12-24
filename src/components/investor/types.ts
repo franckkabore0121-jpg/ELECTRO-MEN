@@ -99,6 +99,7 @@ export interface InvestorSummaryProfile {
   sharesCount: number;
   dividendsEarned: number;
   shareAllocations?: InvestorShareAllocation[];
+  exitReference?: InvestorExitReferencePayload;
 }
 
 export interface SharePurchaseReceipt {
@@ -135,7 +136,13 @@ export interface InvestorSpaceCallbacks {
   ) => Promise<{ ok: boolean; error?: string; message?: string }>;
   onSubmitExitReference?: (
     payload: InvestorExitReferencePayload
-  ) => Promise<{ ok: boolean; referenceCode?: string; error?: string; message?: string }>;
+  ) => Promise<{
+    ok: boolean;
+    referenceCode?: string;
+    exitReference?: InvestorExitReferencePayload;
+    error?: string;
+    message?: string;
+  }>;
   onAcceptClause?: (
     operation: InvestorOperationSummary
   ) => Promise<{ ok: boolean; acceptedAt?: string; error?: string }>;

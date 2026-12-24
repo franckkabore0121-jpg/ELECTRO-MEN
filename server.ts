@@ -1177,6 +1177,18 @@ export interface ServerInvestorUser extends StoredUser {
   dividendsEarned: number;
   walletBalance?: number;
   shareAllocations?: InvestorShareAllocation[];
+  whatsapp?: string;
+  city?: string;
+  country?: string;
+  exitReference?: {
+    provider: string;
+    accountNumber: string;
+    accountHolder: string;
+    sharesCount: number;
+    reason: string;
+    referenceCode: string;
+    updatedAt: string;
+  };
   role: 'investor';
 }
 
@@ -2659,6 +2671,135 @@ app.post('/api/investor/logout', async (req: Request, res: Response) => {
     return res.status(500).json({ success: false, error: 'La déconnexion n’a pas pu être confirmée.' });
   }
 });
+
+app.patch('/api/investor/contact', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
+  const sessionInvestor = await getAuthenticatedInvestor(req);
+  if (!sessionInvestor) {
+    return res.status(401).json({ success: false, error: 'Session expirée. Veuillez vous reconnecter.' });
+  }
+  const investor = await findInvestorByIdentifier<ServerInvestorUser>(sessionInvestor.id);
+  if (!investor) {
+    return res.status(404).json({ success: false, error: 'Compte investisseur introuvable.' });
+  }
+
+  const body = req.body || {};
+  const cleanEmail = validateEmailInput(body.email);
+  if (!cleanEmail) {
+    return res.status(400).json({ success: false, error: 'Adresse e-mail invalide.' });
+  }
+  const rawPhone = typeof body.phone === 'string' ? body.phone.trim() : '';
+  if (!rawPhone || rawPhone.length > 40) {
+    return res.status(400).json({ success: false, error: 'Numéro de téléphone requis (40 caractères max).' });
+  }
+  const rawWhatsapp = typeof body.whatsapp === 'string' ? body.whatsapp.trim() : rawPhone;
+  if (rawWhatsapp.length > 40) {
+    return res.status(400).json({ success: false, error: 'Numéro WhatsApp trop long (40 caractères max).' });
+  }
+  const rawCity = typeof body.city === 'string' ? body.city.trim() : '';
+  if (rawCity.length > 80) {
+    return res.status(400).json({ success: false, error: 'Nom de ville trop long (80 caractères max).' });
+  }
+  const rawCountry = typeof body.country === 'string' ? body.country.trim() : '';
+  if (rawCountry.length > 80) {
+    return res.status(400).json({ success: false, error: 'Nom de pays trop long (80 caractères max).' });
+  }
+
+  try {
+    const updatedInvestor = await updateInvestor<ServerInvestorUser>(investor.id, (current) => ({
+      ...current,
+      email: cleanEmail,
+      phone: rawPhone,
+      whatsapp: rawWhatsapp || rawPhone,
+      city: rawCity,
+      country: rawCountry
+    }));
+    if (!updatedInvestor) {
+      return res.status(404).json({ success: false, error: 'Compte investisseur introuvable.' });
+    }
+    broadcastDataChanged('investors');
+    return res.json({
+      success: true,
+      investor: publicInvestor(updatedInvestor),
+      message: 'Coordonnées enregistrées.'
+    });
+  } catch (error) {
+    const conflictMessage = investorConflictMessage(error);
+    if (conflictMessage) {
+      return res.status(409).json({ success: false, error: conflictMessage });
+    }
+    throw error;
+  }
+}));
+
+const ALLOWED_EXIT_PROVIDERS = new Set([
+  'Orange Money',
+  'Moov Money',
+  'Wave',
+  'Virement bancaire'
+]);
+
+app.post('/api/investor/exit-reference', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
+  const sessionInvestor = await getAuthenticatedInvestor(req);
+  if (!sessionInvestor) {
+    return res.status(401).json({ success: false, error: 'Session expirée. Veuillez vous reconnecter.' });
+  }
+  const investor = await findInvestorByIdentifier<ServerInvestorUser>(sessionInvestor.id);
+  if (!investor) {
+    return res.status(404).json({ success: false, error: 'Compte investisseur introuvable.' });
+  }
+
+  const body = req.body || {};
+  const provider = typeof body.provider === 'string' ? body.provider.trim() : '';
+  if (!ALLOWED_EXIT_PROVIDERS.has(provider)) {
+    return res.status(400).json({ success: false, error: 'Canal de réception invalide.' });
+  }
+  const accountNumber = typeof body.accountNumber === 'string' ? body.accountNumber.trim() : '';
+  if (!accountNumber || accountNumber.length > 80) {
+    return res.status(400).json({ success: false, error: 'Numéro ou compte de réception requis (80 caractères max).' });
+  }
+  const accountHolder = typeof body.accountHolder === 'string' ? body.accountHolder.trim() : '';
+  if (!accountHolder || accountHolder.length > 120) {
+    return res.status(400).json({ success: false, error: 'Nom du titulaire requis (120 caractères max).' });
+  }
+  const parsedShares = Number(body.sharesCount ?? 0);
+  const maxShares = Math.max(0, Number(investor.sharesCount || 0));
+  if (!Number.isSafeInteger(parsedShares) || parsedShares < 0 || parsedShares > Math.max(maxShares, 10000)) {
+    return res.status(400).json({ success: false, error: 'Nombre de parts invalide.' });
+  }
+  const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+  if (reason.length > 300) {
+    return res.status(400).json({ success: false, error: 'Motif trop long (300 caractères max).' });
+  }
+
+  const referenceCode =
+    investor.exitReference?.referenceCode ||
+    `SRT-${investor.id.slice(-4).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+  const exitReference = {
+    provider,
+    accountNumber,
+    accountHolder,
+    sharesCount: parsedShares,
+    reason,
+    referenceCode,
+    updatedAt: new Date().toLocaleDateString('fr-FR')
+  };
+
+  const updatedInvestor = await updateInvestor<ServerInvestorUser>(investor.id, (current) => ({
+    ...current,
+    exitReference
+  }));
+  if (!updatedInvestor) {
+    return res.status(404).json({ success: false, error: 'Compte investisseur introuvable.' });
+  }
+  broadcastDataChanged('investors');
+  return res.json({
+    success: true,
+    exitReference,
+    referenceCode,
+    investor: publicInvestor(updatedInvestor),
+    message: `Référence ${referenceCode} enregistrée.`
+  });
+}));
 
 // =========================================================================
 // 3B. STRICT SERVER-SIDE INVESTOR WALLET & WITHDRAWAL ENFORCEMENT
