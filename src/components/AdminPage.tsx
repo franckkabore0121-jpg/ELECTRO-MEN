@@ -40,6 +40,7 @@ import { CourseAdvancedFields } from './CourseAdvancedFields.tsx';
 import { CustomOrderRecord } from './CustomOrderModal.tsx';
 import { CountryFlagBadge, CountryFlagSelect, CountryFlagSvg } from './CountryFlagBadge.tsx';
 import { COUNTRY_OPTIONS, resolveCountryMeta } from '../utils/countries.ts';
+import { formatInvestorShortCode, getInvestorInitials } from '../utils/investorCode.ts';
 import { exportProductCatalogPdf, triggerPdfDownload } from '../utils/brandPdf.ts';
 import { exportProductsToCsv } from '../utils/csvProducts.ts';
 import {
@@ -8442,7 +8443,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 const qInv = investorSearchQuery.trim().toLowerCase();
                 const filteredInvestors = registeredInvestors.filter((inv) => {
                   if (!qInv) return true;
-                  return [inv.name, inv.email, inv.phone, inv.id]
+                  return [inv.name, inv.email, inv.phone, inv.id, formatInvestorShortCode(inv.id, inv.shortCode)]
                     .filter(Boolean)
                     .some((v) => String(v).toLowerCase().includes(qInv));
                 });
@@ -8459,13 +8460,28 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   const emailKey = inv.email.trim().toLowerCase();
                   const sessionTemp = sessionTemporaryPasswords[emailKey];
                   const isTempRevealed = Boolean(revealedTempPasswordKeys[emailKey]);
+                  const shortCode = formatInvestorShortCode(inv.id, inv.shortCode);
                   return (
                   <div key={inv.id}>
                   <div className="p-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-                    <div>
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      {inv.avatarUrl ? (
+                        <img
+                          src={inv.avatarUrl}
+                          alt={inv.name}
+                          className="w-9 h-9 rounded-lg object-cover border border-[#E5D29A] shrink-0"
+                        />
+                      ) : (
+                        <div className="w-9 h-9 rounded-lg bg-[#FBF6E6] border border-[#E5D29A] text-[#8A6508] font-bold text-[11px] flex items-center justify-center shrink-0">
+                          {getInvestorInitials(inv.name)}
+                        </div>
+                      )}
+                      <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-bold text-slate-900 text-xs">{inv.name}</span>
-                        <span className="text-[10px] font-mono text-slate-500">{inv.id}</span>
+                        <span className="text-[10px] font-mono font-bold text-[#8A6508] bg-[#FBF6E6] border border-[#E5D29A] px-1.5 py-0.5 rounded tabular-nums">
+                          {shortCode}
+                        </span>
                         <span className="text-[10px] text-[#7A5403] font-bold bg-[#FBF7EC] border border-[#E5D29A] px-1.5 py-0.5 rounded tabular-nums">
                           {inv.sharesCount} actions
                         </span>
@@ -8536,6 +8552,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                           </button>
                         </div>
                       )}
+                      </div>
                     </div>
 
                     <button
@@ -8643,7 +8660,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       ) : investorDetail && investorDetail.investor.id === inv.id ? (
                         <>
                           <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 rounded-xl border border-slate-200 bg-white p-3 text-[10px]">
-                            <div><span className="text-slate-500">Identifiant</span><strong className="block break-all text-slate-900">{investorDetail.investor.id}</strong></div>
+                            <div>
+                              <span className="text-slate-500">Code / Identifiant</span>
+                              <strong className="block font-mono text-[#8A6508] text-xs tabular-nums">
+                                {formatInvestorShortCode(investorDetail.investor.id, investorDetail.investor.shortCode)}
+                              </strong>
+                              <span className="block break-all font-mono text-[9px] text-slate-400">{investorDetail.investor.id}</span>
+                            </div>
                             <div><span className="text-slate-500">Profil</span><strong className="block text-slate-900">{investorDetail.investor.firstName || ''} {investorDetail.investor.lastName || ''} · {investorDetail.investor.email}</strong></div>
                             <div><span className="text-slate-500">Téléphone / création</span><strong className="block text-slate-900">{investorDetail.investor.phone} · {investorDetail.investor.createdAt}</strong></div>
                             <div><span className="text-slate-500">Statut</span><strong className="block text-slate-900">{investorDetail.investor.status} · {investorDetail.investor.statusReason || 'Aucun motif enregistré'}</strong></div>

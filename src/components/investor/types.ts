@@ -84,6 +84,8 @@ export interface InvestorSubscriptionEntry {
 
 export interface InvestorSummaryProfile {
   id: string;
+  shortCode?: string;
+  avatarUrl?: string;
   name: string;
   firstName?: string;
   lastName?: string;
@@ -130,6 +132,9 @@ export interface InvestorSharePurchasePayload {
 }
 
 export interface InvestorSpaceCallbacks {
+  onUploadAvatar?: (
+    avatarUrl: string | null
+  ) => Promise<{ ok: boolean; avatarUrl?: string | null; error?: string; message?: string }>;
   onSaveContact?: (payload: InvestorContactPayload) => Promise<{ ok: boolean; error?: string; message?: string }>;
   onChangePassword?: (
     payload: InvestorPasswordChangePayload

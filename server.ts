@@ -141,6 +141,7 @@ import {
   resolveAdminPermissions,
   sanitizeAdminPermissions
 } from './src/data/adminPermissions.ts';
+import { formatInvestorShortCode } from './src/utils/investorCode.ts';
 import {
   bodyParserErrorHandler,
   createRateLimitMiddleware,
@@ -912,6 +913,7 @@ function publicInvestor(investor: ServerInvestorUser) {
   } = investor;
   return {
     ...safeInvestor,
+    shortCode: formatInvestorShortCode(investor.id, investor.shortCode),
     hasPasswordConfigured: Boolean((passwordHash && passwordSalt) || assignedPassword || investor.assignedPasswordPlainText),
     passwordAlgorithm: investor.passwordAlgorithm || (passwordHash ? INVESTOR_PASSWORD_ALGORITHM : undefined),
     passwordUpdatedAt: investor.passwordUpdatedAt,
@@ -1177,6 +1179,8 @@ export interface ServerInvestorUser extends StoredUser {
   dividendsEarned: number;
   walletBalance?: number;
   shareAllocations?: InvestorShareAllocation[];
+  shortCode?: string;
+  avatarUrl?: string;
   whatsapp?: string;
   city?: string;
   country?: string;
@@ -2798,6 +2802,57 @@ app.post('/api/investor/exit-reference', sensitiveActionRateLimiter, asyncRoute(
     referenceCode,
     investor: publicInvestor(updatedInvestor),
     message: `Référence ${referenceCode} enregistrée.`
+  });
+}));
+
+const INVESTOR_AVATAR_DATA_URL_REGEX = /^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+const INVESTOR_AVATAR_MAX_CHARS = 350_000;
+
+app.post('/api/investor/avatar', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
+  const sessionInvestor = await getAuthenticatedInvestor(req);
+  if (!sessionInvestor) {
+    return res.status(401).json({ success: false, error: 'Session expirée. Veuillez vous reconnecter.' });
+  }
+  const investor = await findInvestorByIdentifier<ServerInvestorUser>(sessionInvestor.id);
+  if (!investor) {
+    return res.status(404).json({ success: false, error: 'Compte investisseur introuvable.' });
+  }
+
+  const rawAvatar = req.body?.avatarUrl;
+  let nextAvatarUrl: string | undefined;
+  if (rawAvatar === null || rawAvatar === '') {
+    nextAvatarUrl = undefined;
+  } else if (typeof rawAvatar === 'string') {
+    const trimmed = rawAvatar.trim();
+    if (trimmed.length > INVESTOR_AVATAR_MAX_CHARS) {
+      return res.status(400).json({ success: false, error: 'Photo trop volumineuse (250 Ko max après compression).' });
+    }
+    if (!INVESTOR_AVATAR_DATA_URL_REGEX.test(trimmed)) {
+      return res.status(400).json({ success: false, error: 'Format d’image non supporté (JPG, PNG ou WebP).' });
+    }
+    nextAvatarUrl = trimmed;
+  } else {
+    return res.status(400).json({ success: false, error: 'Photo invalide.' });
+  }
+
+  const updatedInvestor = await updateInvestor<ServerInvestorUser>(investor.id, (current) => {
+    const next = { ...current };
+    if (nextAvatarUrl) {
+      next.avatarUrl = nextAvatarUrl;
+    } else {
+      delete next.avatarUrl;
+    }
+    return next;
+  });
+  if (!updatedInvestor) {
+    return res.status(404).json({ success: false, error: 'Compte investisseur introuvable.' });
+  }
+  broadcastDataChanged('investors');
+  return res.json({
+    success: true,
+    avatarUrl: updatedInvestor.avatarUrl ?? null,
+    investor: publicInvestor(updatedInvestor),
+    message: nextAvatarUrl ? 'Photo d’identité enregistrée.' : 'Photo retirée.'
   });
 }));
 

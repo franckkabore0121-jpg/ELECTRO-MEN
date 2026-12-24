@@ -78,6 +78,8 @@ export interface RegisteredInvestor {
   city?: string;
   country?: string;
   exitReference?: InvestorExitReferencePayload;
+  shortCode?: string;
+  avatarUrl?: string;
 }
 
 export interface InvestorMessage {
@@ -2084,6 +2086,8 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
             <InvestorSignatureSpace
               investor={{
                 id: activeInvestor.id,
+                shortCode: activeInvestor.shortCode,
+                avatarUrl: activeInvestor.avatarUrl,
                 name: activeInvestor.name,
                 firstName: activeInvestor.firstName,
                 lastName: activeInvestor.lastName,
@@ -2109,6 +2113,39 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
               investmentsOpen={Boolean(investmentsOpen)}
               initialTab={resolvedInitialTab}
               initialOperationId={selectedOperationId || signatureOperations[0]?.id}
+              onUploadAvatar={async (avatarUrl) => {
+                const response = await fetch('/api/investor/avatar', {
+                  method: 'POST',
+                  credentials: 'same-origin',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ avatarUrl })
+                });
+                const result = (await response.json().catch(() => ({}))) as {
+                  success?: boolean;
+                  error?: string;
+                  message?: string;
+                  avatarUrl?: string | null;
+                  investor?: RegisteredInvestor;
+                };
+                if (!response.ok || !result.success) {
+                  return {
+                    ok: false,
+                    error: result.error || 'Échec de l’enregistrement de la photo.'
+                  };
+                }
+                if (result.investor) {
+                  setActiveInvestor(result.investor);
+                } else {
+                  setActiveInvestor((prev) =>
+                    prev ? { ...prev, avatarUrl: result.avatarUrl ?? undefined } : prev
+                  );
+                }
+                return {
+                  ok: true,
+                  avatarUrl: result.avatarUrl ?? null,
+                  message: result.message || 'Photo d’identité enregistrée.'
+                };
+              }}
               onSaveContact={
                 onSaveContact ||
                 (async (payload) => {

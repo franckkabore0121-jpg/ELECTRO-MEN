@@ -2025,7 +2025,9 @@ export default function App() {
                 hasPasswordConfigured: Boolean(si.hasPasswordConfigured),
                 passwordAlgorithm: typeof si.passwordAlgorithm === 'string' ? si.passwordAlgorithm : undefined,
                 passwordUpdatedAt: typeof si.passwordUpdatedAt === 'string' ? si.passwordUpdatedAt : undefined,
-                shareAllocations: Array.isArray(si.shareAllocations) ? si.shareAllocations : undefined
+                shareAllocations: Array.isArray(si.shareAllocations) ? si.shareAllocations : undefined,
+                shortCode: typeof si.shortCode === 'string' ? si.shortCode : undefined,
+                avatarUrl: typeof si.avatarUrl === 'string' ? si.avatarUrl : undefined
               }));
               return formatted;
             });
