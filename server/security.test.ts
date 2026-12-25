@@ -741,6 +741,257 @@ describe('server security helpers', () => {
       else delete process.env.VERCEL;
     }
   });
+
+  it('reconciles/upserts operations on PUT, locks investor financial fields server-side, caps exit shares, and strips cross-account message emails', async () => {
+    const crypto = await import('node:crypto');
+    const http = await import('node:http');
+    const prevDbUrl = process.env.DATABASE_URL;
+    const prevVercel = process.env.VERCEL;
+    delete process.env.DATABASE_URL;
+    delete process.env.VERCEL;
+
+    const serverModule = await import('../server.ts');
+    const app = serverModule.default;
+    const {
+      createInvestor,
+      createInvestorSession,
+      createUser,
+      createUserSession,
+      findAdminByRole,
+      findInvestorByIdentifier
+    } = await import('./investorStore.ts');
+    const { writeApplicationData } = await import('./applicationStore.ts');
+
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const address = server.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      await serverModule.ensureServerInitialized();
+      let principal = await findAdminByRole('admin_principal');
+      if (!principal) {
+        await createUser({
+          id: 'adm-principal-audit-test',
+          email: 'principal-audit@electromen.test',
+          phone: '+22656283526',
+          role: 'admin_principal',
+          name: 'Principal Audit'
+        });
+        principal = await findAdminByRole('admin_principal');
+      }
+      const principalToken = 'tok-principal-audit-test';
+      await createUserSession(
+        crypto.createHash('sha256').update(principalToken).digest('hex'),
+        principal!.id,
+        new Date(Date.now() + 60_000)
+      );
+      const principalCookie = `electromen_admin_session=${principalToken}`;
+
+      // Seed investor with strict financial state
+      await createInvestor({
+        id: 'inv-lock-1',
+        firstName: 'Jean',
+        lastName: 'Ouedraogo',
+        name: 'Jean Ouedraogo',
+        email: 'jean.lock@electromen.test',
+        phone: '+22670001122',
+        status: 'approuve',
+        sharesCount: 3,
+        totalInvested: 150_000,
+        dividendsEarned: 15_000,
+        walletBalance: 25_000,
+        createdAt: '01/12/2026'
+      });
+      const invToken = 'tok-inv-lock-1';
+      await createInvestorSession(
+        crypto.createHash('sha256').update(invToken).digest('hex'),
+        'inv-lock-1',
+        new Date(Date.now() + 60_000)
+      );
+      const invCookie = `electromen_investor_session=${invToken}`;
+
+      // 1. PUT missing operation with valid title/clause/price -> clean upsert (200, no 404)
+      const siteUuid = '550e8400-e29b-41d4-a716-446655440000';
+      const upsertRes = await fetch(`${baseUrl}/api/admin/operations/${siteUuid}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: principalCookie,
+          Origin: baseUrl,
+          'X-Forwarded-For': '198.51.100.30'
+        },
+        body: JSON.stringify({
+          id: siteUuid,
+          ref: 'OP-SITE-2026',
+          title: 'Boutique Électronique Bobo',
+          sector: 'Électronique',
+          sharePrice: 50_000,
+          availableShares: 100,
+          offerStatus: 'Ouvert',
+          isPublished: true,
+          publishedOnMobile: true,
+          publishedOnWebsite: true,
+          contractClauseText: 'Clause contractuelle officielle de test.'
+        })
+      });
+      expect(upsertRes.status).toBe(200);
+      const upsertJson = (await upsertRes.json()) as {
+        success: boolean;
+        created?: boolean;
+        operation: { id: string; ref: string; publishedOnMobile: boolean; publishedOnWebsite: boolean };
+      };
+      expect(upsertJson.success).toBe(true);
+      expect(upsertJson.created).toBe(true);
+      expect(upsertJson.operation.ref).toBe('OP-SITE-2026');
+      expect(upsertJson.operation.publishedOnMobile).toBe(true);
+      expect(upsertJson.operation.publishedOnWebsite).toBe(true);
+
+      // 2. PUT using a different UUID but matching ref -> reconciles cleanly to existing operation (no 404)
+      const otherUuid = '660e8400-e29b-41d4-a716-446655440001';
+      const reconcileRes = await fetch(`${baseUrl}/api/admin/operations/${otherUuid}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: principalCookie,
+          Origin: baseUrl,
+          'X-Forwarded-For': '198.51.100.31'
+        },
+        body: JSON.stringify({
+          ref: 'OP-SITE-2026',
+          title: 'Boutique Électronique Bobo V2',
+          sharePrice: 50_000,
+          availableShares: 120
+        })
+      });
+      expect(reconcileRes.status).toBe(200);
+      const reconcileJson = (await reconcileRes.json()) as { operation: { id: string; title: string } };
+      expect(reconcileJson.operation.id).toBe(siteUuid);
+      expect(reconcileJson.operation.title).toBe('Boutique Électronique Bobo V2');
+
+      // 3. Investor PATCH /api/investor/contact: personal fields updated, financial/status/role injection ignored
+      const patchRes = await fetch(`${baseUrl}/api/investor/contact`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: invCookie,
+          Origin: baseUrl,
+          'X-Forwarded-For': '198.51.100.32'
+        },
+        body: JSON.stringify({
+          firstName: 'Jean-Paul',
+          lastName: 'Ouedraogo',
+          email: 'jean.lock@electromen.test',
+          phone: '+22670009988',
+          city: 'Bobo-Dioulasso',
+          country: 'Burkina Faso',
+          sharesCount: 9999,
+          walletBalance: 99999999,
+          totalInvested: 99999999,
+          dividendsEarned: 9999999,
+          status: 'bloque',
+          role: 'admin_principal'
+        })
+      });
+      expect(patchRes.status).toBe(200);
+      const storedAfterPatch = await findInvestorByIdentifier<{
+        id: string;
+        email: string;
+        phone: string;
+        firstName?: string;
+        sharesCount?: number;
+        walletBalance?: number;
+        totalInvested?: number;
+        dividendsEarned?: number;
+        status?: string;
+        role?: string;
+      }>('inv-lock-1');
+      expect(storedAfterPatch?.firstName).toBe('Jean-Paul');
+      expect(storedAfterPatch?.phone).toBe('+22670009988');
+      expect(storedAfterPatch?.sharesCount).toBe(3);
+      expect(storedAfterPatch?.walletBalance).toBe(25_000);
+      expect(storedAfterPatch?.totalInvested).toBe(150_000);
+      expect(storedAfterPatch?.dividendsEarned).toBe(15_000);
+      expect(storedAfterPatch?.status).toBe('approuve');
+      expect(storedAfterPatch?.role).not.toBe('admin_principal');
+
+      // 4. Investor cannot claim more shares than held in exit reference
+      const badExitRes = await fetch(`${baseUrl}/api/investor/exit-reference`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: invCookie,
+          Origin: baseUrl,
+          'X-Forwarded-For': '198.51.100.33'
+        },
+        body: JSON.stringify({
+          provider: 'Orange Money',
+          accountNumber: '+22670009988',
+          accountHolder: 'Jean-Paul Ouedraogo',
+          sharesCount: 100,
+          reason: 'Tentative dépassement'
+        })
+      });
+      expect(badExitRes.status).toBe(400);
+
+      // 5. Investor cannot access admin operations endpoint
+      const invAdminOpRes = await fetch(`${baseUrl}/api/admin/operations/${siteUuid}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: invCookie,
+          Origin: baseUrl,
+          'X-Forwarded-For': '198.51.100.34'
+        },
+        body: JSON.stringify({ title: 'Hack' })
+      });
+      expect(invAdminOpRes.status).toBe(401);
+
+      // 6. GET /api/messages strips senderEmail of other users for non-admin investors
+      await writeApplicationData('investor-messages', [
+        {
+          id: 'msg-own',
+          senderId: 'inv-lock-1',
+          senderName: 'Jean-Paul Ouedraogo',
+          senderEmail: 'jean.lock@electromen.test',
+          senderRole: 'investor',
+          text: 'Mon message',
+          time: '10:00',
+          createdAt: new Date().toISOString()
+        },
+        {
+          id: 'msg-other',
+          senderId: 'inv-other-2',
+          senderName: 'Autre Investisseur',
+          senderEmail: 'secret.other@electromen.test',
+          senderRole: 'investor',
+          text: 'Message tiers',
+          time: '10:01',
+          createdAt: new Date().toISOString()
+        }
+      ]);
+      const msgRes = await fetch(`${baseUrl}/api/messages`, {
+        headers: {
+          Cookie: invCookie,
+          'X-Forwarded-For': '198.51.100.35'
+        }
+      });
+      expect(msgRes.status).toBe(200);
+      const msgJson = (await msgRes.json()) as {
+        messages: Array<{ id: string; senderEmail?: string }>;
+      };
+      const ownMsg = msgJson.messages.find((m) => m.id === 'msg-own');
+      const otherMsg = msgJson.messages.find((m) => m.id === 'msg-other');
+      expect(ownMsg?.senderEmail).toBe('jean.lock@electromen.test');
+      expect(otherMsg?.senderEmail).toBeUndefined();
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      if (prevDbUrl !== undefined) process.env.DATABASE_URL = prevDbUrl;
+      if (prevVercel !== undefined) process.env.VERCEL = prevVercel;
+      else delete process.env.VERCEL;
+    }
+  });
 });
 
 

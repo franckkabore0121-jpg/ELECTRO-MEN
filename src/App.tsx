@@ -4022,6 +4022,7 @@ export default function App() {
       publishedOnWebsite: effectiveTargets.website
     };
 
+    let persistedForSite: InvestmentProject = cleanUpdated;
     if (effectiveTargets.mobile) {
       const res = await fetch(`/api/admin/operations/${encodeURIComponent(cleanUpdated.id)}`, {
         method: 'PUT',
@@ -4042,19 +4043,29 @@ export default function App() {
         });
         throw new Error(msg);
       }
-      const persisted = (data.operation as InvestmentProject) || cleanUpdated;
+      const persisted: InvestmentProject = {
+        ...cleanUpdated,
+        ...((data.operation as InvestmentProject) || {}),
+        publishedOnMobile: effectiveTargets.mobile,
+        publishedOnWebsite: effectiveTargets.website
+      };
+      persistedForSite = persisted;
+      const targetRef = (cleanUpdated.ref || persisted.ref || '').trim().toLowerCase();
       setProjects((prev) => {
-        const exists = prev.some((p) => p.id === persisted.id);
-        return exists
-          ? prev.map((p) => (p.id === persisted.id ? persisted : p))
-          : [persisted, ...prev];
+        const nextList = prev.filter(
+          (p) =>
+            p.id !== persisted.id &&
+            p.id !== cleanUpdated.id &&
+            !(targetRef && (p.ref || '').trim().toLowerCase() === targetRef)
+        );
+        return [persisted, ...nextList];
       });
       invalidateCatalogCache();
     }
 
     if (effectiveTargets.website) {
       try {
-        const savedSiteOp = await saveOperationToSiteSupabase(cleanUpdated, undefined, {
+        const savedSiteOp = await saveOperationToSiteSupabase(persistedForSite, undefined, {
           onSchemaWarning: (message, skippedColumns, columnErrors) => {
             const code = columnErrors?.[0]?.code || 'PGRST204';
             const target =
@@ -4072,10 +4083,14 @@ export default function App() {
           }
         });
         setSiteProjects((prev) => {
-          const exists = prev.some((p) => p.id === savedSiteOp.id);
-          return exists
-            ? prev.map((p) => (p.id === savedSiteOp.id ? savedSiteOp : p))
-            : [savedSiteOp, ...prev];
+          const siteRef = (savedSiteOp.ref || persistedForSite.ref || '').trim().toLowerCase();
+          const remaining = prev.filter(
+            (p) =>
+              p.id !== savedSiteOp.id &&
+              p.id !== cleanUpdated.id &&
+              !(siteRef && (p.ref || '').trim().toLowerCase() === siteRef)
+          );
+          return [savedSiteOp, ...remaining];
         });
       } catch (err) {
         const code = err instanceof SiteSupabaseError && err.code ? err.code : 'SITE_SYNC_ERROR';

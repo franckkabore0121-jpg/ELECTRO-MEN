@@ -235,22 +235,43 @@ export const InvestorSignatureSpace: React.FC<InvestorSignatureSpaceProps> = ({
     setAvatarUrl(investor.avatarUrl || null);
   }, [investor.id, investor.avatarUrl]);
 
-  const [contact, setContact] = useState<InvestorContactPayload>(() => ({
-    email: investor.email || '',
-    phone: investor.phone || '',
-    whatsapp: investor.whatsapp || investor.phone || '',
-    city: investor.city || '',
-    country: investor.country || 'Burkina Faso'
-  }));
+  const deriveNameParts = (src: InvestorSummaryProfile): { firstName: string; lastName: string } => {
+    if (src.firstName || src.lastName) {
+      return { firstName: src.firstName || '', lastName: src.lastName || '' };
+    }
+    const tokens = (src.name || '').trim().split(/\s+/).filter(Boolean);
+    return {
+      firstName: tokens[0] || '',
+      lastName: tokens.slice(1).join(' ')
+    };
+  };
+
+  const [contact, setContact] = useState<InvestorContactPayload>(() => {
+    const { firstName, lastName } = deriveNameParts(investor);
+    return {
+      firstName,
+      lastName,
+      name: investor.name || '',
+      email: investor.email || '',
+      phone: investor.phone || '',
+      whatsapp: investor.whatsapp || investor.phone || '',
+      city: investor.city || '',
+      country: investor.country || 'Burkina Faso'
+    };
+  });
   useEffect(() => {
+    const { firstName, lastName } = deriveNameParts(investor);
     setContact({
+      firstName,
+      lastName,
+      name: investor.name || '',
       email: investor.email || '',
       phone: investor.phone || '',
       whatsapp: investor.whatsapp || investor.phone || '',
       city: investor.city || '',
       country: investor.country || 'Burkina Faso'
     });
-  }, [investor.id, investor.email, investor.phone, investor.whatsapp, investor.city, investor.country]);
+  }, [investor.id, investor.firstName, investor.lastName, investor.name, investor.email, investor.phone, investor.whatsapp, investor.city, investor.country]);
   const [contactSaving, setContactSaving] = useState(false);
   const [contactError, setContactError] = useState<string | null>(null);
   const [contactSuccess, setContactSuccess] = useState<string | null>(null);
@@ -427,7 +448,12 @@ export const InvestorSignatureSpace: React.FC<InvestorSignatureSpaceProps> = ({
     }
     setContactSaving(true);
     try {
+      const cleanFirst = (contact.firstName || '').trim();
+      const cleanLast = (contact.lastName || '').trim();
       const normalizedContact: InvestorContactPayload = {
+        ...(cleanFirst ? { firstName: cleanFirst } : {}),
+        ...(cleanLast ? { lastName: cleanLast } : {}),
+        ...(cleanFirst || cleanLast ? { name: `${cleanFirst} ${cleanLast}`.trim() } : {}),
         email: contact.email.trim().toLowerCase(),
         phone: contact.phone.trim(),
         whatsapp: contact.whatsapp.trim() || contact.phone.trim(),
@@ -439,8 +465,8 @@ export const InvestorSignatureSpace: React.FC<InvestorSignatureSpaceProps> = ({
         setContactError(res.error || 'Échec de l’enregistrement.');
         return;
       }
-      setContact(normalizedContact);
-      setContactSuccess(res.message || 'Coordonnées enregistrées.');
+      setContact((prev) => ({ ...prev, ...normalizedContact }));
+      setContactSuccess(res.message || 'Informations personnelles enregistrées.');
     } catch {
       setContactError('Impossible de sauvegarder pour le moment.');
     } finally {
@@ -508,11 +534,12 @@ export const InvestorSignatureSpace: React.FC<InvestorSignatureSpaceProps> = ({
     }
     setExitSaving(true);
     try {
+      const lockedShares = Math.max(0, Number.isSafeInteger(investor.sharesCount) ? Number(investor.sharesCount) : 0);
       const payload: InvestorExitReferencePayload = {
         ...exitRef,
         accountNumber: exitRef.accountNumber.trim(),
         accountHolder: exitRef.accountHolder.trim(),
-        sharesCount: Math.max(0, Number(exitRef.sharesCount || 0)),
+        sharesCount: lockedShares,
         reason: exitRef.reason.trim()
       };
       const res = await onSubmitExitReference(payload);
@@ -828,36 +855,71 @@ export const InvestorSignatureSpace: React.FC<InvestorSignatureSpaceProps> = ({
                 </div>
               </dl>
             </section>
-            <section className="p-5 sm:p-6 rounded-2xl bg-gradient-to-b from-[#FFFCF3] to-[#F7F1DF] border border-[#E6D59D] shadow-[0_2px_12px_rgba(212,175,55,0.08)] flex flex-col sm:flex-row sm:items-center justify-between gap-5">
-              <div className="space-y-1">
-                <span className="text-xs font-semibold text-[#8A6508] flex items-center gap-1.5">
-                  <Wallet className="w-4 h-4 text-[#C99B23]" strokeWidth={2} />
-                  <span>Solde disponible</span>
-                </span>
-                <p className="font-syne text-2xl sm:text-3xl font-bold text-slate-900 tabular-nums">
-                  {formatFcfa(walletBalance)}
-                </p>
-              </div>
-              {onOpenWallet && (
-                <div className="flex items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => onOpenWallet('depot')}
-                    className={`${SECONDARY_BTN_CLASS} inline-flex items-center justify-center gap-1.5`}
-                  >
-                    <ArrowDownToLine className="w-3.5 h-3.5 text-[#C99B23]" strokeWidth={2} />
-                    <span>Déposer</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onOpenWallet('retrait')}
-                    className={`${SECONDARY_BTN_CLASS} inline-flex items-center justify-center gap-1.5`}
-                  >
-                    <ArrowUpRight className="w-3.5 h-3.5 text-[#C99B23]" strokeWidth={2} />
-                    <span>Retirer</span>
-                  </button>
+            <section className="p-5 sm:p-6 rounded-2xl bg-gradient-to-b from-[#FFFCF3] to-[#F7F1DF] border border-[#E6D59D] shadow-[0_2px_12px_rgba(212,175,55,0.08)] space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-semibold text-[#8A6508] flex items-center gap-1.5">
+                      <Wallet className="w-4 h-4 text-[#C99B23]" strokeWidth={2} />
+                      <span>Solde disponible</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-600 bg-white/90 border border-[#E2D4A8] px-2 py-0.5 rounded-md">
+                      <Lock className="w-3 h-3 text-[#9A720E]" strokeWidth={2.2} />
+                      <span>Lecture seule</span>
+                    </span>
+                  </div>
+                  <p className="font-syne text-2xl sm:text-3xl font-bold text-slate-900 tabular-nums">
+                    {formatFcfa(walletBalance)}
+                  </p>
                 </div>
-              )}
+                {onOpenWallet && (
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => onOpenWallet('depot')}
+                      className={`${SECONDARY_BTN_CLASS} inline-flex items-center justify-center gap-1.5`}
+                    >
+                      <ArrowDownToLine className="w-3.5 h-3.5 text-[#C99B23]" strokeWidth={2} />
+                      <span>Déposer</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenWallet('retrait')}
+                      className={`${SECONDARY_BTN_CLASS} inline-flex items-center justify-center gap-1.5`}
+                    >
+                      <ArrowUpRight className="w-3.5 h-3.5 text-[#C99B23]" strokeWidth={2} />
+                      <span>Retirer</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <dl className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-4 border-t border-[#E6D59D]/70">
+                <div className="p-3.5 rounded-xl bg-white/90 border border-[#E8DCBA]">
+                  <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    Parts acquises
+                  </dt>
+                  <dd className="mt-1 font-mono text-lg font-bold text-slate-900 tabular-nums">
+                    {Math.max(0, Number(investor.sharesCount || 0)).toLocaleString('fr-FR')}
+                  </dd>
+                </div>
+                <div className="p-3.5 rounded-xl bg-white/90 border border-[#E8DCBA]">
+                  <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    Capital engagé
+                  </dt>
+                  <dd className="mt-1 font-mono text-lg font-bold text-slate-900 tabular-nums">
+                    {formatFcfa(investor.totalInvested || 0)}
+                  </dd>
+                </div>
+                <div className="p-3.5 rounded-xl bg-white/90 border border-[#E8DCBA]">
+                  <dt className="text-[11px] font-semibold uppercase tracking-wider text-[#8A6508]">
+                    Dividendes versés
+                  </dt>
+                  <dd className="mt-1 font-mono text-lg font-bold text-emerald-700 tabular-nums">
+                    {formatFcfa(investor.dividendsEarned || 0)}
+                  </dd>
+                </div>
+              </dl>
             </section>
 
             <section className="p-5 sm:p-6 rounded-2xl bg-white border border-slate-200/90 shadow-[0_2px_12px_rgba(15,23,42,0.03)] space-y-4">
@@ -949,6 +1011,30 @@ export const InvestorSignatureSpace: React.FC<InvestorSignatureSpaceProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <label className="block space-y-1.5 text-xs font-semibold text-slate-700">
+                <span>Prénom</span>
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={contact.firstName || ''}
+                  onChange={(e) => setContact((prev) => ({ ...prev, firstName: e.target.value }))}
+                  placeholder="Prénom"
+                  className={LIGHT_INPUT_CLASS}
+                />
+              </label>
+
+              <label className="block space-y-1.5 text-xs font-semibold text-slate-700">
+                <span>Nom</span>
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={contact.lastName || ''}
+                  onChange={(e) => setContact((prev) => ({ ...prev, lastName: e.target.value }))}
+                  placeholder="Nom de famille"
+                  className={LIGHT_INPUT_CLASS}
+                />
+              </label>
+
+              <label className="block sm:col-span-2 space-y-1.5 text-xs font-semibold text-slate-700">
                 <span>E-mail</span>
                 <input
                   type="email"
@@ -1180,19 +1266,19 @@ export const InvestorSignatureSpace: React.FC<InvestorSignatureSpaceProps> = ({
               </label>
 
               <label className="block space-y-1.5 text-xs font-semibold text-slate-700">
-                <span>Parts concernées</span>
+                <span className="flex items-center justify-between gap-2">
+                  <span>Parts acquises</span>
+                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-500">
+                    <Lock className="w-3 h-3 text-[#9A720E]" strokeWidth={2.2} />
+                    <span>Lecture seule</span>
+                  </span>
+                </span>
                 <input
                   type="number"
-                  min={0}
-                  max={Math.max(0, investor.sharesCount || 0) || 10000}
-                  value={exitRef.sharesCount}
-                  onChange={(e) =>
-                    setExitRef((prev) => ({
-                      ...prev,
-                      sharesCount: Math.max(0, parseInt(e.target.value, 10) || 0)
-                    }))
-                  }
-                  className={`${LIGHT_INPUT_CLASS} font-mono tabular-nums`}
+                  readOnly
+                  aria-readonly="true"
+                  value={Math.max(0, Number.isSafeInteger(investor.sharesCount) ? Number(investor.sharesCount) : 0)}
+                  className={`${LIGHT_INPUT_CLASS} font-mono tabular-nums bg-slate-100/80 text-slate-600 cursor-not-allowed focus:border-slate-200 focus:ring-0`}
                 />
               </label>
 

@@ -17,6 +17,9 @@ export type InvestorAccountStatus =
   | 'bloque';
 
 export interface InvestorContactPayload {
+  firstName?: string;
+  lastName?: string;
+  name?: string;
   email: string;
   phone: string;
   whatsapp: string;

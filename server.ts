@@ -1289,6 +1289,8 @@ export interface InvestmentOperation {
   status: 'draft' | 'published' | 'completed';
   offerStatus: 'Brouillon' | 'Ouvert' | 'Suspendu' | 'Fermé';
   isPublished: boolean;
+  publishedOnMobile?: boolean;
+  publishedOnWebsite?: boolean;
   openDate?: string;
   closeDate?: string;
   offers: InvestmentOffer[];
@@ -2681,6 +2683,26 @@ app.patch('/api/investor/contact', sensitiveActionRateLimiter, asyncRoute(async 
   }
 
   const body = req.body || {};
+  const hasNameUpdate =
+    body.firstName !== undefined || body.lastName !== undefined || body.name !== undefined;
+  const cleanFirstName = body.firstName !== undefined
+    ? sanitizePlainText(body.firstName, { minLength: 1, maxLength: 80, required: true })
+    : (investor.firstName || '');
+  if (body.firstName !== undefined && !cleanFirstName) {
+    return res.status(400).json({ success: false, error: 'Prénom invalide (80 caractères max).' });
+  }
+  const cleanLastName = body.lastName !== undefined
+    ? sanitizePlainText(body.lastName, { minLength: 1, maxLength: 80, required: true })
+    : (investor.lastName || '');
+  if (body.lastName !== undefined && !cleanLastName) {
+    return res.status(400).json({ success: false, error: 'Nom invalide (80 caractères max).' });
+  }
+  const cleanFullNameRaw = body.name !== undefined
+    ? sanitizePlainText(body.name, { minLength: 2, maxLength: 160, required: true })
+    : '';
+  if (body.name !== undefined && !cleanFullNameRaw) {
+    return res.status(400).json({ success: false, error: 'Nom complet invalide (160 caractères max).' });
+  }
   const cleanEmail = validateEmailInput(body.email);
   if (!cleanEmail) {
     return res.status(400).json({ success: false, error: 'Adresse e-mail invalide.' });
@@ -2703,9 +2725,29 @@ app.patch('/api/investor/contact', sensitiveActionRateLimiter, asyncRoute(async 
     return res.status(400).json({ success: false, error: 'Nom de pays invalide (80 caractères max).' });
   }
 
+  let resolvedFirstName = cleanFirstName || investor.firstName || '';
+  let resolvedLastName = cleanLastName || investor.lastName || '';
+  let resolvedName = investor.name;
+  if (hasNameUpdate) {
+    if (body.firstName !== undefined || body.lastName !== undefined) {
+      resolvedName = `${resolvedFirstName} ${resolvedLastName}`.trim() || investor.name;
+    } else if (cleanFullNameRaw) {
+      resolvedName = cleanFullNameRaw;
+      const parts = cleanFullNameRaw.split(/\s+/).filter(Boolean);
+      if (parts.length > 0) {
+        resolvedFirstName = parts[0];
+        resolvedLastName = parts.slice(1).join(' ');
+      }
+    }
+  }
+
   try {
+    // Allowlist stricte : aucun champ financier, statut ou rôle ne peut être modifié par l'investisseur.
     const updatedInvestor = await updateInvestor<ServerInvestorUser>(investor.id, (current) => ({
       ...current,
+      firstName: resolvedFirstName,
+      lastName: resolvedLastName,
+      name: resolvedName,
       email: cleanEmail,
       phone: cleanPhone,
       whatsapp: cleanWhatsapp || cleanPhone,
@@ -2719,7 +2761,7 @@ app.patch('/api/investor/contact', sensitiveActionRateLimiter, asyncRoute(async 
     return res.json({
       success: true,
       investor: publicInvestor(updatedInvestor),
-      message: 'Coordonnées enregistrées.'
+      message: 'Informations personnelles enregistrées.'
     });
   } catch (error) {
     const conflictMessage = investorConflictMessage(error);
@@ -2760,10 +2802,13 @@ app.post('/api/investor/exit-reference', sensitiveActionRateLimiter, asyncRoute(
   if (!accountHolder) {
     return res.status(400).json({ success: false, error: 'Nom du titulaire requis (120 caractères max).' });
   }
-  const parsedShares = Number(body.sharesCount ?? 0);
-  const maxShares = Math.max(0, Number(investor.sharesCount || 0));
-  if (!Number.isSafeInteger(parsedShares) || parsedShares < 0 || parsedShares > Math.max(maxShares, 10000)) {
-    return res.status(400).json({ success: false, error: 'Nombre de parts invalide.' });
+  const maxShares = Math.max(0, Number.isSafeInteger(investor.sharesCount) ? Number(investor.sharesCount) : 0);
+  const parsedShares = body.sharesCount === undefined ? maxShares : Number(body.sharesCount);
+  if (!Number.isSafeInteger(parsedShares) || parsedShares < 0 || parsedShares > maxShares) {
+    return res.status(400).json({
+      success: false,
+      error: `Le nombre de parts concernées ne peut pas dépasser vos parts détenues (${maxShares}).`
+    });
   }
   const reason = sanitizePlainText(body.reason ?? '', { minLength: 0, maxLength: 300 });
   if (reason === null) {
@@ -4405,6 +4450,64 @@ app.get('/api/documents', publicCatalogRateLimiter, asyncRoute(async (_req: Requ
 // =========================================================================
 
 // Operations CRUD
+function normalizeOperationLookupToken(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value.trim().toLowerCase();
+}
+
+function slugifyOperationLookupToken(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+function findOperationIndexByIdentifier(
+  operations: InvestmentOperation[],
+  rawId: string,
+  bodyRef?: unknown,
+  bodyTitle?: unknown
+): number {
+  const idClean = rawId.trim();
+  const exactIdx = operations.findIndex((op) => op.id === idClean);
+  if (exactIdx >= 0) return exactIdx;
+
+  const idNorm = normalizeOperationLookupToken(idClean);
+  const refNorm = normalizeOperationLookupToken(bodyRef);
+  if (idNorm || refNorm) {
+    const refIdx = operations.findIndex((op) => {
+      const opRef = normalizeOperationLookupToken((op as InvestmentOperation & { reference?: string }).ref || (op as InvestmentOperation & { reference?: string }).reference);
+      return Boolean(opRef && ((idNorm && opRef === idNorm) || (refNorm && opRef === refNorm)));
+    });
+    if (refIdx >= 0) return refIdx;
+  }
+
+  const slugFromId = slugifyOperationLookupToken(idClean);
+  const slugFromTitle = slugifyOperationLookupToken(bodyTitle);
+  const candidateSlug = slugFromId || slugFromTitle;
+  if (candidateSlug && candidateSlug.length >= 4) {
+    const matches = operations
+      .map((op, index) => ({ index, slug: slugifyOperationLookupToken(op.title) }))
+      .filter((entry) => entry.slug && entry.slug === candidateSlug);
+    if (matches.length === 1) return matches[0].index;
+  }
+
+  return -1;
+}
+
+function parseOperationFlexInt(raw: unknown): number {
+  if (typeof raw === 'number') return raw;
+  if (typeof raw === 'string') {
+    const cleaned = raw.replace(/[\s\u00A0\u202F]/g, '').replace(/,/g, '.');
+    if (!cleaned) return NaN;
+    return Number(cleaned);
+  }
+  return Number(raw);
+}
+
 app.get('/api/admin/operations', asyncRoute(async (req: Request, res: Response) => {
   applyNoCacheHeaders(res);
   const admin = await requireAdminAnyPermission(req, res, ['manage_operations', 'manage_subscriptions', 'manage_investors']);
@@ -4650,18 +4753,19 @@ app.patch('/api/admin/operations/:id/status', asyncRoute(async (req: Request, re
   if (!admin) return;
   const id = validateSafeId(req.params.id);
   if (!id) return res.status(400).json({ success: false, error: 'Identifiant invalide.' });
-  const { offerStatus, isPublished } = req.body || {};
+  const { offerStatus, isPublished, ref, publishedOnMobile, publishedOnWebsite } = req.body || {};
   const allowedStatuses = new Set(['Brouillon', 'Ouvert', 'Suspendu', 'Fermé']);
   if (offerStatus !== undefined && (typeof offerStatus !== 'string' || !allowedStatuses.has(offerStatus))) {
     return res.status(400).json({ success: false, error: 'Statut d’opération invalide.' });
   }
   const operations = await readJson<InvestmentOperation[]>(OPERATIONS_FILE, []);
-  const idx = operations.findIndex((op) => op.id === id);
+  const idx = findOperationIndexByIdentifier(operations, id, ref);
 
   if (idx < 0) {
     return res.status(404).json({ success: false, error: 'Opération introuvable.' });
   }
 
+  const canonicalId = operations[idx].id;
   const previousStatus = operations[idx].offerStatus;
   const previousPublished = Boolean(operations[idx].isPublished);
   const nextStatus = offerStatus ? (offerStatus as InvestmentOperation['offerStatus']) : operations[idx].offerStatus;
@@ -4675,11 +4779,14 @@ app.patch('/api/admin/operations/:id/status', asyncRoute(async (req: Request, re
 
   if (offerStatus) operations[idx].offerStatus = nextStatus;
   if (isPublished !== undefined) operations[idx].isPublished = nextPublished;
+  if (publishedOnMobile !== undefined) operations[idx].publishedOnMobile = Boolean(publishedOnMobile);
+  if (publishedOnWebsite !== undefined) operations[idx].publishedOnWebsite = Boolean(publishedOnWebsite);
+  operations[idx].status = operations[idx].isPublished ? 'published' : 'draft';
   operations[idx].clauseDigest = computeOperationClauseDigest(operations[idx]);
   await writeJson(OPERATIONS_FILE, operations);
   broadcastDataChanged('operations');
 
-  await addServerAuditLog(admin.name, 'update_operation_status', `Statut de l'opération "${operations[idx].title}" -> ${offerStatus || operations[idx].offerStatus}`, 'operation', id);
+  await addServerAuditLog(admin.name, 'update_operation_status', `Statut de l'opération "${operations[idx].title}" -> ${offerStatus || operations[idx].offerStatus}`, 'operation', canonicalId);
 
   const updatedOp = operations[idx];
   const statusChanged = updatedOp.offerStatus !== previousStatus || Boolean(updatedOp.isPublished) !== previousPublished;
@@ -4730,31 +4837,150 @@ app.put('/api/admin/operations/:id', asyncRoute(async (req: Request, res: Respon
     return res.status(400).json({ success: false, error: 'Format des données invalide.' });
   }
   const operations = await readJson<InvestmentOperation[]>(OPERATIONS_FILE, []);
-  const idx = operations.findIndex((op) => op.id === id);
+  const idx = findOperationIndexByIdentifier(operations, id, updates.ref ?? updates.reference, updates.title);
 
   if (idx < 0) {
-    return res.status(404).json({ success: false, error: 'Opération introuvable.' });
+    // Réconciliation / upsert propre si l'opération existe déjà côté Site officiel (siteSupabase) mais pas encore sur l'API principale.
+    const cleanNewTitle = sanitizePlainText(updates.title, { minLength: 1, maxLength: OPERATION_FIELD_LIMITS.title, required: true });
+    if (!cleanNewTitle) {
+      return res.status(404).json({
+        success: false,
+        error: 'Opération introuvable sur le serveur principal. Renseignez au moins le titre et la clause pour la créer.'
+      });
+    }
+    const upsertClauseText = typeof updates.contractClauseText === 'string'
+      ? sanitizePlainText(updates.contractClauseText, { maxLength: OPERATION_FIELD_LIMITS.contractClauseText, allowNewlines: true })
+      : '';
+    const upsertClausePdfUrl = typeof updates.contractClausePdfUrl === 'string' && updates.contractClausePdfUrl.trim()
+      ? validateSafeUrlOrPath(updates.contractClausePdfUrl)
+      : '';
+    const upsertClausePdfName = typeof updates.contractClausePdfName === 'string'
+      ? sanitizePlainText(updates.contractClausePdfName, { maxLength: OPERATION_FIELD_LIMITS.contractClausePdfName })
+      : '';
+    if (upsertClauseText === null || upsertClausePdfUrl === null || upsertClausePdfName === null) {
+      return res.status(400).json({ success: false, error: 'Données de clause d’investissement invalides.' });
+    }
+    const upsertPublished = updates.isPublished !== undefined ? Boolean(updates.isPublished) : updates.offerStatus === 'Ouvert';
+    const allowedStatuses = new Set(['Brouillon', 'Ouvert', 'Suspendu', 'Fermé']);
+    const upsertStatus = (typeof updates.offerStatus === 'string' && allowedStatuses.has(updates.offerStatus)
+      ? updates.offerStatus
+      : upsertPublished ? 'Ouvert' : 'Brouillon') as InvestmentOperation['offerStatus'];
+    if ((upsertPublished || upsertStatus === 'Ouvert') && !hasValidOperationClause({ contractClauseText: upsertClauseText, contractClausePdfUrl: upsertClausePdfUrl })) {
+      return res.status(400).json({
+        success: false,
+        error: 'La clause du contrat d’investissement (texte complet et/ou PDF officiel) est obligatoire avant toute publication.'
+      });
+    }
+    const firstOfferPrice = Array.isArray(updates.offers) ? parseOperationFlexInt(updates.offers[0]?.sharePrice) : 0;
+    const upsertPrice = parseOperationFlexInt(updates.sharePrice) || firstOfferPrice;
+    const upsertLimit = parseOperationFlexInt(updates.availableShares);
+    if (!Number.isSafeInteger(upsertPrice) || upsertPrice <= 0 || upsertPrice > 100_000_000) {
+      return res.status(400).json({ success: false, field: 'sharePrice', error: 'Le prix unitaire de la part doit être un entier positif.' });
+    }
+    if (!Number.isSafeInteger(upsertLimit) || upsertLimit < 1 || upsertLimit > 10_000_000) {
+      return res.status(400).json({ success: false, field: 'availableShares', error: 'Le nombre de parts disponibles doit être un entier positif.' });
+    }
+    const upsertTarget = updates.targetAmount !== undefined
+      ? validateSafeNonNegativeInt(updates.targetAmount, { max: 10_000_000_000 })
+      : upsertPrice * upsertLimit;
+    if (upsertTarget === null) {
+      return res.status(400).json({ success: false, field: 'targetAmount', error: 'Montant cible invalide.' });
+    }
+    const upsertSectorRaw = sanitizePlainText(updates.sector, { maxLength: OPERATION_FIELD_LIMITS.sector }) || '';
+    const upsertSector = upsertSectorRaw === 'Électrotechnique' || upsertSectorRaw === 'Informatique' || upsertSectorRaw === 'Électronique'
+      ? upsertSectorRaw
+      : 'Électronique';
+    const upsertDescription = sanitizePlainText(updates.description ?? '', { maxLength: OPERATION_FIELD_LIMITS.description, allowNewlines: true }) ?? '';
+    const upsertObjective = sanitizePlainText(updates.objective ?? '', { maxLength: OPERATION_FIELD_LIMITS.objective, allowNewlines: true }) ?? '';
+    const upsertYield = sanitizePlainText(updates.yield ?? '', { maxLength: OPERATION_FIELD_LIMITS.yield }) || '15% à 18%';
+    const upsertDuration = sanitizePlainText(updates.duration ?? '', { maxLength: OPERATION_FIELD_LIMITS.duration }) || '12 Mois';
+    const upsertDistribution = sanitizePlainText(updates.distribution ?? '', { maxLength: OPERATION_FIELD_LIMITS.distribution }) || 'Trimestrielle';
+    const upsertRef = sanitizePlainText(updates.ref ?? updates.reference, { maxLength: 40 }) || `OP-${Date.now().toString().slice(-4)}`;
+    const upsertClauseUpdatedAt = new Date().toISOString();
+    const createdOp: InvestmentOperation = {
+      id,
+      ref: upsertRef,
+      title: cleanNewTitle,
+      category: sanitizePlainText(updates.category, { maxLength: OPERATION_FIELD_LIMITS.category }) || upsertSector,
+      sector: upsertSector,
+      objective: upsertObjective || upsertDescription,
+      description: upsertDescription || upsertObjective || `Opération de financement pour ${cleanNewTitle}`,
+      yield: upsertYield,
+      yieldType: 'Dividendes directs annuels',
+      duration: upsertDuration,
+      risk: 'Faible',
+      riskColor: 'emerald',
+      targetAmount: upsertTarget,
+      collectedAmount: 0,
+      percent: 0,
+      distribution: upsertDistribution,
+      investorsCount: 0,
+      cycleNumber: 1,
+      status: upsertPublished ? 'published' : 'draft',
+      offerStatus: upsertStatus,
+      isPublished: upsertPublished,
+      publishedOnMobile: updates.publishedOnMobile !== undefined ? Boolean(updates.publishedOnMobile) : true,
+      publishedOnWebsite: updates.publishedOnWebsite !== undefined ? Boolean(updates.publishedOnWebsite) : false,
+      sharePrice: upsertPrice,
+      availableShares: upsertLimit,
+      openDate: typeof updates.openDate === 'string' && updates.openDate.trim() ? updates.openDate.trim().slice(0, 40) : new Date().toLocaleDateString('fr-FR'),
+      contractClauseText: upsertClauseText,
+      ...(upsertClausePdfUrl ? { contractClausePdfUrl: upsertClausePdfUrl } : {}),
+      ...(upsertClausePdfName ? { contractClausePdfName: upsertClausePdfName } : {}),
+      contractClauseUpdatedAt: upsertClauseUpdatedAt,
+      offers: Array.isArray(updates.offers) && updates.offers.length > 0
+        ? updates.offers.map((offer: InvestmentOffer, offerIdx: number) => ({
+            ...offer,
+            id: (typeof offer.id === 'string' && validateSafeId(offer.id)) || `off-${Date.now()}-${offerIdx}`,
+            title: sanitizePlainText(offer.title, { maxLength: 160 }) || `Parts Ordinaires - ${cleanNewTitle}`,
+            description: sanitizePlainText(offer.description, { maxLength: 1000 }) || '',
+            sharePrice: upsertPrice,
+            isOpen: upsertStatus === 'Ouvert',
+            isPublished: upsertPublished,
+            contractClauseText: upsertClauseText || undefined,
+            contractClausePdfUrl: upsertClausePdfUrl || undefined,
+            contractClausePdfName: upsertClausePdfName || undefined,
+            contractClauseUpdatedAt: upsertClauseUpdatedAt
+          }))
+        : [{
+            id: `off-${Date.now()}-std`,
+            ref: `OFF-${Date.now().toString().slice(-4)}`,
+            title: `Parts Ordinaires - ${cleanNewTitle}`,
+            category: upsertSector,
+            sharePrice: upsertPrice,
+            yield: upsertYield,
+            yieldType: 'Dividendes directs annuels',
+            duration: upsertDuration,
+            risk: 'Faible (Garanti par stock actif)',
+            description: `Acquisition de parts dans l'opération ${cleanNewTitle}`,
+            isOpen: upsertStatus === 'Ouvert',
+            isPublished: upsertPublished,
+            ...(upsertClauseText ? { contractClauseText: upsertClauseText } : {}),
+            ...(upsertClausePdfUrl ? { contractClausePdfUrl: upsertClausePdfUrl } : {}),
+            ...(upsertClausePdfName ? { contractClausePdfName: upsertClausePdfName } : {}),
+            contractClauseUpdatedAt: upsertClauseUpdatedAt
+          }]
+    };
+    createdOp.clauseDigest = computeOperationClauseDigest(createdOp);
+    operations.unshift(createdOp);
+    await initializeOperationInventory([{ operationId: createdOp.id, totalShares: upsertLimit, committedShares: 0 }]);
+    await writeJson(OPERATIONS_FILE, operations);
+    broadcastDataChanged('operations');
+    await addServerAuditLog(admin.name, 'upsert_operation', `Synchronisation/création de l'opération "${createdOp.title}" (${upsertStatus})`, 'operation', createdOp.id);
+    return res.json({ success: true, created: true, operation: createdOp });
   }
 
-  const parseFlexIntUpdate = (raw: unknown): number => {
-    if (typeof raw === 'number') return raw;
-    if (typeof raw === 'string') {
-      const cleaned = raw.replace(/[\s\u00A0\u202F]/g, '').replace(/,/g, '.');
-      if (!cleaned) return NaN;
-      return Number(cleaned);
-    }
-    return Number(raw);
-  };
   const current = operations[idx];
-  const requestedPrice = updates.sharePrice === undefined ? current.sharePrice : parseFlexIntUpdate(updates.sharePrice);
-  const requestedLimit = updates.availableShares === undefined ? current.availableShares : parseFlexIntUpdate(updates.availableShares);
+  const canonicalId = current.id;
+  const requestedPrice = updates.sharePrice === undefined ? current.sharePrice : parseOperationFlexInt(updates.sharePrice);
+  const requestedLimit = updates.availableShares === undefined ? current.availableShares : parseOperationFlexInt(updates.availableShares);
   if (requestedPrice !== undefined && (!Number.isSafeInteger(requestedPrice) || requestedPrice <= 0 || requestedPrice > 100_000_000)) {
     return res.status(400).json({ success: false, field: 'sharePrice', error: 'Le prix unitaire de la part doit être un nombre positif.' });
   }
   if (requestedLimit !== undefined && (!Number.isSafeInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > 10_000_000)) {
     return res.status(400).json({ success: false, field: 'availableShares', error: 'Le nombre de parts disponibles doit être un entier positif.' });
   }
-  if (requestedLimit !== undefined && !(await updateOperationInventory(id, requestedLimit))) {
+  if (requestedLimit !== undefined && !(await updateOperationInventory(canonicalId, requestedLimit))) {
     return res.status(409).json({ success: false, error: 'Le nombre de parts disponibles ne peut pas être inférieur aux parts déjà souscrites.' });
   }
 
@@ -4849,16 +5075,39 @@ app.put('/api/admin/operations/:id', asyncRoute(async (req: Request, res: Respon
   const previousPublished = Boolean(current.isPublished);
   const clauseUpdatedAt = hasClauseUpdate ? new Date().toISOString() : current.contractClauseUpdatedAt;
 
+  const cleanSectorUpdate = updates.sector !== undefined
+    ? sanitizePlainText(updates.sector, { maxLength: OPERATION_FIELD_LIMITS.sector })
+    : undefined;
+  const nextSector = cleanSectorUpdate === 'Électronique' || cleanSectorUpdate === 'Électrotechnique' || cleanSectorUpdate === 'Informatique'
+    ? cleanSectorUpdate
+    : current.sector;
+  const cleanCategoryUpdate = updates.category !== undefined
+    ? sanitizePlainText(updates.category, { maxLength: OPERATION_FIELD_LIMITS.category })
+    : undefined;
+  const cleanRefUpdate = updates.ref !== undefined
+    ? sanitizePlainText(updates.ref, { maxLength: 40 })
+    : undefined;
+  const nextTargetAmount = updates.targetAmount !== undefined
+    ? (validateSafeNonNegativeInt(updates.targetAmount, { max: 10_000_000_000 }) ?? current.targetAmount)
+    : current.targetAmount;
+
   operations[idx] = {
     ...current,
+    ...(cleanRefUpdate ? { ref: cleanRefUpdate } : {}),
     title: cleanTitle,
     description: cleanDescription,
     objective: cleanObjective,
+    sector: nextSector,
+    ...(cleanCategoryUpdate ? { category: cleanCategoryUpdate } : {}),
     yield: cleanYield,
     duration: cleanDuration,
     distribution: cleanDistribution,
+    targetAmount: nextTargetAmount,
+    status: nextPublished ? 'published' : 'draft',
     offerStatus: nextOfferStatus,
     isPublished: nextPublished,
+    publishedOnMobile: updates.publishedOnMobile !== undefined ? Boolean(updates.publishedOnMobile) : current.publishedOnMobile,
+    publishedOnWebsite: updates.publishedOnWebsite !== undefined ? Boolean(updates.publishedOnWebsite) : current.publishedOnWebsite,
     sharePrice: requestedPrice,
     availableShares: requestedLimit,
     contractClauseText: cleanClauseText,
@@ -4878,7 +5127,7 @@ app.put('/api/admin/operations/:id', asyncRoute(async (req: Request, res: Respon
   await writeJson(OPERATIONS_FILE, operations);
   broadcastDataChanged('operations');
 
-  await addServerAuditLog(admin.name, 'update_operation', `Mise à jour de l'opération "${operations[idx].title}"`, 'operation', id);
+  await addServerAuditLog(admin.name, 'update_operation', `Mise à jour de l'opération "${operations[idx].title}"`, 'operation', canonicalId);
 
   const updatedOp = operations[idx];
   const clauseChanged = updatedOp.clauseDigest !== previousClauseDigest;
@@ -4943,14 +5192,15 @@ app.delete('/api/admin/operations/:id', asyncRoute(async (req: Request, res: Res
   const id = validateSafeId(req.params.id);
   if (!id) return res.status(400).json({ success: false, error: 'Identifiant invalide.' });
   const operations = await readJson<InvestmentOperation[]>(OPERATIONS_FILE, []);
-  const target = operations.find((op) => op.id === id);
+  const targetIdx = findOperationIndexByIdentifier(operations, id);
+  const target = targetIdx >= 0 ? operations[targetIdx] : undefined;
 
   if (!target) {
     return res.status(404).json({ success: false, error: 'Opération introuvable.' });
   }
 
   const archiveId = await archiveItem('operation', target.id, target.title, target);
-  const remaining = operations.filter((op) => op.id !== id);
+  const remaining = operations.filter((op) => op.id !== target.id);
   try {
     await writeJson(OPERATIONS_FILE, remaining);
   } catch (error) {
@@ -4958,8 +5208,8 @@ app.delete('/api/admin/operations/:id', asyncRoute(async (req: Request, res: Res
     throw error;
   }
 
-  await addServerAuditLog(admin.name, 'archive_operation', `Archivage de l'opération "${target.title}"`, 'operation', id);
-  res.json({ success: true, deletedId: id, message: `Opération "${target.title}" supprimée avec succès.` });
+  await addServerAuditLog(admin.name, 'archive_operation', `Archivage de l'opération "${target.title}"`, 'operation', target.id);
+  res.json({ success: true, deletedId: target.id, message: `Opération "${target.title}" supprimée avec succès.` });
 }));
 
 // Offers inside Operation
@@ -9720,14 +9970,22 @@ app.get('/api/messages', asyncRoute(async (req: Request, res: Response) => {
     return res.status(401).json({ success: false, error: 'Connexion requise pour consulter la messagerie.' });
   }
   const messages = await readJson<ServerInvestorMessage[]>(MESSAGES_FILE, []);
+  const visibleMessages = messages
+    .filter((m) => m && typeof m.text === 'string')
+    .map((m) => {
+      if (admin) return m;
+      if (investor && m.senderId === investor.id) return m;
+      const { senderEmail: _hiddenEmail, ...safeMessage } = m;
+      return safeMessage;
+    });
   return res.json({
     success: true,
-    messages: messages.filter((m) => m && typeof m.text === 'string'),
+    messages: visibleMessages,
     isInvestorChatOpen: config.isInvestorChatOpen !== false
   });
 }));
 
-app.post('/api/messages', asyncRoute(async (req: Request, res: Response) => {
+app.post('/api/messages', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
   const [admin, investor, config] = await Promise.all([
     getAuthenticatedAdmin(req),
     getAuthenticatedInvestor(req),

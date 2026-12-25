@@ -5,14 +5,17 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  Cpu,
   Landmark,
   Loader2,
   MessageCircle,
+  Monitor,
   ShieldCheck,
   Smartphone,
   Wallet,
   X,
-  XCircle
+  XCircle,
+  Zap
 } from 'lucide-react';
 import type {
   FundOperationRequest,
@@ -51,26 +54,51 @@ const MAX_DEPOSIT_PER_TX = 50_000_000;
 const QUICK_DEPOSIT_AMOUNTS = [10_000, 25_000, 50_000, 100_000];
 const QUICK_WITHDRAWAL_AMOUNTS = [10_000, 25_000, 50_000];
 
+const ALL_SECTOR_IDS: SectorId[] = ['electronique', 'electrotechnique', 'informatique'];
+
 const SECTOR_CONTACTS: Record<
   SectorId,
-  { sector: 'Électronique' | 'Électrotechnique' | 'Informatique'; number: string; display: string }
+  {
+    sector: 'Électronique' | 'Électrotechnique' | 'Informatique';
+    shortLabel: string;
+    number: string;
+    display: string;
+    Icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+  }
 > = {
   electronique: {
     sector: 'Électronique',
+    shortLabel: 'Électronique',
     number: '+22665484738',
-    display: '+226 65 48 47 38'
+    display: '+226 65 48 47 38',
+    Icon: Cpu
   },
   electrotechnique: {
     sector: 'Électrotechnique',
+    shortLabel: 'Électrotechnique',
     number: '+22607315734',
-    display: '+226 07 31 57 34'
+    display: '+226 07 31 57 34',
+    Icon: Zap
   },
   informatique: {
     sector: 'Informatique',
+    shortLabel: 'Informatique',
     number: '+22656283526',
-    display: '+226 56 28 35 26'
+    display: '+226 56 28 35 26',
+    Icon: Monitor
   }
 };
+
+function resolveSectorId(raw?: string): SectorId {
+  const norm = (raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+  if (norm.includes('electrotech') || norm.includes('puissance')) return 'electrotechnique';
+  if (norm.includes('info')) return 'informatique';
+  return 'electronique';
+}
 
 const PAYMENT_METHODS: Array<{
   id: PaymentMethodId;
@@ -173,22 +201,10 @@ export const WalletModal: React.FC<WalletModalProps> = ({
       const isPublished = p.isPublished !== false && p.offerStatus !== 'Brouillon' && p.status !== 'draft';
       const isOpenOp = (p.offerStatus || (p.status === 'completed' ? 'Fermé' : 'Ouvert')) === 'Ouvert';
       if (!isPublished || !isOpenOp) return;
-      const raw = `${p.sector || ''} ${p.category || ''}`.toLowerCase();
-      if (raw.includes('électrotechnique') || raw.includes('electrotechnique') || raw.includes('puissance')) {
-        active.add('electrotechnique');
-      } else if (raw.includes('informatique')) {
-        active.add('informatique');
-      } else {
-        active.add('electronique');
-      }
+      active.add(resolveSectorId(`${p.sector || ''} ${p.category || ''}`));
     });
     return Array.from(active);
   }, [projects]);
-
-  const availableSectors: SectorId[] =
-    activeTab === 'depot'
-      ? openOperationSectorIds
-      : ['electronique', 'electrotechnique', 'informatique'];
 
   useEffect(() => {
     if (investorPhone) {
@@ -396,8 +412,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
   };
 
   const activeSectorInfo = SECTOR_CONTACTS[selectedSector];
-  const submittedSectorKey = (submittedRequest?.sector?.toLowerCase() || '') as SectorId;
-  const submittedSectorInfo = SECTOR_CONTACTS[submittedSectorKey] || SECTOR_CONTACTS.electronique;
+  const submittedSectorInfo = SECTOR_CONTACTS[resolveSectorId(submittedRequest?.sector)];
 
   return (
     <div
@@ -410,7 +425,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby="wallet-modal-title"
-        className="w-full sm:max-w-[540px] max-h-[94vh] bg-white rounded-t-3xl sm:rounded-3xl border border-[#E6D59D] shadow-[0_24px_70px_rgba(15,23,42,0.18)] flex flex-col overflow-hidden text-slate-900"
+        className="w-full sm:max-w-[580px] max-h-[94vh] bg-white rounded-t-3xl sm:rounded-3xl border border-[#E6D59D] shadow-[0_24px_70px_rgba(15,23,42,0.18)] flex flex-col overflow-hidden text-slate-900"
       >
         {/* Header */}
         <header className="px-5 sm:px-6 pt-5 pb-4 bg-gradient-to-b from-[#FFFEFA] to-[#FAF7EE] border-b border-[#EFE6C9] space-y-4">
@@ -694,6 +709,12 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                   </dd>
                 </div>
                 <div className="flex justify-between gap-2">
+                  <dt className="text-slate-500">Boutique</dt>
+                  <dd className="font-semibold text-slate-900">
+                    {submittedSectorInfo.sector}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-2">
                   <dt className="text-slate-500">Moyen</dt>
                   <dd className="font-semibold text-slate-800 text-right">
                     {submittedRequest.paymentMethod}
@@ -728,7 +749,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
             </div>
           ) : (
             /* Deposit or Withdrawal Form */
-            <form onSubmit={handleSubmit} noValidate className="space-y-5">
+            <form onSubmit={handleSubmit} noValidate className="space-y-4">
               {/* Calm state banner when balance = 0 on Retrait */}
               {withdrawalZeroBalance && (
                 <div className="p-4 rounded-2xl bg-[#FBF8EE] border border-[#E6D59D] flex items-start gap-3">
@@ -755,11 +776,98 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                 </div>
               )}
 
-              {/* Amount Input */}
-              <div className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200/90 space-y-3.5 shadow-[0_2px_10px_rgba(15,23,42,0.02)]">
+              {/* Step 1: Boutique selector (ALWAYS visible on both Deposit and Withdrawal) */}
+              <section className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200/90 shadow-[0_2px_10px_rgba(15,23,42,0.02)] space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <label htmlFor="wallet-amount-input" className="text-xs font-bold text-slate-800">
-                    {operationType === 'depot' ? 'Montant du dépôt' : 'Montant à retirer'}
+                  <span className="text-xs font-bold text-slate-900 flex items-center gap-2">
+                    <span className="w-5 h-5 rounded-md bg-[#FBF6E6] border border-[#E5D29A] text-[#8A6508] font-mono text-[11px] font-bold flex items-center justify-center shrink-0">
+                      1
+                    </span>
+                    <span>Boutique concernée</span>
+                  </span>
+                  <span className="text-[11px] font-semibold text-[#8A6508]">
+                    {activeSectorInfo.sector}
+                  </span>
+                </div>
+
+                <div
+                  role="radiogroup"
+                  aria-label="Choisir la boutique concernée"
+                  className="grid grid-cols-1 sm:grid-cols-3 gap-2.5"
+                >
+                  {ALL_SECTOR_IDS.map((sectorId) => {
+                    const info = SECTOR_CONTACTS[sectorId];
+                    const SectorIcon = info.Icon;
+                    const isOpenForDepot = openOperationSectorIds.includes(sectorId);
+                    const disabled =
+                      withdrawalZeroBalance ||
+                      (operationType === 'depot' && !isOpenForDepot);
+                    const active = selectedSector === sectorId && !disabled;
+                    return (
+                      <button
+                        key={sectorId}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        disabled={disabled}
+                        onClick={() => {
+                          setSelectedSector(sectorId);
+                          setErrorMessage(null);
+                        }}
+                        className={`min-h-[68px] p-3 rounded-xl border text-left transition-all flex flex-col justify-between gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                          active
+                            ? 'bg-[#FBF6E6] border-[#C99B23] shadow-[0_4px_12px_rgba(212,175,55,0.14)]'
+                            : 'bg-[#FAFAF8] border-slate-200 hover:border-[#D4AF37]/70 hover:bg-white'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 w-full">
+                          <span
+                            className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 ${
+                              active
+                                ? 'bg-white border-[#DFC983] text-[#8A6508]'
+                                : 'bg-white border-slate-200 text-slate-400'
+                            }`}
+                          >
+                            <SectorIcon className="w-3.5 h-3.5" strokeWidth={2} />
+                          </span>
+                          {active ? (
+                            <Check className="w-3.5 h-3.5 text-[#9A720E] shrink-0" strokeWidth={2.5} />
+                          ) : (
+                            <span
+                              className={`text-[10px] font-semibold ${
+                                operationType === 'depot'
+                                  ? isOpenForDepot
+                                    ? 'text-emerald-700'
+                                    : 'text-slate-400'
+                                  : 'text-slate-400'
+                              }`}
+                            >
+                              {operationType === 'depot' ? (isOpenForDepot ? 'Ouverte' : 'Fermée') : 'Active'}
+                            </span>
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <span className="block text-xs font-bold text-slate-900 truncate">
+                            {info.shortLabel}
+                          </span>
+                          <span className="block font-mono text-[10px] text-slate-500 tabular-nums truncate">
+                            {info.display}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {/* Step 2: Amount Input */}
+              <section className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200/90 space-y-3.5 shadow-[0_2px_10px_rgba(15,23,42,0.02)]">
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="wallet-amount-input" className="text-xs font-bold text-slate-900 flex items-center gap-2">
+                    <span className="w-5 h-5 rounded-md bg-[#FBF6E6] border border-[#E5D29A] text-[#8A6508] font-mono text-[11px] font-bold flex items-center justify-center shrink-0">
+                      2
+                    </span>
+                    <span>{operationType === 'depot' ? 'Montant du dépôt' : 'Montant à retirer'}</span>
                   </label>
                   {operationType === 'retrait' && effectiveAvailableForWithdrawal > 0 && (
                     <button
@@ -801,7 +909,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                   </span>
                 </div>
 
-                <div className={`grid gap-2 ${operationType === 'depot' ? 'grid-cols-4' : 'grid-cols-3'}`}>
+                <div className={`grid gap-2 ${operationType === 'depot' ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'}`}>
                   {(operationType === 'depot' ? QUICK_DEPOSIT_AMOUNTS : QUICK_WITHDRAWAL_AMOUNTS).map((preset) => {
                     const disabled =
                       noActiveDepotSectors ||
@@ -830,157 +938,141 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                 </div>
 
                 {liveAmountError && !withdrawalZeroBalance && (
-                  <p role="alert" className="text-xs font-medium text-rose-700">
+                  <p role="alert" className="text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200/80 rounded-lg px-3 py-2">
                     {liveAmountError}
                   </p>
                 )}
-              </div>
+              </section>
 
-              {/* Payment Method */}
-              <div className="space-y-2.5">
-                <span className="text-xs font-bold text-slate-800 block">
-                  {operationType === 'depot' ? 'Moyen de paiement' : 'Compte de réception'}
-                </span>
-                <div className="grid grid-cols-2 gap-2.5">
-                  {PAYMENT_METHODS.map((method) => {
-                    const Icon = method.icon;
-                    const selected = paymentMethod === method.id;
-                    return (
-                      <button
-                        key={method.id}
-                        type="button"
-                        disabled={withdrawalZeroBalance || noActiveDepotSectors}
-                        aria-pressed={selected}
-                        onClick={() => setPaymentMethod(method.id)}
-                        className={`min-h-[58px] px-3.5 py-2.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2 disabled:opacity-50 ${
-                          selected
-                            ? 'bg-[#FBF6E6] border-[#C99B23] shadow-xs'
-                            : 'bg-white border-slate-200 hover:border-slate-300'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <Icon
-                            className={`w-4 h-4 shrink-0 ${selected ? 'text-[#9A720E]' : 'text-slate-400'}`}
-                            strokeWidth={2}
-                          />
-                          <div className="min-w-0">
-                            <span className="block text-xs font-bold text-slate-900 truncate">
-                              {method.label}
-                            </span>
-                            <span className="block text-[10px] text-slate-500 truncate">
-                              {method.detail}
-                            </span>
+              {/* Step 3: Payment Method & Account details */}
+              <section className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200/90 space-y-4 shadow-[0_2px_10px_rgba(15,23,42,0.02)]">
+                <div className="space-y-2.5">
+                  <span className="text-xs font-bold text-slate-900 flex items-center gap-2">
+                    <span className="w-5 h-5 rounded-md bg-[#FBF6E6] border border-[#E5D29A] text-[#8A6508] font-mono text-[11px] font-bold flex items-center justify-center shrink-0">
+                      3
+                    </span>
+                    <span>{operationType === 'depot' ? 'Moyen de paiement' : 'Compte de réception'}</span>
+                  </span>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {PAYMENT_METHODS.map((method) => {
+                      const Icon = method.icon;
+                      const selected = paymentMethod === method.id;
+                      return (
+                        <button
+                          key={method.id}
+                          type="button"
+                          disabled={withdrawalZeroBalance || noActiveDepotSectors}
+                          aria-pressed={selected}
+                          onClick={() => setPaymentMethod(method.id)}
+                          className={`min-h-[58px] px-3.5 py-2.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2 disabled:opacity-50 ${
+                            selected
+                              ? 'bg-[#FBF6E6] border-[#C99B23] shadow-xs'
+                              : 'bg-[#FAFAF8] border-slate-200 hover:border-slate-300 hover:bg-white'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <Icon
+                              className={`w-4 h-4 shrink-0 ${selected ? 'text-[#9A720E]' : 'text-slate-400'}`}
+                              strokeWidth={2}
+                            />
+                            <div className="min-w-0">
+                              <span className="block text-xs font-bold text-slate-900 truncate">
+                                {method.label}
+                              </span>
+                              <span className="block text-[10px] text-slate-500 truncate">
+                                {method.detail}
+                              </span>
+                            </div>
                           </div>
-                        </div>
-                        {selected && <Check className="w-3.5 h-3.5 text-[#9A720E] shrink-0" strokeWidth={2.5} />}
-                      </button>
-                    );
-                  })}
+                          {selected && <Check className="w-3.5 h-3.5 text-[#9A720E] shrink-0" strokeWidth={2.5} />}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
 
-              {/* Phone / Account + Optional Reason */}
-              <div className="grid grid-cols-1 gap-3.5">
-                <div className="space-y-1.5">
-                  <label htmlFor="wallet-phone-input" className="text-xs font-bold text-slate-800 block">
-                    {paymentMethod === 'Virement bancaire'
-                      ? 'Numéro de compte / RIB'
-                      : 'Numéro Mobile Money'}
-                  </label>
-                  {paymentMethod === 'Virement bancaire' ? (
-                    <input
-                      id="wallet-phone-input"
-                      type="text"
-                      disabled={withdrawalZeroBalance || noActiveDepotSectors}
-                      value={phoneInput}
-                      onChange={(e) => {
-                        setPhoneInput(e.target.value);
-                        setErrorMessage(null);
-                      }}
-                      placeholder="BFXX XXXX XXXX XXXX"
-                      className="w-full h-[46px] rounded-xl bg-white border border-slate-200 px-3.5 font-mono text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/20 disabled:opacity-50"
-                    />
-                  ) : (
-                    <div className="flex">
-                      <span className="h-[46px] px-3.5 rounded-l-xl bg-[#F2EEE2] border border-r-0 border-slate-200 text-xs font-bold text-slate-700 flex items-center shrink-0">
-                        +226
-                      </span>
+                <div className="grid grid-cols-1 gap-3.5 pt-2 border-t border-slate-100">
+                  <div className="space-y-1.5">
+                    <label htmlFor="wallet-phone-input" className="text-xs font-bold text-slate-800 block">
+                      {paymentMethod === 'Virement bancaire'
+                        ? 'Numéro de compte / RIB'
+                        : 'Numéro Mobile Money'}
+                    </label>
+                    {paymentMethod === 'Virement bancaire' ? (
                       <input
                         id="wallet-phone-input"
-                        type="tel"
+                        type="text"
                         disabled={withdrawalZeroBalance || noActiveDepotSectors}
                         value={phoneInput}
                         onChange={(e) => {
                           setPhoneInput(e.target.value);
                           setErrorMessage(null);
                         }}
-                        placeholder="70 00 00 00"
-                        className="flex-1 h-[46px] rounded-r-xl bg-white border border-slate-200 px-3.5 font-mono text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/20 disabled:opacity-50"
+                        placeholder="BFXX XXXX XXXX XXXX"
+                        className="w-full h-[46px] rounded-xl bg-[#FAFAF8] focus:bg-white border border-slate-200 px-3.5 font-mono text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/20 disabled:opacity-50"
+                      />
+                    ) : (
+                      <div className="flex">
+                        <span className="h-[46px] px-3.5 rounded-l-xl bg-[#F2EEE2] border border-r-0 border-slate-200 text-xs font-bold text-slate-700 flex items-center shrink-0">
+                          +226
+                        </span>
+                        <input
+                          id="wallet-phone-input"
+                          type="tel"
+                          disabled={withdrawalZeroBalance || noActiveDepotSectors}
+                          value={phoneInput}
+                          onChange={(e) => {
+                            setPhoneInput(e.target.value);
+                            setErrorMessage(null);
+                          }}
+                          placeholder="70 00 00 00"
+                          className="flex-1 h-[46px] rounded-r-xl bg-[#FAFAF8] focus:bg-white border border-slate-200 px-3.5 font-mono text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/20 disabled:opacity-50"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {operationType === 'retrait' && (
+                    <div className="space-y-1.5">
+                      <label htmlFor="wallet-reason-input" className="text-xs font-bold text-slate-800 block">
+                        Motif <span className="font-normal text-slate-400">(optionnel)</span>
+                      </label>
+                      <input
+                        id="wallet-reason-input"
+                        type="text"
+                        maxLength={300}
+                        disabled={withdrawalZeroBalance}
+                        value={reasonInput}
+                        onChange={(e) => setReasonInput(e.target.value)}
+                        placeholder="Retrait de dividendes, disponibilité..."
+                        className="w-full h-[46px] rounded-xl bg-[#FAFAF8] focus:bg-white border border-slate-200 px-3.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/20 disabled:opacity-50"
                       />
                     </div>
                   )}
                 </div>
-
-                {operationType === 'retrait' && (
-                  <div className="space-y-1.5">
-                    <label htmlFor="wallet-reason-input" className="text-xs font-bold text-slate-800 block">
-                      Motif <span className="font-normal text-slate-400">(optionnel)</span>
-                    </label>
-                    <input
-                      id="wallet-reason-input"
-                      type="text"
-                      disabled={withdrawalZeroBalance}
-                      value={reasonInput}
-                      onChange={(e) => setReasonInput(e.target.value)}
-                      placeholder="Retrait de dividendes, disponibilité..."
-                      className="w-full h-[46px] rounded-xl bg-white border border-slate-200 px-3.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/20 disabled:opacity-50"
-                    />
-                  </div>
-                )}
-
-                {availableSectors.length > 1 && (
-                  <div className="space-y-1.5">
-                    <span className="text-xs font-bold text-slate-800 block">Boutique concernée</span>
-                    <div className="grid grid-cols-3 gap-2">
-                      {availableSectors.map((sectorId) => {
-                        const active = selectedSector === sectorId;
-                        return (
-                          <button
-                            key={sectorId}
-                            type="button"
-                            disabled={withdrawalZeroBalance}
-                            onClick={() => setSelectedSector(sectorId)}
-                            className={`min-h-[38px] px-2 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
-                              active
-                                ? 'bg-[#FBF6E6] border-[#C99B23] text-[#7A5403]'
-                                : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
-                            }`}
-                          >
-                            {SECTOR_CONTACTS[sectorId].sector}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
+              </section>
 
               {/* Clean inline summary */}
               {!withdrawalZeroBalance && !noActiveDepotSectors && Number.isSafeInteger(numericAmount) && numericAmount >= MIN_FUND_AMOUNT && (
-                <div className="p-3.5 rounded-xl bg-[#FBF8EE] border border-[#EAE0C1] flex items-center justify-between text-xs gap-2">
-                  <div className="text-slate-600 min-w-0 truncate">
-                    <span className="font-semibold text-slate-900">{paymentMethod}</span>
-                    <span className="mx-1.5 text-slate-300">•</span>
-                    <span>{activeSectorInfo.sector}</span>
+                <div className="p-4 rounded-2xl bg-gradient-to-r from-[#FFFCF3] to-[#F7F1DF] border border-[#E5D29A] flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="space-y-0.5 min-w-0">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#8A6508] block">
+                      Récapitulatif {operationType === 'depot' ? 'dépôt' : 'retrait'}
+                    </span>
+                    <div className="text-slate-700 font-medium truncate">
+                      <span className="font-bold text-slate-900">{activeSectorInfo.sector}</span>
+                      <span className="mx-1.5 text-slate-300">•</span>
+                      <span>{paymentMethod}</span>
+                    </div>
                   </div>
-                  <span className="font-syne text-sm font-bold text-[#8A6508] tabular-nums shrink-0">
+                  <span className="font-syne text-lg font-bold text-[#7A5403] tabular-nums shrink-0">
                     {formatFcfa(numericAmount)}
                   </span>
                 </div>
               )}
 
               {errorMessage && (
-                <p role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">
+                <p role="alert" className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">
                   {errorMessage}
                 </p>
               )}
@@ -992,9 +1084,9 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                     <span>Enregistrement...</span>
                   </>
                 ) : operationType === 'depot' ? (
-                  <span>Confirmer le dépôt</span>
+                  <span>Confirmer le dépôt · {activeSectorInfo.sector}</span>
                 ) : (
-                  <span>Confirmer le retrait</span>
+                  <span>Confirmer le retrait · {activeSectorInfo.sector}</span>
                 )}
               </button>
 
