@@ -476,71 +476,65 @@ export const WalletModal: React.FC<WalletModalProps> = ({
         className="w-full sm:max-w-[580px] max-h-[94vh] bg-white rounded-t-3xl sm:rounded-3xl border border-[#E6D59D] shadow-[0_24px_70px_rgba(15,23,42,0.18)] flex flex-col overflow-hidden text-slate-900"
       >
         {/* Header */}
-        <header className="px-5 sm:px-6 pt-5 pb-4 bg-gradient-to-b from-[#FFFEFA] to-[#FAF7EE] border-b border-[#EFE6C9] space-y-4">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#FBF3D6] to-[#F3E2A6] border border-[#DFC983] flex items-center justify-center text-[#8A6508] shrink-0">
-                <Wallet className="w-5 h-5" strokeWidth={2} />
+        <header className="px-4 sm:px-5 pt-3.5 pb-2.5 bg-gradient-to-b from-[#FFFEFA] to-[#FAF7EE] border-b border-[#EFE6C9] space-y-2.5">
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#FBF3D6] to-[#F3E2A6] border border-[#DFC983] flex items-center justify-center text-[#8A6508] shrink-0">
+                <Wallet className="w-4 h-4" strokeWidth={2} />
               </div>
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <h2 id="wallet-modal-title" className="font-syne text-lg font-bold text-slate-900 leading-tight">
-                    Portefeuille
-                  </h2>
-                  {displayShortCode && (
-                    <span className="font-mono text-[11px] font-bold text-[#8A6508] bg-white border border-[#E5D29A] px-2 py-0.5 rounded-md tabular-nums">
-                      {displayShortCode}
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-slate-500 truncate mt-0.5">
-                  {investorName || 'Espace Investisseur'} · Dépôts &amp; Retraits sécurisés
-                </p>
+              <div className="min-w-0 flex items-center gap-2">
+                <h2 id="wallet-modal-title" className="font-syne text-base font-bold text-slate-900 leading-tight truncate">
+                  Portefeuille
+                </h2>
+                {displayShortCode && (
+                  <span className="font-mono text-[10px] font-bold text-[#8A6508] bg-white border border-[#E5D29A] px-1.5 py-0.5 rounded tabular-nums shrink-0">
+                    {displayShortCode}
+                  </span>
+                )}
               </div>
             </div>
             <button
               type="button"
               onClick={onClose}
               aria-label="Fermer le portefeuille"
-              className="w-9 h-9 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-500 hover:text-slate-900 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              className="w-8 h-8 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-500 hover:text-slate-900 flex items-center justify-center transition-colors cursor-pointer shrink-0"
             >
               <X className="w-4 h-4" strokeWidth={2} />
             </button>
           </div>
 
-          {/* Solde disponible card */}
-          <div className="p-4 rounded-2xl bg-white border border-[#E8DCBA] shadow-[0_4px_16px_rgba(212,175,55,0.08)] flex items-center justify-between gap-4">
-            <div>
-              <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#8A6508] block">
+          {/* Compact single-line Solde disponible bar */}
+          <div className="px-3.5 py-2 rounded-xl bg-white border border-[#E8DCBA] shadow-[0_2px_10px_rgba(212,175,55,0.06)] flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0 min-w-0">
+              <span className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#8A6508] shrink-0">
                 Solde disponible
               </span>
-              <div className="font-syne text-2xl sm:text-[28px] font-bold text-slate-900 tabular-nums leading-tight mt-0.5">
+              <span className="font-syne text-lg sm:text-xl font-bold text-slate-900 tabular-nums leading-tight">
                 {formatFcfa(wallet.balance)}
-              </div>
+              </span>
             </div>
             {pendingWithdrawalsTotal > 0 ? (
-              <div className="text-right shrink-0">
-                <span className="text-[11px] font-medium text-slate-500 block">Retirable réel</span>
-                <span className="font-mono text-sm font-bold text-[#8A6508] tabular-nums">
-                  {formatFcfa(effectiveAvailableForWithdrawal)}
+              <div className="text-right shrink-0 leading-tight">
+                <span className="font-mono text-[11px] font-bold text-[#8A6508] tabular-nums block">
+                  Retirable : {formatFcfa(effectiveAvailableForWithdrawal)}
                 </span>
-                <span className="text-[10px] text-slate-400 block tabular-nums">
+                <span className="text-[9.5px] text-slate-400 tabular-nums block">
                   {formatFcfa(pendingWithdrawalsTotal)} réservé(s)
                 </span>
               </div>
             ) : (
-              <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg shrink-0">
-                <ShieldCheck className="w-3.5 h-3.5" strokeWidth={2} />
+              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md shrink-0">
+                <ShieldCheck className="w-3 h-3" strokeWidth={2.2} />
                 <span>Sécurisé</span>
-              </div>
+              </span>
             )}
           </div>
 
-          {/* Segmented control */}
+          {/* Slim segmented control */}
           <div
             role="tablist"
             aria-label="Actions du portefeuille"
-            className="grid grid-cols-3 p-1 rounded-xl bg-[#F2EEE2] border border-[#E7DEC2] gap-1"
+            className="grid grid-cols-3 p-0.5 rounded-lg bg-[#F2EEE2] border border-[#E7DEC2] gap-0.5"
           >
             {(
               [
@@ -560,9 +554,9 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                   role="tab"
                   aria-selected={active}
                   onClick={() => switchTab(tab.id)}
-                  className={`min-h-[38px] px-2 rounded-lg text-xs sm:text-[13px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                  className={`min-h-[32px] px-2 rounded-md text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
                     active
-                      ? 'bg-white text-[#7A5403] shadow-[0_2px_8px_rgba(15,23,42,0.08)] border border-[#E2CF95]'
+                      ? 'bg-white text-[#7A5403] shadow-[0_1px_4px_rgba(15,23,42,0.08)] border border-[#E2CF95]'
                       : 'text-slate-600 hover:text-slate-900 border border-transparent'
                   }`}
                 >
@@ -574,7 +568,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
         </header>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-5 bg-[#FAF9F6]">
+        <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-3.5 bg-[#FAF9F6]">
           {activeTab === 'history' ? (
             <div className="space-y-5">
               {/* Demandes */}
@@ -806,20 +800,20 @@ export const WalletModal: React.FC<WalletModalProps> = ({
             </div>
           ) : (
             /* Deposit or Withdrawal Form */
-            <form onSubmit={handleSubmit} noValidate className="space-y-4">
+            <form onSubmit={handleSubmit} noValidate className="space-y-2.5">
               {/* Calm state banner when balance = 0 on Retrait */}
               {withdrawalZeroBalance && (
-                <div className="p-4 rounded-2xl bg-[#FBF8EE] border border-[#E6D59D] flex items-start gap-3">
-                  <span className="w-8 h-8 rounded-lg bg-white border border-[#E5D29A] text-[#8A6508] flex items-center justify-center shrink-0 mt-0.5">
-                    <Wallet className="w-4 h-4" strokeWidth={2} />
+                <div className="px-3.5 py-2.5 rounded-xl bg-[#FBF8EE] border border-[#E6D59D] flex items-start gap-2.5">
+                  <span className="w-7 h-7 rounded-lg bg-white border border-[#E5D29A] text-[#8A6508] flex items-center justify-center shrink-0 mt-0.5">
+                    <Wallet className="w-3.5 h-3.5" strokeWidth={2} />
                   </span>
                   <div className="space-y-0.5">
-                    <p className="text-sm font-bold text-slate-900">
+                    <p className="text-xs font-bold text-slate-900">
                       Aucun solde disponible pour le retrait
                     </p>
-                    <p className="text-xs text-slate-600 leading-relaxed">
+                    <p className="text-[11px] text-slate-600 leading-snug">
                       {pendingWithdrawalsTotal > 0
-                        ? `${formatFcfa(pendingWithdrawalsTotal)} sont déjà réservés sur vos retraits en attente.`
+                        ? `${formatFcfa(pendingWithdrawalsTotal)} déjà réservés sur vos retraits en attente.`
                         : 'Votre solde retirable réel est actuellement de 0 FCFA.'}
                     </p>
                   </div>
@@ -828,16 +822,16 @@ export const WalletModal: React.FC<WalletModalProps> = ({
 
               {/* Calm state banner when no open deposit sectors */}
               {noActiveDepotSectors && (
-                <div className="p-4 rounded-2xl bg-[#FBF8EE] border border-[#E6D59D] text-xs font-medium text-[#7A5403] leading-relaxed">
+                <div className="px-3.5 py-2.5 rounded-xl bg-[#FBF8EE] border border-[#E6D59D] text-[11px] font-medium text-[#7A5403] leading-snug">
                   Aucune opération de dépôt n&apos;est ouverte actuellement. Revenez dès la prochaine ouverture.
                 </div>
               )}
 
               {/* Step 1: Amount Input */}
-              <section className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200/90 space-y-3.5 shadow-[0_2px_10px_rgba(15,23,42,0.02)]">
+              <section className="p-3 sm:p-3.5 rounded-xl bg-white border border-slate-200/90 space-y-2 shadow-[0_1px_6px_rgba(15,23,42,0.02)]">
                 <div className="flex items-center justify-between gap-2">
-                  <label htmlFor="wallet-amount-input" className="text-xs font-bold text-slate-900 flex items-center gap-2">
-                    <span className="w-5 h-5 rounded-md bg-[#FBF6E6] border border-[#E5D29A] text-[#8A6508] font-mono text-[11px] font-bold flex items-center justify-center shrink-0">
+                  <label htmlFor="wallet-amount-input" className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                    <span className="w-4 h-4 rounded bg-[#FBF6E6] border border-[#E5D29A] text-[#8A6508] font-mono text-[10px] font-bold flex items-center justify-center shrink-0">
                       1
                     </span>
                     <span>{operationType === 'depot' ? 'Montant du dépôt' : 'Montant à retirer'}</span>
@@ -871,18 +865,18 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                       setIdempotencyKey(generateIdempotencyKey(operationType));
                     }}
                     placeholder="25000"
-                    className={`w-full h-[50px] rounded-xl bg-[#FAFAF8] border px-4 pr-16 font-syne text-xl font-bold text-slate-900 tabular-nums outline-none transition-colors focus:bg-white disabled:opacity-50 ${
+                    className={`w-full h-[42px] rounded-lg bg-[#FAFAF8] border px-3.5 pr-14 font-syne text-lg font-bold text-slate-900 tabular-nums outline-none transition-colors focus:bg-white disabled:opacity-50 ${
                       liveAmountError && !withdrawalZeroBalance
                         ? 'border-rose-300 focus:border-rose-400 focus:ring-2 focus:ring-rose-200/40'
                         : 'border-slate-200 focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/20'
                     }`}
                   />
-                  <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">
+                  <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400">
                     FCFA
                   </span>
                 </div>
 
-                <div className={`grid gap-2 ${operationType === 'depot' ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'}`}>
+                <div className={`grid gap-1.5 ${operationType === 'depot' ? 'grid-cols-4' : 'grid-cols-3'}`}>
                   {(operationType === 'depot' ? QUICK_DEPOSIT_AMOUNTS : QUICK_WITHDRAWAL_AMOUNTS).map((preset) => {
                     const disabled =
                       noActiveDepotSectors ||
@@ -898,37 +892,37 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                           setErrorMessage(null);
                           setIdempotencyKey(generateIdempotencyKey(operationType));
                         }}
-                        className={`min-h-[36px] rounded-lg text-[11px] sm:text-xs font-mono font-bold tabular-nums border transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                        className={`min-h-[30px] rounded-md text-[10.5px] sm:text-[11px] font-mono font-bold tabular-nums border transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
                           active
-                            ? 'bg-[#FBF6E6] border-[#C99B23] text-[#7A5403] shadow-xs'
+                            ? 'bg-[#FBF6E6] border-[#C99B23] text-[#7A5403]'
                             : 'bg-[#FAFAF8] border-slate-200 text-slate-600 hover:border-[#D4AF37] hover:text-slate-900'
                         }`}
                       >
-                        {(preset / 1000).toLocaleString('fr-FR')} 000
+                        {(preset / 1000).toLocaleString('fr-FR')}k
                       </button>
                     );
                   })}
                 </div>
 
                 {liveAmountError && !withdrawalZeroBalance && (
-                  <p role="alert" className="text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200/80 rounded-lg px-3 py-2">
+                  <p role="alert" className="text-[11px] font-medium text-rose-700 bg-rose-50 border border-rose-200/80 rounded-lg px-2.5 py-1.5">
                     {liveAmountError}
                   </p>
                 )}
               </section>
 
               {/* Step 2: Mandatory Payment Operator & Account details */}
-              <section className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200/90 space-y-4 shadow-[0_2px_10px_rgba(15,23,42,0.02)]">
-                <div className="space-y-2.5">
+              <section className="p-3 sm:p-3.5 rounded-xl bg-white border border-slate-200/90 space-y-2.5 shadow-[0_1px_6px_rgba(15,23,42,0.02)]">
+                <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-slate-900 flex items-center gap-2">
-                      <span className="w-5 h-5 rounded-md bg-[#FBF6E6] border border-[#E5D29A] text-[#8A6508] font-mono text-[11px] font-bold flex items-center justify-center shrink-0">
+                    <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                      <span className="w-4 h-4 rounded bg-[#FBF6E6] border border-[#E5D29A] text-[#8A6508] font-mono text-[10px] font-bold flex items-center justify-center shrink-0">
                         2
                       </span>
                       <span>{operationType === 'depot' ? 'Opérateur de paiement' : 'Opérateur de réception'}</span>
                     </span>
                     <span
-                      className={`text-[10px] font-semibold px-2 py-0.5 rounded-md border ${
+                      className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
                         paymentMethod
                           ? 'bg-[#FBF6E6] text-[#8A6508] border-[#E5D29A]'
                           : 'bg-amber-50 text-amber-800 border-amber-200'
@@ -942,7 +936,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                     role="radiogroup"
                     aria-label="Choisir l'opérateur de paiement"
                     aria-required="true"
-                    className="grid grid-cols-2 gap-2"
+                    className="grid grid-cols-2 gap-1.5"
                   >
                     {PAYMENT_METHODS.map((method) => {
                       const Icon = method.icon;
@@ -958,22 +952,22 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                             setPaymentMethod(method.id);
                             setErrorMessage(null);
                           }}
-                          className={`min-h-[54px] px-3 py-2 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2 disabled:opacity-50 ${
+                          className={`min-h-[42px] px-2.5 py-1.5 rounded-lg border text-left transition-all cursor-pointer flex items-center justify-between gap-1.5 disabled:opacity-50 ${
                             selected
-                              ? 'bg-[#FBF6E6] border-[#C99B23] shadow-xs'
+                              ? 'bg-[#FBF6E6] border-[#C99B23]'
                               : 'bg-[#FAFAF8] border-slate-200 hover:border-[#D4AF37]/60 hover:bg-white'
                           }`}
                         >
                           <div className="flex items-center gap-2 min-w-0">
                             <Icon
-                              className={`w-4 h-4 shrink-0 ${selected ? 'text-[#9A720E]' : 'text-slate-400'}`}
+                              className={`w-3.5 h-3.5 shrink-0 ${selected ? 'text-[#9A720E]' : 'text-slate-400'}`}
                               strokeWidth={2}
                             />
-                            <div className="min-w-0">
-                              <span className="block text-xs font-bold text-slate-900 truncate">
+                            <div className="min-w-0 leading-tight">
+                              <span className="block text-[11.5px] font-bold text-slate-900 truncate">
                                 {method.label}
                               </span>
-                              <span className="block text-[10px] text-slate-500 truncate">
+                              <span className="block text-[9.5px] text-slate-500 truncate">
                                 {method.detail}
                               </span>
                             </div>
@@ -985,15 +979,15 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                   </div>
 
                   {!paymentMethod && !withdrawalZeroBalance && !noActiveDepotSectors && (
-                    <p className="text-[11px] font-medium text-amber-800 bg-amber-50/90 border border-amber-200/80 rounded-lg px-3 py-2">
+                    <p className="text-[11px] font-medium text-amber-800 bg-amber-50/90 border border-amber-200/80 rounded-lg px-2.5 py-1.5">
                       Sélectionnez un opérateur de paiement pour continuer.
                     </p>
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 gap-3.5 pt-2 border-t border-slate-100">
-                  <div className="space-y-1.5">
-                    <label htmlFor="wallet-phone-input" className="text-xs font-bold text-slate-800 block">
+                <div className="grid grid-cols-1 gap-2.5 pt-2 border-t border-slate-100">
+                  <div className="space-y-1">
+                    <label htmlFor="wallet-phone-input" className="text-[11px] font-bold text-slate-800 block">
                       {isBankTransfer
                         ? 'Numéro de compte / RIB'
                         : 'Numéro Mobile Money'}
@@ -1009,11 +1003,11 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                           setErrorMessage(null);
                         }}
                         placeholder="BFXX XXXX XXXX XXXX"
-                        className="w-full h-[44px] rounded-xl bg-[#FAFAF8] focus:bg-white border border-slate-200 px-3.5 font-mono text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/20 disabled:opacity-50"
+                        className="w-full h-[38px] rounded-lg bg-[#FAFAF8] focus:bg-white border border-slate-200 px-3 font-mono text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/20 disabled:opacity-50"
                       />
                     ) : (
                       <div className="flex">
-                        <span className="h-[44px] px-3.5 rounded-l-xl bg-[#F2EEE2] border border-r-0 border-slate-200 text-xs font-bold text-slate-700 flex items-center shrink-0">
+                        <span className="h-[38px] px-3 rounded-l-lg bg-[#F2EEE2] border border-r-0 border-slate-200 text-xs font-bold text-slate-700 flex items-center shrink-0">
                           +226
                         </span>
                         <input
@@ -1026,15 +1020,15 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                             setErrorMessage(null);
                           }}
                           placeholder="70 00 00 00"
-                          className="flex-1 h-[44px] rounded-r-xl bg-[#FAFAF8] focus:bg-white border border-slate-200 px-3.5 font-mono text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/20 disabled:opacity-50"
+                          className="flex-1 h-[38px] rounded-r-lg bg-[#FAFAF8] focus:bg-white border border-slate-200 px-3 font-mono text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/20 disabled:opacity-50"
                         />
                       </div>
                     )}
                   </div>
 
                   {operationType === 'retrait' && (
-                    <div className="space-y-1.5">
-                      <label htmlFor="wallet-reason-input" className="text-xs font-bold text-slate-800 block">
+                    <div className="space-y-1">
+                      <label htmlFor="wallet-reason-input" className="text-[11px] font-bold text-slate-800 block">
                         Motif <span className="font-normal text-slate-400">(optionnel)</span>
                       </label>
                       <input
@@ -1045,18 +1039,18 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                         value={reasonInput}
                         onChange={(e) => setReasonInput(e.target.value)}
                         placeholder="Retrait de dividendes, disponibilité..."
-                        className="w-full h-[44px] rounded-xl bg-[#FAFAF8] focus:bg-white border border-slate-200 px-3.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/20 disabled:opacity-50"
+                        className="w-full h-[38px] rounded-lg bg-[#FAFAF8] focus:bg-white border border-slate-200 px-3 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/20 disabled:opacity-50"
                       />
                     </div>
                   )}
                 </div>
               </section>
 
-              {/* Step 3: Compact left-aligned Boutique selector at the bottom */}
-              <section className="p-4 rounded-2xl bg-white border border-slate-200/90 space-y-2.5 shadow-[0_2px_10px_rgba(15,23,42,0.02)]">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-slate-900 flex items-center gap-2">
-                    <span className="w-5 h-5 rounded-md bg-[#FBF6E6] border border-[#E5D29A] text-[#8A6508] font-mono text-[11px] font-bold flex items-center justify-center shrink-0">
+              {/* Step 3: Ultra-compact left-aligned Boutique selector */}
+              <section className="p-3 rounded-xl bg-white border border-slate-200/90 space-y-2 shadow-[0_1px_6px_rgba(15,23,42,0.02)]">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                    <span className="w-4 h-4 rounded bg-[#FBF6E6] border border-[#E5D29A] text-[#8A6508] font-mono text-[10px] font-bold flex items-center justify-center shrink-0">
                       3
                     </span>
                     <span>Boutique concernée</span>
@@ -1066,20 +1060,20 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                       href={activeBoutiqueDirectWaUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#0F5132] bg-[#E8F8EE] hover:bg-[#D4F3DF] border border-[#BBE8CA] px-2.5 py-1 rounded-lg transition-colors"
+                      className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-[#0F5132] bg-[#E8F8EE] hover:bg-[#D4F3DF] border border-[#BBE8CA] px-2 py-0.5 rounded-md transition-colors tabular-nums"
                     >
-                      <MessageCircle className="w-3.5 h-3.5" strokeWidth={2.2} />
-                      <span>WhatsApp {activeSectorInfo.shortLabel}</span>
+                      <MessageCircle className="w-3 h-3 shrink-0" strokeWidth={2.2} />
+                      <span>{activeSectorInfo.display}</span>
                     </a>
                   ) : (
-                    <span className="text-[11px] text-slate-400">WhatsApp non configuré</span>
+                    <span className="text-[10.5px] text-slate-400">WhatsApp non configuré</span>
                   )}
                 </div>
 
                 <div
                   role="radiogroup"
                   aria-label="Choisir la boutique concernée"
-                  className="divide-y divide-slate-100 rounded-xl border border-slate-200/90 bg-[#FAFAF8] overflow-hidden"
+                  className="flex flex-wrap items-center gap-1.5"
                 >
                   {ALL_SECTOR_IDS.map((sectorId) => {
                     const info = sectorContacts[sectorId];
@@ -1096,57 +1090,39 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                         role="radio"
                         aria-checked={active}
                         disabled={disabled}
+                        title={info.display}
                         onClick={() => {
                           setSelectedSector(sectorId);
                           setErrorMessage(null);
                         }}
-                        className={`w-full px-3 py-2.5 text-left transition-colors flex items-center justify-between gap-3 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                          active ? 'bg-[#FBF6E6]' : 'hover:bg-white'
+                        className={`min-h-[32px] px-2.5 py-1 rounded-lg border text-left transition-all inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                          active
+                            ? 'bg-[#FBF6E6] border-[#C99B23] text-[#7A5403] shadow-[0_1px_3px_rgba(212,175,55,0.16)]'
+                            : 'bg-[#FAFAF8] border-slate-200 text-slate-700 hover:border-[#D4AF37]/60 hover:bg-white'
                         }`}
                       >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <span
-                            className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
-                              active
-                                ? 'border-[#C99B23] bg-[#C99B23] text-white'
-                                : 'border-slate-300 bg-white'
-                            }`}
-                          >
-                            {active && <Check className="w-2.5 h-2.5" strokeWidth={3} />}
-                          </span>
-                          <SectorIcon
-                            className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-[#8A6508]' : 'text-slate-400'}`}
-                            strokeWidth={2}
-                          />
-                          <div className="min-w-0">
-                            <span className="block text-xs font-semibold text-slate-900 truncate">
-                              {info.shortLabel}
-                            </span>
-                            <span className="block font-mono text-[10px] text-slate-500 tabular-nums truncate">
-                              {info.display}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="shrink-0">
-                          {active ? (
-                            <span className="inline-flex items-center text-[10px] font-bold text-[#7A5403] bg-white border border-[#E2CF95] px-2 py-0.5 rounded-md">
-                              Sélectionnée
-                            </span>
-                          ) : (
+                        <SectorIcon
+                          className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-[#8A6508]' : 'text-slate-400'}`}
+                          strokeWidth={2}
+                        />
+                        <span className="text-[11px] font-semibold whitespace-nowrap">
+                          {info.shortLabel}
+                        </span>
+                        {active ? (
+                          <Check className="w-3 h-3 text-[#9A720E] shrink-0" strokeWidth={2.75} />
+                        ) : (
+                          operationType === 'depot' && (
                             <span
-                              className={`text-[10px] font-semibold ${
-                                operationType === 'depot'
-                                  ? isOpenForDepot
-                                    ? 'text-emerald-700'
-                                    : 'text-slate-400'
+                              className={`text-[9.5px] font-semibold px-1 py-0 rounded ${
+                                isOpenForDepot
+                                  ? 'text-emerald-700 bg-emerald-50'
                                   : 'text-slate-400'
                               }`}
                             >
-                              {operationType === 'depot' ? (isOpenForDepot ? 'Ouverte' : 'Fermée') : 'Active'}
+                              {isOpenForDepot ? 'Ouverte' : 'Fermée'}
                             </span>
-                          )}
-                        </div>
+                          )
+                        )}
                       </button>
                     );
                   })}
@@ -1155,13 +1131,13 @@ export const WalletModal: React.FC<WalletModalProps> = ({
 
               {/* Clean inline summary */}
               {!withdrawalZeroBalance && !noActiveDepotSectors && Number.isSafeInteger(numericAmount) && numericAmount >= MIN_FUND_AMOUNT && (
-                <div className="px-4 py-3 rounded-xl bg-gradient-to-r from-[#FFFCF3] to-[#F7F1DF] border border-[#E5D29A] flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#FFFCF3] to-[#F7F1DF] border border-[#E5D29A] flex items-center justify-between gap-2 text-[11px]">
                   <div className="text-slate-700 font-medium truncate">
                     <span className="font-bold text-slate-900">{activeSectorInfo.sector}</span>
                     <span className="mx-1.5 text-slate-300">•</span>
                     <span>{paymentMethod || 'Opérateur à choisir'}</span>
                   </div>
-                  <span className="font-syne text-base font-bold text-[#7A5403] tabular-nums shrink-0">
+                  <span className="font-syne text-sm sm:text-base font-bold text-[#7A5403] tabular-nums shrink-0">
                     {formatFcfa(numericAmount)}
                   </span>
                 </div>
