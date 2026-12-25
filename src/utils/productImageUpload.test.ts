@@ -56,6 +56,23 @@ describe('productImageUpload helpers', () => {
     expect(isValidImageFile(pdfFile)).toBe(false);
   });
 
+  it('rejects SVG files and oversized images before upload', async () => {
+    const svgFile = new File(['<svg xmlns="http://www.w3.org/2000/svg"></svg>'], 'test.svg', {
+      type: 'image/svg+xml'
+    });
+    expect(isValidImageFile(svgFile)).toBe(false);
+    await expect(compressAndUploadProductImage(svgFile)).rejects.toMatchObject({
+      code: 'SVG_NOT_ALLOWED'
+    });
+
+    const hugeFile = new File([new Uint8Array(15 * 1024 * 1024 + 1)], 'huge.png', {
+      type: 'image/png'
+    });
+    await expect(compressAndUploadProductImage(hugeFile)).rejects.toMatchObject({
+      code: 'FILE_TOO_LARGE'
+    });
+  });
+
   it('uploads compressed image to /api/upload and returns Supabase URL', async () => {
     const mockFetch = vi.fn(async () => {
       return new Response(
@@ -71,10 +88,11 @@ describe('productImageUpload helpers', () => {
     });
     vi.stubGlobal('fetch', mockFetch);
 
-    const svgFile = new File(['<svg xmlns="http://www.w3.org/2000/svg"></svg>'], 'test.svg', {
-      type: 'image/svg+xml'
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const pngFile = new File([pngBytes], 'test.png', {
+      type: 'image/png'
     });
-    const result = await compressAndUploadProductImage(svgFile);
+    const result = await compressAndUploadProductImage(pngFile);
 
     expect(result.storage).toBe('supabase');
     expect(result.url).toContain('electromen-image/uploads/media-1.webp');
@@ -93,8 +111,9 @@ describe('productImageUpload helpers', () => {
     });
     vi.stubGlobal('fetch', mockFetch);
 
-    const svgFile = new File(['<svg></svg>'], 'test.svg', { type: 'image/svg+xml' });
-    await expect(compressAndUploadProductImage(svgFile)).rejects.toThrow(
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const pngFile = new File([pngBytes], 'test.png', { type: 'image/png' });
+    await expect(compressAndUploadProductImage(pngFile)).rejects.toThrow(
       'Le bucket Supabase Storage « electromen-image » est introuvable.'
     );
   });

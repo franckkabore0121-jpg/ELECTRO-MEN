@@ -324,7 +324,8 @@ app.use('/api', (req: Request, res: Response, next: NextFunction) => {
     req.method === 'HEAD' ||
     req.method === 'DELETE' ||
     req.path.startsWith('/products') ||
-    req.path.startsWith('/admin')
+    req.path.startsWith('/admin') ||
+    req.path.startsWith('/investor')
   ) {
     applyNoCacheHeaders(res);
   }
@@ -2684,31 +2685,32 @@ app.patch('/api/investor/contact', sensitiveActionRateLimiter, asyncRoute(async 
   if (!cleanEmail) {
     return res.status(400).json({ success: false, error: 'Adresse e-mail invalide.' });
   }
-  const rawPhone = typeof body.phone === 'string' ? body.phone.trim() : '';
-  if (!rawPhone || rawPhone.length > 40) {
+  const cleanPhone = sanitizePlainText(body.phone, { minLength: 4, maxLength: 40, required: true });
+  if (!cleanPhone) {
     return res.status(400).json({ success: false, error: 'Numéro de téléphone requis (40 caractères max).' });
   }
-  const rawWhatsapp = typeof body.whatsapp === 'string' ? body.whatsapp.trim() : rawPhone;
-  if (rawWhatsapp.length > 40) {
-    return res.status(400).json({ success: false, error: 'Numéro WhatsApp trop long (40 caractères max).' });
+  const rawWhatsapp = typeof body.whatsapp === 'string' && body.whatsapp.trim() ? body.whatsapp : cleanPhone;
+  const cleanWhatsapp = sanitizePlainText(rawWhatsapp, { minLength: 0, maxLength: 40 });
+  if (cleanWhatsapp === null) {
+    return res.status(400).json({ success: false, error: 'Numéro WhatsApp invalide (40 caractères max).' });
   }
-  const rawCity = typeof body.city === 'string' ? body.city.trim() : '';
-  if (rawCity.length > 80) {
-    return res.status(400).json({ success: false, error: 'Nom de ville trop long (80 caractères max).' });
+  const cleanCity = sanitizePlainText(body.city ?? '', { minLength: 0, maxLength: 80 });
+  if (cleanCity === null) {
+    return res.status(400).json({ success: false, error: 'Nom de ville invalide (80 caractères max).' });
   }
-  const rawCountry = typeof body.country === 'string' ? body.country.trim() : '';
-  if (rawCountry.length > 80) {
-    return res.status(400).json({ success: false, error: 'Nom de pays trop long (80 caractères max).' });
+  const cleanCountry = sanitizePlainText(body.country ?? '', { minLength: 0, maxLength: 80 });
+  if (cleanCountry === null) {
+    return res.status(400).json({ success: false, error: 'Nom de pays invalide (80 caractères max).' });
   }
 
   try {
     const updatedInvestor = await updateInvestor<ServerInvestorUser>(investor.id, (current) => ({
       ...current,
       email: cleanEmail,
-      phone: rawPhone,
-      whatsapp: rawWhatsapp || rawPhone,
-      city: rawCity,
-      country: rawCountry
+      phone: cleanPhone,
+      whatsapp: cleanWhatsapp || cleanPhone,
+      city: cleanCity,
+      country: cleanCountry
     }));
     if (!updatedInvestor) {
       return res.status(404).json({ success: false, error: 'Compte investisseur introuvable.' });
@@ -2750,12 +2752,12 @@ app.post('/api/investor/exit-reference', sensitiveActionRateLimiter, asyncRoute(
   if (!ALLOWED_EXIT_PROVIDERS.has(provider)) {
     return res.status(400).json({ success: false, error: 'Canal de réception invalide.' });
   }
-  const accountNumber = typeof body.accountNumber === 'string' ? body.accountNumber.trim() : '';
-  if (!accountNumber || accountNumber.length > 80) {
+  const accountNumber = sanitizePlainText(body.accountNumber, { minLength: 4, maxLength: 80, required: true });
+  if (!accountNumber) {
     return res.status(400).json({ success: false, error: 'Numéro ou compte de réception requis (80 caractères max).' });
   }
-  const accountHolder = typeof body.accountHolder === 'string' ? body.accountHolder.trim() : '';
-  if (!accountHolder || accountHolder.length > 120) {
+  const accountHolder = sanitizePlainText(body.accountHolder, { minLength: 2, maxLength: 120, required: true });
+  if (!accountHolder) {
     return res.status(400).json({ success: false, error: 'Nom du titulaire requis (120 caractères max).' });
   }
   const parsedShares = Number(body.sharesCount ?? 0);
@@ -2763,9 +2765,9 @@ app.post('/api/investor/exit-reference', sensitiveActionRateLimiter, asyncRoute(
   if (!Number.isSafeInteger(parsedShares) || parsedShares < 0 || parsedShares > Math.max(maxShares, 10000)) {
     return res.status(400).json({ success: false, error: 'Nombre de parts invalide.' });
   }
-  const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
-  if (reason.length > 300) {
-    return res.status(400).json({ success: false, error: 'Motif trop long (300 caractères max).' });
+  const reason = sanitizePlainText(body.reason ?? '', { minLength: 0, maxLength: 300 });
+  if (reason === null) {
+    return res.status(400).json({ success: false, error: 'Motif invalide (300 caractères max).' });
   }
 
   const referenceCode =
@@ -2822,6 +2824,14 @@ app.post('/api/investor/avatar', sensitiveActionRateLimiter, asyncRoute(async (r
     }
     if (!INVESTOR_AVATAR_DATA_URL_REGEX.test(trimmed)) {
       return res.status(400).json({ success: false, error: 'Format d’image non supporté (JPG, PNG ou WebP).' });
+    }
+    try {
+      const parsedAvatar = parseBase64MediaUpload(trimmed, undefined);
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(parsedAvatar.contentType)) {
+        return res.status(400).json({ success: false, error: 'Format d’image non supporté (JPG, PNG ou WebP).' });
+      }
+    } catch {
+      return res.status(400).json({ success: false, error: 'Contenu d’image invalide ou corrompu.' });
     }
     nextAvatarUrl = trimmed;
   } else {

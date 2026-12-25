@@ -451,7 +451,7 @@ export function resolveAllowedMediaUpload(
   const extension = contentType ? contentTypeExtensions[contentType] : undefined;
   if (!contentType || !extension) {
     throw new InvalidMediaUploadError(
-      'Format de fichier non pris en charge. Formats vidéo acceptés : MP4, WebM et MOV.'
+      'Format de fichier non pris en charge. Formats acceptés : PNG, JPG, WebP, GIF, AVIF, PDF, MP4, WebM et MOV.'
     );
   }
   return { contentType, extension };

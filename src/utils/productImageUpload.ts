@@ -20,10 +20,22 @@ export interface ProductImageUrlValidation {
 }
 
 const IMAGE_EXTENSION_RE = /\.(png|jpe?g|webp|gif|avif|bmp)$/i;
+const PRODUCT_IMAGE_MAX_RAW_BYTES = 15 * 1024 * 1024;
+const ALLOWED_IMAGE_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+  'image/bmp'
+]);
 
 export function isValidImageFile(file: File): boolean {
   if (!file) return false;
-  if (file.type && file.type.startsWith('image/')) return true;
+  const mime = (file.type || '').toLowerCase();
+  if (mime === 'image/svg+xml' || /\.svgz?$/i.test(file.name || '')) return false;
+  if (mime) return ALLOWED_IMAGE_MIMES.has(mime);
   return IMAGE_EXTENSION_RE.test(file.name || '');
 }
 
@@ -214,10 +226,24 @@ export async function compressAndUploadProductImage(
     );
   }
 
+  if (rawFile.type === 'image/svg+xml' || /\.svgz?$/i.test(rawFile.name || '')) {
+    throw new ProductImageUploadError(
+      'Le format SVG n’est pas autorisé pour les produits. Utilisez PNG, JPG, WebP, GIF ou AVIF.',
+      { status: 400, code: 'SVG_NOT_ALLOWED' }
+    );
+  }
+
   if (!isValidImageFile(rawFile)) {
     throw new ProductImageUploadError(
-      `Format de fichier non pris en charge pour « ${rawFile.name} ».`,
+      `Format de fichier non pris en charge pour « ${rawFile.name} ». Utilisez PNG, JPG, WebP, GIF ou AVIF.`,
       { status: 400, code: 'UNSUPPORTED_FORMAT' }
+    );
+  }
+
+  if (rawFile.size <= 0 || rawFile.size > PRODUCT_IMAGE_MAX_RAW_BYTES) {
+    throw new ProductImageUploadError(
+      `Taille de fichier invalide pour « ${rawFile.name} » (maximum 15 Mo avant compression).`,
+      { status: 400, code: 'FILE_TOO_LARGE' }
     );
   }
 
@@ -231,27 +257,25 @@ export async function compressAndUploadProductImage(
   let finalWidth = 0;
   let finalHeight = 0;
 
-  if (rawFile.type !== 'image/svg+xml') {
-    options?.onProgress?.(`Compression WebP de « ${rawFile.name} »...`);
-    try {
-      const compressed = await runWithTimeout(
-        compressImageFile(rawFile, {
-          maxWidth,
-          maxHeight,
-          quality: 0.72,
-          maxSizeBytes,
-          preferWebP: true
-        }),
-        COMPRESSION_TIMEOUT_MS,
-        'Délai de compression dépassé'
-      );
-      fileToUpload = compressed.file;
-      compressedDataUrl = compressed.dataUrl;
-      finalWidth = compressed.width;
-      finalHeight = compressed.height;
-    } catch {
-      // Keep raw file fallback if browser canvas decoding fails or times out
-    }
+  options?.onProgress?.(`Compression WebP de « ${rawFile.name} »...`);
+  try {
+    const compressed = await runWithTimeout(
+      compressImageFile(rawFile, {
+        maxWidth,
+        maxHeight,
+        quality: 0.72,
+        maxSizeBytes,
+        preferWebP: true
+      }),
+      COMPRESSION_TIMEOUT_MS,
+      'Délai de compression dépassé'
+    );
+    fileToUpload = compressed.file;
+    compressedDataUrl = compressed.dataUrl;
+    finalWidth = compressed.width;
+    finalHeight = compressed.height;
+  } catch {
+    // Keep raw file fallback if browser canvas decoding fails or times out
   }
 
   const sizeKb = Math.max(1, Math.round(fileToUpload.size / 1024));

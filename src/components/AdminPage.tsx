@@ -1235,6 +1235,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [investorDetail, setInvestorDetail] = useState<{ investor: RegisteredInvestor; subscriptions: ShareSubscription[] } | null>(null);
   const [investorDetailLoading, setInvestorDetailLoading] = useState(false);
   const [investorDetailError, setInvestorDetailError] = useState<string | null>(null);
+  const [investorDossierTab, setInvestorDossierTab] = useState<'identity' | 'kyc' | 'operations' | 'history'>('identity');
+  const [dossierHistoryQuery, setDossierHistoryQuery] = useState('');
   const [investorEdit, setInvestorEdit] = useState<RegisteredInvestor | null>(null);
   const [investorEditError, setInvestorEditError] = useState<string | null>(null);
   const [investorEditMessage, setInvestorEditMessage] = useState<string | null>(null);
@@ -1835,6 +1837,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     setInvestorPasswordMessage(null);
     setShowResetInvestorPassword(false);
     setAllocationsTouched(false);
+    setInvestorDossierTab('identity');
+    setDossierHistoryQuery('');
     setInvestorDetailLoading(true);
     if (hasPerm('manage_investors_password')) {
       setInvestorDossierPasswords((prev) => ({
@@ -8652,416 +8656,547 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     )}
                   </div>
                   {expandedInvestorId === inv.id && (
-                    <div className="px-4 pb-4 space-y-4">
+                    <div className="px-4 pb-4">
                       {investorDetailLoading ? (
-                        <p className="text-xs text-slate-500">Chargement du dossier et de l’historique…</p>
+                        <p className="text-xs text-slate-500 py-3">Chargement du dossier et de l’historique…</p>
                       ) : investorDetailError ? (
-                        <p role="alert" className="text-xs font-semibold text-red-700">{investorDetailError}</p>
-                      ) : investorDetail && investorDetail.investor.id === inv.id ? (
-                        <>
-                          <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 rounded-xl border border-slate-200 bg-white p-3 text-[10px]">
-                            <div>
-                              <span className="text-slate-500">Code / Identifiant</span>
-                              <strong className="block font-mono text-[#8A6508] text-xs tabular-nums">
-                                {formatInvestorShortCode(investorDetail.investor.id, investorDetail.investor.shortCode)}
-                              </strong>
-                              <span className="block break-all font-mono text-[9px] text-slate-400">{investorDetail.investor.id}</span>
-                            </div>
-                            <div><span className="text-slate-500">Profil</span><strong className="block text-slate-900">{investorDetail.investor.firstName || ''} {investorDetail.investor.lastName || ''} · {investorDetail.investor.email}</strong></div>
-                            <div><span className="text-slate-500">Téléphone / création</span><strong className="block text-slate-900">{investorDetail.investor.phone} · {investorDetail.investor.createdAt}</strong></div>
-                            <div><span className="text-slate-500">Statut</span><strong className="block text-slate-900">{investorDetail.investor.status} · {investorDetail.investor.statusReason || 'Aucun motif enregistré'}</strong></div>
-                            <div><span className="text-slate-500">Montant investi</span><strong className="block text-slate-900">{(investorDetail.investor.totalInvested || 0).toLocaleString('fr-FR')} FCFA</strong></div>
-                            <div><span className="text-slate-500">Parts détenues</span><strong className="block text-slate-900">{investorDetail.investor.sharesCount || 0}</strong></div>
-                            <div><span className="text-slate-500">Dividendes perçus</span><strong className="block text-slate-900">{(investorDetail.investor.dividendsEarned || 0).toLocaleString('fr-FR')} FCFA</strong></div>
-                            <div>
-                              <span className="text-slate-500">Sécurité mot de passe</span>
-                              <strong className="block text-slate-900">
-                                {investorDetail.investor.hasPasswordConfigured
-                                  ? `Configuré (${investorDetail.investor.passwordAlgorithm || 'pbkdf2-sha512-v2'}${investorDetail.investor.passwordUpdatedAt ? ` · ${investorDetail.investor.passwordUpdatedAt}` : ''})`
-                                  : 'Aucun mot de passe défini'}
-                              </strong>
-                            </div>
-                          </section>
-
-                          {hasPerm('manage_investors_password') && (() => {
-                            const dossierPwdState = investorDossierPasswords[inv.id];
-                            const effectiveDossierPassword = dossierPwdState?.currentPassword ?? sessionTemp?.password ?? null;
-                            const isDossierPwdRevealed = Boolean(revealedDossierPasswordIds[inv.id] ?? true);
-                            return (
-                              <section className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 space-y-2.5 text-xs text-slate-900">
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <div>
-                                    <h4 className="font-bold text-slate-900">Mot de passe du compte investisseur</h4>
-                                    <p className="text-[10px] text-slate-500">
-                                      Consultez le mot de passe actuel ou définissez-en un nouveau directement enregistré en base de données.
-                                    </p>
-                                  </div>
-                                  {effectiveDossierPassword && (
-                                    <div className="flex items-center gap-1.5">
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setRevealedDossierPasswordIds((prev) => ({
-                                            ...prev,
-                                            [inv.id]: !(prev[inv.id] ?? true)
-                                          }))
-                                        }
-                                        className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-slate-800 font-semibold text-[11px] cursor-pointer"
-                                      >
-                                        {isDossierPwdRevealed ? 'Masquer' : 'Afficher'}
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleCopyText(effectiveDossierPassword, `dossier_pwd_${inv.id}`)}
-                                        className="px-2.5 py-1 rounded-lg admin-gold-cta text-[#3B2600] font-semibold text-[11px] cursor-pointer"
-                                      >
-                                        {copiedKey === `dossier_pwd_${inv.id}` ? 'Copié !' : 'Copier'}
-                                      </button>
-                                    </div>
-                                  )}
-                                </div>
-
-                                <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 flex flex-wrap items-center justify-between gap-2">
-                                  <span className="text-[11px] font-semibold text-slate-600">Mot de passe actuel :</span>
-                                  {dossierPwdState?.loading ? (
-                                    <span className="text-[11px] text-slate-500">Chargement…</span>
-                                  ) : effectiveDossierPassword ? (
-                                    <code className="font-mono text-sm font-bold text-slate-950 select-all">
-                                      {isDossierPwdRevealed ? effectiveDossierPassword : '••••••••••••••••'}
-                                    </code>
-                                  ) : dossierPwdState?.error ? (
-                                    <span className="text-[11px] font-semibold text-red-700">{dossierPwdState.error}</span>
-                                  ) : investorDetail.investor.hasPasswordConfigured ? (
-                                    <span className="text-[11px] text-slate-700 font-medium">
-                                      Protégé par hachage irréversible (définissez un nouveau mot de passe ci-dessous pour le rendre consultable et actif).
-                                    </span>
-                                  ) : (
-                                    <span className="text-[11px] text-slate-500">Aucun mot de passe défini pour ce compte.</span>
-                                  )}
-                                </div>
-
-                                {onResetInvestorPassword && (
-                                  <form onSubmit={handleResetInvestorPassword} className="space-y-2 pt-1">
-                                    <label className="block text-[11px] font-bold text-slate-800">
-                                      Modifier le mot de passe
-                                    </label>
-                                    <div className="flex flex-col sm:flex-row gap-2">
-                                      <div className="flex flex-1 items-center gap-1.5">
-                                        <div className="relative flex-1">
-                                          <input
-                                            required
-                                            type={showResetInvestorPassword ? 'text' : 'password'}
-                                            autoComplete="new-password"
-                                            maxLength={128}
-                                            value={investorResetPassword}
-                                            onChange={(event) => {
-                                              setInvestorResetPassword(event.target.value);
-                                              if (investorPasswordError) setInvestorPasswordError(null);
-                                            }}
-                                            placeholder="Nouveau mot de passe"
-                                            aria-invalid={Boolean(investorPasswordError)}
-                                            className={`w-full rounded-lg border bg-white p-2 pr-9 text-xs font-mono text-slate-900 ${
-                                              investorPasswordError ? 'border-red-400 focus:border-red-500' : 'border-slate-300'
-                                            }`}
-                                          />
-                                          <button
-                                            type="button"
-                                            onClick={() => setShowResetInvestorPassword((v) => !v)}
-                                            aria-label={showResetInvestorPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
-                                            className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer flex items-center justify-center p-0.5"
-                                          >
-                                            <span className="material-symbols-outlined text-[18px]">{showResetInvestorPassword ? 'visibility_off' : 'visibility'}</span>
-                                          </button>
-                                        </div>
-                                        <button
-                                          type="button"
-                                          disabled={investorManagementLoading}
-                                          onClick={() => void handleInstantGenerateInvestorPassword()}
-                                          className="px-2.5 py-2 rounded-lg bg-[#FBF7EC] hover:bg-[#EFE0B4] border border-[#E5D29A] text-[#7A5403] font-semibold text-[11px] shrink-0 cursor-pointer disabled:opacity-50"
-                                          title="Générer et enregistrer immédiatement ce mot de passe en base"
-                                        >
-                                          Générer &amp; Activer
-                                        </button>
-                                      </div>
-                                      <button
-                                        type="submit"
-                                        disabled={investorManagementLoading}
-                                        className="rounded-lg admin-gold-cta px-3 py-2 text-[11px] font-semibold text-[#3B2600] disabled:opacity-50 cursor-pointer"
-                                      >
-                                        Enregistrer le mot de passe
-                                      </button>
-                                    </div>
-                                    {investorPasswordError ? (
-                                      <p role="alert" className="text-[11px] font-medium text-red-600 leading-snug">{investorPasswordError}</p>
-                                    ) : (
-                                      <p className="text-[11px] text-slate-500 leading-snug">{INVESTOR_PASSWORD_HINT}</p>
-                                    )}
-                                    {investorPasswordMessage && <p role="status" className="text-xs font-semibold text-emerald-700">{investorPasswordMessage}</p>}
-                                  </form>
-                                )}
-                              </section>
-                            );
-                          })()}
-
-                          {Array.isArray(investorDetail.investor.shareAllocations) && investorDetail.investor.shareAllocations.length > 0 && (
-                            <section className="rounded-xl border border-[#E5D29A] bg-[#FBF7EC]/75 p-3 space-y-1.5 text-[11px]">
-                              <h4 className="font-bold text-slate-900">Répartition par Boutique &amp; Opération</h4>
-                              <div className="flex flex-wrap gap-2">
-                                {investorDetail.investor.shareAllocations.map((alloc) => (
-                                  <span key={alloc.id} className="px-2.5 py-1 rounded-lg bg-white border border-[#E5D29A] text-slate-800 font-medium tabular-nums">
-                                    <strong>{alloc.sector}</strong> · {alloc.operationTitle || alloc.operationId} :{' '}
-                                    <strong className="text-[#8A6304]">{alloc.shares} parts</strong> ({(alloc.amount || 0).toLocaleString('fr-FR')} FCFA)
-                                  </span>
-                                ))}
-                              </div>
-                            </section>
-                          )}
-
-                          {hasPerm('manage_investors') && investorEdit && (
-                            <form onSubmit={handleSaveInvestor} className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-3">
-                              <h4 className="text-xs font-bold text-slate-900">Modifier le profil et le portefeuille</h4>
-                              <p className="text-[10px] text-slate-500">Les totaux de portefeuille sont conservés indépendamment des lignes d’historique; la répartition boutique/opération ci-dessous synchronise les parts par secteur.</p>
-                              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-                                <label className="text-[10px] text-slate-600">Prénom<input required value={investorEdit.firstName || ''} onChange={(event) => setInvestorEdit({ ...investorEdit, firstName: event.target.value })} className="mt-1 w-full rounded border border-slate-300 p-2 text-xs" /></label>
-                                <label className="text-[10px] text-slate-600">Nom<input required value={investorEdit.lastName || ''} onChange={(event) => setInvestorEdit({ ...investorEdit, lastName: event.target.value })} className="mt-1 w-full rounded border border-slate-300 p-2 text-xs" /></label>
-                                <label className="text-[10px] text-slate-600">Email<input required type="email" value={investorEdit.email} onChange={(event) => setInvestorEdit({ ...investorEdit, email: event.target.value })} className="mt-1 w-full rounded border border-slate-300 p-2 text-xs" /></label>
-                                <label className="text-[10px] text-slate-600">Téléphone<input required type="tel" value={investorEdit.phone} onChange={(event) => setInvestorEdit({ ...investorEdit, phone: event.target.value })} className="mt-1 w-full rounded border border-slate-300 p-2 text-xs" /></label>
-                                <label className="text-[10px] text-slate-600">Montant investi (FCFA)<input required type="number" min="0" step="1" value={investorEdit.totalInvested} onChange={(event) => setInvestorEdit({ ...investorEdit, totalInvested: Number(event.target.value) })} className="mt-1 w-full rounded border border-slate-300 p-2 text-xs" /></label>
-                                <label className="text-[10px] text-slate-600">Parts détenues<input required type="number" min="0" step="1" value={investorEdit.sharesCount} onChange={(event) => setInvestorEdit({ ...investorEdit, sharesCount: Number(event.target.value) })} className="mt-1 w-full rounded border border-slate-300 p-2 text-xs" /></label>
-                                <label className="text-[10px] text-slate-600">Dividendes (FCFA)<input required type="number" min="0" step="1" value={investorEdit.dividendsEarned} onChange={(event) => setInvestorEdit({ ...investorEdit, dividendsEarned: Number(event.target.value) })} className="mt-1 w-full rounded border border-slate-300 p-2 text-xs" /></label>
-                                <label className="text-[10px] text-slate-600">Statut
-                                  <select value={investorEdit.status} onChange={(event) => setInvestorEdit({ ...investorEdit, status: event.target.value as RegisteredInvestor['status'] })} className="mt-1 w-full rounded border border-slate-300 p-2 text-xs">
-                                    <option value="demande_non_soumise">Non soumis</option>
-                                    <option value="en_attente">En attente</option>
-                                    <option value="approuve">Approuvé</option>
-                                    <option value="refuse">Refusé</option>
-                                    <option value="suspendu">Suspendu</option>
-                                    <option value="bloque">Bloqué</option>
-                                  </select>
-                                </label>
-                                <label className="text-[10px] text-slate-600 sm:col-span-2">Motif du statut<input value={investorEdit.statusReason || ''} onChange={(event) => setInvestorEdit({ ...investorEdit, statusReason: event.target.value })} className="mt-1 w-full rounded border border-slate-300 p-2 text-xs" /></label>
-                              </div>
-
-                              {/* Itemized shareAllocations editor */}
-                              <div className="rounded-lg border border-slate-200 bg-white p-2.5 space-y-2">
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <span className="text-[11px] font-bold text-slate-800">
-                                    Lignes de parts par Boutique &amp; Opération ({(investorEdit.shareAllocations || []).length})
+                        <p role="alert" className="text-xs font-semibold text-red-700 py-3">{investorDetailError}</p>
+                      ) : investorDetail && investorDetail.investor.id === inv.id ? (() => {
+                        const dossierShortCode = formatInvestorShortCode(
+                          investorDetail.investor.id,
+                          investorDetail.investor.shortCode
+                        );
+                        const cleanHistoryQuery = dossierHistoryQuery.trim().toLowerCase();
+                        const filteredDossierSubscriptions = cleanHistoryQuery
+                          ? investorDetail.subscriptions.filter((sub) =>
+                              [
+                                sub.operationTitle,
+                                sub.offerTitle,
+                                sub.id,
+                                sub.status,
+                                sub.paymentMethod,
+                                sub.requestedAt
+                              ]
+                                .filter(Boolean)
+                                .join(' ')
+                                .toLowerCase()
+                                .includes(cleanHistoryQuery)
+                            )
+                          : investorDetail.subscriptions;
+                        const dossierTabs: Array<{
+                          id: 'identity' | 'kyc' | 'operations' | 'history';
+                          label: string;
+                        }> = [
+                          { id: 'identity', label: 'Identité & Code court' },
+                          { id: 'kyc', label: 'Coordonnées & KYC' },
+                          { id: 'operations', label: 'Opérations & Clauses' },
+                          { id: 'history', label: `Mouvements & Historique (${investorDetail.subscriptions.length})` }
+                        ];
+                        return (
+                          <div className="rounded-2xl border border-[#E6D59D] bg-white shadow-[0_8px_24px_rgba(15,23,42,0.05)] overflow-hidden">
+                            {/* Sticky top bar + compact tabs */}
+                            <div className="sticky top-0 z-10 bg-gradient-to-b from-[#FFFEFA] to-[#FAF7EE] border-b border-[#EFE6C9] px-4 py-3 space-y-3">
+                              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <span className="font-mono text-xs font-bold text-[#8A6508] bg-white border border-[#E5D29A] px-2.5 py-1 rounded-lg tabular-nums shrink-0">
+                                    {dossierShortCode}
                                   </span>
                                   <button
                                     type="button"
-                                    onClick={() => {
-                                      const defaultSector: BoutiqueSector = 'Électronique';
-                                      const matchingOp = projects.find((p) => (p.sector || p.category) === defaultSector) || projects[0];
-                                      const opSector = (matchingOp?.sector || matchingOp?.category || defaultSector) as BoutiqueSector;
-                                      const unitPrice = matchingOp?.sharePrice || matchingOp?.offers?.[0]?.sharePrice || 0;
-                                      const currentList = investorEdit.shareAllocations || [];
-                                      const nextList: ShareAllocation[] = [
-                                        ...currentList,
-                                        {
-                                          id: `alloc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                                          sector: ['Électronique', 'Électrotechnique', 'Informatique'].includes(opSector) ? opSector : defaultSector,
-                                          operationId: matchingOp?.id || '',
-                                          operationTitle: matchingOp?.title || '',
-                                          shares: 1,
-                                          amount: unitPrice
-                                        }
-                                      ];
-                                      const sumShares = nextList.reduce((acc, a) => acc + Math.max(0, Number(a.shares) || 0), 0);
-                                      setAllocationsTouched(true);
-                                      setInvestorEdit({ ...investorEdit, shareAllocations: nextList, sharesCount: sumShares });
-                                    }}
-                                    className="px-2 py-1 rounded bg-[#F5E8C3] hover:bg-[#EFE0B4] text-[#7A5403] font-bold text-[10px] cursor-pointer"
+                                    onClick={() => handleCopyText(dossierShortCode, `dossier_code_${inv.id}`)}
+                                    className="text-[11px] font-semibold text-[#7A5403] hover:underline cursor-pointer shrink-0"
                                   >
-                                    + Ajouter une ligne
+                                    {copiedKey === `dossier_code_${inv.id}` ? 'Copié' : 'Copier'}
+                                  </button>
+                                  <span className="text-xs font-bold text-slate-900 truncate">
+                                    {investorDetail.investor.name}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-white border border-slate-200 text-slate-700">
+                                    {investorDetail.investor.status}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleToggleInvestorDetails(inv.id)}
+                                    className="text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 cursor-pointer"
+                                  >
+                                    Fermer
                                   </button>
                                 </div>
+                              </div>
 
-                                {(investorEdit.shareAllocations || []).map((alloc, idx) => {
-                                  const sectorOps = projects.filter((p) => (p.sector || p.category) === alloc.sector);
+                              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                                {dossierTabs.map((tab) => {
+                                  const active = investorDossierTab === tab.id;
                                   return (
-                                    <div key={alloc.id} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end p-2 rounded border border-slate-100 bg-slate-50">
-                                      <label className="sm:col-span-3 text-[10px] text-slate-600">
-                                        Boutique
-                                        <select
-                                          value={alloc.sector}
-                                          onChange={(e) => {
-                                            const nextSector = e.target.value as BoutiqueSector;
-                                            const firstOp = projects.find((p) => (p.sector || p.category) === nextSector);
-                                            const unitPrice = firstOp?.sharePrice || firstOp?.offers?.[0]?.sharePrice || 0;
-                                            const nextList = (investorEdit.shareAllocations || []).map((item, i) =>
-                                              i === idx
-                                                ? {
-                                                    ...item,
-                                                    sector: nextSector,
-                                                    operationId: firstOp?.id || '',
-                                                    operationTitle: firstOp?.title || '',
-                                                    amount: unitPrice > 0 ? unitPrice * item.shares : item.amount
-                                                  }
-                                                : item
-                                            );
-                                            setAllocationsTouched(true);
-                                            setInvestorEdit({ ...investorEdit, shareAllocations: nextList });
-                                          }}
-                                          className="mt-0.5 w-full rounded border border-slate-300 bg-white p-1.5 text-xs"
-                                        >
-                                          <option value="Électronique">Électronique</option>
-                                          <option value="Électrotechnique">Électrotechnique</option>
-                                          <option value="Informatique">Informatique</option>
+                                    <button
+                                      key={tab.id}
+                                      type="button"
+                                      onClick={() => setInvestorDossierTab(tab.id)}
+                                      className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
+                                        active
+                                          ? 'bg-white text-[#7A5403] border-[#D4AF37] shadow-2xs'
+                                          : 'bg-transparent text-slate-600 hover:bg-white/70 border-transparent'
+                                      }`}
+                                    >
+                                      {tab.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            <div className="p-4 space-y-4 bg-[#FAF9F6]">
+                              {investorDossierTab === 'identity' && (
+                                <>
+                                  <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 rounded-xl border border-slate-200 bg-white p-3.5 text-[11px]">
+                                    <div>
+                                      <span className="text-slate-500">Code / Identifiant</span>
+                                      <strong className="block font-mono text-[#8A6508] text-xs tabular-nums">
+                                        {dossierShortCode}
+                                      </strong>
+                                      <span className="block break-all font-mono text-[9px] text-slate-400">{investorDetail.investor.id}</span>
+                                    </div>
+                                    <div><span className="text-slate-500">Profil</span><strong className="block text-slate-900">{investorDetail.investor.firstName || ''} {investorDetail.investor.lastName || ''} · {investorDetail.investor.email}</strong></div>
+                                    <div><span className="text-slate-500">Téléphone / création</span><strong className="block text-slate-900">{investorDetail.investor.phone} · {investorDetail.investor.createdAt}</strong></div>
+                                    <div><span className="text-slate-500">Statut</span><strong className="block text-slate-900">{investorDetail.investor.status} · {investorDetail.investor.statusReason || 'Aucun motif enregistré'}</strong></div>
+                                    <div><span className="text-slate-500">Montant investi</span><strong className="block text-slate-900 tabular-nums">{(investorDetail.investor.totalInvested || 0).toLocaleString('fr-FR')} FCFA</strong></div>
+                                    <div><span className="text-slate-500">Parts détenues</span><strong className="block text-slate-900 tabular-nums">{investorDetail.investor.sharesCount || 0}</strong></div>
+                                    <div><span className="text-slate-500">Dividendes perçus</span><strong className="block text-slate-900 tabular-nums">{(investorDetail.investor.dividendsEarned || 0).toLocaleString('fr-FR')} FCFA</strong></div>
+                                    <div>
+                                      <span className="text-slate-500">Sécurité mot de passe</span>
+                                      <strong className="block text-slate-900">
+                                        {investorDetail.investor.hasPasswordConfigured
+                                          ? `Configuré (${investorDetail.investor.passwordAlgorithm || 'pbkdf2-sha512-v2'}${investorDetail.investor.passwordUpdatedAt ? ` · ${investorDetail.investor.passwordUpdatedAt}` : ''})`
+                                          : 'Aucun mot de passe défini'}
+                                      </strong>
+                                    </div>
+                                  </section>
+
+                                  {hasPerm('manage_investors_password') && (() => {
+                                    const dossierPwdState = investorDossierPasswords[inv.id];
+                                    const effectiveDossierPassword = dossierPwdState?.currentPassword ?? sessionTemp?.password ?? null;
+                                    const isDossierPwdRevealed = Boolean(revealedDossierPasswordIds[inv.id] ?? true);
+                                    return (
+                                      <section className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-2.5 text-xs text-slate-900">
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                          <div>
+                                            <h4 className="font-bold text-slate-900">Mot de passe du compte investisseur</h4>
+                                            <p className="text-[10px] text-slate-500">
+                                              Consultez le mot de passe actuel ou définissez-en un nouveau directement enregistré en base de données.
+                                            </p>
+                                          </div>
+                                          {effectiveDossierPassword && (
+                                            <div className="flex items-center gap-1.5">
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  setRevealedDossierPasswordIds((prev) => ({
+                                                    ...prev,
+                                                    [inv.id]: !(prev[inv.id] ?? true)
+                                                  }))
+                                                }
+                                                className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-slate-800 font-semibold text-[11px] cursor-pointer"
+                                              >
+                                                {isDossierPwdRevealed ? 'Masquer' : 'Afficher'}
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={() => handleCopyText(effectiveDossierPassword, `dossier_pwd_${inv.id}`)}
+                                                className="px-2.5 py-1 rounded-lg admin-gold-cta text-[#3B2600] font-semibold text-[11px] cursor-pointer"
+                                              >
+                                                {copiedKey === `dossier_pwd_${inv.id}` ? 'Copié !' : 'Copier'}
+                                              </button>
+                                            </div>
+                                          )}
+                                        </div>
+
+                                        <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                                          <span className="text-[11px] font-semibold text-slate-600">Mot de passe actuel :</span>
+                                          {dossierPwdState?.loading ? (
+                                            <span className="text-[11px] text-slate-500">Chargement…</span>
+                                          ) : effectiveDossierPassword ? (
+                                            <code className="font-mono text-sm font-bold text-slate-950 select-all">
+                                              {isDossierPwdRevealed ? effectiveDossierPassword : '••••••••••••••••'}
+                                            </code>
+                                          ) : dossierPwdState?.error ? (
+                                            <span className="text-[11px] font-semibold text-red-700">{dossierPwdState.error}</span>
+                                          ) : investorDetail.investor.hasPasswordConfigured ? (
+                                            <span className="text-[11px] text-slate-700 font-medium">
+                                              Protégé par hachage irréversible (définissez un nouveau mot de passe ci-dessous pour le rendre consultable et actif).
+                                            </span>
+                                          ) : (
+                                            <span className="text-[11px] text-slate-500">Aucun mot de passe défini pour ce compte.</span>
+                                          )}
+                                        </div>
+
+                                        {onResetInvestorPassword && (
+                                          <form onSubmit={handleResetInvestorPassword} className="space-y-2 pt-1">
+                                            <label className="block text-[11px] font-bold text-slate-800">
+                                              Modifier le mot de passe
+                                            </label>
+                                            <div className="flex flex-col sm:flex-row gap-2">
+                                              <div className="flex flex-1 items-center gap-1.5">
+                                                <div className="relative flex-1">
+                                                  <input
+                                                    required
+                                                    type={showResetInvestorPassword ? 'text' : 'password'}
+                                                    autoComplete="new-password"
+                                                    maxLength={128}
+                                                    value={investorResetPassword}
+                                                    onChange={(event) => {
+                                                      setInvestorResetPassword(event.target.value);
+                                                      if (investorPasswordError) setInvestorPasswordError(null);
+                                                    }}
+                                                    placeholder="Nouveau mot de passe"
+                                                    aria-invalid={Boolean(investorPasswordError)}
+                                                    className={`w-full rounded-lg border bg-white p-2 pr-9 text-xs font-mono text-slate-900 ${
+                                                      investorPasswordError ? 'border-red-400 focus:border-red-500' : 'border-slate-300'
+                                                    }`}
+                                                  />
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => setShowResetInvestorPassword((v) => !v)}
+                                                    aria-label={showResetInvestorPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+                                                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer flex items-center justify-center p-0.5"
+                                                  >
+                                                    <span className="material-symbols-outlined text-[18px]">{showResetInvestorPassword ? 'visibility_off' : 'visibility'}</span>
+                                                  </button>
+                                                </div>
+                                                <button
+                                                  type="button"
+                                                  disabled={investorManagementLoading}
+                                                  onClick={() => void handleInstantGenerateInvestorPassword()}
+                                                  className="px-2.5 py-2 rounded-lg bg-[#FBF7EC] hover:bg-[#EFE0B4] border border-[#E5D29A] text-[#7A5403] font-semibold text-[11px] shrink-0 cursor-pointer disabled:opacity-50"
+                                                  title="Générer et enregistrer immédiatement ce mot de passe en base"
+                                                >
+                                                  Générer &amp; Activer
+                                                </button>
+                                              </div>
+                                              <button
+                                                type="submit"
+                                                disabled={investorManagementLoading}
+                                                className="rounded-lg admin-gold-cta px-3 py-2 text-[11px] font-semibold text-[#3B2600] disabled:opacity-50 cursor-pointer"
+                                              >
+                                                Enregistrer le mot de passe
+                                              </button>
+                                            </div>
+                                            {investorPasswordError ? (
+                                              <p role="alert" className="text-[11px] font-medium text-red-600 leading-snug">{investorPasswordError}</p>
+                                            ) : (
+                                              <p className="text-[11px] text-slate-500 leading-snug">{INVESTOR_PASSWORD_HINT}</p>
+                                            )}
+                                            {investorPasswordMessage && <p role="status" className="text-xs font-semibold text-emerald-700">{investorPasswordMessage}</p>}
+                                          </form>
+                                        )}
+                                      </section>
+                                    );
+                                  })()}
+                                </>
+                              )}
+
+                              {investorDossierTab === 'kyc' && (
+                                hasPerm('manage_investors') && investorEdit ? (
+                                  <form onSubmit={handleSaveInvestor} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+                                    <h4 className="text-xs font-bold text-slate-900">Coordonnées, statut &amp; portefeuille</h4>
+                                    <p className="text-[10px] text-slate-500">Les totaux de portefeuille sont conservés indépendamment des lignes d’historique.</p>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                                      <label className="text-[10px] font-semibold text-slate-600">Prénom<input required value={investorEdit.firstName || ''} onChange={(event) => setInvestorEdit({ ...investorEdit, firstName: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-xs" /></label>
+                                      <label className="text-[10px] font-semibold text-slate-600">Nom<input required value={investorEdit.lastName || ''} onChange={(event) => setInvestorEdit({ ...investorEdit, lastName: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-xs" /></label>
+                                      <label className="text-[10px] font-semibold text-slate-600">Email<input required type="email" value={investorEdit.email} onChange={(event) => setInvestorEdit({ ...investorEdit, email: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-xs" /></label>
+                                      <label className="text-[10px] font-semibold text-slate-600">Téléphone<input required type="tel" value={investorEdit.phone} onChange={(event) => setInvestorEdit({ ...investorEdit, phone: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-xs" /></label>
+                                      <label className="text-[10px] font-semibold text-slate-600">Montant investi (FCFA)<input required type="number" min="0" step="1" value={investorEdit.totalInvested} onChange={(event) => setInvestorEdit({ ...investorEdit, totalInvested: Number(event.target.value) })} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-xs" /></label>
+                                      <label className="text-[10px] font-semibold text-slate-600">Parts détenues<input required type="number" min="0" step="1" value={investorEdit.sharesCount} onChange={(event) => setInvestorEdit({ ...investorEdit, sharesCount: Number(event.target.value) })} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-xs" /></label>
+                                      <label className="text-[10px] font-semibold text-slate-600">Dividendes (FCFA)<input required type="number" min="0" step="1" value={investorEdit.dividendsEarned} onChange={(event) => setInvestorEdit({ ...investorEdit, dividendsEarned: Number(event.target.value) })} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-xs" /></label>
+                                      <label className="text-[10px] font-semibold text-slate-600">Statut
+                                        <select value={investorEdit.status} onChange={(event) => setInvestorEdit({ ...investorEdit, status: event.target.value as RegisteredInvestor['status'] })} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-xs bg-white">
+                                          <option value="demande_non_soumise">Non soumis</option>
+                                          <option value="en_attente">En attente</option>
+                                          <option value="approuve">Approuvé</option>
+                                          <option value="refuse">Refusé</option>
+                                          <option value="suspendu">Suspendu</option>
+                                          <option value="bloque">Bloqué</option>
                                         </select>
                                       </label>
-                                      <label className="sm:col-span-4 text-[10px] text-slate-600">
-                                        Opération
-                                        <select
-                                          value={alloc.operationId}
-                                          onChange={(e) => {
-                                            const op = projects.find((p) => p.id === e.target.value);
-                                            const unitPrice = op?.sharePrice || op?.offers?.[0]?.sharePrice || 0;
-                                            const nextList = (investorEdit.shareAllocations || []).map((item, i) =>
-                                              i === idx
-                                                ? {
-                                                    ...item,
-                                                    operationId: e.target.value,
-                                                    operationTitle: op?.title || '',
-                                                    amount: unitPrice > 0 ? unitPrice * item.shares : item.amount
-                                                  }
-                                                : item
-                                            );
-                                            setAllocationsTouched(true);
-                                            setInvestorEdit({ ...investorEdit, shareAllocations: nextList });
-                                          }}
-                                          className="mt-0.5 w-full rounded border border-slate-300 bg-white p-1.5 text-xs"
-                                        >
-                                          <option value="">-- Choisir --</option>
-                                          {sectorOps.map((op) => (
-                                            <option key={op.id} value={op.id}>{op.title}</option>
-                                          ))}
-                                        </select>
-                                      </label>
-                                      <label className="sm:col-span-2 text-[10px] text-slate-600">
-                                        Parts
-                                        <input
-                                          type="number"
-                                          min={0}
-                                          step={1}
-                                          value={alloc.shares}
-                                          onChange={(e) => {
-                                            const nextShares = Math.max(0, Math.floor(Number(e.target.value) || 0));
-                                            const op = projects.find((p) => p.id === alloc.operationId);
-                                            const unitPrice = op?.sharePrice || op?.offers?.[0]?.sharePrice || 0;
-                                            const nextList = (investorEdit.shareAllocations || []).map((item, i) =>
-                                              i === idx
-                                                ? { ...item, shares: nextShares, amount: unitPrice > 0 ? unitPrice * nextShares : item.amount }
-                                                : item
-                                            );
+                                      <label className="text-[10px] font-semibold text-slate-600 sm:col-span-2 lg:col-span-4">Motif du statut<input value={investorEdit.statusReason || ''} onChange={(event) => setInvestorEdit({ ...investorEdit, statusReason: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-xs" /></label>
+                                    </div>
+                                    {investorEditError && <p role="alert" className="text-xs font-semibold text-red-700">{investorEditError}</p>}
+                                    {investorEditMessage && <p role="status" className="text-xs font-semibold text-emerald-700">{investorEditMessage}</p>}
+                                    <button type="submit" disabled={investorManagementLoading} className="rounded-lg admin-gold-cta px-4 py-2 text-xs font-bold text-[#3B2600] disabled:opacity-50 cursor-pointer">
+                                      Enregistrer les modifications
+                                    </button>
+                                  </form>
+                                ) : (
+                                  <div className="rounded-xl border border-slate-200 bg-white p-4 text-xs text-slate-600 space-y-1.5">
+                                    <p><strong>Email :</strong> {investorDetail.investor.email}</p>
+                                    <p><strong>Téléphone :</strong> {investorDetail.investor.phone || 'Non renseigné'}</p>
+                                    <p><strong>Statut :</strong> {investorDetail.investor.status} · {investorDetail.investor.statusReason || 'Aucun motif'}</p>
+                                  </div>
+                                )
+                              )}
+
+                              {investorDossierTab === 'operations' && (
+                                <div className="space-y-3">
+                                  {Array.isArray(investorDetail.investor.shareAllocations) && investorDetail.investor.shareAllocations.length > 0 && (
+                                    <section className="rounded-xl border border-[#E5D29A] bg-[#FBF7EC]/75 p-3.5 space-y-2 text-[11px]">
+                                      <h4 className="font-bold text-slate-900">Répartition par Boutique &amp; Opération</h4>
+                                      <div className="flex flex-wrap gap-2">
+                                        {investorDetail.investor.shareAllocations.map((alloc) => (
+                                          <span key={alloc.id} className="px-2.5 py-1 rounded-lg bg-white border border-[#E5D29A] text-slate-800 font-medium tabular-nums">
+                                            <strong>{alloc.sector}</strong> · {alloc.operationTitle || alloc.operationId} :{' '}
+                                            <strong className="text-[#8A6304]">{alloc.shares} parts</strong> ({(alloc.amount || 0).toLocaleString('fr-FR')} FCFA)
+                                          </span>
+                                        ))}
+                                      </div>
+                                    </section>
+                                  )}
+
+                                  {hasPerm('manage_investors') && investorEdit && (
+                                    <form onSubmit={handleSaveInvestor} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+                                      <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <span className="text-xs font-bold text-slate-800">
+                                          Lignes de parts par Boutique &amp; Opération ({(investorEdit.shareAllocations || []).length})
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            const defaultSector: BoutiqueSector = 'Électronique';
+                                            const matchingOp = projects.find((p) => (p.sector || p.category) === defaultSector) || projects[0];
+                                            const opSector = (matchingOp?.sector || matchingOp?.category || defaultSector) as BoutiqueSector;
+                                            const unitPrice = matchingOp?.sharePrice || matchingOp?.offers?.[0]?.sharePrice || 0;
+                                            const currentList = investorEdit.shareAllocations || [];
+                                            const nextList: ShareAllocation[] = [
+                                              ...currentList,
+                                              {
+                                                id: `alloc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                                                sector: ['Électronique', 'Électrotechnique', 'Informatique'].includes(opSector) ? opSector : defaultSector,
+                                                operationId: matchingOp?.id || '',
+                                                operationTitle: matchingOp?.title || '',
+                                                shares: 1,
+                                                amount: unitPrice
+                                              }
+                                            ];
                                             const sumShares = nextList.reduce((acc, a) => acc + Math.max(0, Number(a.shares) || 0), 0);
                                             setAllocationsTouched(true);
                                             setInvestorEdit({ ...investorEdit, shareAllocations: nextList, sharesCount: sumShares });
                                           }}
-                                          className="mt-0.5 w-full rounded border border-slate-300 bg-white p-1.5 text-xs"
-                                        />
-                                      </label>
-                                      <label className="sm:col-span-2 text-[10px] text-slate-600">
-                                        Montant (FCFA)
-                                        <input
-                                          type="number"
-                                          min={0}
-                                          step={1}
-                                          value={alloc.amount}
-                                          onChange={(e) => {
-                                            const nextAmount = Math.max(0, Math.floor(Number(e.target.value) || 0));
-                                            const nextList = (investorEdit.shareAllocations || []).map((item, i) =>
-                                              i === idx ? { ...item, amount: nextAmount } : item
-                                            );
-                                            setAllocationsTouched(true);
-                                            setInvestorEdit({ ...investorEdit, shareAllocations: nextList });
-                                          }}
-                                          className="mt-0.5 w-full rounded border border-slate-300 bg-white p-1.5 text-xs"
-                                        />
-                                      </label>
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          const nextList = (investorEdit.shareAllocations || []).filter((_, i) => i !== idx);
-                                          const sumShares = nextList.reduce((acc, a) => acc + Math.max(0, Number(a.shares) || 0), 0);
-                                          setAllocationsTouched(true);
-                                          setInvestorEdit({
-                                            ...investorEdit,
-                                            shareAllocations: nextList,
-                                            ...(nextList.length > 0 ? { sharesCount: sumShares } : {})
-                                          });
-                                        }}
-                                        className="sm:col-span-1 py-1.5 px-2 rounded bg-red-50 hover:bg-red-100 text-red-700 font-bold text-xs cursor-pointer"
-                                        title="Retirer cette ligne"
-                                      >
-                                        ✕
+                                          className="px-2.5 py-1 rounded-lg bg-[#F5E8C3] hover:bg-[#EFE0B4] text-[#7A5403] font-bold text-[11px] cursor-pointer"
+                                        >
+                                          + Ajouter une ligne
+                                        </button>
+                                      </div>
+
+                                      {(investorEdit.shareAllocations || []).length === 0 ? (
+                                        <p className="text-xs text-slate-500">Aucune ligne d’opération enregistrée.</p>
+                                      ) : (
+                                        (investorEdit.shareAllocations || []).map((alloc, idx) => {
+                                          const sectorOps = projects.filter((p) => (p.sector || p.category) === alloc.sector);
+                                          return (
+                                            <div key={alloc.id} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end p-2.5 rounded-lg border border-slate-100 bg-slate-50">
+                                              <label className="sm:col-span-3 text-[10px] font-semibold text-slate-600">
+                                                Boutique
+                                                <select
+                                                  value={alloc.sector}
+                                                  onChange={(e) => {
+                                                    const nextSector = e.target.value as BoutiqueSector;
+                                                    const firstOp = projects.find((p) => (p.sector || p.category) === nextSector);
+                                                    const unitPrice = firstOp?.sharePrice || firstOp?.offers?.[0]?.sharePrice || 0;
+                                                    const nextList = (investorEdit.shareAllocations || []).map((item, i) =>
+                                                      i === idx
+                                                        ? {
+                                                            ...item,
+                                                            sector: nextSector,
+                                                            operationId: firstOp?.id || '',
+                                                            operationTitle: firstOp?.title || '',
+                                                            amount: unitPrice > 0 ? unitPrice * item.shares : item.amount
+                                                          }
+                                                        : item
+                                                    );
+                                                    setAllocationsTouched(true);
+                                                    setInvestorEdit({ ...investorEdit, shareAllocations: nextList });
+                                                  }}
+                                                  className="mt-0.5 w-full rounded border border-slate-300 bg-white p-1.5 text-xs"
+                                                >
+                                                  <option value="Électronique">Électronique</option>
+                                                  <option value="Électrotechnique">Électrotechnique</option>
+                                                  <option value="Informatique">Informatique</option>
+                                                </select>
+                                              </label>
+                                              <label className="sm:col-span-4 text-[10px] font-semibold text-slate-600">
+                                                Opération
+                                                <select
+                                                  value={alloc.operationId}
+                                                  onChange={(e) => {
+                                                    const op = projects.find((p) => p.id === e.target.value);
+                                                    const unitPrice = op?.sharePrice || op?.offers?.[0]?.sharePrice || 0;
+                                                    const nextList = (investorEdit.shareAllocations || []).map((item, i) =>
+                                                      i === idx
+                                                        ? {
+                                                            ...item,
+                                                            operationId: e.target.value,
+                                                            operationTitle: op?.title || '',
+                                                            amount: unitPrice > 0 ? unitPrice * item.shares : item.amount
+                                                          }
+                                                        : item
+                                                    );
+                                                    setAllocationsTouched(true);
+                                                    setInvestorEdit({ ...investorEdit, shareAllocations: nextList });
+                                                  }}
+                                                  className="mt-0.5 w-full rounded border border-slate-300 bg-white p-1.5 text-xs"
+                                                >
+                                                  <option value="">-- Choisir --</option>
+                                                  {sectorOps.map((op) => (
+                                                    <option key={op.id} value={op.id}>{op.title}</option>
+                                                  ))}
+                                                </select>
+                                              </label>
+                                              <label className="sm:col-span-2 text-[10px] font-semibold text-slate-600">
+                                                Parts
+                                                <input
+                                                  type="number"
+                                                  min={0}
+                                                  step={1}
+                                                  value={alloc.shares}
+                                                  onChange={(e) => {
+                                                    const nextShares = Math.max(0, Math.floor(Number(e.target.value) || 0));
+                                                    const op = projects.find((p) => p.id === alloc.operationId);
+                                                    const unitPrice = op?.sharePrice || op?.offers?.[0]?.sharePrice || 0;
+                                                    const nextList = (investorEdit.shareAllocations || []).map((item, i) =>
+                                                      i === idx
+                                                        ? { ...item, shares: nextShares, amount: unitPrice > 0 ? unitPrice * nextShares : item.amount }
+                                                        : item
+                                                    );
+                                                    const sumShares = nextList.reduce((acc, a) => acc + Math.max(0, Number(a.shares) || 0), 0);
+                                                    setAllocationsTouched(true);
+                                                    setInvestorEdit({ ...investorEdit, shareAllocations: nextList, sharesCount: sumShares });
+                                                  }}
+                                                  className="mt-0.5 w-full rounded border border-slate-300 bg-white p-1.5 text-xs"
+                                                />
+                                              </label>
+                                              <label className="sm:col-span-2 text-[10px] font-semibold text-slate-600">
+                                                Montant (FCFA)
+                                                <input
+                                                  type="number"
+                                                  min={0}
+                                                  step={1}
+                                                  value={alloc.amount}
+                                                  onChange={(e) => {
+                                                    const nextAmount = Math.max(0, Math.floor(Number(e.target.value) || 0));
+                                                    const nextList = (investorEdit.shareAllocations || []).map((item, i) =>
+                                                      i === idx ? { ...item, amount: nextAmount } : item
+                                                    );
+                                                    setAllocationsTouched(true);
+                                                    setInvestorEdit({ ...investorEdit, shareAllocations: nextList });
+                                                  }}
+                                                  className="mt-0.5 w-full rounded border border-slate-300 bg-white p-1.5 text-xs"
+                                                />
+                                              </label>
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  const nextList = (investorEdit.shareAllocations || []).filter((_, i) => i !== idx);
+                                                  const sumShares = nextList.reduce((acc, a) => acc + Math.max(0, Number(a.shares) || 0), 0);
+                                                  setAllocationsTouched(true);
+                                                  setInvestorEdit({
+                                                    ...investorEdit,
+                                                    shareAllocations: nextList,
+                                                    ...(nextList.length > 0 ? { sharesCount: sumShares } : {})
+                                                  });
+                                                }}
+                                                className="sm:col-span-1 py-1.5 px-2 rounded bg-red-50 hover:bg-red-100 text-red-700 font-bold text-xs cursor-pointer"
+                                                title="Retirer cette ligne"
+                                              >
+                                                ✕
+                                              </button>
+                                            </div>
+                                          );
+                                        })
+                                      )}
+
+                                      {investorEditError && <p role="alert" className="text-xs font-semibold text-red-700">{investorEditError}</p>}
+                                      {investorEditMessage && <p role="status" className="text-xs font-semibold text-emerald-700">{investorEditMessage}</p>}
+                                      <button type="submit" disabled={investorManagementLoading} className="rounded-lg admin-gold-cta px-4 py-2 text-xs font-bold text-[#3B2600] disabled:opacity-50 cursor-pointer">
+                                        Enregistrer la répartition
                                       </button>
+                                    </form>
+                                  )}
+                                </div>
+                              )}
+
+                              {investorDossierTab === 'history' && (
+                                <section className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <h4 className="text-xs font-bold text-slate-900">
+                                      Historique complet des souscriptions ({filteredDossierSubscriptions.length})
+                                    </h4>
+                                    {investorDetail.subscriptions.length > 0 && (
+                                      <input
+                                        type="search"
+                                        value={dossierHistoryQuery}
+                                        onChange={(e) => setDossierHistoryQuery(e.target.value)}
+                                        placeholder="Filtrer (opération, statut, date...)"
+                                        className="w-full sm:w-64 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 outline-none focus:bg-white focus:border-[#D4AF37]"
+                                      />
+                                    )}
+                                  </div>
+                                  {filteredDossierSubscriptions.length === 0 ? (
+                                    <p className="text-xs text-slate-500">
+                                      {investorDetail.subscriptions.length === 0
+                                        ? 'Aucune souscription reliée à ce compte.'
+                                        : 'Aucune ligne ne correspond à ce filtre.'}
+                                    </p>
+                                  ) : (
+                                    <div className="overflow-x-auto max-h-[380px] overflow-y-auto">
+                                      <table className="w-full min-w-[620px] text-left text-[11px]">
+                                        <thead className="sticky top-0 bg-white z-[1]"><tr className="border-b text-slate-500"><th className="p-2">Opération / offre</th><th className="p-2">Parts</th><th className="p-2">Prix unitaire</th><th className="p-2">Montant</th><th className="p-2">Statut / paiement</th><th className="p-2">Dates</th>{hasPerm('manage_subscriptions') && onUpdateInvestorSubscription && <th className="p-2">Action</th>}</tr></thead>
+                                        <tbody>{filteredDossierSubscriptions.map((subscription) => (
+                                          <tr key={subscription.id} className="border-b border-slate-100">
+                                            <td className="p-2 font-medium text-slate-900">{subscription.operationTitle || subscription.offerTitle || subscription.id}</td>
+                                            <td className="p-2 tabular-nums">{subscription.shares}</td>
+                                            <td className="p-2 tabular-nums">{(subscription.sharePrice || 0).toLocaleString('fr-FR')} FCFA</td>
+                                            <td className="p-2 tabular-nums font-semibold">{(subscription.totalAmount || 0).toLocaleString('fr-FR')} FCFA</td>
+                                            <td className="p-2">{subscription.status}{subscription.paymentMethod ? ` · ${subscription.paymentMethod}` : ''}</td>
+                                            <td className="p-2">Demandée : {subscription.requestedAt}{subscription.approvedAt ? ` · Validée : ${subscription.approvedAt}` : ''}{subscription.paidAt ? ` · Payée : ${subscription.paidAt}` : ''}</td>
+                                            {hasPerm('manage_subscriptions') && onUpdateInvestorSubscription && <td className="p-2"><button type="button" onClick={() => { setEditingInvestorSubscription(subscription); setSubscriptionEditError(null); setSubscriptionEditMessage(null); }} className="rounded bg-[#FBF7EC] hover:bg-[#F5E8C3] border border-[#E5D29A] px-2 py-1 font-bold text-[#7A5403] cursor-pointer transition-colors">Modifier</button></td>}
+                                          </tr>
+                                        ))}</tbody>
+                                      </table>
                                     </div>
-                                  );
-                                })}
-                              </div>
-
-                              {investorEditError && <p role="alert" className="text-xs font-semibold text-red-700">{investorEditError}</p>}
-                              {investorEditMessage && <p role="status" className="text-xs font-semibold text-emerald-700">{investorEditMessage}</p>}
-                              <button type="submit" disabled={investorManagementLoading} className="rounded-lg admin-gold-cta px-3 py-2 text-[10px] font-bold text-[#3B2600] disabled:opacity-50">
-                                Enregistrer les modifications
-                              </button>
-                            </form>
-                          )}
-
-
-                          <section className="rounded-xl border border-slate-200 p-3 space-y-2">
-                            <h4 className="text-xs font-bold text-slate-900">Historique complet des souscriptions ({investorDetail.subscriptions.length})</h4>
-                            {investorDetail.subscriptions.length === 0 ? (
-                              <p className="text-xs text-slate-500">Aucune souscription reliée à ce compte.</p>
-                            ) : (
-                              <div className="overflow-x-auto">
-                                <table className="w-full min-w-[620px] text-left text-[10px]">
-                                  <thead><tr className="border-b text-slate-500"><th className="p-2">Opération / offre</th><th className="p-2">Parts</th><th className="p-2">Prix unitaire</th><th className="p-2">Montant</th><th className="p-2">Statut / paiement</th><th className="p-2">Dates</th>{hasPerm('manage_subscriptions') && onUpdateInvestorSubscription && <th className="p-2">Action</th>}</tr></thead>
-                                  <tbody>{investorDetail.subscriptions.map((subscription) => (
-                                    <tr key={subscription.id} className="border-b border-slate-100">
-                                      <td className="p-2">{subscription.operationTitle || subscription.offerTitle || subscription.id}</td>
-                                      <td className="p-2">{subscription.shares}</td>
-                                      <td className="p-2">{(subscription.sharePrice || 0).toLocaleString('fr-FR')} FCFA</td>
-                                      <td className="p-2">{(subscription.totalAmount || 0).toLocaleString('fr-FR')} FCFA</td>
-                                      <td className="p-2">{subscription.status}{subscription.paymentMethod ? ` · ${subscription.paymentMethod}` : ''}</td>
-                                      <td className="p-2">Demandée : {subscription.requestedAt}{subscription.approvedAt ? ` · Validée : ${subscription.approvedAt}` : ''}{subscription.paidAt ? ` · Payée : ${subscription.paidAt}` : ''}</td>
-                                      {hasPerm('manage_subscriptions') && onUpdateInvestorSubscription && <td className="p-2"><button type="button" onClick={() => { setEditingInvestorSubscription(subscription); setSubscriptionEditError(null); setSubscriptionEditMessage(null); }} className="rounded bg-[#FBF7EC] hover:bg-[#F5E8C3] border border-[#E5D29A] px-2 py-1 font-bold text-[#7A5403] cursor-pointer transition-colors">Modifier</button></td>}
-                                    </tr>
-                                  ))}</tbody>
-                                </table>
-                              </div>
-                            )}
-                            {subscriptionEditMessage && <p role="status" className="text-xs font-semibold text-emerald-700">{subscriptionEditMessage}</p>}
-                            {hasPerm('manage_subscriptions') && onUpdateInvestorSubscription && editingInvestorSubscription && (
-                              <form onSubmit={handleSaveInvestorSubscription} className="mt-3 rounded-lg bg-slate-50 p-3 space-y-2">
-                                <h5 className="text-[11px] font-bold text-slate-800">Modifier la souscription {editingInvestorSubscription.id}</h5>
-                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-                                  <label className="text-[10px] text-slate-600">Parts<input required type="number" min="1" step="1" value={editingInvestorSubscription.shares} onChange={(event) => setEditingInvestorSubscription({ ...editingInvestorSubscription, shares: Number(event.target.value) })} className="mt-1 w-full rounded border border-slate-300 p-2 text-xs" /></label>
-                                  <label className="text-[10px] text-slate-600">Prix unitaire (FCFA)<input required type="number" min="1" step="1" value={editingInvestorSubscription.sharePrice} onChange={(event) => setEditingInvestorSubscription({ ...editingInvestorSubscription, sharePrice: Number(event.target.value) })} className="mt-1 w-full rounded border border-slate-300 p-2 text-xs" /></label>
-                                  <label className="text-[10px] text-slate-600">Montant total (FCFA)<input required type="number" min="0" step="1" value={editingInvestorSubscription.totalAmount} onChange={(event) => setEditingInvestorSubscription({ ...editingInvestorSubscription, totalAmount: Number(event.target.value) })} className="mt-1 w-full rounded border border-slate-300 p-2 text-xs" /></label>
-                                  <label className="text-[10px] text-slate-600">Statut
-                                    <select value={editingInvestorSubscription.status} onChange={(event) => setEditingInvestorSubscription({ ...editingInvestorSubscription, status: event.target.value as ShareSubscription['status'] })} className="mt-1 w-full rounded border border-slate-300 p-2 text-xs">
-                                      <option value="pending_admin">pending_admin</option>
-                                      <option value="approved_pending_payment">approved_pending_payment</option>
-                                      <option value="paid_and_issued">paid_and_issued</option>
-                                      <option value="rejected">rejected</option>
-                                    </select>
-                                  </label>
-                                  <label className="text-[10px] text-slate-600">Date de validation<input value={editingInvestorSubscription.approvedAt || ''} onChange={(event) => setEditingInvestorSubscription({ ...editingInvestorSubscription, approvedAt: event.target.value })} className="mt-1 w-full rounded border border-slate-300 p-2 text-xs" /></label>
-                                  <label className="text-[10px] text-slate-600">Date de paiement<input value={editingInvestorSubscription.paidAt || ''} onChange={(event) => setEditingInvestorSubscription({ ...editingInvestorSubscription, paidAt: event.target.value })} className="mt-1 w-full rounded border border-slate-300 p-2 text-xs" /></label>
-                                  <label className="text-[10px] text-slate-600">Moyen de paiement<input value={editingInvestorSubscription.paymentMethod || ''} onChange={(event) => setEditingInvestorSubscription({ ...editingInvestorSubscription, paymentMethod: event.target.value })} className="mt-1 w-full rounded border border-slate-300 p-2 text-xs" /></label>
-                                </div>
-                                {subscriptionEditError && <p role="alert" className="text-xs font-semibold text-red-700">{subscriptionEditError}</p>}
-                                <div className="flex gap-2">
-                                  <button type="submit" disabled={investorManagementLoading} className="rounded admin-gold-cta px-3 py-2 text-[10px] font-bold text-[#3B2600] disabled:opacity-50">Enregistrer l’historique</button>
-                                  <button type="button" onClick={() => setEditingInvestorSubscription(null)} className="rounded bg-slate-200 px-3 py-2 text-[10px] font-bold text-slate-800">Annuler</button>
-                                </div>
-                              </form>
-                            )}
-                          </section>
-                        </>
-                      ) : null}
+                                  )}
+                                  {subscriptionEditMessage && <p role="status" className="text-xs font-semibold text-emerald-700">{subscriptionEditMessage}</p>}
+                                  {hasPerm('manage_subscriptions') && onUpdateInvestorSubscription && editingInvestorSubscription && (
+                                    <form onSubmit={handleSaveInvestorSubscription} className="mt-3 rounded-lg bg-slate-50 border border-slate-200 p-3 space-y-2">
+                                      <h5 className="text-[11px] font-bold text-slate-800">Modifier la souscription {editingInvestorSubscription.id}</h5>
+                                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                                        <label className="text-[10px] text-slate-600">Parts<input required type="number" min="1" step="1" value={editingInvestorSubscription.shares} onChange={(event) => setEditingInvestorSubscription({ ...editingInvestorSubscription, shares: Number(event.target.value) })} className="mt-1 w-full rounded border border-slate-300 p-2 text-xs" /></label>
+                                        <label className="text-[10px] text-slate-600">Prix unitaire (FCFA)<input required type="number" min="1" step="1" value={editingInvestorSubscription.sharePrice} onChange={(event) => setEditingInvestorSubscription({ ...editingInvestorSubscription, sharePrice: Number(event.target.value) })} className="mt-1 w-full rounded border border-slate-300 p-2 text-xs" /></label>
+                                        <label className="text-[10px] text-slate-600">Montant total (FCFA)<input required type="number" min="0" step="1" value={editingInvestorSubscription.totalAmount} onChange={(event) => setEditingInvestorSubscription({ ...editingInvestorSubscription, totalAmount: Number(event.target.value) })} className="mt-1 w-full rounded border border-slate-300 p-2 text-xs" /></label>
+                                        <label className="text-[10px] text-slate-600">Statut
+                                          <select value={editingInvestorSubscription.status} onChange={(event) => setEditingInvestorSubscription({ ...editingInvestorSubscription, status: event.target.value as ShareSubscription['status'] })} className="mt-1 w-full rounded border border-slate-300 p-2 text-xs">
+                                            <option value="pending_admin">pending_admin</option>
+                                            <option value="approved_pending_payment">approved_pending_payment</option>
+                                            <option value="paid_and_issued">paid_and_issued</option>
+                                            <option value="rejected">rejected</option>
+                                          </select>
+                                        </label>
+                                        <label className="text-[10px] text-slate-600">Date de validation<input value={editingInvestorSubscription.approvedAt || ''} onChange={(event) => setEditingInvestorSubscription({ ...editingInvestorSubscription, approvedAt: event.target.value })} className="mt-1 w-full rounded border border-slate-300 p-2 text-xs" /></label>
+                                        <label className="text-[10px] text-slate-600">Date de paiement<input value={editingInvestorSubscription.paidAt || ''} onChange={(event) => setEditingInvestorSubscription({ ...editingInvestorSubscription, paidAt: event.target.value })} className="mt-1 w-full rounded border border-slate-300 p-2 text-xs" /></label>
+                                        <label className="text-[10px] text-slate-600">Moyen de paiement<input value={editingInvestorSubscription.paymentMethod || ''} onChange={(event) => setEditingInvestorSubscription({ ...editingInvestorSubscription, paymentMethod: event.target.value })} className="mt-1 w-full rounded border border-slate-300 p-2 text-xs" /></label>
+                                      </div>
+                                      {subscriptionEditError && <p role="alert" className="text-xs font-semibold text-red-700">{subscriptionEditError}</p>}
+                                      <div className="flex gap-2">
+                                        <button type="submit" disabled={investorManagementLoading} className="rounded admin-gold-cta px-3 py-2 text-[10px] font-bold text-[#3B2600] disabled:opacity-50">Enregistrer l’historique</button>
+                                        <button type="button" onClick={() => setEditingInvestorSubscription(null)} className="rounded bg-slate-200 px-3 py-2 text-[10px] font-bold text-slate-800">Annuler</button>
+                                      </div>
+                                    </form>
+                                  )}
+                                </section>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })() : null}
                     </div>
                   )}
                   </div>
