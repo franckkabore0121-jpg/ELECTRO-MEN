@@ -1468,41 +1468,26 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
       {!isLoggedIn || !activeInvestor ? (
         authLoading ? (
           <div className="pt-3 sm:pt-6 pb-6 px-2 sm:px-4">
-            <div className="max-w-[440px] mx-auto bg-white rounded-2xl border-2 border-amber-400/80 shadow-[0_8px_28px_rgba(15,23,42,0.07)] p-8 text-center text-sm text-slate-500">
+            <div className="max-w-[440px] mx-auto bg-white rounded-2xl border border-[#E6D59D] shadow-[0_14px_38px_rgba(15,23,42,0.06)] p-8 text-center text-sm text-slate-500">
               Vérification de votre session...
             </div>
           </div>
         ) : hasExistingSession && !allowUnauthenticatedOnRoute ? null : (
-        <div className="pt-3 sm:pt-6 pb-8 px-2 sm:px-4 space-y-5">
-          <section className="max-w-[440px] mx-auto rounded-2xl bg-gradient-to-b from-[#FFFEFA] to-[#FAF5E6] border border-[#E6D59D] shadow-[0_8px_24px_rgba(212,175,55,0.08)] p-6 text-center space-y-3.5">
-            <h1 className="font-syne text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
-              Investir avec ELECTRO-MEN
+        <div className="pt-4 sm:pt-8 pb-10 px-3 sm:px-4 space-y-5">
+          <div className="max-w-[440px] mx-auto text-center space-y-2">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#8A6508] bg-[#FBF6E6] border border-[#E6D59D] px-3 py-1 rounded-full">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#C99B23]" strokeWidth={2} aria-hidden="true" />
+              <span>Accès sécurisé</span>
+            </span>
+            <h1 className="font-syne text-2xl sm:text-[28px] font-bold tracking-tight text-slate-900 leading-tight pt-1">
+              Espace Investisseur
             </h1>
-            <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-              Rejoignez un espace investisseur transparent, sécurisé et suivi en direct.
+            <p className="text-xs sm:text-sm text-slate-500 leading-relaxed max-w-[380px] mx-auto">
+              Connectez-vous ou créez votre compte personnel pour accéder à votre dossier ELECTRO-MEN.
             </p>
-            <button
-              type="button"
-              onClick={() => {
-                cancelPendingForgotRequest();
-                setAuthMode('register');
-                setLoginError(null);
-                setLoginSuccessBanner(null);
-                setRegError(null);
-                setRegDuplicateEmail(false);
-                setForgotError(null);
-                window.setTimeout(() => {
-                  const card = document.getElementById('investor-auth-card');
-                  card?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                }, 40);
-              }}
-              className="w-full min-h-[48px] px-6 rounded-xl bg-gradient-to-r from-[#C99B23] via-[#F3D06B] to-[#D4AF37] text-[#1E1603] font-bold text-sm shadow-[0_8px_22px_rgba(212,175,55,0.34)] transition-all hover:-translate-y-0.5 hover:brightness-[1.03] active:scale-[0.985] cursor-pointer"
-            >
-              Investir
-            </button>
-          </section>
+          </div>
 
-          <section id="investor-auth-card" className="max-w-[440px] mx-auto bg-white rounded-2xl border-2 border-amber-400/80 shadow-[0_8px_28px_rgba(15,23,42,0.07)] overflow-hidden">
+          <section id="investor-auth-card" className="max-w-[440px] mx-auto bg-white rounded-2xl border border-[#E6D59D] shadow-[0_14px_38px_rgba(15,23,42,0.06)] overflow-hidden">
             {/* Barre d'onglets en haut de la carte */}
             <div
               role="tablist"
@@ -2122,17 +2107,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                 Math.max(0, op.availableShares - op.subscribedShares) > 0
             );
 
-          const needsOnboardingClause =
-            hasActiveOpenOp &&
-            Number(activeInvestor.sharesCount || 0) === 0 &&
-            !signatureOperations.some((op) => Boolean(op.clauseAcceptedAt));
-
-          const resolvedInitialTab: InvestorSpaceTab =
-            initialSectionRequest?.section === 'dashboard'
-              ? 'account'
-              : needsOnboardingClause
-              ? 'buy_shares'
-              : 'profile';
+          const resolvedInitialTab: InvestorSpaceTab = 'account';
 
           const mappedSubscriptions: InvestorSubscriptionEntry[] = subscriptionHistory.map((sub) => ({
             id: sub.id,

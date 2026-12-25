@@ -177,27 +177,32 @@ export const InvestorSignatureSpace: React.FC<InvestorSignatureSpaceProps> = ({
 
   const hasActiveOpenOperation = openOperations.length > 0;
 
-  const [activeTab, setActiveTab] = useState<InvestorSpaceTab>(() => {
-    if (initialTab === 'buy_shares' && !hasActiveOpenOperation) return 'profile';
-    return initialTab || 'profile';
-  });
+  const normalizeTab = (tab: InvestorSpaceTab | undefined, canInvest: boolean): InvestorSpaceTab => {
+    if (!tab || tab === 'profile') return 'account';
+    if (tab === 'buy_shares' && !canInvest) return 'account';
+    return tab;
+  };
+
+  const [activeTab, setActiveTab] = useState<InvestorSpaceTab>(() =>
+    normalizeTab(initialTab, hasActiveOpenOperation)
+  );
   const [selectedOpId, setSelectedOpId] = useState<string>(
     initialOperationId || openOperations[0]?.id || operations[0]?.id || ''
   );
 
   useEffect(() => {
+    if (activeTab === 'profile') {
+      setActiveTab('account');
+      return;
+    }
     if (activeTab === 'buy_shares' && !hasActiveOpenOperation) {
-      setActiveTab('profile');
+      setActiveTab('account');
     }
   }, [activeTab, hasActiveOpenOperation]);
 
   useEffect(() => {
     if (!initialTab) return;
-    if (initialTab === 'buy_shares' && !hasActiveOpenOperation) {
-      setActiveTab('profile');
-      return;
-    }
-    setActiveTab(initialTab);
+    setActiveTab(normalizeTab(initialTab, hasActiveOpenOperation));
   }, [initialTab, hasActiveOpenOperation]);
 
   useEffect(() => {
@@ -312,16 +317,25 @@ export const InvestorSignatureSpace: React.FC<InvestorSignatureSpaceProps> = ({
     [subscriptions]
   );
 
-  const navTabs = useMemo<Array<{ id: InvestorSpaceTab; label: string }>>(() => {
-    const base: Array<{ id: InvestorSpaceTab; label: string }> = [
-      { id: 'profile', label: 'Profil' },
-      { id: 'account', label: 'Compte' },
-      { id: 'contact', label: 'Contact' },
-      { id: 'password', label: 'Mot de passe' },
-      { id: 'exit_reference', label: 'Sortie' }
+  const navTabs = useMemo<
+    Array<{
+      id: InvestorSpaceTab;
+      label: string;
+      icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+    }>
+  >(() => {
+    const base: Array<{
+      id: InvestorSpaceTab;
+      label: string;
+      icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+    }> = [
+      { id: 'account', label: 'Compte', icon: User },
+      { id: 'contact', label: 'Contact', icon: Mail },
+      { id: 'password', label: 'Mot de passe', icon: Lock },
+      { id: 'exit_reference', label: 'Sortie', icon: ShieldCheck }
     ];
     if (hasActiveOpenOperation) {
-      base.push({ id: 'buy_shares', label: 'Acheter des parts' });
+      base.push({ id: 'buy_shares', label: 'Investir maintenant', icon: ArrowUpRight });
     }
     return base;
   }, [hasActiveOpenOperation]);
@@ -680,7 +694,7 @@ export const InvestorSignatureSpace: React.FC<InvestorSignatureSpaceProps> = ({
                 onClick={() => setActiveTab('buy_shares')}
                 className={`${GOLD_CTA_CLASS} inline-flex items-center justify-center gap-2 whitespace-nowrap flex-1 sm:flex-none`}
               >
-                <span>Acheter des parts</span>
+                <span>Investir maintenant</span>
                 <ArrowUpRight className="w-4 h-4 shrink-0" strokeWidth={2.4} />
               </button>
             )}
@@ -699,81 +713,121 @@ export const InvestorSignatureSpace: React.FC<InvestorSignatureSpaceProps> = ({
 
       <nav
         aria-label="Navigation Espace Investisseur"
-        className="flex items-center gap-1.5 px-4 sm:px-6 py-2.5 border-b border-slate-200/80 bg-[#F8F6F1] overflow-x-auto no-scrollbar"
+        className="flex items-center gap-2 px-4 sm:px-7 py-3 border-b border-[#EFE7CE] bg-[#F9F7F2] overflow-x-auto no-scrollbar"
       >
         {navTabs.map((tab) => {
           const active = activeTab === tab.id;
           const isBuyTab = tab.id === 'buy_shares';
+          const Icon = tab.icon;
           return (
             <button
               key={tab.id}
               type="button"
               aria-current={active ? 'page' : undefined}
               onClick={() => setActiveTab(tab.id)}
-              className={`min-h-[42px] px-4 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-all cursor-pointer border ${
+              className={`min-h-[42px] px-4 rounded-xl text-xs sm:text-[13px] font-semibold whitespace-nowrap shrink-0 transition-all duration-200 cursor-pointer border inline-flex items-center gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C99B23] ${
                 active
                   ? isBuyTab
-                    ? 'bg-gradient-to-r from-[#C99B23] via-[#F3D06B] to-[#D4AF37] text-[#1E1603] border-[#C99B23] shadow-xs'
-                    : 'bg-white text-[#7A5403] border-[#D4AF37]/65 shadow-xs'
+                    ? 'bg-gradient-to-r from-[#C99B23] via-[#F3D06B] to-[#D4AF37] text-[#1E1603] border-[#C99B23] shadow-[0_4px_14px_rgba(212,175,55,0.28)]'
+                    : 'bg-white text-[#7A5403] border-[#D4AF37]/75 shadow-[0_2px_10px_rgba(15,23,42,0.06)]'
                   : isBuyTab
-                  ? 'bg-[#FBF6E6] text-[#8A6508] border-[#E5D29A] hover:border-[#C99B23]'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/80 border-transparent'
-              }`}
+                  ? 'ml-auto bg-[#FBF6E6] text-[#8A6508] border-[#E2CF95] hover:border-[#C99B23] hover:bg-[#F7EED0]'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/90 hover:border-slate-200/80 border-transparent'
+              } ${active && isBuyTab ? 'ml-auto' : ''}`}
             >
-              {tab.label}
+              <Icon
+                className={`w-4 h-4 shrink-0 ${
+                  active
+                    ? isBuyTab
+                      ? 'text-[#1E1603]'
+                      : 'text-[#C99B23]'
+                    : isBuyTab
+                    ? 'text-[#9A720E]'
+                    : 'text-slate-400'
+                }`}
+                strokeWidth={2}
+              />
+              <span>{tab.label}</span>
             </button>
           );
         })}
       </nav>
 
-      <main className="p-5 sm:p-7 bg-[#FCFBFA] space-y-6">
-        {activeTab === 'profile' && (
-          <section className="max-w-3xl p-5 sm:p-6 rounded-2xl bg-white border border-slate-200/90 shadow-[0_2px_12px_rgba(15,23,42,0.03)] space-y-5">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="font-syne text-base font-bold text-slate-900 flex items-center gap-2">
-                <User className="w-4 h-4 text-[#C99B23]" strokeWidth={2} />
-                <span>Profil investisseur</span>
-              </h2>
-              <span className={`text-xs font-semibold px-2.5 py-0.5 rounded-md border ${statusMeta.badgeClass} ${statusMeta.textClass}`}>
-                {statusMeta.label}
-              </span>
-            </div>
-
-            <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-slate-100 text-sm">
-              <div>
-                <dt className="text-[11px] font-medium text-slate-500">Titulaire</dt>
-                <dd className="mt-0.5 font-semibold text-slate-900">{investor.name}</dd>
-              </div>
-              <div>
-                <dt className="text-[11px] font-medium text-slate-500">Numéro d’identification</dt>
-                <dd className="mt-0.5 font-mono font-bold text-[#8A6508] tabular-nums">{shortCode}</dd>
-              </div>
-              <div>
-                <dt className="text-[11px] font-medium text-slate-500">E-mail</dt>
-                <dd className="mt-0.5 font-medium text-slate-800 truncate">{contact.email || investor.email}</dd>
-              </div>
-              <div>
-                <dt className="text-[11px] font-medium text-slate-500">Téléphone</dt>
-                <dd className="mt-0.5 font-medium text-slate-800 tabular-nums">
-                  {contact.phone || investor.phone || 'Non renseigné'}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-[11px] font-medium text-slate-500">Localisation</dt>
-                <dd className="mt-0.5 font-medium text-slate-800">
-                  {[contact.city, contact.country].filter(Boolean).join(', ') || 'Non renseignée'}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-[11px] font-medium text-slate-500">Inscription</dt>
-                <dd className="mt-0.5 font-medium text-slate-800 tabular-nums">{investor.createdAt}</dd>
-              </div>
-            </dl>
-          </section>
-        )}
-
-        {activeTab === 'account' && (
+      <main className="p-5 sm:p-7 bg-[#FAF9F6] space-y-6">
+        {(activeTab === 'account' || activeTab === 'profile') && (
           <div className="space-y-6">
+            <section className="p-5 sm:p-6 rounded-2xl bg-white border border-slate-200/90 shadow-[0_4px_18px_rgba(15,23,42,0.03)] space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="w-9 h-9 rounded-xl bg-[#FBF6E6] border border-[#E5D29A] text-[#C99B23] flex items-center justify-center shrink-0">
+                    <User className="w-4 h-4" strokeWidth={2} />
+                  </span>
+                  <div className="min-w-0">
+                    <h2 className="font-syne text-base font-bold text-slate-900 leading-tight">
+                      Identité &amp; Compte
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Profil investisseur et code de référence
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={avatarUploading}
+                    onClick={() => avatarInputRef.current?.click()}
+                    className={`${SECONDARY_BTN_CLASS} inline-flex items-center gap-1.5`}
+                  >
+                    <Camera className="w-3.5 h-3.5 text-[#C99B23]" strokeWidth={2} />
+                    <span>{avatarUploading ? 'Envoi...' : 'Changer la photo'}</span>
+                  </button>
+                  <span className={`text-xs font-semibold px-2.5 py-1 rounded-lg border ${statusMeta.badgeClass} ${statusMeta.textClass}`}>
+                    {statusMeta.label}
+                  </span>
+                </div>
+              </div>
+
+              <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-4 text-sm">
+                <div className="p-3.5 rounded-xl bg-[#FAFAF8] border border-slate-100">
+                  <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Titulaire</dt>
+                  <dd className="mt-1 font-semibold text-slate-900 truncate">{investor.name}</dd>
+                </div>
+                <div className="p-3.5 rounded-xl bg-[#FBF8EE] border border-[#EAE0C1]">
+                  <dt className="text-[11px] font-semibold uppercase tracking-wider text-[#8A6508]">Code investisseur</dt>
+                  <dd className="mt-1 flex items-center justify-between gap-2">
+                    <span className="font-mono font-bold text-[#7A5403] tabular-nums">{shortCode}</span>
+                    <button
+                      type="button"
+                      onClick={handleCopyShortCode}
+                      className="text-[11px] font-semibold text-[#8A6508] hover:text-[#5E4403] inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      {codeCopied ? <Check className="w-3.5 h-3.5" strokeWidth={2.4} /> : <Copy className="w-3.5 h-3.5" strokeWidth={2} />}
+                      <span>{codeCopied ? 'Copié' : 'Copier'}</span>
+                    </button>
+                  </dd>
+                </div>
+                <div className="p-3.5 rounded-xl bg-[#FAFAF8] border border-slate-100">
+                  <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">E-mail</dt>
+                  <dd className="mt-1 font-medium text-slate-800 truncate">{contact.email || investor.email}</dd>
+                </div>
+                <div className="p-3.5 rounded-xl bg-[#FAFAF8] border border-slate-100">
+                  <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Téléphone</dt>
+                  <dd className="mt-1 font-medium text-slate-800 tabular-nums">
+                    {contact.phone || investor.phone || 'Non renseigné'}
+                  </dd>
+                </div>
+                <div className="p-3.5 rounded-xl bg-[#FAFAF8] border border-slate-100">
+                  <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Localisation</dt>
+                  <dd className="mt-1 font-medium text-slate-800 truncate">
+                    {[contact.city, contact.country].filter(Boolean).join(', ') || 'Non renseignée'}
+                  </dd>
+                </div>
+                <div className="p-3.5 rounded-xl bg-[#FAFAF8] border border-slate-100">
+                  <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Inscription</dt>
+                  <dd className="mt-1 font-medium text-slate-800 tabular-nums">{investor.createdAt}</dd>
+                </div>
+              </dl>
+            </section>
             <section className="p-5 sm:p-6 rounded-2xl bg-gradient-to-b from-[#FFFCF3] to-[#F7F1DF] border border-[#E6D59D] shadow-[0_2px_12px_rgba(212,175,55,0.08)] flex flex-col sm:flex-row sm:items-center justify-between gap-5">
               <div className="space-y-1">
                 <span className="text-xs font-semibold text-[#8A6508] flex items-center gap-1.5">
@@ -877,12 +931,21 @@ export const InvestorSignatureSpace: React.FC<InvestorSignatureSpaceProps> = ({
         {activeTab === 'contact' && (
           <form
             onSubmit={handleSaveContactSubmit}
-            className="max-w-2xl p-5 sm:p-6 rounded-2xl bg-white border border-slate-200/90 shadow-[0_2px_12px_rgba(15,23,42,0.03)] space-y-5"
+            className="max-w-2xl p-6 sm:p-7 rounded-2xl bg-white border border-slate-200/90 shadow-[0_4px_18px_rgba(15,23,42,0.03)] space-y-5"
           >
-            <h2 className="font-syne text-base font-bold text-slate-900 flex items-center gap-2">
-              <Mail className="w-4 h-4 text-[#C99B23]" strokeWidth={2} />
-              <span>Coordonnées de contact</span>
-            </h2>
+            <div className="flex items-center gap-3 pb-4 border-b border-slate-100">
+              <span className="w-9 h-9 rounded-xl bg-[#FBF6E6] border border-[#E5D29A] text-[#C99B23] flex items-center justify-center shrink-0">
+                <Mail className="w-4 h-4" strokeWidth={2} />
+              </span>
+              <div>
+                <h2 className="font-syne text-base font-bold text-slate-900 leading-tight">
+                  Contact
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Coordonnées enregistrées sur votre dossier
+                </p>
+              </div>
+            </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <label className="block space-y-1.5 text-xs font-semibold text-slate-700">
@@ -964,17 +1027,26 @@ export const InvestorSignatureSpace: React.FC<InvestorSignatureSpaceProps> = ({
         {activeTab === 'password' && (
           <form
             onSubmit={handlePasswordSubmit}
-            className="max-w-xl p-5 sm:p-6 rounded-2xl bg-white border border-slate-200/90 shadow-[0_2px_12px_rgba(15,23,42,0.03)] space-y-5"
+            className="max-w-xl p-6 sm:p-7 rounded-2xl bg-white border border-slate-200/90 shadow-[0_4px_18px_rgba(15,23,42,0.03)] space-y-5"
           >
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="font-syne text-base font-bold text-slate-900 flex items-center gap-2">
-                <Lock className="w-4 h-4 text-[#C99B23]" strokeWidth={2} />
-                <span>Mot de passe</span>
-              </h2>
+            <div className="flex items-center justify-between gap-3 pb-4 border-b border-slate-100">
+              <div className="flex items-center gap-3">
+                <span className="w-9 h-9 rounded-xl bg-[#FBF6E6] border border-[#E5D29A] text-[#C99B23] flex items-center justify-center shrink-0">
+                  <Lock className="w-4 h-4" strokeWidth={2} />
+                </span>
+                <div>
+                  <h2 className="font-syne text-base font-bold text-slate-900 leading-tight">
+                    Mot de passe
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Sécurisez l&apos;accès à votre espace
+                  </p>
+                </div>
+              </div>
               <button
                 type="button"
                 onClick={() => setShowPasswords((v) => !v)}
-                className="min-h-[36px] px-2.5 rounded-lg text-xs font-medium text-slate-500 hover:text-slate-900 inline-flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[36px] px-3 rounded-lg bg-[#FAFAF8] border border-slate-200 hover:border-[#D4AF37] text-xs font-semibold text-slate-600 hover:text-slate-900 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
               >
                 {showPasswords ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                 <span>{showPasswords ? 'Masquer' : 'Afficher'}</span>
@@ -1044,15 +1116,24 @@ export const InvestorSignatureSpace: React.FC<InvestorSignatureSpaceProps> = ({
         {activeTab === 'exit_reference' && (
           <form
             onSubmit={handleExitRefSubmit}
-            className="max-w-2xl p-5 sm:p-6 rounded-2xl bg-white border border-slate-200/90 shadow-[0_2px_12px_rgba(15,23,42,0.03)] space-y-5"
+            className="max-w-2xl p-6 sm:p-7 rounded-2xl bg-white border border-slate-200/90 shadow-[0_4px_18px_rgba(15,23,42,0.03)] space-y-5"
           >
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="font-syne text-base font-bold text-slate-900 flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-[#C99B23]" strokeWidth={2} />
-                <span>Compte de réception</span>
-              </h2>
+            <div className="flex items-center justify-between gap-3 pb-4 border-b border-slate-100">
+              <div className="flex items-center gap-3">
+                <span className="w-9 h-9 rounded-xl bg-[#FBF6E6] border border-[#E5D29A] text-[#C99B23] flex items-center justify-center shrink-0">
+                  <ShieldCheck className="w-4 h-4" strokeWidth={2} />
+                </span>
+                <div>
+                  <h2 className="font-syne text-base font-bold text-slate-900 leading-tight">
+                    Sortie
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Compte de réception des versements
+                  </p>
+                </div>
+              </div>
               {exitRef.referenceCode && (
-                <span className="font-mono text-xs font-bold text-[#8A6508] bg-[#FBF6E6] border border-[#E5D29A] px-2 py-0.5 rounded-md tabular-nums">
+                <span className="font-mono text-xs font-bold text-[#8A6508] bg-[#FBF6E6] border border-[#E5D29A] px-2.5 py-1 rounded-lg tabular-nums">
                   {exitRef.referenceCode}
                 </span>
               )}
