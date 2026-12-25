@@ -1763,7 +1763,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       lastName: newInvestor.lastName
     });
     if (!passwordCheck.isValid) {
-      setNewInvestorPasswordError(INVESTOR_PASSWORD_ERROR);
+      setNewInvestorPasswordError(passwordCheck.error || INVESTOR_PASSWORD_ERROR);
       return;
     }
     if (submittedPassword !== submittedPasswordConfirm) {
@@ -1944,7 +1944,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     const submittedPassword = rawPassword.trim();
     const passwordCheck = validateStrongPassword(submittedPassword, { email: emailKey });
     if (!passwordCheck.isValid) {
-      setInvestorPasswordError(INVESTOR_PASSWORD_ERROR);
+      setInvestorPasswordError(passwordCheck.error || INVESTOR_PASSWORD_ERROR);
       return;
     }
     if (!onResetInvestorPassword) return;

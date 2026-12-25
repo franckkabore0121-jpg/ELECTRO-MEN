@@ -115,7 +115,7 @@ export const ScreenProfil: React.FC<ScreenProfilProps> = ({
       firstName: currentProfile.name
     });
     if (!pwdCheck.isValid) {
-      setNewPasswordFieldError(INVESTOR_PASSWORD_ERROR);
+      setNewPasswordFieldError(pwdCheck.error || INVESTOR_PASSWORD_ERROR);
       return;
     }
 

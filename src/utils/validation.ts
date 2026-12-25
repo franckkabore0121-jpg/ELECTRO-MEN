@@ -453,6 +453,8 @@ export const INVESTOR_PASSWORD_HINT =
 export const INVESTOR_PASSWORD_ERROR =
   'Mot de passe invalide : utilisez au moins 8 caractères avec majuscule, minuscule, chiffre et caractère spécial.';
 
+export const STANDARD_SPECIAL_CHAR_REGEX = /[^A-Za-z0-9\s]/;
+
 export function evaluatePasswordStrength(
   password: string,
   context?: { email?: string; firstName?: string; lastName?: string }
@@ -466,7 +468,7 @@ export function evaluatePasswordStrength(
   const hasUppercase = /[A-Z]/.test(value);
   const hasLowercase = /[a-z]/.test(value);
   const hasDigit = /[0-9]/.test(value);
-  const hasSpecial = /[^A-Za-z0-9\s]/.test(value);
+  const hasSpecial = STANDARD_SPECIAL_CHAR_REGEX.test(value);
 
   const isCommonWeak = COMMON_WEAK_PASSWORDS.has(lower);
   const hasWeakSubstring = WEAK_SUBSTRINGS.some((sub) => lower.includes(sub));
@@ -495,8 +497,10 @@ export function evaluatePasswordStrength(
 
   let error: string | undefined;
   if (!isValid) {
-    if (hasControlOrEdgeSpace || !hasMinLength || !hasUppercase || !hasLowercase || !hasDigit || !hasSpecial) {
+    if (!hasMinLength || !hasUppercase || !hasLowercase || !hasDigit || !hasSpecial) {
       error = INVESTOR_PASSWORD_ERROR;
+    } else if (hasControlOrEdgeSpace) {
+      error = 'Mot de passe invalide : supprimez les espaces en début ou fin de mot de passe.';
     } else if (isCommonWeak || hasWeakSubstring) {
       error = 'Mot de passe trop courant ou prévisible. Évitez les mots génériques (ex: motdepasse, azerty, electromen).';
     } else if (hasSequence) {

@@ -53,13 +53,39 @@ describe('evaluatePasswordStrength & validateStrongPassword', () => {
       'monmotdepasse1!', // no uppercase
       'MONMOTDEPASSE1!', // no lowercase
       'MonMotDePasse!!', // no digit
-      'MonMotDePasse12', // no special
-      ' Abc1234!' // leading space
+      'MonMotDePasse12' // no special
     ]) {
       const res = validateStrongPassword(bad);
       expect(res.isValid).toBe(false);
       expect(res.error).toBe(expectedError);
     }
+
+    const edgeSpace = validateStrongPassword(' Abc1234!');
+    expect(edgeSpace.isValid).toBe(false);
+    expect(edgeSpace.error).toBe(
+      'Mot de passe invalide : supprimez les espaces en début ou fin de mot de passe.'
+    );
+  });
+
+  it('accepts Franck@012138, Franck_@012138 and all standard special characters', () => {
+    expect(validateStrongPassword('Franck@012138').isValid).toBe(true);
+    expect(validateStrongPassword('Franck_@012138').isValid).toBe(true);
+
+    for (const symbol of ['@', '!', '#', '$', '%', '*', '?', '_', '-']) {
+      const res = validateStrongPassword(`K${symbol}b0re97`);
+      expect(res.isValid, `Expected symbol "${symbol}" to be accepted`).toBe(true);
+    }
+
+    // When personal data matches, return the specific personal-data message (never the missing-class error)
+    const personalCheck = validateStrongPassword('Franck@012138', {
+      email: 'franckkabore0121@gmail.com',
+      firstName: 'Franck',
+      lastName: 'Kabore'
+    });
+    expect(personalCheck.isValid).toBe(false);
+    expect(personalCheck.error).toBe(
+      'Mot de passe invalide : ne réutilisez pas votre nom, prénom ou adresse e-mail.'
+    );
   });
 
   it('accepts strong passwords and rejects predictable, sequential, or personal-token passwords', () => {

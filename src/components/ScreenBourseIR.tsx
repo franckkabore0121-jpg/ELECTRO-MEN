@@ -629,7 +629,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
       lastName: regLastName
     });
     if (!passwordCheck.isValid) {
-      setRegPasswordError(INVESTOR_PASSWORD_ERROR);
+      setRegPasswordError(passwordCheck.error || INVESTOR_PASSWORD_ERROR);
       return;
     }
 
@@ -931,7 +931,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
     const cleanEmail = forgotEmail.trim().toLowerCase();
     const strengthCheck = validateStrongPassword(forgotNewPassword, { email: cleanEmail });
     if (!strengthCheck.isValid) {
-      setForgotNewPasswordError(INVESTOR_PASSWORD_ERROR);
+      setForgotNewPasswordError(strengthCheck.error || INVESTOR_PASSWORD_ERROR);
       return;
     }
     if (forgotNewPassword !== forgotConfirmPassword) {
@@ -1003,7 +1003,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
       lastName: activeInvestor?.lastName
     });
     if (!passwordCheck.isValid) {
-      setChangeNewPasswordError(INVESTOR_PASSWORD_ERROR);
+      setChangeNewPasswordError(passwordCheck.error || INVESTOR_PASSWORD_ERROR);
       return;
     }
     if (newPassword !== confirmNewPassword) {
@@ -2309,7 +2309,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                   lastName: activeInvestor.lastName
                 });
                 if (!strengthCheck.isValid) {
-                  return { ok: false, error: INVESTOR_PASSWORD_ERROR };
+                  return { ok: false, error: strengthCheck.error || INVESTOR_PASSWORD_ERROR };
                 }
                 if (nextPwd !== confPwd) {
                   return { ok: false, error: 'La confirmation du nouveau mot de passe ne correspond pas.' };
