@@ -1506,10 +1506,11 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
           ========================================================================= */}
       {!isLoggedIn || !activeInvestor ? (
         <div className="pt-4 sm:pt-8 pb-10 px-3 sm:px-4 space-y-5">
-          <div className="max-w-[440px] mx-auto text-center space-y-2">
-            <h1 className="font-syne text-2xl sm:text-[28px] font-bold tracking-tight text-slate-900 leading-tight pt-1">
-              Espace Investisseur
+          <div className="max-w-[440px] mx-auto text-center space-y-2.5">
+            <h1 className="font-syne text-2xl sm:text-[30px] font-bold tracking-tight text-slate-900 leading-tight pt-1">
+              Espace <span className="text-[#B88B14]">Investissement</span>
             </h1>
+            <div className="h-[2px] w-14 mx-auto rounded-full bg-gradient-to-r from-[#C99B23] via-[#F3D06B] to-[#D4AF37]" aria-hidden="true" />
             <p className="text-xs sm:text-sm text-slate-500 leading-relaxed max-w-[380px] mx-auto">
               Connectez-vous ou créez votre compte personnel pour accéder à votre dossier ELECTRO-MEN.
             </p>
@@ -2152,7 +2153,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                 Math.max(0, op.availableShares - op.subscribedShares) > 0
             );
 
-          const resolvedInitialTab: InvestorSpaceTab = 'account';
+          const resolvedInitialTab: InvestorSpaceTab = 'contact';
 
           const mappedSubscriptions: InvestorSubscriptionEntry[] = subscriptionHistory.map((sub) => ({
             id: sub.id,

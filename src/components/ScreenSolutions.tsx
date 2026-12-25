@@ -508,9 +508,13 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
           ===================================================================== */}
       <header className="pt-2 sm:pt-4 space-y-5">
         <div className="text-center max-w-2xl mx-auto space-y-2.5">
+          <p className="font-syne text-[11px] font-bold uppercase tracking-[0.18em] text-[#9A720E]">
+            ELECTRO-MEN Academy
+          </p>
           <h1 className="font-syne text-2xl sm:text-3xl md:text-[34px] font-bold tracking-tight leading-[1.14] text-[#111215]">
             {resolvedHero.heroTitle || DEFAULT_ACADEMY_CONFIG.heroTitle}
           </h1>
+          <div className="h-[2px] w-14 mx-auto rounded-full bg-gradient-to-r from-[#C99B23] via-[#F3D06B] to-[#D4AF37]" aria-hidden="true" />
           {(resolvedHero.heroSubtitle || DEFAULT_ACADEMY_CONFIG.heroSubtitle) && (
             <p className="text-sm sm:text-[15px] text-[#57534E] leading-relaxed">
               {resolvedHero.heroSubtitle || DEFAULT_ACADEMY_CONFIG.heroSubtitle}
@@ -522,7 +526,7 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
                 href={getHeroWhatsAppUrl()}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#111215] text-white text-xs sm:text-sm font-semibold tracking-wide hover:bg-[#27272A] transition-colors"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#C99B23] via-[#F3D06B] to-[#D4AF37] text-[#1E1603] text-xs sm:text-sm font-bold tracking-tight shadow-[0_6px_18px_rgba(212,175,55,0.28)] hover:brightness-[1.03] transition-all"
               >
                 <span>{resolvedHero.heroCta.label || 'S’inscrire via WhatsApp'}</span>
                 <span className="material-symbols-outlined text-base">arrow_forward</span>

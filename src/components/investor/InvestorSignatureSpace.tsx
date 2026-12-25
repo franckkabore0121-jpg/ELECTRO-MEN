@@ -178,8 +178,8 @@ export const InvestorSignatureSpace: React.FC<InvestorSignatureSpaceProps> = ({
   const hasActiveOpenOperation = openOperations.length > 0;
 
   const normalizeTab = (tab: InvestorSpaceTab | undefined, canInvest: boolean): InvestorSpaceTab => {
-    if (!tab || tab === 'profile') return 'account';
-    if (tab === 'buy_shares' && !canInvest) return 'account';
+    if (!tab || tab === 'profile') return 'contact';
+    if (tab === 'buy_shares' && !canInvest) return 'contact';
     return tab;
   };
 
@@ -192,11 +192,11 @@ export const InvestorSignatureSpace: React.FC<InvestorSignatureSpaceProps> = ({
 
   useEffect(() => {
     if (activeTab === 'profile') {
-      setActiveTab('account');
+      setActiveTab('contact');
       return;
     }
     if (activeTab === 'buy_shares' && !hasActiveOpenOperation) {
-      setActiveTab('account');
+      setActiveTab('contact');
     }
   }, [activeTab, hasActiveOpenOperation]);
 
@@ -350,8 +350,8 @@ export const InvestorSignatureSpace: React.FC<InvestorSignatureSpaceProps> = ({
       label: string;
       icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
     }> = [
-      { id: 'account', label: 'Compte', icon: User },
       { id: 'contact', label: 'Contact', icon: Mail },
+      { id: 'account', label: 'Compte', icon: User },
       { id: 'password', label: 'Mot de passe', icon: Lock },
       { id: 'exit_reference', label: 'Sortie', icon: ShieldCheck }
     ];
@@ -645,10 +645,17 @@ export const InvestorSignatureSpace: React.FC<InvestorSignatureSpaceProps> = ({
     : undefined;
 
   return (
-    <div className="w-full max-w-5xl mx-auto rounded-2xl bg-white text-slate-900 border border-[#E8DEC0] shadow-[0_14px_40px_rgba(15,23,42,0.06)] overflow-hidden">
-      <header className="p-5 sm:p-7 border-b border-[#EFE7CE] bg-gradient-to-b from-[#FFFEFA] via-white to-[#FAF7EF]">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5">
-          <div className="flex items-center gap-4 min-w-0">
+    <div className="w-full max-w-5xl mx-auto rounded-2xl bg-white text-slate-900 border border-[#E6D9B2] shadow-[0_14px_40px_rgba(15,23,42,0.05)] overflow-hidden">
+      <div className="h-[3px] w-full bg-gradient-to-r from-[#C99B23] via-[#F3D06B] to-[#D4AF37]" aria-hidden="true" />
+      <header className="p-4 sm:p-6 border-b border-[#EFE7CE] bg-gradient-to-b from-[#FFFEFA] via-white to-[#FAF7EF]">
+        <div className="mb-3 flex items-center justify-between gap-2 pb-2.5 border-b border-[#EFE7CE]/80">
+          <p className="font-syne text-[11px] sm:text-xs font-bold uppercase tracking-[0.14em] text-[#8A6508]">
+            Espace <span className="text-slate-900">Investissement</span>
+          </p>
+          <span className="text-[10.5px] font-medium text-slate-400">ELECTRO-MEN</span>
+        </div>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
             <div className="relative shrink-0">
               <button
                 type="button"
@@ -993,20 +1000,25 @@ export const InvestorSignatureSpace: React.FC<InvestorSignatureSpaceProps> = ({
         {activeTab === 'contact' && (
           <form
             onSubmit={handleSaveContactSubmit}
-            className="max-w-2xl p-6 sm:p-7 rounded-2xl bg-white border border-slate-200/90 shadow-[0_4px_18px_rgba(15,23,42,0.03)] space-y-5"
+            className="max-w-2xl p-5 sm:p-7 rounded-2xl bg-white border border-[#EAE0C3] shadow-[0_6px_22px_rgba(15,23,42,0.035)] space-y-5"
           >
-            <div className="flex items-center gap-3 pb-4 border-b border-slate-100">
-              <span className="w-9 h-9 rounded-xl bg-[#FBF6E6] border border-[#E5D29A] text-[#C99B23] flex items-center justify-center shrink-0">
-                <Mail className="w-4 h-4" strokeWidth={2} />
-              </span>
-              <div>
-                <h2 className="font-syne text-base font-bold text-slate-900 leading-tight">
-                  Contact
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Coordonnées enregistrées sur votre dossier
-                </p>
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#FBF5DF] to-[#F3E2A6] border border-[#E2CF95] text-[#8A6508] flex items-center justify-center shrink-0">
+                  <Mail className="w-4 h-4" strokeWidth={2} />
+                </span>
+                <div className="min-w-0">
+                  <h2 className="font-syne text-base font-bold text-slate-900 leading-tight">
+                    Contact
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Coordonnées enregistrées sur votre dossier
+                  </p>
+                </div>
               </div>
+              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold text-[#8A6508] bg-[#FBF6E6] border border-[#E5D29A] px-2.5 py-1 rounded-lg tabular-nums">
+                {shortCode}
+              </span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
