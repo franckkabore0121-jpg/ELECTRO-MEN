@@ -3068,6 +3068,25 @@ app.post('/api/investor/fund-requests', fundRequestRateLimiter, asyncRoute(async
   })}`;
   const todayDateKey = getTodayDateKey();
 
+  const latestConfig = await loadConfig();
+  const sectorNorm = sectorInput
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  const dynamicBoutique = Array.isArray(latestConfig.boutiques)
+    ? latestConfig.boutiques.find((b: Record<string, unknown>) => {
+        const cat = typeof b?.category === 'string' ? b.category.toLowerCase() : '';
+        const catLabel = typeof b?.categoryLabel === 'string'
+          ? b.categoryLabel.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+          : '';
+        return cat === sectorNorm || catLabel === sectorNorm;
+      })
+    : undefined;
+  const dynamicAdminWhatsApp = dynamicBoutique && typeof (dynamicBoutique.whatsapp ?? dynamicBoutique.phone) === 'string'
+    ? String(dynamicBoutique.whatsapp ?? dynamicBoutique.phone).trim()
+    : '';
+  const resolvedAdminWhatsApp = dynamicAdminWhatsApp || SECTOR_WHATSAPP_MAP[sectorInput];
+
   let outcome: { request: ServerFundOperationRequest; duplicate: boolean };
   try {
     outcome = await createFundRequestAtomic<ServerFundOperationRequest>({
@@ -3087,7 +3106,7 @@ app.post('/api/investor/fund-requests', fundRequestRateLimiter, asyncRoute(async
         investorName: investor.name,
         investorEmail: investor.email,
         investorPhone: phoneToUse,
-        adminWhatsApp: SECTOR_WHATSAPP_MAP[sectorInput],
+        adminWhatsApp: resolvedAdminWhatsApp,
         sector: sectorInput,
         paymentMethod,
         notes,
@@ -9056,6 +9075,8 @@ app.put('/api/admin/boutiques', asyncRoute(async (req: Request, res: Response) =
           invalidBoutiqueLogos.push(bName);
         }
         const cleanLogoUrl = validatedLogo ? await offloadDataImageIfCloudConfigured(validatedLogo) : undefined;
+        const cleanPhone = b.phone !== undefined ? (sanitizePlainText(b.phone, { maxLength: 40 }) ?? '') : undefined;
+        const cleanWhatsapp = b.whatsapp !== undefined ? (sanitizePlainText(b.whatsapp, { maxLength: 40 }) ?? '') : undefined;
         return {
           ...b,
           name: bName,
@@ -9063,6 +9084,8 @@ app.put('/api/admin/boutiques', asyncRoute(async (req: Request, res: Response) =
           country: sanitizePlainText(b.country, { maxLength: 160 }) ?? '',
           flag: sanitizePlainText(b.flag, { maxLength: 24 }) ?? '',
           activities: sanitizePlainText(b.activities, { maxLength: 600 }) ?? '',
+          ...(cleanPhone !== undefined ? { phone: cleanPhone } : {}),
+          ...(cleanWhatsapp !== undefined ? { whatsapp: cleanWhatsapp } : {}),
           ...(b.logoUrl !== undefined ? { logoUrl: cleanLogoUrl || '' } : {})
         };
       })

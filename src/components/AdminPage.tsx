@@ -7282,7 +7282,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       tabId,
                       status: boutiqueStatusInput,
                       logoUrl: boutiqueLogoInput.trim() || '/assets/aistudio/Image_1_397aca35.jpeg',
-                      ...(boutiquePhoneInput.trim() ? { phone: boutiquePhoneInput.trim() } : {}),
+                      phone: boutiquePhoneInput.trim(),
+                      whatsapp: boutiquePhoneInput.trim(),
                       publishedOnMobile: selectedTargets.mobile,
                       publishedOnWebsite: selectedTargets.website
                     };
@@ -7358,7 +7359,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="text-[10px] font-bold text-slate-700 block mb-1">Téléphone</label>
+                      <label className="text-[10px] font-bold text-slate-700 block mb-1">Téléphone / WhatsApp</label>
                       <input
                         type="text"
                         value={boutiquePhoneInput}
@@ -7534,7 +7535,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                               setBoutiqueCountryInput(bMeta?.name || b.country || 'Burkina Faso');
                               setBoutiqueCountryCodeInput(bMeta?.code || b.countryCode || '');
                               setBoutiqueActivitiesInput(b.activities || '');
-                              setBoutiquePhoneInput(b.phone || '');
+                              setBoutiquePhoneInput(b.whatsapp || b.phone || '');
                               setBoutiqueLogoInput(b.logoUrl || '/assets/aistudio/Image_1_397aca35.jpeg');
                               setBoutiqueStatusInput(b.status === 'Inactif' ? 'Inactif' : 'Actif');
                               setBoutiquePublishMobile(dest.mobile);
@@ -11230,7 +11231,16 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         <option value="Informatique">Informatique (Hardware, Postes &amp; Réseaux)</option>
                       </select>
                       <span className="text-[10px] text-slate-500 block mt-0.5">
-                        Ligne WhatsApp : {distSector === 'Électronique' ? '+226 65 48 47 38' : distSector === 'Électrotechnique' ? '+226 07 31 57 34' : '+226 56 28 35 26'}
+                        Ligne WhatsApp : {(() => {
+                          const targetCat =
+                            distSector === 'Électrotechnique'
+                              ? 'electrotechnique'
+                              : distSector === 'Informatique'
+                              ? 'informatique'
+                              : 'electronique';
+                          const matched = marketplaceBoutiques.find((b) => b.category === targetCat);
+                          return (matched?.whatsapp || matched?.phone || '').trim() || 'Non configuré';
+                        })()}
                       </span>
                     </div>
 

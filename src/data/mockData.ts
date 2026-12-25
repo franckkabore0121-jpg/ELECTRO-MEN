@@ -666,6 +666,7 @@ export interface MarketplaceBoutique {
   status: 'Actif' | 'Inactif';
   logoUrl?: string;
   phone?: string;
+  whatsapp?: string;
   publishedOnMobile?: boolean;
   publishedOnWebsite?: boolean;
 }

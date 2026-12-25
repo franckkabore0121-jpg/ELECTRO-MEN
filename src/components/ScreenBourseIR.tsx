@@ -20,8 +20,10 @@ import {
   InvestorActivity,
   InvestorDocument,
   InvestorClauseAcceptance,
+  MarketplaceBoutique,
   hasActiveAvailableInvestmentOffer
 } from '../data/mockData.ts';
+import { cleanWhatsAppDigits } from '../utils/whatsapp.ts';
 import {
   INVESTOR_PASSWORD_ERROR,
   INVESTOR_PASSWORD_HINT,
@@ -153,6 +155,7 @@ interface ScreenBourseIRProps {
   allowUnauthenticatedOnRoute?: boolean;
   walletBalance?: number;
   availableWithdrawalBalance?: number;
+  boutiques?: MarketplaceBoutique[];
   onSaveContact?: (payload: InvestorContactPayload) => Promise<{ ok: boolean; error?: string; message?: string }>;
   onSubmitExitReference?: (
     payload: InvestorExitReferencePayload
@@ -189,6 +192,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
   allowUnauthenticatedOnRoute = false,
   walletBalance = 0,
   availableWithdrawalBalance,
+  boutiques = [],
   onSaveContact,
   onSubmitExitReference
 }) => {
@@ -1185,14 +1189,40 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
   };
 
   const getSectorContact = (categoryStr: string, sectorStr?: string) => {
-    const s = `${sectorStr || ''} ${categoryStr || ''}`.toLowerCase();
-    if (s.includes('puissance') || s.includes('électrotechnique')) {
-      return { number: '+22607315734', display: '+226 07 31 57 34', raw: '07315734', name: 'Électrotechnique' };
-    }
-    if (s.includes('informatique')) {
-      return { number: '+22656283526', display: '+226 56 28 35 26', raw: '56283526', name: 'Informatique' };
-    }
-    return { number: '+22665484738', display: '+226 65 48 47 38', raw: '65484738', name: 'Électronique' };
+    const s = `${sectorStr || ''} ${categoryStr || ''}`
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
+    const domain: 'electronique' | 'electrotechnique' | 'informatique' =
+      s.includes('puissance') || s.includes('electrotech')
+        ? 'electrotechnique'
+        : s.includes('info')
+        ? 'informatique'
+        : 'electronique';
+    const name =
+      domain === 'electrotechnique'
+        ? 'Électrotechnique'
+        : domain === 'informatique'
+        ? 'Informatique'
+        : 'Électronique';
+    const matched = boutiques.find((b) => {
+      if (b.category === domain) return true;
+      const bNorm = `${b.categoryLabel || ''} ${b.name || ''}`
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase();
+      if (domain === 'electrotechnique') return bNorm.includes('electrotech') || bNorm.includes('puissance');
+      if (domain === 'informatique') return bNorm.includes('info');
+      return bNorm.includes('electronique');
+    });
+    const rawValue = (matched?.whatsapp || matched?.phone || '').trim();
+    const digits = cleanWhatsAppDigits(rawValue);
+    return {
+      number: digits.length >= 8 ? rawValue : '',
+      display: digits.length >= 8 ? rawValue : 'Non configuré',
+      raw: digits.length >= 8 ? digits : '',
+      name
+    };
   };
 
   // List of funding operations: purely dynamic from admin published projects (empty when none open)
@@ -2120,7 +2150,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
               clausePdfName: op.contractClausePdfName || firstOffer?.contractClausePdfName || '',
               clauseDigest: op.clauseDigest,
               clauseAcceptedAt: acceptance?.acceptedAt,
-              whatsappRaw: contact.raw.startsWith('226') ? contact.raw : `226${contact.raw}`,
+              whatsappRaw: contact.raw ? (contact.raw.startsWith('226') ? contact.raw : `226${contact.raw}`) : '',
               whatsappDisplay: contact.display
             };
           });

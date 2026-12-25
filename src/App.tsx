@@ -5856,6 +5856,7 @@ export default function App() {
             availableWithdrawalBalance={Number(
               currentWallet?.availableWithdrawalBalance ?? currentWallet?.balance ?? 0
             )}
+            boutiques={adminBoutiques}
           />
         )}
 
@@ -6159,6 +6160,7 @@ export default function App() {
         transactions={transactions}
         fundRequests={fundRequests}
         projects={projects}
+        boutiques={adminBoutiques}
         onSubmitFundRequest={handleSubmitFundRequest}
         defaultAction={walletDefaultAction}
         investorName={currentProfile?.name || ''}

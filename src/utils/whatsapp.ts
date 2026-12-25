@@ -1,4 +1,4 @@
-import { Product, WHATSAPP_CONTACTS, getProductStockStatus } from '../data/mockData.ts';
+import { MarketplaceBoutique, Product, WHATSAPP_CONTACTS, getProductStockStatus } from '../data/mockData.ts';
 import { formatProductTitle, getRealProductRef } from './productFormat.ts';
 
 export interface BoutiqueContactInfo {
@@ -9,37 +9,71 @@ export interface BoutiqueContactInfo {
   boutiqueName: string;
 }
 
+export function cleanWhatsAppDigits(raw?: string | null): string {
+  if (typeof raw !== 'string') return '';
+  return raw.replace(/\D/g, '');
+}
+
+export function buildDirectWhatsAppUrl(phoneOrWhatsapp?: string | null, message?: string): string | null {
+  const digits = cleanWhatsAppDigits(phoneOrWhatsapp);
+  if (digits.length < 8) return null;
+  if (!message || !message.trim()) {
+    return `https://wa.me/${digits}`;
+  }
+  return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
+}
+
 /**
- * Returns the exact WhatsApp contact details for a given shop domain.
- * - Électronique : +226 65 48 47 38
- * - Électrotechnique : +226 07 31 57 34
- * - Informatique : +226 56 28 35 26
+ * Returns the live WhatsApp contact details for a given shop domain,
+ * prioritizing Admin-configured boutiques (siteSupabase / config).
  */
-export function getBoutiqueContact(domain?: string): BoutiqueContactInfo {
-  if (domain === 'informatique') {
+export function getBoutiqueContact(
+  domain?: string,
+  boutiques?: MarketplaceBoutique[]
+): BoutiqueContactInfo {
+  const normalizedDomain =
+    domain === 'informatique' || domain === 'electrotechnique' ? domain : 'electronique';
+
+  if (Array.isArray(boutiques) && boutiques.length > 0) {
+    const matched = boutiques.find((b) => b.category === normalizedDomain && (b.whatsapp || b.phone));
+    if (matched) {
+      const rawPhone = (matched.whatsapp || matched.phone || '').trim();
+      const digits = cleanWhatsAppDigits(rawPhone);
+      if (digits.length >= 8) {
+        return {
+          number: rawPhone,
+          cleanNumber: digits,
+          display: rawPhone,
+          service: matched.name,
+          boutiqueName: matched.name
+        };
+      }
+    }
+  }
+
+  if (normalizedDomain === 'informatique') {
     return {
       number: WHATSAPP_CONTACTS.informatique.number,
-      cleanNumber: '22656283526',
+      cleanNumber: cleanWhatsAppDigits(WHATSAPP_CONTACTS.informatique.number),
       display: WHATSAPP_CONTACTS.informatique.display,
       service: WHATSAPP_CONTACTS.informatique.service,
       boutiqueName: 'Boutique Informatique & Réseaux'
     };
   }
 
-  if (domain === 'electrotechnique') {
+  if (normalizedDomain === 'electrotechnique') {
     return {
       number: WHATSAPP_CONTACTS.electrotechnique.number,
-      cleanNumber: '22607315734',
+      cleanNumber: cleanWhatsAppDigits(WHATSAPP_CONTACTS.electrotechnique.number),
       display: WHATSAPP_CONTACTS.electrotechnique.display,
       service: WHATSAPP_CONTACTS.electrotechnique.service,
       boutiqueName: 'Boutique Électrotechnique & Puissance'
     };
   }
 
-  // Default to Électronique
   return {
     number: WHATSAPP_CONTACTS.electronique.number,
-    cleanNumber: '22665484738',
+    cleanNumber: cleanWhatsAppDigits(WHATSAPP_CONTACTS.electronique.number),
     display: WHATSAPP_CONTACTS.electronique.display,
     service: WHATSAPP_CONTACTS.electronique.service,
     boutiqueName: 'Boutique Composants Électroniques'
