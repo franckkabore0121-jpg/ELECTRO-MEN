@@ -167,6 +167,7 @@ import {
 } from './server/security.ts';
 import {
   OPERATION_FIELD_LIMITS,
+  normalizePasswordInput,
   validateStrictEmail,
   validateStrongPassword
 } from './src/utils/validation.ts';
@@ -1829,7 +1830,8 @@ app.post('/api/investor/change-password', sensitiveActionRateLimiter, asyncRoute
   if (currentPassword.length > 128) {
     return res.status(400).json({ success: false, error: 'Le mot de passe actuel est invalide.' });
   }
-  const passwordStrengthCheck = validateStrongPassword(newPassword, {
+  const normalizedNewPassword = normalizePasswordInput(newPassword);
+  const passwordStrengthCheck = validateStrongPassword(normalizedNewPassword, {
     email: investor.email,
     firstName: investor.firstName,
     lastName: investor.lastName
@@ -1844,8 +1846,8 @@ app.post('/api/investor/change-password', sensitiveActionRateLimiter, asyncRoute
     return res.status(400).json({ success: false, error: 'Le mot de passe actuel est incorrect.' });
   }
 
-  const { hash, salt } = hashInvestorPassword(newPassword);
-  const passwordEscrow = encryptInvestorEscrowPassword(newPassword);
+  const { hash, salt } = hashInvestorPassword(normalizedNewPassword);
+  const passwordEscrow = encryptInvestorEscrowPassword(normalizedNewPassword);
   const updatedInvestor = await updateInvestor<ServerInvestorUser>(investor.id, (current) => {
     const {
       assignedPassword: _assignedPassword,
@@ -2199,7 +2201,8 @@ app.post('/api/investor/register', otpRegisterRateLimiter, async (req: Request, 
     return res.status(400).json({ success: false, error: 'Les informations saisies sont invalides.' });
   }
 
-  const passwordCheck = validateStrongPassword(password, {
+  const normalizedPassword = normalizePasswordInput(password);
+  const passwordCheck = validateStrongPassword(normalizedPassword, {
     email: cleanEmail,
     firstName: cleanFirstName,
     lastName: cleanLastName
@@ -2220,8 +2223,8 @@ app.post('/api/investor/register', otpRegisterRateLimiter, async (req: Request, 
       });
     }
 
-    const { hash, salt } = hashInvestorPassword(password);
-    const passwordEscrow = encryptInvestorEscrowPassword(password);
+    const { hash, salt } = hashInvestorPassword(normalizedPassword);
+    const passwordEscrow = encryptInvestorEscrowPassword(normalizedPassword);
     const fullName = `${cleanFirstName} ${cleanLastName}`;
     const newInvestor: ServerInvestorUser = {
       id: crypto.randomUUID(),
@@ -2552,14 +2555,18 @@ app.post('/api/investor/password-reset/confirm', passwordResetConfirmRateLimiter
     });
   }
 
-  if (confirmPassword !== undefined && newPassword !== confirmPassword) {
+  const normalizedNewPassword = normalizePasswordInput(newPassword);
+  const normalizedConfirmPassword =
+    typeof confirmPassword === 'string' ? normalizePasswordInput(confirmPassword) : confirmPassword;
+
+  if (normalizedConfirmPassword !== undefined && normalizedNewPassword !== normalizedConfirmPassword) {
     return res.status(400).json({
       success: false,
       error: 'La confirmation du mot de passe ne correspond pas.'
     });
   }
 
-  const strengthCheck = validateStrongPassword(newPassword, { email: cleanEmail });
+  const strengthCheck = validateStrongPassword(normalizedNewPassword, { email: cleanEmail });
   if (!strengthCheck.isValid) {
     return res.status(400).json({
       success: false,
@@ -2568,13 +2575,13 @@ app.post('/api/investor/password-reset/confirm', passwordResetConfirmRateLimiter
   }
 
   const resetTokenHash = crypto.createHash('sha256').update(resetToken.trim().toLowerCase()).digest('hex');
-  const passwordEscrow = encryptInvestorEscrowPassword(newPassword);
+  const passwordEscrow = encryptInvestorEscrowPassword(normalizedNewPassword);
 
   const outcome = await consumeInvestorPasswordResetAndUpdatePassword<ServerInvestorUser>({
     email: cleanEmail,
     resetTokenHash,
     buildUpdatedInvestor: (current) => ({
-      ...withInvestorPassword(current, newPassword),
+      ...withInvestorPassword(current, normalizedNewPassword),
       passwordEscrow
     })
   });

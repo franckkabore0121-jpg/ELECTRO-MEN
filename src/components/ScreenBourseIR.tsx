@@ -27,6 +27,7 @@ import { cleanWhatsAppDigits } from '../utils/whatsapp.ts';
 import {
   INVESTOR_PASSWORD_ERROR,
   INVESTOR_PASSWORD_HINT,
+  normalizePasswordInput,
   sanitizeSafeNavigationUrl,
   validatePersonData,
   validateStrictEmail,
@@ -623,17 +624,22 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
       return;
     }
 
-    const passwordCheck = validateStrongPassword(regPassword, {
+    const normalizedPassword = normalizePasswordInput(regPassword);
+    const normalizedPasswordConfirm = normalizePasswordInput(regPasswordConfirm);
+
+    const passwordCheck = validateStrongPassword(normalizedPassword, {
       email: regEmail,
       firstName: regFirstName,
       lastName: regLastName
     });
     if (!passwordCheck.isValid) {
-      setRegPasswordError(passwordCheck.error || INVESTOR_PASSWORD_ERROR);
+      const msg = passwordCheck.error || INVESTOR_PASSWORD_ERROR;
+      setRegPasswordError(msg);
+      setRegError(msg);
       return;
     }
 
-    if (regPassword !== regPasswordConfirm) {
+    if (normalizedPassword !== normalizedPasswordConfirm) {
       setRegError('La confirmation du mot de passe ne correspond pas.');
       return;
     }
@@ -652,7 +658,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
           firstName: regFirstName.trim(),
           email: normalizedEmail,
           phone: '',
-          password: regPassword,
+          password: normalizedPassword,
           termsAccepted: true
         })
       });
@@ -929,12 +935,16 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
     setForgotError(null);
     setForgotNewPasswordError(null);
     const cleanEmail = forgotEmail.trim().toLowerCase();
-    const strengthCheck = validateStrongPassword(forgotNewPassword, { email: cleanEmail });
+    const normalizedNewPassword = normalizePasswordInput(forgotNewPassword);
+    const normalizedConfirmPassword = normalizePasswordInput(forgotConfirmPassword);
+    const strengthCheck = validateStrongPassword(normalizedNewPassword, { email: cleanEmail });
     if (!strengthCheck.isValid) {
-      setForgotNewPasswordError(strengthCheck.error || INVESTOR_PASSWORD_ERROR);
+      const msg = strengthCheck.error || INVESTOR_PASSWORD_ERROR;
+      setForgotNewPasswordError(msg);
+      setForgotError(msg);
       return;
     }
-    if (forgotNewPassword !== forgotConfirmPassword) {
+    if (normalizedNewPassword !== normalizedConfirmPassword) {
       setForgotError('La confirmation du mot de passe ne correspond pas.');
       return;
     }
@@ -952,8 +962,8 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
         body: JSON.stringify({
           email: cleanEmail,
           resetToken: forgotResetToken,
-          newPassword: forgotNewPassword,
-          confirmPassword: forgotConfirmPassword
+          newPassword: normalizedNewPassword,
+          confirmPassword: normalizedConfirmPassword
         })
       });
       const data = await res.json().catch(() => ({}));
@@ -997,16 +1007,20 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
     setPasswordChangeError(null);
     setPasswordChangeMessage(null);
     setChangeNewPasswordError(null);
-    const passwordCheck = validateStrongPassword(newPassword, {
+    const normalizedNewPassword = normalizePasswordInput(newPassword);
+    const normalizedConfirmPassword = normalizePasswordInput(confirmNewPassword);
+    const passwordCheck = validateStrongPassword(normalizedNewPassword, {
       email: activeInvestor?.email,
       firstName: activeInvestor?.firstName,
       lastName: activeInvestor?.lastName
     });
     if (!passwordCheck.isValid) {
-      setChangeNewPasswordError(passwordCheck.error || INVESTOR_PASSWORD_ERROR);
+      const msg = passwordCheck.error || INVESTOR_PASSWORD_ERROR;
+      setChangeNewPasswordError(msg);
+      setPasswordChangeError(msg);
       return;
     }
-    if (newPassword !== confirmNewPassword) {
+    if (normalizedNewPassword !== normalizedConfirmPassword) {
       setPasswordChangeError('La confirmation du nouveau mot de passe ne correspond pas.');
       return;
     }
@@ -1016,7 +1030,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ currentPassword, newPassword })
+        body: JSON.stringify({ currentPassword, newPassword: normalizedNewPassword })
       });
       const result = await response.json();
       if (!response.ok || !result.success) {
@@ -1712,12 +1726,14 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                     autoComplete="new-password"
                     showHint={false}
                     error={
-                      regPasswordConfirm.length > 0 && regPassword !== regPasswordConfirm
+                      regPasswordConfirm.length > 0 &&
+                      normalizePasswordInput(regPassword) !== normalizePasswordInput(regPasswordConfirm)
                         ? 'Les mots de passe ne correspondent pas.'
                         : null
                     }
                     inputClassName={
-                      regPasswordConfirm.length > 0 && regPassword === regPasswordConfirm
+                      regPasswordConfirm.length > 0 &&
+                      normalizePasswordInput(regPassword) === normalizePasswordInput(regPasswordConfirm)
                         ? 'border-emerald-400 focus:border-emerald-500'
                         : ''
                     }
@@ -2303,7 +2319,9 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                 })
               }
               onChangePassword={async ({ currentPassword: curPwd, newPassword: nextPwd, confirmPassword: confPwd }) => {
-                const strengthCheck = validateStrongPassword(nextPwd, {
+                const normalizedNext = normalizePasswordInput(nextPwd);
+                const normalizedConf = normalizePasswordInput(confPwd);
+                const strengthCheck = validateStrongPassword(normalizedNext, {
                   email: activeInvestor.email,
                   firstName: activeInvestor.firstName,
                   lastName: activeInvestor.lastName
@@ -2311,14 +2329,14 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                 if (!strengthCheck.isValid) {
                   return { ok: false, error: strengthCheck.error || INVESTOR_PASSWORD_ERROR };
                 }
-                if (nextPwd !== confPwd) {
+                if (normalizedNext !== normalizedConf) {
                   return { ok: false, error: 'La confirmation du nouveau mot de passe ne correspond pas.' };
                 }
                 const response = await fetch('/api/investor/change-password', {
                   method: 'POST',
                   credentials: 'same-origin',
                   headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ currentPassword: curPwd, newPassword: nextPwd })
+                  body: JSON.stringify({ currentPassword: curPwd, newPassword: normalizedNext })
                 });
                 const result = await response.json().catch(() => ({})) as {
                   success?: boolean;

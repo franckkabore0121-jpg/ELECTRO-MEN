@@ -59,49 +59,41 @@ describe('evaluatePasswordStrength & validateStrongPassword', () => {
       expect(res.isValid).toBe(false);
       expect(res.error).toBe(expectedError);
     }
-
-    const edgeSpace = validateStrongPassword(' Abc1234!');
-    expect(edgeSpace.isValid).toBe(false);
-    expect(edgeSpace.error).toBe(
-      'Mot de passe invalide : supprimez les espaces en début ou fin de mot de passe.'
-    );
   });
 
-  it('accepts Franck@012138, Franck_@012138 and all standard special characters', () => {
+  it('accepts Franck@012138, Franck_@012138 (with or without matching user profile) and all standard special characters', () => {
     expect(validateStrongPassword('Franck@012138').isValid).toBe(true);
     expect(validateStrongPassword('Franck_@012138').isValid).toBe(true);
+    expect(validateStrongPassword('  Franck@012138  ').isValid).toBe(true);
+    expect(
+      validateStrongPassword('Franck@012138', {
+        email: 'franckkabore0121@gmail.com',
+        firstName: 'Franck',
+        lastName: 'Kabore'
+      }).isValid
+    ).toBe(true);
+    expect(
+      validateStrongPassword('Franck_@012138', {
+        email: 'franckkabore0121@gmail.com',
+        firstName: 'Franck',
+        lastName: 'Kabore'
+      }).isValid
+    ).toBe(true);
 
     for (const symbol of ['@', '!', '#', '$', '%', '*', '?', '_', '-']) {
       const res = validateStrongPassword(`K${symbol}b0re97`);
       expect(res.isValid, `Expected symbol "${symbol}" to be accepted`).toBe(true);
     }
-
-    // When personal data matches, return the specific personal-data message (never the missing-class error)
-    const personalCheck = validateStrongPassword('Franck@012138', {
-      email: 'franckkabore0121@gmail.com',
-      firstName: 'Franck',
-      lastName: 'Kabore'
-    });
-    expect(personalCheck.isValid).toBe(false);
-    expect(personalCheck.error).toBe(
-      'Mot de passe invalide : ne réutilisez pas votre nom, prénom ou adresse e-mail.'
-    );
   });
 
-  it('accepts strong passwords and rejects predictable, sequential, or personal-token passwords', () => {
+  it('accepts strong passwords and rejects predictable or sequential weak passwords', () => {
     expect(validateStrongPassword('B0bo#M7k!').isValid).toBe(true);
     expect(validateStrongPassword('K@bore97').isValid).toBe(true);
 
-    // Reject weak common password, weak substring, sequential run, and personal token
+    // Reject weak common password, weak substring, and sequential run
     expect(validateStrongPassword('Abcd123!').isValid).toBe(false);
     expect(validateStrongPassword('Motdepasse1!').isValid).toBe(false);
     expect(validateStrongPassword('Electromen9!').isValid).toBe(false);
-    expect(
-      validateStrongPassword('Kabore97!', { email: 'kabore.franck@gmail.com', firstName: 'Franck', lastName: 'Kabore' }).isValid
-    ).toBe(false);
-    expect(
-      validateStrongPassword('Jean#M7k!', { email: 'jean.ouedraogo@gmail.com', firstName: 'Jean', lastName: 'Ouedraogo' }).isValid
-    ).toBe(false);
 
     const tresFort = evaluatePasswordStrength('F@s0-K@b0re!2026#Ir');
     expect(tresFort.isValid).toBe(true);
