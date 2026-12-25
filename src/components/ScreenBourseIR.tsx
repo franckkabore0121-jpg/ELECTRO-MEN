@@ -211,7 +211,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
   }, [initialSectionRequest?.nonce]);
 
   const [isLoggedIn, setIsLoggedIn] = useState(false);
-  const [authLoading, setAuthLoading] = useState(true);
+  const [sessionChecked, setSessionChecked] = useState(false);
 
   const [authMode, setAuthMode] = useState<'login' | 'register' | 'forgot_password'>('login');
   const [isCustomOrderOpen, setIsCustomOrderOpen] = useState(false);
@@ -397,7 +397,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
           setIsLoggedIn(false);
         })
         .finally(() => {
-          if (isMounted && isInitial) setAuthLoading(false);
+          if (isMounted && isInitial) setSessionChecked(true);
         });
     };
 
@@ -446,9 +446,9 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
   }, [isLoggedIn, activeInvestor, authMode, forgotStep, forgotOtp, forgotResetToken, forgotEmail]);
 
   useEffect(() => {
-    if (authLoading) return;
+    if (!sessionChecked) return;
     console.info('[ROUTE-TRACE] ScreenBourseIR auth', {
-      authLoading,
+      sessionChecked,
       isLoggedIn,
       hasActiveInvestor: Boolean(activeInvestor),
       hasExistingSession,
@@ -462,7 +462,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
       onGoTab(currentProfile ? 'profil' : isAdminAuthenticated ? 'admin' : 'profil');
     }
   }, [
-    authLoading,
+    sessionChecked,
     isLoggedIn,
     activeInvestor,
     hasExistingSession,
@@ -1505,19 +1505,8 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
           UNE SEULE CARTE BLANCHE ÉPURÉE SANS EN-TÊTE NI DOUBLE BORDURE
           ========================================================================= */}
       {!isLoggedIn || !activeInvestor ? (
-        authLoading ? (
-          <div className="pt-3 sm:pt-6 pb-6 px-2 sm:px-4">
-            <div className="max-w-[440px] mx-auto bg-white rounded-2xl border border-[#E6D59D] shadow-[0_14px_38px_rgba(15,23,42,0.06)] p-8 text-center text-sm text-slate-500">
-              Vérification de votre session...
-            </div>
-          </div>
-        ) : hasExistingSession && !allowUnauthenticatedOnRoute ? null : (
         <div className="pt-4 sm:pt-8 pb-10 px-3 sm:px-4 space-y-5">
           <div className="max-w-[440px] mx-auto text-center space-y-2">
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#8A6508] bg-[#FBF6E6] border border-[#E6D59D] px-3 py-1 rounded-full">
-              <ShieldCheck className="w-3.5 h-3.5 text-[#C99B23]" strokeWidth={2} aria-hidden="true" />
-              <span>Accès sécurisé</span>
-            </span>
             <h1 className="font-syne text-2xl sm:text-[28px] font-bold tracking-tight text-slate-900 leading-tight pt-1">
               Espace Investisseur
             </h1>
@@ -2121,7 +2110,6 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
             </div>
           </section>
         </div>
-        )
       ) : (
         (() => {
           const signatureOperations: InvestorOperationSummary[] = operationsList.map((op) => {

@@ -79,8 +79,8 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
         } w-full bg-[#FAF8F3] text-slate-900 flex items-center justify-center p-4 sm:p-6`}
       >
         <div className="w-full max-w-lg rounded-3xl bg-white border border-[#E5D29A] shadow-[0_14px_40px_rgba(17,18,21,0.08)] overflow-hidden">
-          <div className="px-6 py-4 bg-[#121317] border-b border-[#D4AF37]/40 flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl border border-[#D4AF37]/70 bg-black p-0.5 shrink-0 overflow-hidden">
+          <div className="px-6 py-4 bg-gradient-to-b from-[#FFFEFA] to-[#FAF7EE] border-b border-[#EFE6C9] flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl border border-[#DFC983] bg-white p-0.5 shrink-0 overflow-hidden shadow-xs">
               <img
                 src="/assets/aistudio/Image_1_397aca35.jpeg"
                 alt="Logo officiel ELECTRO-MEN"
@@ -88,13 +88,13 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
               />
             </div>
             <div>
-              <p className="font-syne text-sm font-black tracking-tight text-white uppercase">
-                ELECTRO<span className="text-[#E6C25A]">-MEN</span>
+              <p className="font-syne text-sm font-black tracking-tight text-slate-900 uppercase">
+                ELECTRO<span className="text-[#C99B23]">-MEN</span>
               </p>
-              <p className="text-[11px] text-[#EBC867] font-semibold">
+              <p className="text-[11px] text-[#8A6508] font-semibold">
                 {isAdminScope
                   ? 'Protection de la Console Administrateur (/adp012)'
-                  : 'Récupération Automatique de l’Interface'}
+                  : 'Récupération de l’interface'}
               </p>
             </div>
           </div>

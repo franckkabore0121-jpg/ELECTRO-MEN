@@ -10,7 +10,6 @@ import {
   Loader2,
   MessageCircle,
   Monitor,
-  ShieldCheck,
   Smartphone,
   Wallet,
   X,
@@ -513,7 +512,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                 {formatFcfa(wallet.balance)}
               </span>
             </div>
-            {pendingWithdrawalsTotal > 0 ? (
+            {pendingWithdrawalsTotal > 0 && (
               <div className="text-right shrink-0 leading-tight">
                 <span className="font-mono text-[11px] font-bold text-[#8A6508] tabular-nums block">
                   Retirable : {formatFcfa(effectiveAvailableForWithdrawal)}
@@ -522,11 +521,6 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                   {formatFcfa(pendingWithdrawalsTotal)} réservé(s)
                 </span>
               </div>
-            ) : (
-              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md shrink-0">
-                <ShieldCheck className="w-3 h-3" strokeWidth={2.2} />
-                <span>Sécurisé</span>
-              </span>
             )}
           </div>
 

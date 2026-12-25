@@ -44,73 +44,82 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
         ? __APP_BUILD_ID__.trim()
         : 'electromen-pwa-v11';
     const BUILD_ID_STORAGE_KEY = 'electromen_app_build_id';
-    const BUILD_RELOAD_GUARD_KEY = 'electromen_build_reload_id';
+    const SW_RELOAD_GUARD_KEY = 'electromen_sw_reload_ts';
+    const SW_RELOAD_BUILD_KEY = 'electromen_sw_reload_build';
     const OBSOLETE_STORAGE_PREFIXES = ['electromen_investor_contact_', 'electromen_investor_exit_', 'electromen_sw_'];
-
-    try {
-      const previousBuildId = window.localStorage.getItem(BUILD_ID_STORAGE_KEY);
-      if (previousBuildId && previousBuildId !== currentBuildId) {
-        const keysToRemove: string[] = [];
-        for (let i = 0; i < window.localStorage.length; i += 1) {
-          const key = window.localStorage.key(i);
-          if (key && OBSOLETE_STORAGE_PREFIXES.some((prefix) => key.startsWith(prefix))) {
-            keysToRemove.push(key);
-          }
-        }
-        keysToRemove.forEach((key) => window.localStorage.removeItem(key));
-        window.localStorage.setItem(BUILD_ID_STORAGE_KEY, currentBuildId);
-        const alreadyReloadedFor = window.sessionStorage.getItem(BUILD_RELOAD_GUARD_KEY);
-        if (alreadyReloadedFor !== currentBuildId) {
-          window.sessionStorage.setItem(BUILD_RELOAD_GUARD_KEY, currentBuildId);
-          const reloadPage = () => window.location.reload();
-          if (typeof caches !== 'undefined') {
-            caches
-              .keys()
-              .then((keys) => Promise.all(keys.filter((k) => k.startsWith('electromen-pwa-')).map((k) => caches.delete(k))))
-              .finally(reloadPage);
-          } else {
-            reloadPage();
-          }
-        }
-      } else if (!previousBuildId) {
-        window.localStorage.setItem(BUILD_ID_STORAGE_KEY, currentBuildId);
-      }
-    } catch {
-      // Ignore storage restrictions
-    }
 
     let hasReloadedForSwUpdate = false;
     const hadActiveController = Boolean(navigator.serviceWorker.controller);
+    const initialControllerScript = navigator.serviceWorker.controller?.scriptURL || '';
 
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (!hadActiveController || hasReloadedForSwUpdate) return;
-      hasReloadedForSwUpdate = true;
+    const canTriggerOneTimeReload = (): boolean => {
+      if (hasReloadedForSwUpdate) return false;
       try {
-        const lastReload = Number(sessionStorage.getItem('electromen_sw_reload_ts') || '0');
-        if (Date.now() - lastReload < 15000) return;
-        sessionStorage.setItem('electromen_sw_reload_ts', String(Date.now()));
+        const alreadyReloadedBuild = window.sessionStorage.getItem(SW_RELOAD_BUILD_KEY);
+        if (alreadyReloadedBuild === currentBuildId) return false;
+        const lastReload = Number(window.sessionStorage.getItem(SW_RELOAD_GUARD_KEY) || '0');
+        if (Date.now() - lastReload < 30_000) return false;
+        window.sessionStorage.setItem(SW_RELOAD_BUILD_KEY, currentBuildId);
+        window.sessionStorage.setItem(SW_RELOAD_GUARD_KEY, String(Date.now()));
+        hasReloadedForSwUpdate = true;
+        return true;
       } catch {
-        // Ignore sessionStorage restrictions
+        // If sessionStorage is blocked/unavailable, never reload automatically to avoid loops
+        return false;
       }
+    };
+
+    // Never reload automatically on initial mount when there was no previous controller
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadActiveController) return;
+      const nextControllerScript = navigator.serviceWorker.controller?.scriptURL || '';
+      if (initialControllerScript && nextControllerScript && initialControllerScript === nextControllerScript) {
+        return;
+      }
+      if (!canTriggerOneTimeReload()) return;
       window.location.reload();
     });
 
+    const cleanupObsoleteCachesInBackground = () => {
+      try {
+        const previousBuildId = window.localStorage.getItem(BUILD_ID_STORAGE_KEY);
+        if (previousBuildId && previousBuildId !== currentBuildId) {
+          const keysToRemove: string[] = [];
+          for (let i = 0; i < window.localStorage.length; i += 1) {
+            const key = window.localStorage.key(i);
+            if (key && OBSOLETE_STORAGE_PREFIXES.some((prefix) => key.startsWith(prefix))) {
+              keysToRemove.push(key);
+            }
+          }
+          keysToRemove.forEach((key) => window.localStorage.removeItem(key));
+          window.localStorage.setItem(BUILD_ID_STORAGE_KEY, currentBuildId);
+          if (typeof caches !== 'undefined') {
+            caches
+              .keys()
+              .then((keys) =>
+                Promise.all(
+                  keys
+                    .filter((k) => k.startsWith('electromen-pwa-') && !k.startsWith(currentBuildId))
+                    .map((k) => caches.delete(k))
+                )
+              )
+              .catch(() => {});
+          }
+        } else if (!previousBuildId) {
+          window.localStorage.setItem(BUILD_ID_STORAGE_KEY, currentBuildId);
+        }
+      } catch {
+        // Ignore storage restrictions
+      }
+    };
+
     const registerServiceWorker = () => {
+      // Run cache/storage maintenance asynchronously without blocking first paint
+      window.setTimeout(cleanupObsoleteCachesInBackground, 0);
+
       navigator.serviceWorker
         .register('/sw.js', { scope: '/', updateViaCache: 'none' })
         .then((registration) => {
-          if (registration.waiting) {
-            registration.waiting.postMessage({ type: 'SKIP_WAITING' });
-          }
-          registration.addEventListener('updatefound', () => {
-            const installingWorker = registration.installing;
-            if (!installingWorker) return;
-            installingWorker.addEventListener('statechange', () => {
-              if (installingWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                installingWorker.postMessage({ type: 'SKIP_WAITING' });
-              }
-            });
-          });
           registration.update().catch(() => {});
         })
         .catch(() => {
