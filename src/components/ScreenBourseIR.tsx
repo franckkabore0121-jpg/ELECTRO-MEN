@@ -6,6 +6,7 @@ import {
   FileText,
   Info,
   KeyRound,
+  Loader2,
   Lock,
   LogIn,
   MailCheck,
@@ -23,6 +24,7 @@ import {
 } from '../data/mockData.ts';
 import {
   INVESTOR_PASSWORD_ERROR,
+  INVESTOR_PASSWORD_HINT,
   sanitizeSafeNavigationUrl,
   validatePersonData,
   validateStrictEmail,
@@ -363,7 +365,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
         cache: 'no-store'
       })
         .then(async (res) => {
-          const data = await res.json();
+          const data = await res.json().catch(() => ({}));
           if (!isMounted) return;
           if (res.ok && data.success && data.investor) {
             setActiveInvestor(data.investor);
@@ -372,6 +374,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
             replaceHistoryCleanAfterReset('bourse');
             onInvestorSessionChange?.({
               id: data.investor.id,
+              shortCode: data.investor.shortCode,
               name: data.investor.name,
               email: data.investor.email,
               phone: data.investor.phone,
@@ -419,13 +422,14 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
   const hasExistingSession = Boolean((isLoggedIn && activeInvestor) || currentProfile || isAdminAuthenticated);
 
   useEffect(() => {
-    if (hasExistingSession && authMode === 'register') {
+    const hasInvestorSession = Boolean(isLoggedIn && activeInvestor);
+    if (hasInvestorSession && authMode === 'register') {
       setAuthMode('login');
       setRegError(null);
       setRegDuplicateEmail(false);
     }
     if (
-      hasExistingSession &&
+      hasInvestorSession &&
       (authMode === 'forgot_password' ||
         forgotStep !== 'email' ||
         forgotOtp !== '' ||
@@ -435,7 +439,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
       clearTemporaryResetFlowState();
       replaceHistoryCleanAfterReset('profil');
     }
-  }, [hasExistingSession, authMode, forgotStep, forgotOtp, forgotResetToken, forgotEmail]);
+  }, [isLoggedIn, activeInvestor, authMode, forgotStep, forgotOtp, forgotResetToken, forgotEmail]);
 
   useEffect(() => {
     if (authLoading) return;
@@ -588,13 +592,13 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
   // Handle Investor Registration
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (hasExistingSession) {
-      setAuthMode('login');
-      onGoTab(isAdminAuthenticated ? 'admin' : currentProfile ? 'profil' : 'accueil');
+    if (isLoggedIn && activeInvestor) {
+      setRegError('Vous êtes déjà connecté(e) à votre compte investisseur.');
       return;
     }
     setRegError(null);
     setRegPasswordError(null);
+    setRegDuplicateEmail(false);
 
     const validation = validatePersonData({
       lastName: regLastName,
@@ -649,19 +653,21 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
         })
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
 
-      if (!res.ok || !data.success) {
+      if (!res.ok || !data.success || !data.investor) {
         if (res.status === 403 && data.alreadyAuthenticated) {
-          setAuthMode('login');
-          onGoTab(currentProfile ? 'profil' : isAdminAuthenticated ? 'admin' : 'profil');
+          setRegError(
+            data.error ||
+              'Une session est déjà active dans ce navigateur. Déconnectez-vous avant de créer un nouveau compte.'
+          );
           return;
         }
         if (res.status === 409 || data.duplicateEmail) {
           setRegDuplicateEmail(true);
           setRegError(data.error || 'Un compte existe déjà avec cette adresse e-mail. Veuillez vous connecter.');
         } else {
-          setRegError(data.error || 'La création du compte a échoué.');
+          setRegError(data.error || 'La création du compte a échoué. Vérifiez vos informations et réessayez.');
         }
         return;
       }
@@ -680,6 +686,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
       setAuthMode('login');
       onInvestorSessionChange?.({
         id: investor.id,
+        shortCode: investor.shortCode,
         name: investor.name,
         email: investor.email,
         phone: investor.phone,
@@ -771,6 +778,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
       setLoginPasswordError(null);
       onInvestorSessionChange?.({
         id: data.investor.id,
+        shortCode: data.investor.shortCode,
         name: data.investor.name,
         email: data.investor.email,
         phone: data.investor.phone,
@@ -956,6 +964,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
         setIsLoggedIn(true);
         onInvestorSessionChange?.({
           id: data.investor.id,
+          shortCode: data.investor.shortCode,
           name: data.investor.name,
           email: data.investor.email,
           phone: data.investor.phone,
@@ -1551,7 +1560,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
 
             <div className="p-6 sm:p-8 space-y-5">
               {authMode === 'register' ? (
-                <form onSubmit={handleRegister} className="space-y-4">
+                <form onSubmit={handleRegister} noValidate className="space-y-4">
                   <div>
                     <h2 className="text-[24px] sm:text-[26px] font-bold tracking-tight text-slate-900 leading-tight">
                       Rejoignez l&apos;espace Investisseurs
@@ -1669,7 +1678,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                     autoComplete="new-password"
                     error={regPasswordError}
                     showHint={true}
-                    hintText="Au moins 8 caractères, avec des chiffres et des lettres."
+                    hintText={INVESTOR_PASSWORD_HINT}
                   />
 
                   <InvestorPasswordInput
@@ -1717,9 +1726,13 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                   <button
                     type="submit"
                     disabled={regLoading}
-                    className="w-full h-[46px] px-4 rounded-lg btn-gold-prestige font-semibold text-[14px] shadow-xs cursor-pointer flex items-center justify-center gap-2 active:scale-[0.99]"
+                    className="w-full h-[46px] px-4 rounded-lg btn-gold-prestige font-semibold text-[14px] shadow-xs cursor-pointer flex items-center justify-center gap-2 active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed"
                   >
-                    <UserPlus className="w-[17px] h-[17px] shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                    {regLoading ? (
+                      <Loader2 className="w-[17px] h-[17px] shrink-0 animate-spin" strokeWidth={2} aria-hidden="true" />
+                    ) : (
+                      <UserPlus className="w-[17px] h-[17px] shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                    )}
                     <span>{regLoading ? 'Création du compte...' : 'Créer mon compte'}</span>
                   </button>
 
@@ -1803,9 +1816,13 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                         <button
                           type="submit"
                           disabled={forgotLoading}
-                          className="flex-1 h-[46px] px-4 rounded-lg btn-gold-prestige font-semibold text-[14px] shadow-xs cursor-pointer flex items-center justify-center gap-2 active:scale-[0.99]"
+                          className="flex-1 h-[46px] px-4 rounded-lg btn-gold-prestige font-semibold text-[14px] shadow-xs cursor-pointer flex items-center justify-center gap-2 active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed"
                         >
-                          <Send className="w-[16px] h-[16px] shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                          {forgotLoading ? (
+                            <Loader2 className="w-[16px] h-[16px] shrink-0 animate-spin" strokeWidth={2} aria-hidden="true" />
+                          ) : (
+                            <Send className="w-[16px] h-[16px] shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                          )}
                           <span>{forgotLoading ? 'Envoi en cours...' : 'Envoyer le code'}</span>
                         </button>
                       </div>
@@ -1886,9 +1903,13 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                       <button
                         type="submit"
                         disabled={forgotLoading || forgotOtp.length !== 6}
-                        className="w-full h-[46px] px-4 rounded-lg btn-gold-prestige font-semibold text-[14px] shadow-xs cursor-pointer flex items-center justify-center gap-2 active:scale-[0.99]"
+                        className="w-full h-[46px] px-4 rounded-lg btn-gold-prestige font-semibold text-[14px] shadow-xs cursor-pointer flex items-center justify-center gap-2 active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed"
                       >
-                        <ShieldCheck className="w-[17px] h-[17px] shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                        {forgotLoading ? (
+                          <Loader2 className="w-[17px] h-[17px] shrink-0 animate-spin" strokeWidth={2} aria-hidden="true" />
+                        ) : (
+                          <ShieldCheck className="w-[17px] h-[17px] shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                        )}
                         <span>{forgotLoading ? 'Vérification...' : 'Vérifier le code'}</span>
                       </button>
                     </form>
@@ -1955,9 +1976,13 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                         <button
                           type="submit"
                           disabled={forgotLoading}
-                          className="flex-1 h-[46px] px-4 rounded-lg btn-gold-prestige font-semibold text-[14px] shadow-xs cursor-pointer flex items-center justify-center gap-2 active:scale-[0.99]"
+                          className="flex-1 h-[46px] px-4 rounded-lg btn-gold-prestige font-semibold text-[14px] shadow-xs cursor-pointer flex items-center justify-center gap-2 active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed"
                         >
-                          <KeyRound className="w-[17px] h-[17px] shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                          {forgotLoading ? (
+                            <Loader2 className="w-[17px] h-[17px] shrink-0 animate-spin" strokeWidth={2} aria-hidden="true" />
+                          ) : (
+                            <KeyRound className="w-[17px] h-[17px] shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                          )}
                           <span>{forgotLoading ? 'Enregistrement...' : 'Enregistrer'}</span>
                         </button>
                       </div>
@@ -1965,7 +1990,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                   )}
                 </div>
               ) : (
-                <form onSubmit={handleLogin} className="space-y-4">
+                <form onSubmit={handleLogin} noValidate className="space-y-4">
                   <div>
                     <h2 className="text-[26px] font-bold tracking-tight text-slate-900 leading-tight">
                       Bonjour !
@@ -2015,17 +2040,15 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                     showHint={false}
                   />
 
-                  {canShowForgotPassword && (
-                    <div className="flex justify-end -mt-1">
-                      <button
-                        type="button"
-                        onClick={openForgotPasswordFlow}
-                        className="text-[13px] font-medium text-[#9a720e] hover:text-[#785706] hover:underline cursor-pointer active:scale-100 focus-visible:outline-[#b8860b]"
-                      >
-                        Mot de passe oublié ?
-                      </button>
-                    </div>
-                  )}
+                  <div className="flex justify-end -mt-1">
+                    <button
+                      type="button"
+                      onClick={openForgotPasswordFlow}
+                      className="text-[13px] font-medium text-[#9a720e] hover:text-[#785706] hover:underline cursor-pointer active:scale-100 focus-visible:outline-[#b8860b]"
+                    >
+                      Mot de passe oublié ?
+                    </button>
+                  </div>
 
                   {loginError && (
                     <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium flex items-start gap-2">
@@ -2037,9 +2060,13 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                   <button
                     type="submit"
                     disabled={loginLoading}
-                    className="w-full h-[46px] px-4 rounded-lg btn-gold-prestige font-semibold text-[14px] shadow-xs cursor-pointer flex items-center justify-center gap-2 active:scale-[0.99]"
+                    className="w-full h-[46px] px-4 rounded-lg btn-gold-prestige font-semibold text-[14px] shadow-xs cursor-pointer flex items-center justify-center gap-2 active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed"
                   >
-                    <LogIn className="w-[17px] h-[17px] shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                    {loginLoading ? (
+                      <Loader2 className="w-[17px] h-[17px] shrink-0 animate-spin" strokeWidth={2} aria-hidden="true" />
+                    ) : (
+                      <LogIn className="w-[17px] h-[17px] shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                    )}
                     <span>{loginLoading ? 'Connexion...' : 'Se connecter'}</span>
                   </button>
 

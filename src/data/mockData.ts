@@ -580,6 +580,7 @@ export interface EmailNotification {
 
 export interface InvestorProfile {
   id: string;
+  shortCode?: string;
   name: string;
   email: string;
   phone: string;

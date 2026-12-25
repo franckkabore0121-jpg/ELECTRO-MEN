@@ -2132,14 +2132,7 @@ function investorConflictMessage(error: unknown): string | null {
 const recentInvestorRegisterKeys = new Map<string, { investorId: string; expiresAt: number }>();
 
 app.post('/api/investor/register', otpRegisterRateLimiter, async (req: Request, res: Response) => {
-  const config = await loadConfig();
-  if (config.isInvestmentsOpen === false) {
-    return res.status(403).json({
-      success: false,
-      investmentsClosed: true,
-      error: 'Les investissements sont actuellement fermés par l’administrateur.'
-    });
-  }
+  await loadConfig();
 
   const rawIdempotencyKey = req.get('X-Idempotency-Key') ?? req.body?.idempotencyKey;
   let idempotencyKey: string | undefined;

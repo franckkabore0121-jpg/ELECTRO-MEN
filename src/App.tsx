@@ -9,7 +9,7 @@ import type {
   BoutiqueSector,
   ShareAllocation
 } from './components/ScreenBourseIR.tsx';
-import { ScreenProfil } from './components/ScreenProfil.tsx';
+import { formatInvestorShortCode } from './utils/investorCode.ts';
 import type { AdminRole, AuditAction } from './components/AdminPage.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { AdminPermission, resolveAdminPermissions } from './data/adminPermissions.ts';
@@ -5813,12 +5813,12 @@ export default function App() {
           />
         )}
 
-        {/* PAGE 3 : BOURSE IR & ACTIONNARIAT (ESPACE INVESTISSEURS) */}
-        {currentTab === 'bourse' && (areInvestmentsAvailable || openedViaInvestmentUrlRef.current) && (
+        {/* PAGE 3 & 4 : ESPACE INVESTISSEUR UNIFIÉ (BOURSE & PROFIL -> InvestorSignatureSpace) */}
+        {(currentTab === 'bourse' || currentTab === 'profil') && (
           <ScreenBourseIR
             currentProfile={currentProfile}
             isAdminAuthenticated={Boolean(currentAdminRole)}
-            allowUnauthenticatedOnRoute={openedViaInvestmentUrlRef.current}
+            allowUnauthenticatedOnRoute={true}
             initialSectionRequest={bourseSectionTrigger}
             onInvestorSessionChange={setCurrentProfile}
             onOpenPdfContract={handleOpenPdfContract}
@@ -5843,66 +5843,6 @@ export default function App() {
             )}
           />
         )}
-
-        {/* PAGE 4 : PROFIL PERSONNEL ET CONFIDENTIEL */}
-        {currentTab === 'profil' && (() => {
-          const safeRegisteredInvestors = Array.isArray(registeredInvestors) ? registeredInvestors : [];
-          const matchedAdminInvestor = currentProfile
-            ? safeRegisteredInvestors.find(
-                (inv) =>
-                  inv.id === currentProfile.id ||
-                  (inv.email || '').trim().toLowerCase() === (currentProfile.email || '').trim().toLowerCase()
-              )
-            : undefined;
-          const resolvedTotalInvested =
-            investorPortfolio?.totalInvested ?? matchedAdminInvestor?.totalInvested ?? 0;
-          const resolvedAllocations =
-            Array.isArray(investorPortfolio?.shareAllocations)
-              ? investorPortfolio.shareAllocations
-              : Array.isArray(matchedAdminInvestor?.shareAllocations)
-              ? matchedAdminInvestor.shareAllocations
-              : [];
-          const safeBaseWallet = currentWallet || { balance: 0, sharesCount: 0, dividendsEarned: 0 };
-          const resolvedWallet = {
-            ...safeBaseWallet,
-            sharesCount:
-              investorPortfolio?.sharesCount ??
-              matchedAdminInvestor?.sharesCount ??
-              safeBaseWallet.sharesCount,
-            dividendsEarned:
-              investorPortfolio?.dividendsEarned ??
-              matchedAdminInvestor?.dividendsEarned ??
-              safeBaseWallet.dividendsEarned
-          };
-          return (
-            <ScreenProfil
-              currentProfile={currentProfile}
-              onUpdateProfile={handleUpdateProfile}
-              wallet={resolvedWallet}
-              totalInvested={resolvedTotalInvested}
-              shareAllocations={resolvedAllocations}
-              projects={Array.isArray(projects) ? projects : []}
-              profitDistributions={Array.isArray(profitDistributions) ? profitDistributions : []}
-              onOpenWallet={(action = 'depot') => {
-                setWalletDefaultAction(action);
-                setIsWalletOpen(true);
-              }}
-              onOpenCertificate={() => setIsCertOpen(true)}
-              onOpenVideo={() => setIsVideoOpen(true)}
-              onGoTab={(tab) => setCurrentTab(tab)}
-              investmentsOpen={areInvestmentsAvailable}
-              onStartInvesting={() => {
-                setBourseSectionTrigger({ section: 'operations', nonce: Date.now() });
-                setCurrentTab('bourse');
-              }}
-              onOpenCreateAccount={!isSessionAuthenticated ? () => setIsCreateAccountOpen(true) : undefined}
-              onLogout={() => {
-                setCurrentProfile(null);
-                setCurrentTab(areInvestmentsAvailable ? 'bourse' : 'accueil');
-              }}
-            />
-          );
-        })()}
 
         {/* PAGE ADMINISTRATEUR DANS UN FICHIER DISTINCT : ADMINPAGE */}
         {currentTab === 'admin' && currentAdminRole && (
@@ -6210,6 +6150,11 @@ export default function App() {
         investorPhone={currentProfile?.phone || ''}
         investorEmail={currentProfile?.email || ''}
         investorId={currentProfile?.id || ''}
+        investorShortCode={
+          currentProfile?.id
+            ? formatInvestorShortCode(currentProfile.id, currentProfile.shortCode)
+            : undefined
+        }
       />
 
       {/* Share Subscription Password Verification & Payment Modal */}
