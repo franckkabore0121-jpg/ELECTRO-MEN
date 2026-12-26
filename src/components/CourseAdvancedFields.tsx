@@ -25,6 +25,7 @@ interface CourseAdvancedFieldsProps {
   onChangeModules: (list: CourseModule[]) => void;
   cta: AcademyButtonConfig;
   onChangeCta: (next: AcademyButtonConfig) => void;
+  section?: 'all' | 'details' | 'modules' | 'cta';
 }
 
 const CTA_ACTIONS: Array<{ id: AcademyActionType; label: string }> = [
@@ -53,7 +54,8 @@ export const CourseAdvancedFields: React.FC<CourseAdvancedFieldsProps> = ({
   modules,
   onChangeModules,
   cta,
-  onChangeCta
+  onChangeCta,
+  section = 'all'
 }) => {
   const [newPrereq, setNewPrereq] = useState('');
   const [newDeliverable, setNewDeliverable] = useState('');
@@ -99,16 +101,24 @@ export const CourseAdvancedFields: React.FC<CourseAdvancedFieldsProps> = ({
     onChangeModules(next);
   };
 
+  const showDetails = section === 'all' || section === 'details';
+  const showModules = section === 'all' || section === 'modules';
+  const showCta = section === 'all' || section === 'cta';
+
   return (
-    <div className="space-y-4 rounded-xl bg-[#FFFDF7] border border-[#E6DEC8] p-3.5 sm:p-4 text-xs">
-      <div className="flex items-center gap-2 border-b border-[#EFE7D0] pb-2">
-        <span className="material-symbols-outlined text-base text-[#9A6F07]">menu_book</span>
-        <span className="font-bold text-[#2C1C00]">
-          Contenu pédagogique, visibilité &amp; bouton d’action
-        </span>
-      </div>
+    <div className="space-y-3 rounded-xl bg-[#FFFDF7] border border-[#E6DEC8] p-3.5 text-xs">
+      {section === 'all' && (
+        <div className="flex items-center gap-2 border-b border-[#EFE7D0] pb-2">
+          <span className="material-symbols-outlined text-base text-[#9A6F07]">menu_book</span>
+          <span className="font-bold text-[#2C1C00]">
+            Contenu pédagogique, visibilité &amp; bouton d’action
+          </span>
+        </div>
+      )}
 
       {/* Résumé court, Niveau, Devise, Ordre, Activation */}
+      {showDetails && (
+        <>
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
         <div className="sm:col-span-2">
           <label className="text-[11px] font-bold text-[#3B2600] block mb-1">
@@ -259,8 +269,11 @@ export const CourseAdvancedFields: React.FC<CourseAdvancedFieldsProps> = ({
           )}
         </div>
       </div>
+        </>
+      )}
 
       {/* Programme / Modules */}
+      {showModules && (
       <div className="space-y-2.5 p-3 rounded-xl bg-white border border-[#E6DEC8]">
         <div className="flex items-center justify-between">
           <label className="text-[11px] font-bold text-[#3B2600]">
@@ -381,8 +394,10 @@ export const CourseAdvancedFields: React.FC<CourseAdvancedFieldsProps> = ({
           </div>
         )}
       </div>
+      )}
 
       {/* Bouton d'action configurable de la formation */}
+      {showCta && (
       <div className="space-y-2.5 p-3 rounded-xl bg-white border border-[#E6DEC8]">
         <div className="flex items-center justify-between gap-2">
           <label className="text-[11px] font-bold text-[#3B2600]">
@@ -476,6 +491,7 @@ export const CourseAdvancedFields: React.FC<CourseAdvancedFieldsProps> = ({
           </div>
         )}
       </div>
+      )}
     </div>
   );
 };

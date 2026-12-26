@@ -1212,6 +1212,111 @@ describe('server security helpers', () => {
       else delete process.env.VERCEL;
     }
   });
+
+  it('prefers valid Admin Bearer token over stale cookie on /api/admin/courses, blocks unauthenticated writes with 401, and refreshes session on /api/auth/verify', async () => {
+    const prevDbUrl = process.env.DATABASE_URL;
+    const prevVercel = process.env.VERCEL;
+    delete process.env.DATABASE_URL;
+    delete process.env.VERCEL;
+
+    const http = await import('node:http');
+    const crypto = await import('node:crypto');
+    const serverModule = await import('../server.ts');
+    const app = serverModule.default;
+    const {
+      createUser,
+      createUserSession,
+      findAdminByRole
+    } = await import('./investorStore.ts');
+
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const address = server.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      await serverModule.ensureServerInitialized();
+      let principal = await findAdminByRole('admin_principal');
+      if (!principal) {
+        await createUser({
+          id: 'adm-principal-courses-auth',
+          email: 'principal-courses@electromen.test',
+          phone: '+22656283530',
+          role: 'admin_principal',
+          name: 'Principal Courses'
+        });
+        principal = await findAdminByRole('admin_principal');
+      }
+      const freshToken = 'tok-admin-courses-fresh';
+      await createUserSession(
+        crypto.createHash('sha256').update(freshToken).digest('hex'),
+        principal!.id,
+        new Date(Date.now() + 60_000)
+      );
+
+      // 1. Unauthenticated / invalid creds MUST remain strictly 401
+      const unauthRes = await fetch(`${baseUrl}/api/admin/courses`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: 'electromen_admin_session=stale-invalid-cookie',
+          Authorization: 'Bearer invalid-bearer-token',
+          Origin: baseUrl,
+          'X-Forwarded-For': '198.51.100.80'
+        },
+        body: JSON.stringify({ title: 'Unauthorized Course', domain: 'informatique' })
+      });
+      expect(unauthRes.status).toBe(401);
+
+      // 2. Valid Bearer token succeeds even alongside a stale cookie
+      const createRes = await fetch(`${baseUrl}/api/admin/courses`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: 'electromen_admin_session=stale-invalid-cookie',
+          Authorization: `Bearer ${freshToken}`,
+          Origin: baseUrl,
+          'X-Forwarded-For': '198.51.100.81'
+        },
+        body: JSON.stringify({
+          title: 'Automatisme Industriel Test',
+          domain: 'electrotechnique',
+          category: 'Automates',
+          price: 25000,
+          isFree: false,
+          status: 'published'
+        })
+      });
+      const createJson = (await createRes.json()) as { success?: boolean; course?: { id?: string }; error?: string };
+      expect(createRes.status, createJson.error).toBe(200);
+      expect(createJson.success).toBe(true);
+      expect(createJson.course?.id).toBeTruthy();
+
+      // 3. /api/auth/verify with valid Bearer token refreshes the HttpOnly cookie
+      const verifyRes = await fetch(`${baseUrl}/api/auth/verify`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: 'electromen_admin_session=stale-invalid-cookie',
+          Authorization: `Bearer ${freshToken}`,
+          Origin: baseUrl,
+          'X-Forwarded-For': '198.51.100.82'
+        },
+        body: JSON.stringify({})
+      });
+      expect(verifyRes.status).toBe(200);
+      const verifyJson = (await verifyRes.json()) as { valid?: boolean };
+      expect(verifyJson.valid).toBe(true);
+      const verifySetCookie = verifyRes.headers.get('set-cookie') || '';
+      expect(verifySetCookie).toContain(`electromen_admin_session=${freshToken}`);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      if (prevDbUrl !== undefined) process.env.DATABASE_URL = prevDbUrl;
+      if (prevVercel !== undefined) process.env.VERCEL = prevVercel;
+      else delete process.env.VERCEL;
+    }
+  });
 });
 
 

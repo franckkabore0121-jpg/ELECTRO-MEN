@@ -111,7 +111,9 @@ import {
   EmailDeliveryNotConfiguredError,
   flushPendingEmailNotifications,
   getEmailConfigurationStatus,
+  getLastEmailDeliveryDiagnostic,
   isEmailDeliveryConfigured,
+  resetLastEmailDeliveryDiagnostic,
   sendAccountWelcomeEmail,
   sendClientVerificationOtpEmail,
   sendEmailsInControlledBatches,
@@ -1180,6 +1182,139 @@ describe('HTTP admin action triggers for automatic investor Brevo emails', () =>
       if (prevBrevo !== undefined) process.env.BREVO_API_KEY = prevBrevo;
       else delete process.env.BREVO_API_KEY;
       if (prevDbUrl !== undefined) process.env.DATABASE_URL = prevDbUrl;
+    }
+  });
+
+  it('keeps visitor reset errors safe while exposing structured diagnostics to Admin only', async () => {
+    const prevBrevo = process.env.BREVO_API_KEY;
+    const prevSenderEmail = process.env.BREVO_SENDER_EMAIL;
+    const prevDbUrl = process.env.DATABASE_URL;
+    const prevFetch = globalThis.fetch;
+    delete process.env.DATABASE_URL;
+    delete process.env.BREVO_API_KEY;
+    delete process.env.BREVO_SENDER_EMAIL;
+    resetLastEmailDeliveryDiagnostic();
+
+    const invalidSenderStatus = getEmailConfigurationStatus({
+      BREVO_API_KEY: 'xkeysib-test-token',
+      BREVO_SENDER_EMAIL: 'not-an-email'
+    } as unknown as NodeJS.ProcessEnv);
+    expect(invalidSenderStatus.configured).toBe(false);
+    expect(invalidSenderStatus.code).toBe('EMAIL_SENDER_INVALID');
+    expect(invalidSenderStatus.missingFields).toEqual(['BREVO_SENDER_EMAIL']);
+
+    const validSenderStatus = getEmailConfigurationStatus({
+      BREVO_API_KEY: 'xkeysib-test-token',
+      BREVO_SENDER_EMAIL: 'no-reply@electromen.bf'
+    } as unknown as NodeJS.ProcessEnv);
+    expect(validSenderStatus.configured).toBe(true);
+    expect(validSenderStatus.senderEmail).toBe('no-reply@electromen.bf');
+    expect(validSenderStatus.senderSource).toBe('env');
+
+    await initializeUserStore({
+      legacyInvestorFile: 'data/__nonexistent_inv_diag__.json',
+      legacyClientFile: 'data/__nonexistent_cli_diag__.json',
+      legacyAdmins: () => []
+    });
+    const diagEmail = 'diag.investor@electromen.bf';
+    await createInvestor(buildTestInvestor('inv-diag-1', diagEmail, '+22670112233', 'approuve', 'StrongPass123!'));
+    const adminToken = 'diag-admin-raw-session-token';
+    const adminHash = crypto.createHash('sha256').update(adminToken).digest('hex');
+    await createUser({
+      id: 'adm-diag-1',
+      role: 'admin_principal',
+      email: 'admin.diag@electromen.bf',
+      phone: '+22670000000',
+      name: 'Admin Diag',
+      status: 'actif'
+    } as StoredUser);
+    await createUserSession(adminHash, 'adm-diag-1', new Date(Date.now() + 3600_000));
+
+    const server = await new Promise<import('node:http').Server>((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    const address = server.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      // 1) Missing BREVO_API_KEY returns safe 503 to visitor (does not leak env var name)
+      const unconfiguredRes = await prevFetch(`${baseUrl}/api/investor/password-reset/request`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: baseUrl,
+          'X-Forwarded-For': '198.51.100.88'
+        },
+        body: JSON.stringify({ email: diagEmail })
+      });
+      expect(unconfiguredRes.status).toBe(503);
+      const unconfiguredBody = (await unconfiguredRes.json()) as { code?: string; error?: string };
+      expect(unconfiguredBody.code).toBe('EMAIL_SERVICE_UNAVAILABLE');
+      expect(unconfiguredBody.error || '').not.toContain('BREVO_API_KEY');
+      expect(unconfiguredBody.error || '').not.toContain('xkeysib');
+
+      // 2) Unauthenticated /api/admin/email-status is rejected with 401
+      const unauthAdminRes = await prevFetch(`${baseUrl}/api/admin/email-status`, {
+        headers: { Origin: baseUrl, 'X-Forwarded-For': '198.51.100.88' }
+      });
+      expect(unauthAdminRes.status).toBe(401);
+
+      // 3) Authenticated Admin sees exact configuration error without secrets
+      const authAdminRes = await prevFetch(`${baseUrl}/api/admin/email-status`, {
+        headers: {
+          Origin: baseUrl,
+          Authorization: `Bearer ${adminToken}`,
+          'X-Forwarded-For': '198.51.100.88'
+        }
+      });
+      expect(authAdminRes.status).toBe(200);
+      const authAdminBody = (await authAdminRes.json()) as {
+        success: boolean;
+        emailStatus: { configured: boolean; code: string; missingFields: string[] };
+      };
+      expect(authAdminBody.success).toBe(true);
+      expect(authAdminBody.emailStatus.configured).toBe(false);
+      expect(authAdminBody.emailStatus.code).toBe('EMAIL_NOT_CONFIGURED');
+      expect(authAdminBody.emailStatus.missingFields).toEqual(['BREVO_API_KEY']);
+
+      // 4) Brevo 401 auth failure records diagnostic and returns safe 502 to visitor
+      process.env.BREVO_API_KEY = 'xkeysib-bad-key';
+      globalThis.fetch = (async () =>
+        new Response(JSON.stringify({ code: 'unauthorized', message: 'Invalid api key xkeysib-bad-key' }), {
+          status: 401
+        })) as typeof fetch;
+
+      const failedSendRes = await prevFetch(`${baseUrl}/api/investor/password-reset/request`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: baseUrl,
+          'X-Forwarded-For': '198.51.100.89'
+        },
+        body: JSON.stringify({ email: diagEmail })
+      });
+      expect(failedSendRes.status).toBe(502);
+      const failedSendBody = (await failedSendRes.json()) as { code?: string; error?: string };
+      expect(failedSendBody.code).toBe('EMAIL_DELIVERY_FAILED');
+      expect(failedSendBody.error || '').not.toContain('xkeysib-bad-key');
+      expect(failedSendBody.error || '').not.toContain('unauthorized');
+
+      const lastDiag = getLastEmailDeliveryDiagnostic();
+      expect(lastDiag?.ok).toBe(false);
+      expect(lastDiag?.code).toBe('EMAIL_PROVIDER_AUTH_FAILED');
+      expect(lastDiag?.statusCode).toBe(401);
+      expect(lastDiag?.message).not.toContain('xkeysib-bad-key');
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      globalThis.fetch = prevFetch;
+      resetLastEmailDeliveryDiagnostic();
+      if (prevBrevo !== undefined) process.env.BREVO_API_KEY = prevBrevo;
+      else delete process.env.BREVO_API_KEY;
+      if (prevSenderEmail !== undefined) process.env.BREVO_SENDER_EMAIL = prevSenderEmail;
+      else delete process.env.BREVO_SENDER_EMAIL;
+      if (prevDbUrl !== undefined) process.env.DATABASE_URL = prevDbUrl;
+      else delete process.env.DATABASE_URL;
     }
   });
 });

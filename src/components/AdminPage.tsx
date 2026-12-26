@@ -691,6 +691,78 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [masterPasswordError, setMasterPasswordError] = useState<string | null>(null);
   const [isSavingMasterPassword, setIsSavingMasterPassword] = useState(false);
 
+  // Diagnostic serveur e-mail (Brevo HTTP v3 / OTP Mot de passe oublié)
+  const [emailDiagnostic, setEmailDiagnostic] = useState<{
+    configured: boolean;
+    incomplete: boolean;
+    provider: 'brevo' | null;
+    code: string;
+    missingFields: string[];
+    senderEmail: string;
+    senderName: string;
+    senderSource: 'env' | 'default';
+    errorMessage: string;
+    lastDelivery: {
+      ok: boolean;
+      context: string;
+      code?: string;
+      statusCode?: number;
+      message: string;
+      at: string;
+    } | null;
+  } | null>(null);
+  const [emailDiagLoading, setEmailDiagLoading] = useState(false);
+  const [emailDiagError, setEmailDiagError] = useState<string | null>(null);
+
+  const loadEmailDiagnostic = async () => {
+    setEmailDiagLoading(true);
+    setEmailDiagError(null);
+    try {
+      const data = await adminApiFetch<{
+        success?: boolean;
+        error?: string;
+        emailStatus?: {
+          configured: boolean;
+          incomplete: boolean;
+          provider: 'brevo' | null;
+          code: string;
+          missingFields: string[];
+          senderEmail: string;
+          senderName: string;
+          senderSource: 'env' | 'default';
+          errorMessage: string;
+          lastDelivery: {
+            ok: boolean;
+            context: string;
+            code?: string;
+            statusCode?: number;
+            message: string;
+            at: string;
+          } | null;
+        };
+      }>(withNoCacheParam('/api/admin/email-status'));
+      if (!data?.success || !data?.emailStatus) {
+        setEmailDiagError(data?.error || 'Impossible de vérifier l’état du service e-mail.');
+        return;
+      }
+      setEmailDiagnostic(data.emailStatus);
+    } catch (err) {
+      setEmailDiagError(
+        err instanceof AdminApiError
+          ? err.message
+          : 'Impossible de contacter le diagnostic e-mail du serveur.'
+      );
+    } finally {
+      setEmailDiagLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'roles' && isPrincipal) {
+      void loadEmailDiagnostic();
+    }
+  }, [activeTab, isPrincipal]);
+
   // Official Domain Base URL edit state
   const [siteBaseUrlInput, setSiteBaseUrlInput] = useState(siteBaseUrl);
   const [seoMessage, setSeoMessage] = useState<string | null>(null);
@@ -849,6 +921,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   // Course add/edit form state & enrollment management state
   const [isAddCourseOpen, setIsAddCourseOpen] = useState(false);
   const [editingCourseId, setEditingCourseId] = useState<string | null>(null);
+  const [academySectionTab, setAcademySectionTab] = useState<'courses' | 'enrollments' | 'hero'>('courses');
+  const [courseFormTab, setCourseFormTab] = useState<'general' | 'modules' | 'cta' | 'publish'>('general');
   const [newCourseTitle, setNewCourseTitle] = useState('');
   const [newCourseDomain, setNewCourseDomain] = useState<'electronique' | 'electrotechnique' | 'informatique'>('informatique');
   const [newCourseCategory, setNewCourseCategory] = useState('');
@@ -3488,6 +3562,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     setCoursePublishMobile(destinations.mobile);
     setCoursePublishWebsite(destinations.website);
     setCourseTargetError(null);
+    setAcademySectionTab('courses');
+    setCourseFormTab('general');
     setIsAddCourseOpen(true);
   };
 
@@ -6056,36 +6132,82 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           TAB: GESTION DES FORMATIONS & VALIDATION DES INSCRIPTIONS
           ========================================================================= */}
       {activeTab === 'academy' && (
-        <div className="space-y-5 animate-fadeIn">
-          <div className="bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base sm:text-lg font-bold text-[#2C1C00] tracking-tight">
-                Académie &amp; Formations
-              </h2>
-              <p className="text-xs text-[#6B5A34] mt-0.5">
-                Hero, 3 domaines &amp; catégories, formations, boutons d’action, message état vide et validation des inscriptions — synchronisés sur web &amp; mobile.
-              </p>
+        <div className="space-y-3 animate-fadeIn">
+          {/* Compact Sticky Action Bar & Academy Sub-tabs */}
+          <div className="sticky top-0 z-20 bg-white/95 backdrop-blur-sm rounded-2xl border border-[#E6DEC8] shadow-xs px-3.5 py-2.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="text-sm sm:text-base font-bold text-[#2C1C00] tracking-tight leading-tight">
+                  Académie &amp; Formations
+                </h2>
+                <p className="text-[11px] text-[#6B5A34] truncate">
+                  3 domaines, formations, modules, bouton d’action et animation Hero.
+                </p>
+              </div>
+              {hasPerm('manage_courses') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isAddCourseOpen) {
+                      setIsAddCourseOpen(false);
+                      resetCourseForm();
+                    } else {
+                      resetCourseForm();
+                      setAcademySectionTab('courses');
+                      setCourseFormTab('general');
+                      setIsAddCourseOpen(true);
+                    }
+                  }}
+                  className="py-1.5 px-3 rounded-lg admin-gold-cta text-[#3B2600] font-semibold text-[11px] flex items-center gap-1 cursor-pointer shadow-2xs whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <span className="material-symbols-outlined text-[15px]">
+                    {isAddCourseOpen ? 'close' : 'add'}
+                  </span>
+                  <span>{isAddCourseOpen ? 'Fermer' : 'Nouvelle Formation'}</span>
+                </button>
+              )}
             </div>
-            {hasPerm('manage_courses') && (
+
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar border-t border-[#F0E8D2] pt-2">
               <button
                 type="button"
-                onClick={() => {
-                  if (isAddCourseOpen) {
-                    setIsAddCourseOpen(false);
-                    resetCourseForm();
-                  } else {
-                    resetCourseForm();
-                    setIsAddCourseOpen(true);
-                  }
-                }}
-                className="py-2 px-3.5 rounded-xl admin-gold-cta text-[#3B2600] font-semibold text-xs flex items-center gap-1.5 cursor-pointer shadow-2xs whitespace-nowrap shrink-0 transition-colors"
+                onClick={() => setAcademySectionTab('courses')}
+                className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 border transition-colors cursor-pointer flex items-center gap-1.5 ${
+                  academySectionTab === 'courses'
+                    ? 'bg-[#FBF7EC] text-[#7A5403] border-[#D4AF37]'
+                    : 'bg-white text-slate-600 hover:bg-slate-50 border-slate-200'
+                }`}
               >
-                <span className="material-symbols-outlined text-sm">
-                  {isAddCourseOpen ? 'close' : 'add'}
-                </span>
-                <span>{isAddCourseOpen ? 'Fermer' : 'Nouvelle Formation'}</span>
+                <span className="material-symbols-outlined text-[14px]">school</span>
+                <span className="tabular-nums">Formations ({courses.length})</span>
               </button>
-            )}
+              <button
+                type="button"
+                onClick={() => setAcademySectionTab('enrollments')}
+                className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 border transition-colors cursor-pointer flex items-center gap-1.5 ${
+                  academySectionTab === 'enrollments'
+                    ? 'bg-[#FBF7EC] text-[#7A5403] border-[#D4AF37]'
+                    : 'bg-white text-slate-600 hover:bg-slate-50 border-slate-200'
+                }`}
+              >
+                <span className="material-symbols-outlined text-[14px]">fact_check</span>
+                <span className="tabular-nums">Inscriptions ({courseEnrollments.length})</span>
+              </button>
+              {onSaveAcademyConfig && (
+                <button
+                  type="button"
+                  onClick={() => setAcademySectionTab('hero')}
+                  className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 border transition-colors cursor-pointer flex items-center gap-1.5 ${
+                    academySectionTab === 'hero'
+                      ? 'bg-[#FBF7EC] text-[#7A5403] border-[#D4AF37]'
+                      : 'bg-white text-slate-600 hover:bg-slate-50 border-slate-200'
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-[14px]">auto_awesome</span>
+                  <span>Animation Hero &amp; Config</span>
+                </button>
+              )}
+            </div>
           </div>
 
           {academyActionFeedback && (
@@ -6114,7 +6236,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             </div>
           )}
 
-          {onSaveAcademyConfig && (
+          {academySectionTab === 'hero' && onSaveAcademyConfig && (
             <AcademyHeroAdminPanel
               academyConfig={academyConfig}
               canManage={hasPerm('manage_courses')}
@@ -6132,7 +6254,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           )}
 
           {/* Barre de recherche & filtres domaine formations */}
-          <div className="bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs p-3.5 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+          {academySectionTab === 'courses' && (
+          <div className="bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs p-3 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2.5">
             <div className="relative flex-1 min-w-0">
               <span className="material-symbols-outlined pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-base text-slate-400">
                 search
@@ -6184,20 +6307,65 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               })}
             </div>
           </div>
+          )}
 
           {/* Formulaire Création / Édition Formation */}
-          {hasPerm('manage_courses') && isAddCourseOpen && (
+          {academySectionTab === 'courses' && hasPerm('manage_courses') && isAddCourseOpen && (
             <form
               onSubmit={handleSaveCourse}
-              className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E5D29A] space-y-4 text-xs text-slate-800 shadow-xs"
+              className="rounded-2xl bg-white border border-[#E5D29A] text-xs text-slate-800 shadow-xs overflow-hidden"
             >
-              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2 border-b border-slate-100 pb-2.5">
-                <span className="w-7 h-7 rounded-lg bg-[#FBF7EC] border border-[#E5D29A] text-[#8A6304] flex items-center justify-center">
-                  <span className="material-symbols-outlined text-base">school</span>
-                </span>
-                <span>{editingCourseId ? 'Modifier la Formation' : 'Nouvelle Formation'}</span>
-              </h3>
+              <div className="px-4 py-3 bg-[#FFFEFA] border-b border-[#EFE6C9] space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                    <span className="w-7 h-7 rounded-lg bg-[#FBF7EC] border border-[#E5D29A] text-[#8A6304] flex items-center justify-center">
+                      <span className="material-symbols-outlined text-base">school</span>
+                    </span>
+                    <span>{editingCourseId ? 'Modifier la Formation' : 'Nouvelle Formation'}</span>
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsAddCourseOpen(false);
+                      resetCourseForm();
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 text-[11px] font-semibold cursor-pointer"
+                  >
+                    Fermer
+                  </button>
+                </div>
 
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                  {(
+                    [
+                      { id: 'general', label: 'Général & Médias', icon: 'tune' },
+                      { id: 'modules', label: `Modules & Contenu (${newCourseModules.length})`, icon: 'menu_book' },
+                      { id: 'cta', label: 'Bouton d’action & Accès', icon: 'touch_app' },
+                      { id: 'publish', label: 'Destination de publication', icon: 'publish' }
+                    ] as const
+                  ).map((tab) => {
+                    const active = courseFormTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setCourseFormTab(tab.id)}
+                        className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 border transition-colors cursor-pointer flex items-center gap-1.5 ${
+                          active
+                            ? 'bg-white text-[#7A5403] border-[#D4AF37] shadow-2xs'
+                            : 'bg-transparent text-slate-600 hover:bg-white/70 border-transparent'
+                        }`}
+                      >
+                        <span className="material-symbols-outlined text-[14px]">{tab.icon}</span>
+                        <span>{tab.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="p-4 space-y-3.5">
+              <div className={courseFormTab === 'general' ? 'space-y-3.5' : 'hidden'}>
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div>
                   <label className="text-[11px] text-slate-700 font-bold block mb-1">Domaine *</label>
@@ -6485,7 +6653,71 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   })()}
                 </div>
 
-                <div className="md:col-span-12 space-y-1">
+                <div className="md:col-span-12 hidden">
+                </div>
+              </div>
+
+              <div>
+                <label className="text-[11px] text-slate-700 font-bold block mb-1">Description complète (optionnel)</label>
+                <textarea
+                  rows={2}
+                  value={newCourseDesc}
+                  onChange={(e) => setNewCourseDesc(e.target.value)}
+                  placeholder="Présentation détaillée de la formation..."
+                  className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-[#B8860B]"
+                />
+              </div>
+              </div>
+
+              {/* Onglet 2 : Modules & Contenu */}
+              <div className={courseFormTab === 'modules' ? 'space-y-3' : 'hidden'}>
+                <CourseAdvancedFields
+                  section="details"
+                  summary={newCourseSummary}
+                  onChangeSummary={setNewCourseSummary}
+                  currency={newCourseCurrency}
+                  onChangeCurrency={setNewCourseCurrency}
+                  level={newCourseLevel}
+                  onChangeLevel={setNewCourseLevel}
+                  displayOrder={newCourseDisplayOrder}
+                  onChangeDisplayOrder={setNewCourseDisplayOrder}
+                  isActive={newCourseIsActive}
+                  onChangeIsActive={setNewCourseIsActive}
+                  prerequisites={newCoursePrerequisites}
+                  onChangePrerequisites={setNewCoursePrerequisites}
+                  deliverables={newCourseDeliverables}
+                  onChangeDeliverables={setNewCourseDeliverables}
+                  modules={newCourseModules}
+                  onChangeModules={setNewCourseModules}
+                  cta={newCourseCta}
+                  onChangeCta={setNewCourseCta}
+                />
+                <CourseAdvancedFields
+                  section="modules"
+                  summary={newCourseSummary}
+                  onChangeSummary={setNewCourseSummary}
+                  currency={newCourseCurrency}
+                  onChangeCurrency={setNewCourseCurrency}
+                  level={newCourseLevel}
+                  onChangeLevel={setNewCourseLevel}
+                  displayOrder={newCourseDisplayOrder}
+                  onChangeDisplayOrder={setNewCourseDisplayOrder}
+                  isActive={newCourseIsActive}
+                  onChangeIsActive={setNewCourseIsActive}
+                  prerequisites={newCoursePrerequisites}
+                  onChangePrerequisites={setNewCoursePrerequisites}
+                  deliverables={newCourseDeliverables}
+                  onChangeDeliverables={setNewCourseDeliverables}
+                  modules={newCourseModules}
+                  onChangeModules={setNewCourseModules}
+                  cta={newCourseCta}
+                  onChangeCta={setNewCourseCta}
+                />
+              </div>
+
+              {/* Onglet 3 : Bouton d'action & Accès final */}
+              <div className={courseFormTab === 'cta' ? 'space-y-3' : 'hidden'}>
+                <div className="p-3 rounded-xl bg-white border border-[#E6DEC8] space-y-1">
                   <label className="text-[11px] text-slate-800 font-bold block">
                     Lien d’accès final de la formation (débloqué uniquement après paiement validé)
                   </label>
@@ -6500,40 +6732,31 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     Ce lien reste masqué publiquement et ne s’affiche pour l’apprenant qu’après confirmation de son paiement.
                   </p>
                 </div>
-              </div>
-
-              <div>
-                <label className="text-[11px] text-slate-700 font-bold block mb-1">Description complète (optionnel)</label>
-                <textarea
-                  rows={2}
-                  value={newCourseDesc}
-                  onChange={(e) => setNewCourseDesc(e.target.value)}
-                  placeholder="Présentation détaillée de la formation..."
-                  className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 outline-none focus:border-[#B8860B]"
+                <CourseAdvancedFields
+                  section="cta"
+                  summary={newCourseSummary}
+                  onChangeSummary={setNewCourseSummary}
+                  currency={newCourseCurrency}
+                  onChangeCurrency={setNewCourseCurrency}
+                  level={newCourseLevel}
+                  onChangeLevel={setNewCourseLevel}
+                  displayOrder={newCourseDisplayOrder}
+                  onChangeDisplayOrder={setNewCourseDisplayOrder}
+                  isActive={newCourseIsActive}
+                  onChangeIsActive={setNewCourseIsActive}
+                  prerequisites={newCoursePrerequisites}
+                  onChangePrerequisites={setNewCoursePrerequisites}
+                  deliverables={newCourseDeliverables}
+                  onChangeDeliverables={setNewCourseDeliverables}
+                  modules={newCourseModules}
+                  onChangeModules={setNewCourseModules}
+                  cta={newCourseCta}
+                  onChangeCta={setNewCourseCta}
                 />
               </div>
 
-              <CourseAdvancedFields
-                summary={newCourseSummary}
-                onChangeSummary={setNewCourseSummary}
-                currency={newCourseCurrency}
-                onChangeCurrency={setNewCourseCurrency}
-                level={newCourseLevel}
-                onChangeLevel={setNewCourseLevel}
-                displayOrder={newCourseDisplayOrder}
-                onChangeDisplayOrder={setNewCourseDisplayOrder}
-                isActive={newCourseIsActive}
-                onChangeIsActive={setNewCourseIsActive}
-                prerequisites={newCoursePrerequisites}
-                onChangePrerequisites={setNewCoursePrerequisites}
-                deliverables={newCourseDeliverables}
-                onChangeDeliverables={setNewCourseDeliverables}
-                modules={newCourseModules}
-                onChangeModules={setNewCourseModules}
-                cta={newCourseCta}
-                onChangeCta={setNewCourseCta}
-              />
-
+              {/* Onglet 4 : Destination de publication & notification */}
+              <div className={courseFormTab === 'publish' ? 'space-y-3' : 'hidden'}>
               {renderDestinationSelector({
                 mobile: coursePublishMobile,
                 website: coursePublishWebsite,
@@ -6548,18 +6771,23 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 error: courseTargetError,
                 subtitle: 'Sélectionnez sur quelle(s) base(s) publier cette formation académique.'
               })}
+              <label className="inline-flex items-center gap-2 text-slate-800 font-semibold cursor-pointer px-1">
+                <input
+                  type="checkbox"
+                  checked={notifyCourseOnPublish}
+                  onChange={(e) => setNotifyCourseOnPublish(e.target.checked)}
+                  className="rounded text-[#8A6304] focus:ring-0"
+                />
+                <span>Notifier à la publication</span>
+              </label>
+              </div>
+              </div>
 
-              <div className="flex items-center justify-between pt-3 border-t border-slate-100">
-                <label className="flex items-center gap-2 text-slate-800 font-semibold cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={notifyCourseOnPublish}
-                    onChange={(e) => setNotifyCourseOnPublish(e.target.checked)}
-                    className="rounded text-[#8A6304] focus:ring-0"
-                  />
-                  <span>Notifier à la publication</span>
-                </label>
-
+              {/* Sticky Save Action Bar */}
+              <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-white/95 backdrop-blur-sm border-t border-[#E5D29A]">
+                <span className="text-[11px] text-slate-500">
+                  {editingCourseId ? 'Édition en cours — brouillon conservé en cas de reconnexion' : 'Nouveau brouillon de formation'}
+                </span>
                 <div className="flex gap-2">
                   <button
                     type="button"
@@ -6591,6 +6819,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           )}
 
           {/* Liste des Formations */}
+          {academySectionTab === 'courses' && (
           <div className="grid grid-cols-1 gap-4">
             {(['electronique', 'electrotechnique', 'informatique'] as const)
               .filter((domainKey) => courseDomainFilter === 'all' || courseDomainFilter === domainKey)
@@ -6892,10 +7121,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               );
             })}
           </div>
+          )}
 
           {/* =================================================================
               VALIDATION DES PAIEMENTS & INSCRIPTIONS FORMATIONS
               ================================================================= */}
+          {academySectionTab === 'enrollments' && (
           <div className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E6DEC8] shadow-2xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
               <div>
@@ -7074,6 +7305,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               );
             })()}
           </div>
+          )}
 
           {rejectingEnrollment && (
             <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#2C2410]/25 backdrop-blur-xs">
@@ -12869,6 +13101,90 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               </div>
             )}
           </div>
+
+          {/* Diagnostic du service e-mail (Mot de passe oublié / OTP) */}
+          {isPrincipal && (
+            <div className="p-4 rounded-2xl bg-white border border-[#E6DEC8] shadow-2xs space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-syne text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                  <span className="material-symbols-outlined text-[#8A6304] text-base">mark_email_read</span>
+                  <span>Service e-mail (Codes OTP &amp; Notifications)</span>
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => void loadEmailDiagnostic()}
+                  disabled={emailDiagLoading}
+                  className="px-3 py-1.5 rounded-lg border border-[#E5D29A] bg-[#FBF7EC] hover:bg-[#F5EED6] text-[#7A5403] text-xs font-semibold cursor-pointer disabled:opacity-60 transition-colors"
+                >
+                  {emailDiagLoading ? 'Vérification…' : 'Actualiser'}
+                </button>
+              </div>
+              {emailDiagError && (
+                <div role="alert" className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs font-medium">
+                  {emailDiagError}
+                </div>
+              )}
+              {emailDiagnostic && (
+                <div className="space-y-2 text-xs">
+                  <div
+                    className={`p-3 rounded-xl border ${
+                      emailDiagnostic.configured
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                        : 'bg-[#FBF7EC] border-[#D4AF37] text-[#6B4A02]'
+                    }`}
+                  >
+                    <p className="font-bold">
+                      {emailDiagnostic.configured
+                        ? 'Envoi e-mail actif via API Brevo v3'
+                        : `Configuration e-mail requise (${emailDiagnostic.code})`}
+                    </p>
+                    {!emailDiagnostic.configured && emailDiagnostic.errorMessage && (
+                      <p className="mt-1 leading-relaxed">{emailDiagnostic.errorMessage}</p>
+                    )}
+                    {emailDiagnostic.missingFields.length > 0 && (
+                      <p className="mt-1 font-mono text-[11px]">
+                        Variable(s) à vérifier : {emailDiagnostic.missingFields.join(', ')}
+                      </p>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-slate-700">
+                    <div className="p-2.5 rounded-lg bg-[#F8F6F1] border border-[#EAE2CF]">
+                      <span className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                        Expéditeur actif
+                      </span>
+                      <span className="font-semibold text-slate-900 break-all">
+                        {emailDiagnostic.senderName} &lt;{emailDiagnostic.senderEmail}&gt;
+                      </span>
+                      <span className="block text-[11px] text-slate-500">
+                        Source : {emailDiagnostic.senderSource === 'env' ? 'Variable serveur' : 'Valeur par défaut'}
+                      </span>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-[#F8F6F1] border border-[#EAE2CF]">
+                      <span className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                        Dernière tentative d&apos;envoi
+                      </span>
+                      {emailDiagnostic.lastDelivery ? (
+                        <>
+                          <span
+                            className={`font-semibold ${
+                              emailDiagnostic.lastDelivery.ok ? 'text-emerald-700' : 'text-red-700'
+                            }`}
+                          >
+                            {emailDiagnostic.lastDelivery.ok ? 'Réussie' : `Échec (${emailDiagnostic.lastDelivery.code || 'ERREUR'})`}
+                          </span>
+                          <span className="block text-[11px] text-slate-600 break-words mt-0.5">
+                            {emailDiagnostic.lastDelivery.message}
+                          </span>
+                        </>
+                      ) : (
+                        <span className="text-slate-500">Aucune tentative depuis le dernier démarrage.</span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Sécurité & accès administrateur */}
           {isPrincipal && (

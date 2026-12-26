@@ -4,7 +4,9 @@ import { DEFAULT_ACADEMY_CONFIG, type InvestmentProject } from '../data/mockData
 import { areEquivalentHeroImageUrls } from './academyPersistence.ts';
 import {
   clearMissingSiteOperationColumnsCache,
+  fetchBoutiquesFromSiteSupabase,
   saveAcademySettingsToSiteSupabase,
+  saveBoutiqueToSiteSupabase,
   saveOperationToSiteSupabase
 } from './siteSupabase.ts';
 
@@ -193,5 +195,44 @@ describe('saveAcademySettingsToSiteSupabase diagnostics', () => {
     await expect(
       saveAcademySettingsToSiteSupabase({ ...DEFAULT_ACADEMY_CONFIG, heroImageUrl: SAMPLE_HERO_URL }, mismatchClient)
     ).rejects.toThrow(/Incohérence de persistance/);
+  });
+});
+
+describe('public.boutiques PGRST205 diagnostics', () => {
+  it('surfaces explicit migration guidance when public.boutiques is missing on read or write', async () => {
+    const missingTableError = {
+      code: 'PGRST205',
+      message: "Could not find the table 'public.boutiques' in the schema cache"
+    };
+    const client = {
+      from: vi.fn(() => ({
+        select: vi.fn(async () => ({ data: null, error: missingTableError })),
+        upsert: vi.fn(() => ({
+          select: vi.fn(() => ({
+            maybeSingle: vi.fn(async () => ({ data: null, error: missingTableError }))
+          }))
+        }))
+      }))
+    } as unknown as SupabaseClient;
+
+    await expect(fetchBoutiquesFromSiteSupabase(client)).rejects.toThrow(/20261226_create_boutiques_table\.sql/);
+    await expect(
+      saveBoutiqueToSiteSupabase(
+        {
+          id: 'btq-test-1',
+          name: 'Boutique Test',
+          category: 'electronique',
+          categoryLabel: 'Électronique',
+          location: 'Ouagadougou',
+          country: 'Burkina Faso',
+          countryCode: 'BF',
+          flag: '🇧🇫',
+          activities: 'Composants électroniques',
+          tabId: 'boutique_electronique',
+          status: 'Actif'
+        },
+        client
+      )
+    ).rejects.toThrow(/NOTIFY pgrst, 'reload schema'/i);
   });
 });

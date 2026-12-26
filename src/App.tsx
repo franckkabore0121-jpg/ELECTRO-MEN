@@ -157,12 +157,16 @@ import {
   clearAdminSessionToken,
   clearAllTombstones,
   filterTombstonedEntities,
+  installAdminFetchInterceptor,
   markEntityDeleted,
+  onAdminUnauthorized,
   reconcileTombstones,
   setAdminSessionToken,
   syncDeletedEntityIds,
   unmarkEntityDeleted
 } from './utils/adminApi.ts';
+
+installAdminFetchInterceptor();
 
 const DEFAULT_PROFILE: InvestorProfile = {
   id: '#EM-INV-4541',
@@ -1722,17 +1726,27 @@ export default function App() {
   }, [currentAdminRole]);
 
   useEffect(() => {
+    installAdminFetchInterceptor();
+    const unsubscribe = onAdminUnauthorized(({ message }) => {
+      setAdminAuthError(
+        message ||
+          'Votre session administrateur a expiré. Reconnectez-vous pour enregistrer votre brouillon en cours.'
+      );
+      setIsAdminAuthModalOpen(true);
+    });
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
     let active = true;
     const normalizeRoutePath = (p: string) => (p.replace(/\/+$/, '') || '/').toLowerCase();
     fetch('/api/auth/verify', {
       method: 'POST',
       cache: 'no-store',
       credentials: 'same-origin',
-      headers: {
-        'Content-Type': 'application/json',
-        'Cache-Control': 'no-cache, no-store, must-revalidate',
-        Pragma: 'no-cache'
-      },
+      headers: buildAdminAuthHeaders({
+        'Content-Type': 'application/json'
+      }),
       body: JSON.stringify({})
     })
       .then(async (response) => {
@@ -2524,10 +2538,10 @@ export default function App() {
         if (!active) return;
         if (!res.ok || !data.valid || !data.user) {
           clearAdminSessionToken();
-          setCurrentAdminRole(null);
-          setCurrentAdminName('');
-          setCurrentAdminPermissions([]);
-          setCurrentTab((prev) => (prev === 'admin' ? 'accueil' : prev), 'admin-session-expired');
+          setAdminAuthError(
+            'Votre session administrateur a expiré. Reconnectez-vous sans perdre vos modifications en cours.'
+          );
+          setIsAdminAuthModalOpen(true);
           return;
         }
         setCurrentAdminRole(data.user.role);
@@ -3444,8 +3458,9 @@ export default function App() {
     if (effectiveTargets.mobile) {
       const res = await fetch(`/api/admin/courses/${encodeURIComponent(cleanUpdated.id)}`, {
         method: 'PUT',
+        cache: 'no-store',
         credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
+        headers: buildAdminAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(cleanUpdated)
       });
       const data = await res.json().catch(() => ({}));
@@ -3555,8 +3570,9 @@ export default function App() {
     if (effectiveTargets.mobile) {
       const res = await fetch('/api/admin/courses', {
         method: 'POST',
+        cache: 'no-store',
         credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
+        headers: buildAdminAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(cleanNewCourse)
       });
       const data = await res.json().catch(() => ({}));
@@ -3873,8 +3889,9 @@ export default function App() {
     }
     const res = await fetch(`/api/admin/courses/${encodeURIComponent(id)}/status`, {
       method: 'PATCH',
+      cache: 'no-store',
       credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
+      headers: buildAdminAuthHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(payload)
     });
     const data = await res.json().catch(() => ({}));
@@ -3900,8 +3917,9 @@ export default function App() {
     }
     const res = await fetch('/api/admin/courses/reorder', {
       method: 'POST',
+      cache: 'no-store',
       credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
+      headers: buildAdminAuthHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ orderedIds })
     });
     const data = await res.json().catch(() => ({}));
@@ -6397,12 +6415,14 @@ export default function App() {
       {/* MODAL AUTHENTIFICATION ADMINISTRATEUR MULTI-UTILISATEURS */}
       {isAdminAuthModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fadeIn">
-          <div className="w-full max-w-md bg-white border-2 border-red-500 rounded-2xl shadow-2xl p-5 space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-red-200">
+          <div className="w-full max-w-md bg-white border border-[#E5D29A] rounded-2xl shadow-2xl p-5 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-[#EFE6C9]">
               <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-red-600 text-xl">admin_panel_settings</span>
-                <h3 className="font-syne text-[15px] font-bold text-red-600 uppercase">
-                  Accès Console Administrateur
+                <span className="w-8 h-8 rounded-lg bg-[#FBF7EC] border border-[#E5D29A] text-[#8A6304] flex items-center justify-center">
+                  <span className="material-symbols-outlined text-lg">admin_panel_settings</span>
+                </span>
+                <h3 className="text-[15px] font-bold text-slate-900">
+                  {currentTab === 'admin' ? 'Reconnexion Administrateur' : 'Accès Console Administrateur'}
                 </h3>
               </div>
               <button
@@ -6411,14 +6431,16 @@ export default function App() {
                   setIsAdminAuthModalOpen(false);
                   setAdminAuthError(null);
                 }}
-                className="w-7 h-7 rounded bg-slate-100 text-slate-500 hover:text-slate-800 flex items-center justify-center cursor-pointer"
+                className="w-7 h-7 rounded-lg bg-slate-100 text-slate-500 hover:text-slate-800 flex items-center justify-center cursor-pointer"
               >
                 <span className="material-symbols-outlined text-base">close</span>
               </button>
             </div>
 
             <p className="text-xs text-slate-600">
-              Console sécurisée réservée au propriétaire et aux collaborateurs administrateurs autorisés.
+              {currentTab === 'admin'
+                ? 'Votre brouillon en cours reste conservé à l’écran. Reconnectez-vous pour enregistrer vos modifications.'
+                : 'Console sécurisée réservée au propriétaire et aux collaborateurs administrateurs autorisés.'}
             </p>
 
             {needsAdminSetup ? (

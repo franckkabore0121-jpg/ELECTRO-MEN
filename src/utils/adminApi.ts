@@ -33,6 +33,137 @@ export function getAdminSessionToken(): string | null {
   return inMemoryAdminToken;
 }
 
+type AdminUnauthorizedListener = (info: { status: number; message: string; url: string }) => void;
+
+const unauthorizedListeners = new Set<AdminUnauthorizedListener>();
+let lastUnauthorizedNotifyAt = 0;
+
+export function onAdminUnauthorized(listener: AdminUnauthorizedListener): () => void {
+  unauthorizedListeners.add(listener);
+  return () => {
+    unauthorizedListeners.delete(listener);
+  };
+}
+
+export function notifyAdminUnauthorized(info: { status: number; message: string; url: string }): void {
+  const now = Date.now();
+  if (now - lastUnauthorizedNotifyAt < 800) return;
+  lastUnauthorizedNotifyAt = now;
+  for (const listener of unauthorizedListeners) {
+    try {
+      listener(info);
+    } catch {
+      // Never break caller error handling
+    }
+  }
+}
+
+let isAdminFetchInterceptorInstalled = false;
+
+function isSameOriginAdminApiUrl(rawUrl: string): boolean {
+  if (!rawUrl) return false;
+  if (rawUrl.startsWith('/api/admin/') || rawUrl === '/api/admin') return true;
+  if (typeof window === 'undefined') return false;
+  try {
+    const parsed = new URL(rawUrl, window.location.origin);
+    return (
+      parsed.origin === window.location.origin &&
+      (parsed.pathname.startsWith('/api/admin/') || parsed.pathname === '/api/admin')
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function installAdminFetchInterceptor(): void {
+  if (isAdminFetchInterceptorInstalled || typeof window === 'undefined' || typeof window.fetch !== 'function') {
+    return;
+  }
+  const nativeFetch = window.fetch.bind(window);
+  const wrappedFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const rawUrl =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : input.url;
+
+    if (!isSameOriginAdminApiUrl(rawUrl)) {
+      return nativeFetch(input, init);
+    }
+
+    const mergedHeaders = new Headers(
+      init?.headers || (typeof Request !== 'undefined' && input instanceof Request ? input.headers : undefined)
+    );
+    if (!mergedHeaders.has('Cache-Control')) {
+      mergedHeaders.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+    }
+    if (!mergedHeaders.has('Pragma')) {
+      mergedHeaders.set('Pragma', 'no-cache');
+    }
+    if (inMemoryAdminToken && !mergedHeaders.has('Authorization')) {
+      mergedHeaders.set('Authorization', `Bearer ${inMemoryAdminToken}`);
+    }
+
+    const nextInit: RequestInit = {
+      ...init,
+      credentials: init?.credentials ?? 'same-origin',
+      cache: init?.cache ?? 'no-store',
+      headers: mergedHeaders
+    };
+
+    const response = await nativeFetch(input, nextInit);
+    if (response.status === 401) {
+      let msg = 'Authentification administrateur requise. Reconnectez-vous sans fermer votre brouillon.';
+      try {
+        const clone = response.clone();
+        const data = await clone.json().catch(() => null);
+        if (data && typeof data === 'object' && typeof (data as { error?: unknown }).error === 'string') {
+          msg = String((data as { error: string }).error);
+        }
+      } catch {
+        // Keep fallback message
+      }
+      notifyAdminUnauthorized({ status: 401, message: msg, url: rawUrl });
+    }
+    return response;
+  };
+
+  const ownDesc = Object.getOwnPropertyDescriptor(window, 'fetch');
+  const isWritableOrHasSetter = Boolean(
+    ownDesc && (ownDesc.writable === true || typeof ownDesc.set === 'function')
+  );
+
+  let installed = false;
+  if (isWritableOrHasSetter || !ownDesc) {
+    try {
+      window.fetch = wrappedFetch;
+      installed = true;
+    } catch {
+      // Fallback to Object.defineProperty below when window.fetch is getter-only
+    }
+  }
+
+  if (!installed && (!ownDesc || ownDesc.configurable !== false)) {
+    try {
+      Object.defineProperty(window, 'fetch', {
+        value: wrappedFetch,
+        writable: true,
+        configurable: true,
+        enumerable: ownDesc?.enumerable ?? true
+      });
+      installed = true;
+    } catch {
+      // Ignore if environment forbids redefining window.fetch
+    }
+  }
+
+  if (!installed) {
+    console.warn('[ELECTRO-MEN] Intercepteur window.fetch non installé (propriété en lecture seule).');
+  }
+  isAdminFetchInterceptorInstalled = true;
+}
+
 export function clearAdminSessionToken(): void {
   inMemoryAdminToken = null;
 }
@@ -165,8 +296,12 @@ export async function adminApiFetch<T = { success?: boolean; error?: string; mes
               ? `Erreur interne du serveur (HTTP ${response.status}).`
               : `Opération refusée par le serveur (HTTP ${response.status}).`;
 
+    const resolvedMessage = serverMessage ? `${serverMessage}` : fallbackByStatus;
+    if (response.status === 401) {
+      notifyAdminUnauthorized({ status: 401, message: resolvedMessage, url: rawUrl });
+    }
     throw new AdminApiError(
-      serverMessage ? `${serverMessage}` : fallbackByStatus,
+      resolvedMessage,
       response.status,
       typeof parsed.code === 'string' ? parsed.code : undefined
     );

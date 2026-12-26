@@ -79,6 +79,7 @@ import {
   EmailDeliveryError,
   EmailDeliveryNotConfiguredError,
   getEmailConfigurationStatus,
+  getLastEmailDeliveryDiagnostic,
   registerBackgroundWork,
   sendAccountWelcomeEmail,
   sendClientVerificationOtpEmail,
@@ -886,10 +887,12 @@ function getRequestCookie(req: Request, name: string): string | null {
 }
 
 function getAdminSessionToken(req: Request): string | null {
-  const cookie = getRequestCookie(req, ADMIN_SESSION_COOKIE);
-  if (cookie) return cookie;
   const authorization = req.headers.authorization;
-  return authorization?.startsWith('Bearer ') ? authorization.slice(7) : null;
+  if (typeof authorization === 'string' && authorization.toLowerCase().startsWith('bearer ')) {
+    const bearer = authorization.slice(7).trim();
+    if (bearer) return bearer;
+  }
+  return getRequestCookie(req, ADMIN_SESSION_COOKIE);
 }
 
 function isHttpsRequest(req: Request): boolean {
@@ -945,11 +948,24 @@ function getInvestorSessionToken(req: Request): string | null {
 }
 
 async function getAuthenticatedAdmin(req: Request): Promise<ServerAdminUser | undefined> {
-  const token = getAdminSessionToken(req);
-  if (!token) return undefined;
-  const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-  const user = await findUserBySession<ServerAdminUser>(tokenHash);
-  return user && (user.role === 'admin_principal' || user.role === 'admin_secondaire') ? user : undefined;
+  const candidates: string[] = [];
+  const authorization = req.headers.authorization;
+  if (typeof authorization === 'string' && authorization.toLowerCase().startsWith('bearer ')) {
+    const bearer = authorization.slice(7).trim();
+    if (bearer) candidates.push(bearer);
+  }
+  const cookie = getRequestCookie(req, ADMIN_SESSION_COOKIE);
+  if (cookie && !candidates.includes(cookie)) {
+    candidates.push(cookie);
+  }
+  for (const token of candidates) {
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    const user = await findUserBySession<ServerAdminUser>(tokenHash);
+    if (user && (user.role === 'admin_principal' || user.role === 'admin_secondaire')) {
+      return user;
+    }
+  }
+  return undefined;
 }
 
 function getAdminEffectivePermissions(admin: ServerAdminUser): AdminPermission[] {
@@ -2438,22 +2454,27 @@ app.post('/api/investor/password-reset/request', passwordResetRequestRateLimiter
     });
   }
 
+  const emailConfig = getEmailConfigurationStatus();
+  if (!emailConfig.configured) {
+    console.error(
+      `[ELECTRO-MEN Email] /api/investor/password-reset/request [${emailConfig.code}] : ${emailConfig.errorMessage}`
+    );
+    return res.status(503).json({
+      success: false,
+      code: 'EMAIL_SERVICE_UNAVAILABLE',
+      error:
+        'Le service d’envoi d’e-mails est temporairement indisponible. Veuillez réessayer plus tard ou contacter l’administration ELECTRO-MEN.'
+    });
+  }
+
   const emailLimit = passwordResetEmailCooldownLimiter.checkAndRecord(`pwreset-email:${cleanEmail}`);
   if (!emailLimit.allowed) {
     res.setHeader('Retry-After', String(emailLimit.retryAfterSeconds));
     return res.status(429).json({
       success: false,
+      code: 'RATE_LIMITED',
       retryAfterSeconds: emailLimit.retryAfterSeconds,
       error: `Veuillez patienter ${emailLimit.retryAfterSeconds} secondes avant de demander un nouveau code.`
-    });
-  }
-
-  const emailConfig = getEmailConfigurationStatus();
-  if (!emailConfig.configured) {
-    console.error('[ELECTRO-MEN Email] /api/investor/password-reset/request :', emailConfig.errorMessage);
-    return res.status(503).json({
-      success: false,
-      error: emailConfig.errorMessage
     });
   }
 
@@ -2461,7 +2482,18 @@ app.post('/api/investor/password-reset/request', passwordResetRequestRateLimiter
     'Si un compte investisseur est associé à cette adresse e-mail, un code de vérification à 6 chiffres vient d’être envoyé.';
 
   const investor = await findInvestorByEmail<ServerInvestorUser>(cleanEmail);
-  if (!investor || investor.status === 'bloque' || investor.status === 'suspendu') {
+  if (!investor) {
+    console.info('[ELECTRO-MEN Email] /api/investor/password-reset/request : aucun envoi (compte investisseur introuvable).');
+    return res.json({
+      success: true,
+      message: neutralMessage,
+      expiresInSeconds: INVESTOR_OTP_TTL_MS / 1000
+    });
+  }
+  if (investor.status === 'bloque' || investor.status === 'suspendu') {
+    console.info(
+      `[ELECTRO-MEN Email] /api/investor/password-reset/request : aucun envoi (compte investisseur ${investor.status}).`
+    );
     return res.json({
       success: true,
       message: neutralMessage,
@@ -2485,15 +2517,43 @@ app.post('/api/investor/password-reset/request', passwordResetRequestRateLimiter
   } catch (error) {
     await deleteInvestorPasswordReset(cleanEmail).catch(() => {});
     if (error instanceof EmailDeliveryNotConfiguredError) {
+      console.error(
+        `[ELECTRO-MEN Email] /api/investor/password-reset/request [${error.code}] : ${error.message}`
+      );
+      registerBackgroundWork(
+        addServerAuditLog(
+          'Système E-mail',
+          'email_delivery_not_configured',
+          `Échec OTP mot de passe oublié [${error.code}] : ${error.message}`,
+          'system',
+          investor.id
+        )
+      );
       return res.status(503).json({
         success: false,
-        error: error.message
+        code: 'EMAIL_SERVICE_UNAVAILABLE',
+        error:
+          'Le service d’envoi d’e-mails est temporairement indisponible. Veuillez réessayer plus tard ou contacter l’administration ELECTRO-MEN.'
       });
     }
     if (error instanceof EmailDeliveryError) {
+      console.error(
+        `[ELECTRO-MEN Email] /api/investor/password-reset/request [${error.code}] (HTTP ${error.statusCode ?? 'N/A'}) : ${error.message}`
+      );
+      registerBackgroundWork(
+        addServerAuditLog(
+          'Système E-mail',
+          'email_delivery_failed',
+          `Échec OTP mot de passe oublié [${error.code}] : ${error.message}`,
+          'system',
+          investor.id
+        )
+      );
       return res.status(502).json({
         success: false,
-        error: error.message
+        code: 'EMAIL_DELIVERY_FAILED',
+        error:
+          'L’envoi du code par e-mail a échoué momentanément. Veuillez réessayer dans quelques instants ou contacter l’administration ELECTRO-MEN.'
       });
     }
     throw error;
@@ -9308,6 +9368,34 @@ app.get('/api/admin/route-status', publicCatalogRateLimiter, asyncRoute(async (r
   });
 }));
 
+app.get('/api/admin/email-status', asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
+  const admin = await getAuthenticatedAdmin(req);
+  if (!admin) {
+    return res.status(401).json({
+      success: false,
+      error: 'Authentification administrateur requise.'
+    });
+  }
+  const status = getEmailConfigurationStatus();
+  const lastDelivery = getLastEmailDeliveryDiagnostic();
+  return res.json({
+    success: true,
+    emailStatus: {
+      configured: status.configured,
+      incomplete: status.incomplete,
+      provider: status.provider,
+      code: status.code,
+      missingFields: status.missingFields,
+      senderEmail: status.senderEmail,
+      senderName: status.senderName,
+      senderSource: status.senderSource,
+      errorMessage: status.errorMessage,
+      lastDelivery
+    }
+  });
+}));
+
 app.put('/api/admin/boutiques', asyncRoute(async (req: Request, res: Response) => {
   applyNoCacheHeaders(res);
   const admin = await requireAdminAnyPermission(req, res, ['manage_delivery', 'manage_content', 'manage_products']);
@@ -9610,23 +9698,37 @@ app.post('/api/auth/logout', asyncRoute(async (req: Request, res: Response) => {
 
 app.post('/api/auth/verify', asyncRoute(async (req: Request, res: Response) => {
   applyNoCacheHeaders(res);
-  const token = typeof req.body?.token === 'string' ? req.body.token : getAdminSessionToken(req);
-  if (!token) return res.json({ valid: false });
-  const user = await findUserBySession<ServerAdminUser>(crypto.createHash('sha256').update(token).digest('hex'));
-  if (user && (user.role === 'admin_principal' || user.role === 'admin_secondaire')) {
-    const security = await getAdminSecuritySettings();
-    return res.json({
-      valid: true,
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        permissions: getAdminEffectivePermissions(user)
-      },
-      customAdminUrl: security?.customAdminUrl || (await loadConfig()).customAdminUrl,
-      adminUrlVersion: security?.adminUrlVersion ?? 1
-    });
+  const candidates: string[] = [];
+  if (typeof req.body?.token === 'string' && req.body.token.trim()) {
+    candidates.push(req.body.token.trim());
+  }
+  const authorization = req.headers.authorization;
+  if (typeof authorization === 'string' && authorization.toLowerCase().startsWith('bearer ')) {
+    const bearer = authorization.slice(7).trim();
+    if (bearer && !candidates.includes(bearer)) candidates.push(bearer);
+  }
+  const cookie = getRequestCookie(req, ADMIN_SESSION_COOKIE);
+  if (cookie && !candidates.includes(cookie)) {
+    candidates.push(cookie);
+  }
+  for (const token of candidates) {
+    const user = await findUserBySession<ServerAdminUser>(crypto.createHash('sha256').update(token).digest('hex'));
+    if (user && (user.role === 'admin_principal' || user.role === 'admin_secondaire')) {
+      const security = await getAdminSecuritySettings();
+      setHttpOnlySessionCookie(req, res, ADMIN_SESSION_COOKIE, token, 24 * 60 * 60);
+      return res.json({
+        valid: true,
+        user: {
+          id: user.id,
+          name: user.name,
+          email: user.email,
+          role: user.role,
+          permissions: getAdminEffectivePermissions(user)
+        },
+        customAdminUrl: security?.customAdminUrl || (await loadConfig()).customAdminUrl,
+        adminUrlVersion: security?.adminUrlVersion ?? 1
+      });
+    }
   }
 
   return res.json({ valid: false });

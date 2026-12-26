@@ -2447,6 +2447,50 @@ export function normalizeSiteSupabaseBoutiqueRow(raw: unknown): MarketplaceBouti
   };
 }
 
+function formatBoutiquesSchemaError(
+  context: string,
+  err: unknown,
+  options: { operation?: 'read' | 'write' | 'delete' } = {}
+): SiteSupabaseError {
+  if (isMissingTableError(err)) {
+    const formatted = formatSiteSupabaseError(
+      'Table public.boutiques absente sur siteSupabase',
+      err,
+      options.operation === 'delete' ? { operation: 'delete' } : undefined
+    );
+    const errOut = new SiteSupabaseError(
+      `${formatted.message} — Exécutez supabase/migrations/20261226_create_boutiques_table.sql puis NOTIFY pgrst, 'reload schema'; dans le SQL Editor de siteSupabase.`,
+      {
+        code: formatted.code || 'PGRST205',
+        details: formatted.details,
+        hint: formatted.hint
+      }
+    );
+    console.error(
+      `[siteSupabase] public.boutiques [${errOut.code || 'PGRST205'}] : ${errOut.message}`,
+      err
+    );
+    return errOut;
+  }
+  if (isPermissionDeniedError(err)) {
+    const formatted = formatSiteSupabaseError(
+      'Permissions insuffisantes sur public.boutiques (siteSupabase)',
+      err,
+      options.operation === 'delete' ? { operation: 'delete' } : undefined
+    );
+    console.error(
+      `[siteSupabase] public.boutiques [${formatted.code || '42501'}] : ${formatted.message}`,
+      err
+    );
+    return formatted;
+  }
+  return formatSiteSupabaseError(
+    context,
+    err,
+    options.operation === 'delete' ? { operation: 'delete' } : undefined
+  );
+}
+
 export async function fetchBoutiquesFromSiteSupabase(
   client: SupabaseClient | null = siteSupabase
 ): Promise<MarketplaceBoutique[]> {
@@ -2454,7 +2498,9 @@ export async function fetchBoutiquesFromSiteSupabase(
   try {
     const { data, error } = await client.from('boutiques').select('*');
     if (error) {
-      throw formatSiteSupabaseError('Erreur lecture boutiques sur siteSupabase', error);
+      throw formatBoutiquesSchemaError('Erreur lecture boutiques sur siteSupabase', error, {
+        operation: 'read'
+      });
     }
     if (!Array.isArray(data)) return [];
     return data
@@ -2481,7 +2527,11 @@ export async function saveBoutiqueToSiteSupabase(
     );
 
     if (error) {
-      throw formatSiteSupabaseError('Erreur enregistrement boutique sur le site officiel (siteSupabase)', error);
+      throw formatBoutiquesSchemaError(
+        'Erreur enregistrement boutique sur le site officiel (siteSupabase)',
+        error,
+        { operation: 'write' }
+      );
     }
     if (!data) {
       throw new SiteSupabaseError(
@@ -2513,9 +2563,11 @@ export async function deleteBoutiqueFromSiteSupabase(
       .eq('id', boutiqueId)
       .select('id');
     if (error) {
-      throw formatSiteSupabaseError('Erreur suppression boutique sur le site officiel (siteSupabase)', error, {
-        operation: 'delete'
-      });
+      throw formatBoutiquesSchemaError(
+        'Erreur suppression boutique sur le site officiel (siteSupabase)',
+        error,
+        { operation: 'delete' }
+      );
     }
     if (!Array.isArray(deletedRows) || deletedRows.length === 0) {
       const { data: existingRow, error: checkError } = await resolvedClient
@@ -2524,7 +2576,7 @@ export async function deleteBoutiqueFromSiteSupabase(
         .eq('id', boutiqueId)
         .maybeSingle();
       if (checkError) {
-        throw formatSiteSupabaseError(
+        throw formatBoutiquesSchemaError(
           'Impossible de vérifier la suppression de la boutique sur siteSupabase',
           checkError,
           { operation: 'delete' }
