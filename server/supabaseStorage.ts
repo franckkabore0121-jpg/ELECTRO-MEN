@@ -407,6 +407,199 @@ export async function removeMediaFromSupabaseBucket(
   return { deletedKeys, failedKeys };
 }
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export interface SupabaseAuthDeleteResult {
+  configured: boolean;
+  deletedAuthUserIds: string[];
+  errors: string[];
+}
+
+function isSupabaseNotFoundError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const errObj = error as { status?: unknown; code?: unknown; message?: unknown };
+  if (errObj.status === 404 || errObj.code === 'user_not_found') return true;
+  const msg = typeof errObj.message === 'string' ? errObj.message.toLowerCase() : '';
+  return msg.includes('user not found') || msg.includes('not found');
+}
+
+function isSupabaseMissingRelationOrColumnError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const errObj = error as { code?: unknown; message?: unknown };
+  const code = typeof errObj.code === 'string' ? errObj.code : '';
+  if (code === 'PGRST205' || code === '42P01' || code === '42703' || code === 'PGRST204') return true;
+  const msg = typeof errObj.message === 'string' ? errObj.message.toLowerCase() : '';
+  return msg.includes('does not exist') || msg.includes('could not find the table');
+}
+
+/**
+ * Deletes matching user(s) from Supabase Auth using the server-side service-role key ONLY.
+ * Never call or import this from client-side code.
+ */
+export async function deleteSupabaseAuthUserByIdOrEmail(
+  target: { id?: string; email?: string },
+  storageOverride?: SupabaseStorage | null
+): Promise<SupabaseAuthDeleteResult> {
+  let storage: SupabaseStorage | undefined;
+  if (storageOverride !== undefined) {
+    storage = storageOverride ?? undefined;
+  } else {
+    try {
+      storage = getSupabaseStorage();
+    } catch (error) {
+      return {
+        configured: false,
+        deletedAuthUserIds: [],
+        errors: [error instanceof Error ? error.message : 'Configuration Supabase invalide.']
+      };
+    }
+  }
+  if (!storage) {
+    return { configured: false, deletedAuthUserIds: [], errors: [] };
+  }
+
+  const deletedAuthUserIds = new Set<string>();
+  const errors: string[] = [];
+  const candidateId = typeof target.id === 'string' ? target.id.trim() : '';
+  const candidateEmail = typeof target.email === 'string' ? target.email.trim().toLowerCase() : '';
+
+  if (candidateId && UUID_REGEX.test(candidateId)) {
+    try {
+      const { error } = await storage.client.auth.admin.deleteUser(candidateId, false);
+      if (!error) {
+        deletedAuthUserIds.add(candidateId);
+      } else if (!isSupabaseNotFoundError(error)) {
+        errors.push(error.message || `Échec suppression Auth (${candidateId}).`);
+      }
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : 'Erreur réseau lors de la suppression Supabase Auth.');
+    }
+  }
+
+  if (candidateEmail) {
+    try {
+      const PER_PAGE = 1000;
+      const MAX_PAGES = 20;
+      const matchingIds: string[] = [];
+      for (let page = 1; page <= MAX_PAGES; page += 1) {
+        const { data, error } = await storage.client.auth.admin.listUsers({
+          page,
+          perPage: PER_PAGE
+        });
+        if (error) {
+          errors.push(error.message || 'Impossible de lister les utilisateurs Supabase Auth.');
+          break;
+        }
+        const users = Array.isArray(data?.users) ? data.users : [];
+        for (const user of users) {
+          const userEmail = typeof user?.email === 'string' ? user.email.trim().toLowerCase() : '';
+          if (userEmail === candidateEmail && typeof user?.id === 'string' && !deletedAuthUserIds.has(user.id)) {
+            matchingIds.push(user.id);
+          }
+        }
+        if (users.length < PER_PAGE) break;
+      }
+
+      for (const matchedId of matchingIds) {
+        const { error: deleteError } = await storage.client.auth.admin.deleteUser(matchedId, false);
+        if (!deleteError) {
+          deletedAuthUserIds.add(matchedId);
+        } else if (!isSupabaseNotFoundError(deleteError)) {
+          errors.push(deleteError.message || `Échec suppression Auth (${matchedId}).`);
+        }
+      }
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : 'Erreur réseau lors de la recherche Supabase Auth.');
+    }
+  }
+
+  return {
+    configured: true,
+    deletedAuthUserIds: Array.from(deletedAuthUserIds),
+    errors
+  };
+}
+
+/**
+ * Deletes matching rows from an optional Supabase mirror table using the server-side service-role key.
+ * Safely skips when Supabase is unconfigured or when the mirror table/column does not exist.
+ */
+export async function deleteSupabaseMirrorRows(
+  table: string,
+  filters: Array<{ column: string; value: string }>,
+  storageOverride?: SupabaseStorage | null
+): Promise<{ configured: boolean; deletedCount: number; errors: string[] }> {
+  const safeIdent = /^[a-z_][a-z0-9_]*$/;
+  if (!safeIdent.test(table)) {
+    return { configured: false, deletedCount: 0, errors: ['Nom de table Supabase invalide.'] };
+  }
+  const cleanFilters = filters.filter(
+    (f) => safeIdent.test(f.column) && typeof f.value === 'string' && f.value.trim().length > 0
+  );
+  if (cleanFilters.length === 0) {
+    return { configured: false, deletedCount: 0, errors: [] };
+  }
+
+  let storage: SupabaseStorage | undefined;
+  if (storageOverride !== undefined) {
+    storage = storageOverride ?? undefined;
+  } else {
+    try {
+      storage = getSupabaseStorage();
+    } catch {
+      storage = undefined;
+    }
+  }
+  if (!storage) {
+    return { configured: false, deletedCount: 0, errors: [] };
+  }
+
+  let deletedCount = 0;
+  const errors: string[] = [];
+
+  for (const filter of cleanFilters) {
+    try {
+      const { data, error } = await storage.client
+        .from(table)
+        .delete()
+        .eq(filter.column, filter.value.trim())
+        .select('id');
+      if (error) {
+        if (!isSupabaseMissingRelationOrColumnError(error)) {
+          errors.push(`${table}.${filter.column}: ${error.message || 'Erreur suppression'}`);
+        }
+        continue;
+      }
+      if (Array.isArray(data)) {
+        deletedCount += data.length;
+      }
+    } catch (error) {
+      errors.push(`${table}.${filter.column}: ${error instanceof Error ? error.message : 'Erreur réseau'}`);
+    }
+  }
+
+  return { configured: true, deletedCount, errors };
+}
+
+/**
+ * Deletes every matching user across Supabase Auth (by id/email) when purging accounts in batch.
+ */
+export async function deleteAllSupabaseAuthUsersByEmails(
+  targets: Array<{ id?: string; email?: string }>,
+  storageOverride?: SupabaseStorage | null
+): Promise<SupabaseAuthDeleteResult> {
+  const deleted = new Set<string>();
+  const errors: string[] = [];
+  let configured = false;
+  for (const target of targets) {
+    const res = await deleteSupabaseAuthUserByIdOrEmail(target, storageOverride);
+    if (res.configured) configured = true;
+    for (const uid of res.deletedAuthUserIds) deleted.add(uid);
+    errors.push(...res.errors);
+  }
+  return { configured, deletedAuthUserIds: Array.from(deleted), errors };
+}
+
 export function getMediaContentType(filename: string): string | undefined {
   return extensionContentTypes[path.extname(filename).toLowerCase()];
 }

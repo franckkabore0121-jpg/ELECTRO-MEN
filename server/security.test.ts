@@ -29,13 +29,27 @@ import {
   clearArchiveRecords,
   createArchiveRecord,
   createInvestor,
+  createInvestorSession,
   deleteArchiveRecord,
+  deleteArchiveRecordsByEntityId,
+  deleteArchiveRecordsByParentId,
+  deleteInvestor,
+  deleteOperationInventory,
   findAdminByRole,
+  findInvestorByEmail,
+  findInvestorBySession,
+  findInvestorPasswordReset,
+  findUserOtp,
   getAdminSecuritySettings,
   initializeAdminSecurity,
+  initializeOperationInventory,
   initializeUserStore,
   listArchiveRecords,
   listArchiveRecordsWithPayloads,
+  listOperationInventories,
+  purgeUserAuthArtifacts,
+  saveInvestorPasswordResetOtp,
+  saveUserOtp,
   updateAdminSecuritySettings
 } from './investorStore.ts';
 import {
@@ -985,6 +999,212 @@ describe('server security helpers', () => {
       const otherMsg = msgJson.messages.find((m) => m.id === 'msg-other');
       expect(ownMsg?.senderEmail).toBe('jean.lock@electromen.test');
       expect(otherMsg?.senderEmail).toBeUndefined();
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      if (prevDbUrl !== undefined) process.env.DATABASE_URL = prevDbUrl;
+      if (prevVercel !== undefined) process.env.VERCEL = prevVercel;
+      else delete process.env.VERCEL;
+    }
+  });
+
+  it('permanently deletes accounts, auth artifacts, archives, and operation inventories allowing immediate re-registration', async () => {
+    const prevDbUrl = process.env.DATABASE_URL;
+    delete process.env.DATABASE_URL;
+
+    try {
+      await initializeUserStore({
+        legacyInvestorFile: 'data/__nonexistent_investors__.json',
+        legacyClientFile: 'data/__nonexistent_clients__.json',
+        legacyAdmins: () => []
+      });
+
+      const email = 'recreate@electromen.test';
+      const phone = '+22670001122';
+      await createInvestor({
+        id: 'inv-delete-1',
+        email,
+        phone,
+        walletBalance: 5000
+      });
+      await createInvestorSession('tok-hash-delete-1', 'inv-delete-1', new Date(Date.now() + 60_000));
+      await saveUserOtp(email, '123456', new Date(Date.now() + 60_000));
+      await saveInvestorPasswordResetOtp(email, 'otp-hash', new Date(Date.now() + 60_000));
+      await createArchiveRecord({
+        id: 'arch-del-inv',
+        entityType: 'investor',
+        entityId: 'inv-delete-1',
+        label: 'Test Delete',
+        archivedAt: new Date().toISOString(),
+        payload: { id: 'inv-delete-1', email }
+      });
+      await createArchiveRecord({
+        id: 'arch-del-op-offer',
+        entityType: 'offer',
+        entityId: 'offer-1',
+        parentId: 'op-delete-1',
+        label: 'Offer 1',
+        archivedAt: new Date().toISOString(),
+        payload: { id: 'offer-1' }
+      });
+      await initializeOperationInventory([
+        { operationId: 'op-delete-1', totalShares: 100, committedShares: 5 }
+      ]);
+
+      expect(await deleteInvestor('inv-delete-1')).toBe(true);
+      await purgeUserAuthArtifacts('inv-delete-1', email);
+      await deleteArchiveRecordsByEntityId('inv-delete-1');
+      await deleteArchiveRecordsByParentId('op-delete-1', ['offer']);
+      expect(await deleteOperationInventory('op-delete-1')).toBe(true);
+
+      expect(await findInvestorByEmail(email)).toBeUndefined();
+      expect(await findInvestorBySession('tok-hash-delete-1')).toBeUndefined();
+      expect(await findUserOtp(email)).toBeUndefined();
+      expect(await findInvestorPasswordReset(email)).toBeUndefined();
+      expect(await listArchiveRecords()).toEqual([]);
+      expect(await listOperationInventories()).toEqual([]);
+
+      // Re-registration with the exact same email and phone succeeds cleanly
+      await createInvestor({
+        id: 'inv-delete-2',
+        email,
+        phone,
+        walletBalance: 0
+      });
+      expect((await findInvestorByEmail(email))?.id).toBe('inv-delete-2');
+    } finally {
+      if (prevDbUrl !== undefined) process.env.DATABASE_URL = prevDbUrl;
+    }
+  });
+
+  it('clears stale deleted-account cookies on /api/investor/me and allows re-registration even alongside an active admin session', async () => {
+    const prevDbUrl = process.env.DATABASE_URL;
+    const prevVercel = process.env.VERCEL;
+    delete process.env.DATABASE_URL;
+    delete process.env.VERCEL;
+
+    const http = await import('node:http');
+    const crypto = await import('node:crypto');
+    const serverModule = await import('../server.ts');
+    const app = serverModule.default;
+    const {
+      createInvestor,
+      createInvestorSession,
+      createUser,
+      createUserSession,
+      findAdminByRole
+    } = await import('./investorStore.ts');
+
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const address = server.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      await serverModule.ensureServerInitialized();
+      let principal = await findAdminByRole('admin_principal');
+      if (!principal) {
+        await createUser({
+          id: 'adm-principal-recreate-test',
+          email: 'principal-recreate@electromen.test',
+          phone: '+22656283529',
+          role: 'admin_principal',
+          name: 'Principal Recreate'
+        });
+        principal = await findAdminByRole('admin_principal');
+      }
+      const adminToken = 'tok-admin-recreate-http';
+      await createUserSession(
+        crypto.createHash('sha256').update(adminToken).digest('hex'),
+        principal!.id,
+        new Date(Date.now() + 60_000)
+      );
+      const adminCookie = `electromen_admin_session=${adminToken}`;
+
+      const email = 'awa.sawadogo.recreate@gmail.com';
+      await createInvestor({
+        id: 'inv-reregister-1',
+        firstName: 'Awa',
+        lastName: 'Sawadogo',
+        name: 'Awa Sawadogo',
+        email,
+        phone: '+22670005566',
+        status: 'approuve',
+        createdAt: '01/12/2026'
+      });
+      const oldInvToken = 'tok-inv-reregister-stale';
+      await createInvestorSession(
+        crypto.createHash('sha256').update(oldInvToken).digest('hex'),
+        'inv-reregister-1',
+        new Date(Date.now() + 60_000)
+      );
+      const staleInvCookie = `electromen_investor_session=${oldInvToken}`;
+
+      const delRes = await fetch(`${baseUrl}/api/admin/investors/inv-reregister-1`, {
+        method: 'DELETE',
+        headers: {
+          Cookie: adminCookie,
+          Origin: baseUrl,
+          'X-Forwarded-For': '198.51.100.70'
+        }
+      });
+      expect(delRes.status).toBe(200);
+
+      // /api/investor/me with deleted account cookie returns 401 and clears the stale cookie
+      const meRes = await fetch(`${baseUrl}/api/investor/me`, {
+        headers: {
+          Cookie: `${staleInvCookie}; ${adminCookie}`,
+          'X-Forwarded-For': '198.51.100.71'
+        }
+      });
+      expect(meRes.status).toBe(401);
+      const meSetCookie = meRes.headers.get('set-cookie') || '';
+      expect(meSetCookie).toContain('electromen_investor_session=');
+      expect(meSetCookie.toLowerCase()).toContain('max-age=0');
+
+      // Re-registration succeeds even with the stale deleted cookie AND active admin session cookie
+      const regRes = await fetch(`${baseUrl}/api/investor/register`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: `${staleInvCookie}; ${adminCookie}`,
+          Origin: baseUrl,
+          'X-Forwarded-For': '198.51.100.72'
+        },
+        body: JSON.stringify({
+          firstName: 'Awa',
+          lastName: 'Sawadogo',
+          email,
+          phone: '',
+          password: 'Franck@012138',
+          termsAccepted: true
+        })
+      });
+      const regJson = (await regRes.json()) as { success?: boolean; error?: string; investor?: { email?: string } };
+      expect(regRes.status, regJson.error).toBe(201);
+      expect(regJson.success).toBe(true);
+      expect(regJson.investor?.email).toBe(email);
+
+      // Without any cookie, registering the same now-existing email returns 409 duplicateEmail
+      const dupRes = await fetch(`${baseUrl}/api/investor/register`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: baseUrl,
+          'X-Forwarded-For': '198.51.100.73'
+        },
+        body: JSON.stringify({
+          firstName: 'Awa',
+          lastName: 'Sawadogo',
+          email,
+          phone: '',
+          password: 'Franck@012138',
+          termsAccepted: true
+        })
+      });
+      expect(dupRes.status).toBe(409);
+      const dupJson = (await dupRes.json()) as { duplicateEmail?: boolean };
+      expect(dupJson.duplicateEmail).toBe(true);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       if (prevDbUrl !== undefined) process.env.DATABASE_URL = prevDbUrl;

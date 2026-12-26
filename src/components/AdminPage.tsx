@@ -1236,6 +1236,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [investorDetailLoading, setInvestorDetailLoading] = useState(false);
   const [investorDetailError, setInvestorDetailError] = useState<string | null>(null);
   const [investorDossierTab, setInvestorDossierTab] = useState<'identity' | 'kyc' | 'operations' | 'history'>('identity');
+  const [investorSectionTab, setInvestorSectionTab] = useState<'accounts' | 'communications' | 'custom_orders'>('accounts');
+  const [isCreateInvestorOpen, setIsCreateInvestorOpen] = useState(false);
   const [dossierHistoryQuery, setDossierHistoryQuery] = useState('');
   const [investorEdit, setInvestorEdit] = useState<RegisteredInvestor | null>(null);
   const [investorEditError, setInvestorEditError] = useState<string | null>(null);
@@ -3343,6 +3345,21 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         try {
           await adminApiDelete(`/api/admin/users/${encodeURIComponent(userId)}`);
           markEntityDeleted('adminUsers', userId);
+          try {
+            localStorage.removeItem('electromen_admin_users');
+            const normEmail = userEmail.trim().toLowerCase();
+            for (const store of [localStorage, sessionStorage]) {
+              const keysToRemove: string[] = [];
+              for (let i = 0; i < store.length; i += 1) {
+                const key = store.key(i);
+                if (!key) continue;
+                if (key.includes(userId) || (normEmail && key.toLowerCase().includes(normEmail))) {
+                  keysToRemove.push(key);
+                }
+              }
+              for (const k of keysToRemove) store.removeItem(k);
+            }
+          } catch {}
 
           setAdminUsers((prev) => prev.filter((u) => u.id !== userId));
           if (expandedPermAdminId === userId) {
@@ -7656,38 +7673,101 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           TAB: INVESTISSEURS & MODÉRATION MESSAGERIE
           ========================================================================= */}
       {activeTab === 'investors' && (
-        <div className="space-y-5 animate-fadeIn">
-          <div className="bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">
-                Investisseurs &amp; Messagerie Partenaire
-              </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Modérez les échanges, gérez les comptes investisseurs et diffusez les communications officielles.
-              </p>
+        <div className="space-y-3 animate-fadeIn">
+          {/* Compact Sticky Action Bar & Sub-tabs */}
+          <div className="sticky top-0 z-20 bg-white/95 backdrop-blur-sm rounded-2xl border border-[#E6DEC8] shadow-xs px-3.5 py-2.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="text-sm sm:text-base font-bold text-slate-900 tracking-tight leading-tight">
+                  Investisseurs &amp; Messagerie Partenaire
+                </h2>
+                <p className="text-[11px] text-slate-500 truncate">
+                  Comptes, dossiers complets, créations et communications officielles.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                {hasPerm('manage_investors') && onCreateInvestor && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInvestorSectionTab('accounts');
+                      setIsCreateInvestorOpen((open) => !open);
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors ${
+                      isCreateInvestorOpen
+                        ? 'bg-slate-100 text-slate-800 border border-slate-300 hover:bg-slate-200'
+                        : 'admin-gold-cta text-[#3B2600] shadow-2xs'
+                    }`}
+                  >
+                    <span className="material-symbols-outlined text-[15px]">
+                      {isCreateInvestorOpen ? 'expand_less' : 'person_add'}
+                    </span>
+                    <span>{isCreateInvestorOpen ? 'Fermer création' : 'Créer / Activer'}</span>
+                  </button>
+                )}
+                {hasPerm('manage_content') && onToggleInvestorChat && (
+                  <button
+                    type="button"
+                    onClick={onToggleInvestorChat}
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors ${
+                      isInvestorChatOpen
+                        ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100'
+                        : 'bg-rose-50 text-rose-800 border border-rose-200 hover:bg-rose-100'
+                    }`}
+                  >
+                    <span className="material-symbols-outlined text-[14px]">
+                      {isInvestorChatOpen ? 'lock_open' : 'lock'}
+                    </span>
+                    <span>Chat {isInvestorChatOpen ? 'ouvert' : 'fermé'}</span>
+                  </button>
+                )}
+              </div>
             </div>
 
-            {/* Toggle Open/Closed Messaging */}
-            {hasPerm('manage_content') && onToggleInvestorChat && (
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar border-t border-[#F0E8D2] pt-2">
               <button
                 type="button"
-                onClick={onToggleInvestorChat}
-                className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-2xs whitespace-nowrap shrink-0 transition-colors ${
-                  isInvestorChatOpen
-                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100'
-                    : 'bg-rose-50 text-rose-800 border border-rose-200 hover:bg-rose-100'
+                onClick={() => setInvestorSectionTab('accounts')}
+                className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 border transition-colors cursor-pointer flex items-center gap-1.5 ${
+                  investorSectionTab === 'accounts'
+                    ? 'bg-[#FBF7EC] text-[#7A5403] border-[#D4AF37]'
+                    : 'bg-white text-slate-600 hover:bg-slate-50 border-slate-200'
                 }`}
               >
-                <span className="material-symbols-outlined text-sm">
-                  {isInvestorChatOpen ? 'lock_open' : 'lock'}
-                </span>
-                <span>Messagerie : {isInvestorChatOpen ? 'Ouverte au Public' : 'Fermée temporairement'}</span>
+                <span className="material-symbols-outlined text-[14px]">group</span>
+                <span className="tabular-nums">Comptes &amp; Dossiers ({registeredInvestors.length})</span>
               </button>
-            )}
+              <button
+                type="button"
+                onClick={() => setInvestorSectionTab('communications')}
+                className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 border transition-colors cursor-pointer flex items-center gap-1.5 ${
+                  investorSectionTab === 'communications'
+                    ? 'bg-[#FBF7EC] text-[#7A5403] border-[#D4AF37]'
+                    : 'bg-white text-slate-600 hover:bg-slate-50 border-slate-200'
+                }`}
+              >
+                <span className="material-symbols-outlined text-[14px]">mark_email_read</span>
+                <span className="tabular-nums">Annonces &amp; Messagerie ({investorMessages.length})</span>
+              </button>
+              {(hasPerm('manage_content') || hasPerm('manage_products') || hasPerm('manage_investors')) && (
+                <button
+                  type="button"
+                  onClick={() => setInvestorSectionTab('custom_orders')}
+                  className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 border transition-colors cursor-pointer flex items-center gap-1.5 ${
+                    investorSectionTab === 'custom_orders'
+                      ? 'bg-[#FBF7EC] text-[#7A5403] border-[#D4AF37]'
+                      : 'bg-white text-slate-600 hover:bg-slate-50 border-slate-200'
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-[14px]">edit_note</span>
+                  <span className="tabular-nums">Commandes écrites ({customOrders.length})</span>
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Diffusion Officielle E-mail : Annonces, Conditions Générales & Clauses */}
-          {(hasPerm('manage_content') || hasPerm('manage_operations')) && onPublishInvestorAnnouncement && (
+          {investorSectionTab === 'communications' && (hasPerm('manage_content') || hasPerm('manage_operations')) && onPublishInvestorAnnouncement && (
             <div className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E6DEC8] shadow-2xs space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
@@ -7775,7 +7855,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           )}
 
           {/* Admin Chat Broadcast Box (Texte uniquement) */}
-          {hasPerm('manage_content') && (
+          {investorSectionTab === 'communications' && hasPerm('manage_content') && (
             <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs space-y-3">
               <h3 className="font-syne text-sm font-bold text-slate-900 flex items-center gap-1.5">
                 <span className="material-symbols-outlined text-emerald-600 text-base">campaign</span>
@@ -7829,6 +7909,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           )}
 
           {/* Message Thread History */}
+          {investorSectionTab === 'communications' && (
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 space-y-3">
             <div className="flex items-center justify-between border-b border-slate-100 pb-2">
               <span className="text-xs font-bold text-slate-800">
@@ -7912,9 +7993,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               )}
             </div>
           </div>
+          )}
 
           {/* Commandes Personnalisées par Écrit (Articles non listés) */}
-          {(hasPerm('manage_content') || hasPerm('manage_products') || hasPerm('manage_investors')) && (() => {
+          {investorSectionTab === 'custom_orders' && (hasPerm('manage_content') || hasPerm('manage_products') || hasPerm('manage_investors')) && (() => {
             const filteredOrders =
               customOrderFilter === 'all'
                 ? customOrders
@@ -8084,11 +8166,37 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             );
           })()}
 
-          {hasPerm('manage_investors') && onCreateInvestor && (
-            <form onSubmit={handleCreateInvestor} className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E6DEC8] shadow-2xs space-y-3">
+          {investorSectionTab === 'accounts' && hasPerm('manage_investors') && onCreateInvestor && (
+            <div className="rounded-2xl bg-white border border-[#E6DEC8] shadow-2xs overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setIsCreateInvestorOpen((open) => !open)}
+                aria-expanded={isCreateInvestorOpen}
+                className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#FFFEFA] hover:bg-[#FAF6E8] transition-colors cursor-pointer text-left"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="w-6 h-6 rounded-lg bg-[#FBF7EC] border border-[#E5D29A] text-[#8A6304] flex items-center justify-center shrink-0">
+                    <span className="material-symbols-outlined text-[15px]">person_add</span>
+                  </span>
+                  <div className="min-w-0">
+                    <span className="text-xs font-bold text-slate-900 block">
+                      Créer ou activer un compte investisseur
+                    </span>
+                    {!isCreateInvestorOpen && (
+                      <span className="text-[10px] text-slate-500 truncate block">
+                        Cliquer pour ouvrir le formulaire (activation d’un dossier existant ou création complète)
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <span className="material-symbols-outlined text-slate-500 text-base shrink-0">
+                  {isCreateInvestorOpen ? 'expand_less' : 'expand_more'}
+                </span>
+              </button>
+              {isCreateInvestorOpen && (
+            <form onSubmit={handleCreateInvestor} className="p-3.5 sm:p-4 border-t border-[#EFE6C9] space-y-2.5">
               <div>
-                <h3 className="text-sm font-bold text-slate-900">Créer ou activer un compte investisseur</h3>
-                <p className="text-[11px] text-slate-500 mt-0.5">Un dossier existant est activé avec son email d’origine sans remplacer son historique. Un nouveau dossier reprend les champs de l’inscription publique; le mot de passe est haché côté serveur.</p>
+                <p className="text-[11px] text-slate-500">Un dossier existant est activé avec son email d’origine sans remplacer son historique. Un nouveau dossier reprend les champs de l’inscription publique; le mot de passe est haché côté serveur.</p>
               </div>
               <div className="inline-flex flex-wrap rounded-xl bg-slate-100 p-1 border border-slate-200 gap-1">
                 <button
@@ -8384,9 +8492,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 {isCreatingInvestor ? 'Enregistrement…' : investorProvisioningMode === 'new' ? 'Créer le compte' : 'Activer l’accès'}
               </button>
             </form>
+              )}
+            </div>
           )}
 
           {/* Registered Investors List */}
+          {investorSectionTab === 'accounts' && (
           <div className="bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs overflow-hidden">
             <div className="p-3.5 bg-slate-50/80 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs font-bold text-slate-800">
               <span className="tabular-nums">Investisseurs Enregistrés &amp; Portefeuilles ({registeredInvestors.length})</span>
@@ -8468,7 +8579,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   const shortCode = formatInvestorShortCode(inv.id, inv.shortCode);
                   return (
                   <div key={inv.id}>
-                  <div className="p-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                  <div className="px-3.5 py-2.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 hover:bg-[#FAF8F2]/60 transition-colors">
                     <div className="flex items-start gap-2.5 min-w-0">
                       {inv.avatarUrl ? (
                         <img
@@ -9206,6 +9317,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               })()}
             </div>
           </div>
+          )}
         </div>
       )}
 

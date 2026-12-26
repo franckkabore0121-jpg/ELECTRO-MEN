@@ -2006,8 +2006,22 @@ export default function App() {
         if (res.ok) {
           const data = await res.json();
           if (data && Array.isArray(data.investors) && isMounted) {
-            setRegisteredInvestors(() => {
-              const serverList = data.investors;
+            const serverList = data.investors;
+            const serverIds = new Set(serverList.map((si: any) => String(si.id || '')));
+            const serverEmails = new Set(
+              serverList.map((si: any) => String(si.email || '').trim().toLowerCase()).filter(Boolean)
+            );
+            setRegisteredInvestors((prev) => {
+              const removed = prev.filter(
+                (oldInv) =>
+                  !serverIds.has(String(oldInv.id || '')) &&
+                  (!oldInv.email || !serverEmails.has(oldInv.email.trim().toLowerCase()))
+              );
+              if (removed.length > 0) {
+                for (const gone of removed) {
+                  purgeLocalAccountCaches(gone.id, gone.email);
+                }
+              }
               const formatted: RegisteredInvestor[] = serverList.map((si: any) => ({
                 id: si.id,
                 name: si.name || `${si.firstName || ''} ${si.lastName || ''}`.trim(),
@@ -2693,6 +2707,15 @@ export default function App() {
         });
       } else if (!currentProfile?.email) {
         setInvestorPortfolio(null);
+      } else {
+        void fetch('/api/investor/me', { credentials: 'same-origin', cache: 'no-store' })
+          .then((res) => {
+            if ((res.status === 401 || res.status === 404) && active) {
+              setInvestorPortfolio(null);
+              purgeLocalAccountCaches(currentProfile.id, currentProfile.email);
+            }
+          })
+          .catch(() => {});
       }
 
       if (messagesData) {
@@ -4522,11 +4545,102 @@ export default function App() {
     }
   };
 
-  const handleAdminDeleteInvestor = async (investorId: string): Promise<boolean> => {
+  const purgeLocalAccountCaches = (accountId?: string, accountEmail?: string) => {
+    const cleanId = typeof accountId === 'string' ? accountId.trim() : '';
+    const cleanEmail = typeof accountEmail === 'string' ? accountEmail.trim().toLowerCase() : '';
+    const matchesEmail = (raw: unknown): boolean =>
+      Boolean(cleanEmail && typeof raw === 'string' && raw.trim().toLowerCase() === cleanEmail);
+
+    if (cleanEmail) {
+      setWalletsByEmail((prev) => {
+        if (!(cleanEmail in prev) && !Object.keys(prev).some((k) => k.trim().toLowerCase() === cleanEmail)) {
+          return prev;
+        }
+        const next: Record<string, InvestorWallet> = {};
+        for (const [k, v] of Object.entries(prev)) {
+          if (k.trim().toLowerCase() !== cleanEmail) next[k] = v;
+        }
+        return next;
+      });
+    }
+
+    setSubscriptions((prev) =>
+      prev.filter((s) => (!cleanId || s.investorId !== cleanId) && !matchesEmail(s.investorEmail))
+    );
+    setTransactions((prev) =>
+      prev.filter((t) => {
+        const tx = t as unknown as { investorId?: string; investorEmail?: string };
+        return (!cleanId || tx.investorId !== cleanId) && !matchesEmail(tx.investorEmail);
+      })
+    );
+    setFundRequests((prev) =>
+      prev.filter((r) => (!cleanId || r.investorId !== cleanId) && !matchesEmail(r.investorEmail))
+    );
+    setEmails((prev) => prev.filter((e) => !matchesEmail(e.recipientEmail)));
+    setInvestorMessages((prev) =>
+      prev.filter((m) => {
+        const msg = m as unknown as { senderId?: string; senderEmail?: string };
+        return (!cleanId || msg.senderId !== cleanId) && !matchesEmail(msg.senderEmail);
+      })
+    );
+
+    if (
+      currentProfile &&
+      ((cleanId && currentProfile.id === cleanId) || matchesEmail(currentProfile.email))
+    ) {
+      setCurrentProfile(null);
+      try {
+        localStorage.removeItem('electromen_current_profile');
+        localStorage.removeItem('electromen_investor_account_seen');
+      } catch {}
+    }
+
     try {
-      await adminApiDelete(`/api/admin/investors/${encodeURIComponent(investorId)}`);
-      markEntityDeleted('investors', investorId);
-      setRegisteredInvestors((prev) => prev.filter((inv) => inv.id !== investorId));
+      localStorage.removeItem('electromen_registered_investors');
+      if (cleanEmail || cleanId) {
+        const keysToRemove: string[] = [];
+        for (let i = 0; i < sessionStorage.length; i += 1) {
+          const key = sessionStorage.key(i);
+          if (!key) continue;
+          if (
+            (cleanId && key.includes(cleanId)) ||
+            (cleanEmail && key.toLowerCase().includes(cleanEmail))
+          ) {
+            keysToRemove.push(key);
+          }
+        }
+        for (const k of keysToRemove) sessionStorage.removeItem(k);
+
+        const localKeysToRemove: string[] = [];
+        for (let i = 0; i < localStorage.length; i += 1) {
+          const key = localStorage.key(i);
+          if (!key || !key.startsWith('electromen_')) continue;
+          if (
+            (cleanId && key.includes(cleanId)) ||
+            (cleanEmail && key.toLowerCase().includes(cleanEmail))
+          ) {
+            localKeysToRemove.push(key);
+          }
+        }
+        for (const k of localKeysToRemove) localStorage.removeItem(k);
+      }
+    } catch {}
+  };
+
+  const handleAdminDeleteInvestor = async (investorId: string): Promise<boolean> => {
+    const existing = registeredInvestors.find((inv) => inv.id === investorId);
+    try {
+      const response = await adminApiDelete<{
+        success?: boolean;
+        deletedId?: string;
+        deletedEmail?: string;
+        message?: string;
+      }>(`/api/admin/investors/${encodeURIComponent(investorId)}`);
+      const resolvedId = response.deletedId || investorId;
+      const resolvedEmail = response.deletedEmail || existing?.email;
+      markEntityDeleted('investors', resolvedId);
+      setRegisteredInvestors((prev) => prev.filter((inv) => inv.id !== resolvedId && inv.id !== investorId));
+      purgeLocalAccountCaches(resolvedId, resolvedEmail);
       return true;
     } catch (err) {
       const msg =

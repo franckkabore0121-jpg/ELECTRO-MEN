@@ -1039,6 +1039,102 @@ export async function clearArchiveRecords(): Promise<number> {
   return result.rowCount ?? 0;
 }
 
+export async function deleteArchiveRecordsByEntityId(
+  entityId: string,
+  entityTypes?: string[]
+): Promise<number> {
+  const cleanId = typeof entityId === 'string' ? entityId.trim() : '';
+  if (!cleanId) return 0;
+  const typeSet = Array.isArray(entityTypes) && entityTypes.length > 0 ? new Set(entityTypes) : null;
+  if (useMemoryStore) {
+    let count = 0;
+    for (const [id, entry] of memArchives.entries()) {
+      if (entry.entityId === cleanId && (!typeSet || typeSet.has(entry.entityType))) {
+        memArchives.delete(id);
+        count += 1;
+      }
+    }
+    return count;
+  }
+  if (typeSet) {
+    const result = await getPool().query(
+      'DELETE FROM app_archives WHERE entity_id = $1 AND entity_type = ANY($2::text[])',
+      [cleanId, Array.from(typeSet)]
+    );
+    return result.rowCount ?? 0;
+  }
+  const result = await getPool().query('DELETE FROM app_archives WHERE entity_id = $1', [cleanId]);
+  return result.rowCount ?? 0;
+}
+
+export async function deleteArchiveRecordsByEntityTypes(entityTypes: string[]): Promise<number> {
+  if (!Array.isArray(entityTypes) || entityTypes.length === 0) return 0;
+  const typeSet = new Set(entityTypes);
+  if (useMemoryStore) {
+    let count = 0;
+    for (const [id, entry] of memArchives.entries()) {
+      if (typeSet.has(entry.entityType)) {
+        memArchives.delete(id);
+        count += 1;
+      }
+    }
+    return count;
+  }
+  const result = await getPool().query(
+    'DELETE FROM app_archives WHERE entity_type = ANY($1::text[])',
+    [Array.from(typeSet)]
+  );
+  return result.rowCount ?? 0;
+}
+
+export async function deleteArchiveRecordsByParentId(parentId: string, entityTypes?: string[]): Promise<number> {
+  const cleanParentId = typeof parentId === 'string' ? parentId.trim() : '';
+  if (!cleanParentId) return 0;
+  const typeSet = Array.isArray(entityTypes) && entityTypes.length > 0 ? new Set(entityTypes) : null;
+  if (useMemoryStore) {
+    let count = 0;
+    for (const [id, entry] of memArchives.entries()) {
+      if (entry.parentId === cleanParentId && (!typeSet || typeSet.has(entry.entityType))) {
+        memArchives.delete(id);
+        count += 1;
+      }
+    }
+    return count;
+  }
+  if (typeSet) {
+    const result = await getPool().query(
+      'DELETE FROM app_archives WHERE parent_id = $1 AND entity_type = ANY($2::text[])',
+      [cleanParentId, Array.from(typeSet)]
+    );
+    return result.rowCount ?? 0;
+  }
+  const result = await getPool().query('DELETE FROM app_archives WHERE parent_id = $1', [cleanParentId]);
+  return result.rowCount ?? 0;
+}
+
+export async function purgeUserAuthArtifacts(userId: string, email?: string): Promise<void> {
+  const normalizedEmail = email ? normalizeInvestorEmail(email) : '';
+  if (useMemoryStore) {
+    if (userId) {
+      for (const [token, session] of memSessions.entries()) {
+        if (session.userId === userId) memSessions.delete(token);
+      }
+    }
+    if (normalizedEmail) {
+      memOtps.delete(normalizedEmail);
+      memPasswordResets.delete(normalizedEmail);
+    }
+    return;
+  }
+  if (userId) {
+    await getPool().query('DELETE FROM app_sessions WHERE user_id = $1', [userId]);
+  }
+  if (normalizedEmail) {
+    await getPool().query('DELETE FROM user_otps WHERE email_normalized = $1', [normalizedEmail]);
+    await getPool().query('DELETE FROM investor_password_resets WHERE email_normalized = $1', [normalizedEmail]);
+  }
+}
+
 export async function initializeOperationInventory(inventories: OperationInventory[]): Promise<void> {
   if (useMemoryStore) {
     for (const inventory of inventories) {
@@ -1158,6 +1254,19 @@ export async function resetAllOperationInventories(): Promise<void> {
     return;
   }
   await getPool().query(`DELETE FROM app_operation_inventory`);
+}
+
+export async function deleteOperationInventory(operationId: string): Promise<boolean> {
+  const cleanId = typeof operationId === 'string' ? operationId.trim() : '';
+  if (!cleanId) return false;
+  if (useMemoryStore) {
+    return memOperationInventories.delete(cleanId);
+  }
+  const result = await getPool().query(
+    'DELETE FROM app_operation_inventory WHERE operation_id = $1',
+    [cleanId]
+  );
+  return (result.rowCount ?? 0) > 0;
 }
 
 export async function listInvestors<T extends InvestorIdentity>(): Promise<T[]> {
@@ -1387,13 +1496,34 @@ export async function deleteInvestor(id: string): Promise<boolean> {
     const existing = memUsers.get(id);
     if (!existing || existing.role !== 'investor') return false;
     memUsers.delete(id);
-    for (const [token, session] of memSessions.entries()) {
-      if (session.userId === id) memSessions.delete(token);
-    }
+    await purgeUserAuthArtifacts(id, existing.email);
     return true;
   }
-  const result = await getPool().query(`DELETE FROM app_users WHERE id = $1 AND role = 'investor'`, [id]);
-  return result.rowCount === 1;
+  const client = await getPool().connect();
+  try {
+    await client.query('BEGIN');
+    const { rows } = await client.query<{ email_normalized: string }>(
+      `DELETE FROM app_users WHERE id = $1 AND role = 'investor' RETURNING email_normalized`,
+      [id]
+    );
+    if (!rows[0]) {
+      await client.query('ROLLBACK');
+      return false;
+    }
+    const emailNormalized = rows[0].email_normalized;
+    await client.query('DELETE FROM app_sessions WHERE user_id = $1', [id]);
+    if (emailNormalized) {
+      await client.query('DELETE FROM user_otps WHERE email_normalized = $1', [emailNormalized]);
+      await client.query('DELETE FROM investor_password_resets WHERE email_normalized = $1', [emailNormalized]);
+    }
+    await client.query('COMMIT');
+    return true;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 export async function resetAllInvestorWallets(): Promise<number> {
@@ -1679,15 +1809,37 @@ export async function updateUser<T extends StoredUser>(id: string, user: T): Pro
 
 export async function deleteUser(id: string): Promise<boolean> {
   if (useMemoryStore) {
-    if (!memUsers.has(id)) return false;
+    const existing = memUsers.get(id);
+    if (!existing) return false;
     memUsers.delete(id);
-    for (const [token, session] of memSessions.entries()) {
-      if (session.userId === id) memSessions.delete(token);
-    }
+    await purgeUserAuthArtifacts(id, existing.email);
     return true;
   }
-  const result = await getPool().query('DELETE FROM app_users WHERE id = $1', [id]);
-  return (result.rowCount ?? 0) === 1;
+  const client = await getPool().connect();
+  try {
+    await client.query('BEGIN');
+    const { rows } = await client.query<{ email_normalized: string }>(
+      'DELETE FROM app_users WHERE id = $1 RETURNING email_normalized',
+      [id]
+    );
+    if (!rows[0]) {
+      await client.query('ROLLBACK');
+      return false;
+    }
+    const emailNormalized = rows[0].email_normalized;
+    await client.query('DELETE FROM app_sessions WHERE user_id = $1', [id]);
+    if (emailNormalized) {
+      await client.query('DELETE FROM user_otps WHERE email_normalized = $1', [emailNormalized]);
+      await client.query('DELETE FROM investor_password_resets WHERE email_normalized = $1', [emailNormalized]);
+    }
+    await client.query('COMMIT');
+    return true;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 export async function createUserSession(tokenHash: string, userId: string, expiresAt: Date): Promise<void> {

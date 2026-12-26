@@ -2263,53 +2263,8 @@ export async function deleteProductFromSiteSupabase(
       };
     }
 
-    // Repli soft-delete persistant si la politique DELETE est restreinte par RLS
-    const softErrors: string[] = [];
-    let softDeletedAny = false;
-    for (const remainingId of remainingIds) {
-      const softAttempt = await resolvedClient
-        .from('products')
-        .update({
-          is_deleted: true,
-          deleted_at: new Date().toISOString(),
-          is_active: false
-        })
-        .eq('id', remainingId)
-        .select('id');
-      if (!softAttempt.error && Array.isArray(softAttempt.data) && softAttempt.data.length > 0) {
-        softDeletedAny = true;
-        continue;
-      }
-      if (softAttempt.error && isMissingSchemaError(softAttempt.error)) {
-        const legacySoft = await resolvedClient
-          .from('products')
-          .update({ is_active: false })
-          .eq('id', remainingId)
-          .select('id');
-        if (!legacySoft.error && Array.isArray(legacySoft.data) && legacySoft.data.length > 0) {
-          softDeletedAny = true;
-          continue;
-        }
-        if (legacySoft.error) {
-          softErrors.push(legacySoft.error.message || String(legacySoft.error));
-        }
-      } else if (softAttempt.error) {
-        softErrors.push(softAttempt.error.message || String(softAttempt.error));
-      }
-    }
-
-    if (softDeletedAny) {
-      return {
-        deleted: true,
-        alreadyAbsent: false,
-        deletedBy: 'id',
-        message: 'Produit masqué/archivé sur le site officiel (soft-delete persistant).'
-      };
-    }
-
-    const detail = softErrors.length > 0 ? ` Détail Supabase : ${softErrors.join(' | ')}` : '';
     throw new SiteSupabaseError(
-      `Suppression refusée par le site officiel (RLS) : le produit « ${remainingIds[0]} » est toujours présent sur siteSupabase.${detail}`,
+      `Suppression définitive refusée par le site officiel (RLS) : le produit « ${remainingIds[0]} » est toujours présent sur siteSupabase. Vérifiez GRANT DELETE et les politiques FOR DELETE.`,
       { code: '403' }
     );
   } catch (err) {
@@ -3208,43 +3163,8 @@ export async function deleteCourseFromSiteSupabase(
       return { alreadyAbsent: true };
     }
 
-    // Repli soft-delete persistant si la politique DELETE est restreinte
-    const softErrors: string[] = [];
-    const softAttempt = await resolvedClient
-      .from('courses')
-      .update({
-        is_deleted: true,
-        deleted_at: new Date().toISOString(),
-        status: 'archived',
-        is_active: false
-      })
-      .eq('id', courseId)
-      .select('id');
-
-    if (!softAttempt.error && Array.isArray(softAttempt.data) && softAttempt.data.length > 0) {
-      return { softDeleted: true };
-    }
-
-    // Ultime repli sans colonnes is_deleted/deleted_at si la migration n'est pas encore exécutée
-    if (softAttempt.error && isMissingSchemaError(softAttempt.error)) {
-      const legacySoft = await resolvedClient
-        .from('courses')
-        .update({ status: 'archived', is_active: false })
-        .eq('id', courseId)
-        .select('id');
-      if (!legacySoft.error && Array.isArray(legacySoft.data) && legacySoft.data.length > 0) {
-        return { softDeleted: true };
-      }
-      if (legacySoft.error) {
-        softErrors.push(legacySoft.error.message || String(legacySoft.error));
-      }
-    } else if (softAttempt.error) {
-      softErrors.push(softAttempt.error.message || String(softAttempt.error));
-    }
-
-    const detail = softErrors.length > 0 ? ` Détail Supabase : ${softErrors.join(' | ')}` : '';
     throw new SiteSupabaseError(
-      `Suppression refusée par le site officiel (RLS) : formation « ${courseId} » toujours présente sur siteSupabase.${detail}`,
+      `Suppression définitive refusée par le site officiel (RLS) : formation « ${courseId} » toujours présente sur siteSupabase. Vérifiez GRANT DELETE et les politiques FOR DELETE.`,
       { code: '403' }
     );
   } catch (err) {

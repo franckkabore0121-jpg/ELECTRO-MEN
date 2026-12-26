@@ -362,6 +362,58 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
     }
   };
 
+  const purgeInvestorLocalSession = (emailToPurge?: string, options?: { keepAuthMode?: boolean }) => {
+    const emailKey = (emailToPurge ?? activeInvestor?.email ?? currentProfile?.email ?? '').trim().toLowerCase();
+    setIsLoggedIn(false);
+    setActiveInvestor(null);
+    setSubscriptionHistory([]);
+    setClauseAcceptances([]);
+    setUnlockedOperationId(null);
+    setClauseModalTarget(null);
+    setLoginError(null);
+    if (!options?.keepAuthMode) {
+      setAuthMode('login');
+    }
+    try {
+      const keysToRemove = [
+        'electromen_current_profile',
+        'electromen_investor_account_seen',
+        'electromen_investor_session',
+        'electromen_auth_token',
+        'electromen_registered_investors',
+        'otpStep',
+        'resetEmail',
+        'resetToken',
+        'electromen_otp_step',
+        'electromen_reset_email',
+        'electromen_forgot_step'
+      ];
+      for (const key of keysToRemove) {
+        window.localStorage?.removeItem(key);
+        window.sessionStorage?.removeItem(key);
+      }
+      if (emailKey) {
+        const walletsRaw = window.localStorage?.getItem('electromen_wallets_by_email');
+        if (walletsRaw) {
+          const parsed = JSON.parse(walletsRaw) as Record<string, unknown>;
+          if (parsed && typeof parsed === 'object' && emailKey in parsed) {
+            delete parsed[emailKey];
+            window.localStorage?.setItem('electromen_wallets_by_email', JSON.stringify(parsed));
+          }
+        }
+        const sessionToRemove: string[] = [];
+        for (let i = 0; i < window.sessionStorage.length; i += 1) {
+          const k = window.sessionStorage.key(i);
+          if (k && k.toLowerCase().includes(emailKey)) sessionToRemove.push(k);
+        }
+        for (const k of sessionToRemove) window.sessionStorage.removeItem(k);
+      }
+    } catch {
+      // Ignore storage access restrictions
+    }
+    onInvestorSessionChange?.(null);
+  };
+
   useEffect(() => {
     let isMounted = true;
     const revalidateSession = (isInitial: boolean) => {
@@ -387,7 +439,9 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
               registeredDate: data.investor.createdAt || ''
             });
             rememberInvestorAccount();
-          } else if (res.status === 401 || isInitial) {
+          } else if (res.status === 401 || res.status === 404) {
+            purgeInvestorLocalSession(undefined, { keepAuthMode: true });
+          } else if (isInitial) {
             setActiveInvestor(null);
             setIsLoggedIn(false);
           }
@@ -542,6 +596,10 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
         const queryId = activeInvestor.id || activeInvestor.email;
         if (!queryId) return;
         const res = await fetch(`/api/investor/status/${encodeURIComponent(queryId)}`, { cache: 'no-store' });
+        if ((res.status === 401 || res.status === 404) && isMounted) {
+          purgeInvestorLocalSession(activeInvestor.email);
+          return;
+        }
         if (res.ok && isMounted) {
           const data = await res.json();
           if (data.success && data.investor) {
@@ -597,13 +655,30 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
   // Handle Investor Registration
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isLoggedIn && activeInvestor) {
-      setRegError('Vous êtes déjà connecté(e) à votre compte investisseur.');
-      return;
-    }
     setRegError(null);
     setRegPasswordError(null);
     setRegDuplicateEmail(false);
+
+    if (isLoggedIn && activeInvestor) {
+      try {
+        const sessionCheckRes = await fetch('/api/investor/me', {
+          credentials: 'same-origin',
+          cache: 'no-store'
+        });
+        if (sessionCheckRes.status === 401 || sessionCheckRes.status === 404) {
+          purgeInvestorLocalSession(activeInvestor.email, { keepAuthMode: true });
+        } else if (sessionCheckRes.ok) {
+          const sessionCheckData = await sessionCheckRes.json().catch(() => ({}));
+          if (sessionCheckData?.success && sessionCheckData?.investor) {
+            setRegError('Vous êtes déjà connecté(e) à votre compte investisseur.');
+            return;
+          }
+          purgeInvestorLocalSession(activeInvestor.email, { keepAuthMode: true });
+        }
+      } catch {
+        // Proceed to server registration if preflight cannot confirm an active session
+      }
+    }
 
     const validation = validatePersonData({
       lastName: regLastName,
@@ -667,6 +742,14 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
 
       if (!res.ok || !data.success || !data.investor) {
         if (res.status === 403 && data.alreadyAuthenticated) {
+          try {
+            const meRes = await fetch('/api/investor/me', { credentials: 'same-origin', cache: 'no-store' });
+            if (meRes.status === 401 || meRes.status === 404) {
+              purgeInvestorLocalSession(normalizedEmail, { keepAuthMode: true });
+              setRegError('Votre ancienne session expirée vient d’être effacée. Cliquez à nouveau sur « Créer un compte ».');
+              return;
+            }
+          } catch {}
           setRegError(
             data.error ||
               'Une session est déjà active dans ce navigateur. Déconnectez-vous avant de créer un nouveau compte.'
@@ -1575,6 +1658,16 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                   setRegError(null);
                   setRegDuplicateEmail(false);
                   setForgotError(null);
+                  void fetch('/api/investor/me', {
+                    credentials: 'same-origin',
+                    cache: 'no-store'
+                  })
+                    .then((meRes) => {
+                      if (meRes.status === 401 || meRes.status === 404) {
+                        purgeInvestorLocalSession(undefined, { keepAuthMode: true });
+                      }
+                    })
+                    .catch(() => {});
                 }}
                 className={`relative h-[52px] px-4 text-[14px] whitespace-nowrap transition-colors cursor-pointer active:scale-100 focus-visible:outline-[#b8860b] ${
                   authMode === 'register'

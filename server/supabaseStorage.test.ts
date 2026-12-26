@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   collectSupabaseObjectKeysFromValue,
   createMediaObjectKey,
+  deleteSupabaseAuthUserByIdOrEmail,
+  deleteSupabaseMirrorRows,
   extractSupabaseObjectKeyFromUrl,
   formatSupabaseUploadErrorMessage,
   getMediaContentType,
@@ -11,6 +13,7 @@ import {
   parseBase64MediaUpload,
   removeMediaFromSupabaseBucket,
   resolveAllowedMediaUpload,
+  type SupabaseStorage,
   uploadMediaToSupabaseBucket
 } from './supabaseStorage.ts';
 
@@ -197,5 +200,73 @@ describe('Supabase media storage helpers', () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+
+  it('hard-deletes matching Supabase Auth users by UUID and email while ignoring 404s', async () => {
+    const deleteUser = vi.fn(async (uid: string) => {
+      if (uid === '11111111-1111-4111-8111-111111111111') {
+        return { data: null, error: { status: 404, code: 'user_not_found', message: 'User not found' } };
+      }
+      return { data: { user: { id: uid } }, error: null };
+    });
+    const listUsers = vi.fn(async () => ({
+      data: {
+        users: [
+          { id: '22222222-2222-4222-8222-222222222222', email: 'Gone@ElectroMen.bf' },
+          { id: '33333333-3333-4333-8333-333333333333', email: 'other@electromen.bf' }
+        ]
+      },
+      error: null
+    }));
+
+    const fakeStorage = {
+      url: 'https://electromen.supabase.co',
+      bucket: 'media',
+      client: { auth: { admin: { deleteUser, listUsers } } }
+    } as unknown as SupabaseStorage;
+
+    const result = await deleteSupabaseAuthUserByIdOrEmail(
+      { id: '11111111-1111-4111-8111-111111111111', email: 'gone@electromen.bf' },
+      fakeStorage
+    );
+
+    expect(result.configured).toBe(true);
+    expect(result.errors).toEqual([]);
+    expect(result.deletedAuthUserIds).toEqual(['22222222-2222-4222-8222-222222222222']);
+    expect(deleteUser).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', false);
+    expect(deleteUser).toHaveBeenCalledWith('22222222-2222-4222-8222-222222222222', false);
+  });
+
+  it('deletes mirror rows safely and ignores missing Supabase mirror tables', async () => {
+    const from = vi.fn((table: string) => ({
+      delete: () => ({
+        eq: (column: string, value: string) => ({
+          select: async () => {
+            if (table === 'profiles') {
+              return { data: null, error: { code: 'PGRST205', message: 'table does not exist' } };
+            }
+            if (table === 'products' && column === 'id' && value === 'prod-1') {
+              return { data: [{ id: 'prod-1' }], error: null };
+            }
+            return { data: [], error: null };
+          }
+        })
+      })
+    }));
+    const fakeStorage = {
+      url: 'https://electromen.supabase.co',
+      bucket: 'media',
+      client: { from }
+    } as unknown as SupabaseStorage;
+
+    const ok = await deleteSupabaseMirrorRows('products', [{ column: 'id', value: 'prod-1' }], fakeStorage);
+    expect(ok).toEqual({ configured: true, deletedCount: 1, errors: [] });
+
+    const missing = await deleteSupabaseMirrorRows('profiles', [{ column: 'id', value: 'u-1' }], fakeStorage);
+    expect(missing).toEqual({ configured: true, deletedCount: 0, errors: [] });
+
+    const rejectedIdent = await deleteSupabaseMirrorRows('bad;drop', [{ column: 'id', value: '1' }], fakeStorage);
+    expect(rejectedIdent.configured).toBe(false);
+    expect(rejectedIdent.errors).toHaveLength(1);
   });
 });

@@ -25,6 +25,11 @@ import {
   deleteInvestorSession,
   clearArchiveRecords,
   deleteArchiveRecord,
+  deleteArchiveRecordsByEntityId,
+  deleteArchiveRecordsByEntityTypes,
+  deleteArchiveRecordsByParentId,
+  deleteOperationInventory,
+  purgeUserAuthArtifacts,
   findAdminByRole,
   findArchiveRecord,
   findInvestorByEmail,
@@ -52,6 +57,7 @@ import {
   listUsersByRole,
   listAdmins,
   listInvestors,
+  normalizeInvestorEmail,
   replaceInvestors,
   replaceUsersByRole,
   reserveOperationShares,
@@ -122,6 +128,9 @@ import {
 import {
   collectSupabaseObjectKeysFromValue,
   createMediaObjectKey,
+  deleteAllSupabaseAuthUsersByEmails,
+  deleteSupabaseAuthUserByIdOrEmail,
+  deleteSupabaseMirrorRows,
   getSupabaseStorage,
   InvalidMediaUploadError,
   MAX_MEDIA_SIZE_BYTES,
@@ -1015,13 +1024,57 @@ async function getAuthenticatedClient(req: Request): Promise<ServerClientUser | 
   return user && user.role === 'client' ? user : undefined;
 }
 
-async function hasAnyActiveSession(req: Request): Promise<boolean> {
+async function clearStaleSessionCookies(req: Request, res: Response): Promise<{
+  admin?: StoredUser;
+  investor?: ServerInvestorUser;
+  client?: ServerClientUser;
+}> {
+  const [admin, investor, client] = await Promise.all([
+    getAuthenticatedAdmin(req),
+    getAuthenticatedInvestor(req),
+    getAuthenticatedClient(req)
+  ]);
+
+  const rawInvestorToken = getInvestorSessionToken(req);
+  if (rawInvestorToken && !investor) {
+    const tokenHash = crypto.createHash('sha256').update(rawInvestorToken).digest('hex');
+    await deleteInvestorSession(tokenHash).catch(() => {});
+    clearHttpOnlySessionCookie(req, res, INVESTOR_SESSION_COOKIE);
+  }
+  const rawClientToken = getRequestCookie(req, CLIENT_SESSION_COOKIE);
+  if (rawClientToken && !client) {
+    const tokenHash = crypto.createHash('sha256').update(rawClientToken).digest('hex');
+    await deleteInvestorSession(tokenHash).catch(() => {});
+    clearHttpOnlySessionCookie(req, res, CLIENT_SESSION_COOKIE);
+  }
+  const rawAdminToken = getRequestCookie(req, ADMIN_SESSION_COOKIE);
+  if (rawAdminToken && !admin) {
+    clearHttpOnlySessionCookie(req, res, ADMIN_SESSION_COOKIE);
+  }
+  return { admin, investor, client };
+}
+
+async function hasAnyActiveSession(req: Request, res?: Response): Promise<boolean> {
+  if (res) {
+    const active = await clearStaleSessionCookies(req, res);
+    return Boolean(active.admin || active.investor || active.client);
+  }
   const [admin, investor, client] = await Promise.all([
     getAuthenticatedAdmin(req),
     getAuthenticatedInvestor(req),
     getAuthenticatedClient(req)
   ]);
   return Boolean(admin || investor || client);
+}
+
+async function hasActiveClientSession(req: Request, res: Response): Promise<boolean> {
+  const active = await clearStaleSessionCookies(req, res);
+  return Boolean(active.client);
+}
+
+async function hasActiveInvestorSession(req: Request, res: Response): Promise<boolean> {
+  const active = await clearStaleSessionCookies(req, res);
+  return Boolean(active.investor);
 }
 
 async function establishInvestorSession(investor: ServerInvestorUser, req: Request, res: Response): Promise<string> {
@@ -1768,7 +1821,7 @@ async function listValidInvestorRecipients(scope: 'active' | 'registered'): Prom
 // =========================================================================
 
 app.post('/api/auth/send-otp', otpRegisterRateLimiter, asyncRoute(async (req: Request, res: Response) => {
-  if (await hasAnyActiveSession(req)) {
+  if (await hasActiveClientSession(req, res)) {
     return res.status(403).json({
       success: false,
       alreadyAuthenticated: true,
@@ -1885,7 +1938,7 @@ app.post('/api/investor/change-password', sensitiveActionRateLimiter, asyncRoute
 }));
 
 app.post('/api/auth/verify-otp', otpVerifyRateLimiter, asyncRoute(async (req: Request, res: Response) => {
-  if (await hasAnyActiveSession(req)) {
+  if (await hasActiveClientSession(req, res)) {
     return res.status(403).json({
       success: false,
       alreadyAuthenticated: true,
@@ -1945,7 +1998,7 @@ app.post('/api/auth/verify-otp', otpVerifyRateLimiter, asyncRoute(async (req: Re
 // =========================================================================
 
 app.post('/api/auth/register-client', otpRegisterRateLimiter, asyncRoute(async (req: Request, res: Response) => {
-  if (await hasAnyActiveSession(req)) {
+  if (await hasActiveClientSession(req, res)) {
     return res.status(403).json({
       success: false,
       alreadyAuthenticated: true,
@@ -1995,6 +2048,8 @@ app.post('/api/auth/register-client', otpRegisterRateLimiter, asyncRoute(async (
       error: 'Un compte existe déjà avec cette adresse e-mail. Veuillez vous connecter.'
     });
   }
+  await deleteUserOtp(cleanEmail).catch(() => {});
+  await deleteInvestorPasswordReset(cleanEmail).catch(() => {});
 
   const { hash, salt } = hashPasswordSecure(password);
   const fullName = `${cleanLastName.toUpperCase()} ${cleanFirstName}`;
@@ -2165,7 +2220,7 @@ app.post('/api/investor/register', otpRegisterRateLimiter, async (req: Request, 
     }
   }
 
-  if (await hasAnyActiveSession(req)) {
+  if (await hasActiveInvestorSession(req, res)) {
     return res.status(403).json({
       success: false,
       alreadyAuthenticated: true,
@@ -2222,6 +2277,8 @@ app.post('/api/investor/register', otpRegisterRateLimiter, async (req: Request, 
         error: 'Un compte existe déjà avec cette adresse e-mail. Veuillez vous connecter.'
       });
     }
+    await deleteUserOtp(cleanEmail).catch(() => {});
+    await deleteInvestorPasswordReset(cleanEmail).catch(() => {});
 
     const { hash, salt } = hashInvestorPassword(normalizedPassword);
     const passwordEscrow = encryptInvestorEscrowPassword(normalizedPassword);
@@ -2626,7 +2683,10 @@ app.post('/api/investor/password-reset/confirm', passwordResetConfirmRateLimiter
 app.get('/api/investor/me', async (req: Request, res: Response) => {
   try {
     const investor = await getAuthenticatedInvestor(req);
-    if (!investor) return res.status(401).json({ success: false, error: 'Session expirée. Veuillez vous reconnecter.' });
+    if (!investor) {
+      await clearStaleSessionCookies(req, res);
+      return res.status(401).json({ success: false, sessionInvalidated: true, error: 'Session expirée. Veuillez vous reconnecter.' });
+    }
     return res.json({ success: true, investor: publicInvestor(investor) });
   } catch (error) {
     console.error('Investor session lookup failed:', error);
@@ -3435,20 +3495,34 @@ app.delete('/api/admin/fund-requests/:id', asyncRoute(async (req: Request, res: 
   const target = all.find((r) => r.id === id);
   if (!target) return res.status(404).json({ success: false, error: 'Demande introuvable.' });
 
-  const archiveId = await archiveItem('fund-request', target.id, `${target.reference} (${target.investorName})`, target);
-  try {
-    const deleted = await deleteApplicationRecord('fund-requests', id);
-    if (!deleted) {
-      await deleteArchiveRecord(archiveId);
-      return res.status(404).json({ success: false, error: 'Demande introuvable.' });
-    }
-  } catch (error) {
-    await deleteArchiveRecord(archiveId);
-    throw error;
+  const deleted = await deleteApplicationRecord('fund-requests', id);
+  if (!deleted) {
+    return res.status(404).json({ success: false, error: 'Demande introuvable.' });
   }
-  await addServerAuditLog(admin?.name || 'Admin Principal', 'delete_fund_request', `Archivage demande de fonds ${target.reference}`, 'wallet', id);
+  await deleteArchiveRecordsByEntityId(target.id, ['fund-request']);
+  await addServerAuditLog(admin?.name || 'Admin Principal', 'delete_fund_request', `Suppression définitive de la demande de fonds ${target.reference}`, 'wallet', id);
   broadcastDataChanged('fund-requests');
-  return res.json({ success: true, message: 'Demande de fonds archivée.' });
+  broadcastDataChanged('archives');
+  return res.json({ success: true, deletedId: target.id, message: 'Demande de fonds supprimée définitivement.' });
+}));
+
+app.delete('/api/admin/wallet-transactions/:id', asyncRoute(async (req: Request, res: Response) => {
+  if (!await hasPrincipalAdminSession(req)) {
+    return res.status(403).json({ success: false, error: 'Seul l’administrateur principal peut supprimer un mouvement de portefeuille.' });
+  }
+  const admin = await getAuthenticatedAdmin(req);
+  const id = validateSafeId(req.params.id);
+  if (!id) return res.status(400).json({ success: false, error: 'Identifiant invalide.' });
+
+  const deleted = await deleteApplicationRecord('wallet-transactions', id);
+  if (!deleted) {
+    return res.status(404).json({ success: false, error: 'Mouvement introuvable.' });
+  }
+  await deleteArchiveRecordsByEntityId(id, ['wallet-transaction']);
+  await addServerAuditLog(admin?.name || 'Admin Principal', 'delete_wallet_transaction', `Suppression définitive du mouvement de portefeuille ${id}`, 'wallet', id);
+  broadcastDataChanged('fund-requests');
+  broadcastDataChanged('archives');
+  return res.json({ success: true, deletedId: id, message: 'Mouvement de portefeuille supprimé définitivement.' });
 }));
 
 app.post('/api/admin/wallet/adjust', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
@@ -4001,20 +4075,31 @@ app.delete('/api/admin/profit-distributions/:id', asyncRoute(async (req: Request
   const existing = await readApplicationData<ServerProfitDistribution[]>('profit-distributions', []);
   const target = existing.find((item) => item.id === id);
   if (!target) return res.status(404).json({ success: false, error: 'Distribution introuvable.' });
-  const archiveId = await archiveItem('profit-distribution', target.id, `${target.sector} — ${target.operationTitle}`, target);
-  try {
-    const deleted = await deleteApplicationRecord('profit-distributions', id);
-    if (!deleted) {
-      await deleteArchiveRecord(archiveId);
-      return res.status(404).json({ success: false, error: 'Distribution introuvable.' });
-    }
-  } catch (error) {
-    await deleteArchiveRecord(archiveId);
-    throw error;
+  const deleted = await deleteApplicationRecord('profit-distributions', id);
+  if (!deleted) {
+    return res.status(404).json({ success: false, error: 'Distribution introuvable.' });
   }
-  await addServerAuditLog(admin.name, 'delete_profit_distribution', `Archivage distribution "${target.projectName}"`, 'wallet', id);
+  await deleteArchiveRecordsByEntityId(target.id, ['profit-distribution']);
+  await addServerAuditLog(admin.name, 'delete_profit_distribution', `Suppression définitive distribution "${target.projectName}"`, 'wallet', id);
   broadcastDataChanged('profits');
-  return res.json({ success: true, message: 'Distribution archivée.' });
+  broadcastDataChanged('archives');
+  return res.json({ success: true, deletedId: target.id, message: 'Distribution supprimée définitivement.' });
+}));
+
+app.delete('/api/admin/clause-acceptances/:id', asyncRoute(async (req: Request, res: Response) => {
+  const admin = await requireAdminAnyPermission(req, res, ['manage_operations', 'manage_subscriptions', 'manage_investors']);
+  if (!admin) return;
+  const id = validateSafeId(req.params.id);
+  if (!id) return res.status(400).json({ success: false, error: 'Identifiant invalide.' });
+  const deleted = await deleteApplicationRecord('clause-acceptances', id);
+  if (!deleted) {
+    return res.status(404).json({ success: false, error: 'Acceptation de clause introuvable.' });
+  }
+  await deleteArchiveRecordsByEntityId(id, ['clause-acceptance']);
+  await addServerAuditLog(admin.name, 'delete_clause_acceptance', `Suppression définitive de la clause acceptée ${id}`, 'operation', id);
+  broadcastDataChanged('clause-acceptances');
+  broadcastDataChanged('archives');
+  return res.json({ success: true, deletedId: id, message: 'Acceptation de clause supprimée définitivement.' });
 }));
 
 // =========================================================================
@@ -5225,17 +5310,34 @@ app.delete('/api/admin/operations/:id', asyncRoute(async (req: Request, res: Res
     return res.status(404).json({ success: false, error: 'Opération introuvable.' });
   }
 
-  const archiveId = await archiveItem('operation', target.id, target.title, target);
   const remaining = operations.filter((op) => op.id !== target.id);
-  try {
-    await writeJson(OPERATIONS_FILE, remaining);
-  } catch (error) {
-    await deleteArchiveRecord(archiveId);
-    throw error;
+  await writeJson(OPERATIONS_FILE, remaining);
+  await deleteOperationInventory(target.id);
+
+  // Purge related clause acceptances referencing this operation
+  const acceptances = await readJson<InvestorClauseAcceptance[]>(CLAUSE_ACCEPTANCES_FILE, []);
+  const nextAcceptances = acceptances.filter((entry) => entry.operationId !== target.id);
+  if (nextAcceptances.length !== acceptances.length) {
+    await writeJson(CLAUSE_ACCEPTANCES_FILE, nextAcceptances);
+    broadcastDataChanged('clause-acceptances');
   }
 
-  await addServerAuditLog(admin.name, 'archive_operation', `Archivage de l'opération "${target.title}"`, 'operation', target.id);
-  res.json({ success: true, deletedId: target.id, message: `Opération "${target.title}" supprimée avec succès.` });
+  // Purge any prior archives for this operation and its offers
+  await deleteArchiveRecordsByEntityId(target.id, ['operation']);
+  await deleteArchiveRecordsByParentId(target.id, ['offer']);
+
+  // Mirror delete on Supabase table (service role) and clean orphan media
+  const mirrorFilters = [{ column: 'id', value: target.id }];
+  const targetRef = (target as InvestmentOperation & { reference?: unknown }).reference;
+  if (typeof targetRef === 'string' && targetRef.trim()) {
+    mirrorFilters.push({ column: 'reference', value: targetRef.trim() });
+  }
+  await deleteSupabaseMirrorRows('investment_operations', mirrorFilters);
+  await cleanupUnreferencedArchiveMedia([target], true);
+
+  await addServerAuditLog(admin.name, 'delete_operation', `Suppression définitive de l'opération "${target.title}"`, 'operation', target.id);
+  broadcastDataChanged('archives');
+  res.json({ success: true, deletedId: target.id, message: `Opération "${target.title}" supprimée définitivement.` });
 }));
 
 // Offers inside Operation
@@ -5327,17 +5429,20 @@ app.delete('/api/admin/operations/:opId/offers/:offerId', asyncRoute(async (req:
 
   const offer = (op.offers || []).find((o) => o.id === offerId);
   if (!offer) return res.status(404).json({ success: false, error: 'Offre introuvable.' });
-  const archiveId = await archiveItem('offer', offer.id, offer.title, offer, opId);
   op.offers = (op.offers || []).filter((o) => o.id !== offerId);
-  try {
-    await writeJson(OPERATIONS_FILE, operations);
-  } catch (error) {
-    await deleteArchiveRecord(archiveId);
-    throw error;
-  }
+  await writeJson(OPERATIONS_FILE, operations);
 
-  await addServerAuditLog(admin.name, 'delete_offer', `Suppression de l'offre "${offer?.title || offerId}"`, 'offer', offerId);
-  res.json({ success: true, message: 'Offre supprimée avec succès.' });
+  const acceptances = await readJson<InvestorClauseAcceptance[]>(CLAUSE_ACCEPTANCES_FILE, []);
+  const nextAcceptances = acceptances.filter((entry) => entry.offerId !== offerId);
+  if (nextAcceptances.length !== acceptances.length) {
+    await writeJson(CLAUSE_ACCEPTANCES_FILE, nextAcceptances);
+    broadcastDataChanged('clause-acceptances');
+  }
+  await deleteArchiveRecordsByEntityId(offerId, ['offer']);
+
+  await addServerAuditLog(admin.name, 'delete_offer', `Suppression définitive de l'offre "${offer?.title || offerId}"`, 'offer', offerId);
+  broadcastDataChanged('archives');
+  res.json({ success: true, deletedId: offerId, message: 'Offre supprimée définitivement.' });
 }));
 
 // =========================================================================
@@ -6159,24 +6264,36 @@ app.delete('/api/admin/products/:id', asyncRoute(async (req: Request, res: Respo
   const products = await readJson<any[]>(PRODUCTS_FILE, []);
   const target = products.find((p) => p.id === id);
   if (!target) return res.status(404).json({ success: false, error: 'Produit introuvable.' });
-  const archiveId = await archiveItem('product', target.id, target.name || target.title || id, target);
   const filtered = products.filter((p) => p.id !== id);
 
-  try {
-    await writeJson(PRODUCTS_FILE, filtered);
-    const configAfterDelete = await loadConfig();
-    const nextDeletedIds = Array.from(
-      new Set([...(Array.isArray(configAfterDelete.deletedProductIds) ? configAfterDelete.deletedProductIds : []), id])
-    );
-    configAfterDelete.deletedProductIds = nextDeletedIds;
-    await saveConfig(configAfterDelete);
-  } catch (error) {
-    await deleteArchiveRecord(archiveId);
-    throw error;
+  await writeJson(PRODUCTS_FILE, filtered);
+  const configAfterDelete = await loadConfig();
+  const nextDeletedIds = Array.from(
+    new Set([...(Array.isArray(configAfterDelete.deletedProductIds) ? configAfterDelete.deletedProductIds : []), id])
+  );
+  configAfterDelete.deletedProductIds = nextDeletedIds;
+  await saveConfig(configAfterDelete);
+
+  await deleteArchiveRecordsByEntityId(target.id, ['product']);
+  const productMirrorFilters = [{ column: 'id', value: target.id }];
+  if (typeof target.websiteId === 'string' && target.websiteId.trim()) {
+    productMirrorFilters.push({ column: 'id', value: target.websiteId.trim() });
   }
-  await addServerAuditLog(admin.name, 'archive_product', `Archivage du produit "${target.name}" (${target.ref})`, 'product', id);
+  const skuValue = typeof target.sku === 'string' && target.sku.trim()
+    ? target.sku.trim()
+    : typeof target.ref === 'string' && target.ref.trim()
+      ? target.ref.trim()
+      : '';
+  if (skuValue) {
+    productMirrorFilters.push({ column: 'sku', value: skuValue });
+  }
+  await deleteSupabaseMirrorRows('products', productMirrorFilters);
+  await cleanupUnreferencedArchiveMedia([target], true);
+
+  await addServerAuditLog(admin.name, 'delete_product', `Suppression définitive du produit "${target.name}" (${target.ref})`, 'product', id);
   broadcastDataChanged('products');
-  res.json({ success: true, deletedId: id, message: 'Produit déplacé dans la corbeille.' });
+  broadcastDataChanged('archives');
+  res.json({ success: true, deletedId: id, message: 'Produit supprimé définitivement.' });
 }));
 
 function hashEnrollmentToken(token: string): string {
@@ -6957,24 +7074,23 @@ app.delete('/api/admin/courses/:id', asyncRoute(async (req: Request, res: Respon
   const target = courses.find((c) => c.id === id);
   if (!target) return res.status(404).json({ success: false, error: 'Formation introuvable.' });
 
-  const archiveId = await archiveItem('course', target.id, target.title, target);
   const filtered = courses.filter((c) => c.id !== id);
-  try {
-    await writeJson(COURSES_FILE, filtered);
-    const configAfterDelete = await readJson<AdminConfig>(CONFIG_FILE, DEFAULT_CONFIG);
-    const nextDeletedCourseIds = Array.from(
-      new Set([...(Array.isArray(configAfterDelete.deletedCourseIds) ? configAfterDelete.deletedCourseIds : []), id])
-    );
-    configAfterDelete.deletedCourseIds = nextDeletedCourseIds;
-    await saveConfig(configAfterDelete);
-    broadcastDataChanged('courses');
-  } catch (error) {
-    await deleteArchiveRecord(archiveId);
-    throw error;
-  }
+  await writeJson(COURSES_FILE, filtered);
+  const configAfterDelete = await readJson<AdminConfig>(CONFIG_FILE, DEFAULT_CONFIG);
+  const nextDeletedCourseIds = Array.from(
+    new Set([...(Array.isArray(configAfterDelete.deletedCourseIds) ? configAfterDelete.deletedCourseIds : []), id])
+  );
+  configAfterDelete.deletedCourseIds = nextDeletedCourseIds;
+  await saveConfig(configAfterDelete);
 
-  await addServerAuditLog(admin.name, 'archive_course', `Archivage de la formation "${target.title}"`, 'course', id);
-  res.json({ success: true, message: 'Formation supprimée avec succès.' });
+  await deleteArchiveRecordsByEntityId(target.id, ['course']);
+  await deleteSupabaseMirrorRows('courses', [{ column: 'id', value: target.id }]);
+  await cleanupUnreferencedArchiveMedia([target], true);
+
+  broadcastDataChanged('courses');
+  broadcastDataChanged('archives');
+  await addServerAuditLog(admin.name, 'delete_course', `Suppression définitive de la formation "${target.title}"`, 'course', id);
+  res.json({ success: true, deletedId: id, message: 'Formation supprimée définitivement.' });
 }));
 
 // Course Enrollments & Payments (Reuse existing Mobile Money / Wallet / Admin Manual Validation flow)
@@ -7315,9 +7431,11 @@ app.delete('/api/admin/course-enrollments/:id', asyncRoute(async (req: Request, 
   if (!id) return res.status(400).json({ success: false, error: 'Identifiant d’inscription invalide.' });
   const deleted = await deleteApplicationRecord('course-enrollments', id);
   if (!deleted) return res.status(404).json({ success: false, error: 'Inscription introuvable.' });
-  await addServerAuditLog(admin.name, 'delete_course_enrollment', `Suppression de l’inscription formation ${id}`, 'course', id);
+  await deleteArchiveRecordsByEntityId(id, ['course-enrollment']);
+  await addServerAuditLog(admin.name, 'delete_course_enrollment', `Suppression définitive de l’inscription formation ${id}`, 'course', id);
   broadcastDataChanged('course-enrollments');
-  return res.json({ success: true });
+  broadcastDataChanged('archives');
+  return res.json({ success: true, deletedId: id });
 }));
 
 // Category Management API
@@ -7392,16 +7510,13 @@ app.delete('/api/admin/course-categories/:id', asyncRoute(async (req: Request, r
   const target = categories.find((c) => c.id === id);
   if (!target) return res.status(404).json({ success: false, error: 'Catégorie introuvable.' });
 
-  const archiveId = await archiveItem('course-category', target.id, target.label || target.name || id, target);
   const filtered = categories.filter((c) => c.id !== id);
-  try {
-    await writeJson(COURSE_CATEGORIES_FILE, filtered);
-  } catch (error) {
-    await deleteArchiveRecord(archiveId);
-    throw error;
-  }
-  await addServerAuditLog(admin.name, 'archive_course_category', `Archivage de la catégorie de cours "${target.label || target.name}"`, 'category', id);
-  res.json({ success: true, message: 'Catégorie supprimée avec succès.' });
+  await writeJson(COURSE_CATEGORIES_FILE, filtered);
+  await deleteArchiveRecordsByEntityId(target.id, ['course-category']);
+  await deleteSupabaseMirrorRows('categories', [{ column: 'id', value: target.id }]);
+  await addServerAuditLog(admin.name, 'delete_course_category', `Suppression définitive de la catégorie de cours "${target.label || target.name}"`, 'category', id);
+  broadcastDataChanged('archives');
+  res.json({ success: true, deletedId: target.id, message: 'Catégorie supprimée définitivement.' });
 }));
 
 // Investor Status & Admin Management
@@ -7900,7 +8015,10 @@ app.patch('/api/admin/investors/:id/subscriptions/:subscriptionId', asyncRoute(a
 
 app.get('/api/investor/status/:idOrEmail', asyncRoute(async (req: Request, res: Response) => {
   const sessionInvestor = await getAuthenticatedInvestor(req);
-  if (!sessionInvestor) return res.status(401).json({ success: false, error: 'Session expirée. Veuillez vous reconnecter.' });
+  if (!sessionInvestor) {
+    await clearStaleSessionCookies(req, res);
+    return res.status(401).json({ success: false, sessionInvalidated: true, error: 'Session expirée. Veuillez vous reconnecter.' });
+  }
   const requestedIdentifier = req.params.idOrEmail.trim().toLowerCase();
   if (
     requestedIdentifier !== sessionInvestor.id.toLowerCase() &&
@@ -7986,15 +8104,138 @@ app.delete('/api/admin/investors/:id', asyncRoute(async (req: Request, res: Resp
   if (!target) {
     return res.status(404).json({ success: false, error: 'Investisseur introuvable.' });
   }
-  const archiveId = await archiveItem('investor', target.id, target.name, target);
-  if (!await deleteInvestor(target.id)) {
-    await deleteArchiveRecord(archiveId);
-    return res.status(404).json({ success: false, error: 'Investisseur introuvable.' });
+
+  const normalizedEmail = normalizeInvestorEmail(target.email);
+  const matchesTargetEmail = (raw: unknown): boolean =>
+    typeof raw === 'string' && normalizeInvestorEmail(raw) === normalizedEmail;
+  const cascadedArchiveIds = new Set<string>([target.id]);
+
+  // 1. Delete related subscriptions and release reserved shares
+  const allSubscriptions = await readJson<ShareSubscription[]>(SUBSCRIPTIONS_FILE, []);
+  const deletedSubs = allSubscriptions.filter(
+    (sub) =>
+      sub.investorId === target.id ||
+      matchesTargetEmail(sub.investorEmail)
+  );
+  if (deletedSubs.length > 0) {
+    await writeJson(
+      SUBSCRIPTIONS_FILE,
+      allSubscriptions.filter((sub) => !deletedSubs.includes(sub))
+    );
+    for (const sub of deletedSubs) {
+      cascadedArchiveIds.add(sub.id);
+      if (sub.status !== 'rejected' && sub.operationId && sub.shares > 0) {
+        await releaseOperationShares(sub.operationId, sub.shares);
+      }
+    }
+    broadcastDataChanged('subscriptions');
+    broadcastDataChanged('operations');
   }
 
-  await addServerAuditLog(admin?.name || 'Admin Principal', 'archive_investor', `Archivage du compte investisseur de ${target.name}`, 'investor', id);
+  // 2. Delete related clause acceptances
+  const allClauses = await readJson<InvestorClauseAcceptance[]>(CLAUSE_ACCEPTANCES_FILE, []);
+  const nextClauses = allClauses.filter(
+    (entry) =>
+      entry.investorId !== target.id &&
+      !matchesTargetEmail(entry.investorEmail)
+  );
+  if (nextClauses.length !== allClauses.length) {
+    await writeJson(CLAUSE_ACCEPTANCES_FILE, nextClauses);
+    broadcastDataChanged('clause-acceptances');
+  }
+
+  // 3. Delete related fund requests
+  const allFundRequests = await readApplicationData<ServerFundOperationRequest[]>('fund-requests', []);
+  const deletedRequests = allFundRequests.filter(
+    (reqItem) =>
+      reqItem.investorId === target.id ||
+      matchesTargetEmail(reqItem.investorEmail)
+  );
+  if (deletedRequests.length > 0) {
+    await writeApplicationData(
+      'fund-requests',
+      allFundRequests.filter((reqItem) => !deletedRequests.includes(reqItem))
+    );
+    for (const reqItem of deletedRequests) cascadedArchiveIds.add(reqItem.id);
+    broadcastDataChanged('fund-requests');
+  }
+
+  // 4. Delete related wallet transactions
+  const allWalletTx = await readApplicationData<ServerWalletTransaction[]>('wallet-transactions', []);
+  const nextWalletTx = allWalletTx.filter(
+    (tx) =>
+      tx.investorId !== target.id &&
+      !matchesTargetEmail(tx.investorEmail)
+  );
+  if (nextWalletTx.length !== allWalletTx.length) {
+    await writeApplicationData('wallet-transactions', nextWalletTx);
+  }
+
+  // 5. Delete related investor messages
+  const allMessages = await readJson<ServerInvestorMessage[]>(MESSAGES_FILE, []);
+  const nextMessages = allMessages.filter(
+    (msg) =>
+      msg.senderId !== target.id &&
+      !matchesTargetEmail(msg.senderEmail)
+  );
+  if (nextMessages.length !== allMessages.length) {
+    await writeJson(MESSAGES_FILE, nextMessages);
+    broadcastDataChanged('messages');
+  }
+
+  // 6. Remove investor account + sessions + OTPs + password resets atomically from DB
+  const deleted = await deleteInvestor(target.id);
+  if (!deleted) {
+    return res.status(404).json({ success: false, error: 'Investisseur introuvable.' });
+  }
+  await purgeUserAuthArtifacts(target.id, target.email);
+
+  // 7. Purge any archive copies referencing this investor or cascaded records
+  for (const entityId of cascadedArchiveIds) {
+    await deleteArchiveRecordsByEntityId(entityId);
+  }
+
+  // 8. Clear registration idempotency cache entries pointing to this investor
+  for (const [key, entry] of recentInvestorRegisterKeys.entries()) {
+    if (entry.investorId === target.id) {
+      recentInvestorRegisterKeys.delete(key);
+    }
+  }
+
+  // 9. Hard-delete from Supabase Auth (server-side service role only) and optional mirror tables
+  const authDelete = await deleteSupabaseAuthUserByIdOrEmail({
+    id: target.id,
+    email: target.email
+  });
+  await deleteSupabaseMirrorRows('investors', [
+    { column: 'id', value: target.id },
+    { column: 'email', value: normalizedEmail }
+  ]);
+  await deleteSupabaseMirrorRows('profiles', [
+    { column: 'id', value: target.id },
+    { column: 'email', value: normalizedEmail }
+  ]);
+
+  // 10. Clean up any unreferenced avatar/media stored in Supabase Storage
+  await cleanupUnreferencedArchiveMedia([target], true);
+
+  await addServerAuditLog(
+    admin?.name || 'Admin Principal',
+    'delete_investor',
+    `Suppression définitive du compte investisseur ${target.name} (${normalizedEmail}) et de ses données associées`,
+    'investor',
+    target.id
+  );
   broadcastDataChanged('investors');
-  res.json({ success: true, message: `Compte investisseur de ${target.name} placé dans la corbeille.` });
+  broadcastDataChanged('archives');
+  res.json({
+    success: true,
+    deletedId: target.id,
+    deletedEmail: normalizedEmail,
+    authDeletedCount: authDelete.deletedAuthUserIds.length,
+    ...(authDelete.errors.length > 0 ? { warnings: authDelete.errors } : {}),
+    message: `Compte investisseur de ${target.name} supprimé définitivement.`
+  });
 }));
 
 // Audit Logs Management
@@ -8077,34 +8318,21 @@ app.delete('/api/admin/audit-logs/:id', asyncRoute(async (req: Request, res: Res
   const logs = await readJson<AuditAction[]>(AUDIT_LOGS_FILE, []);
   const target = logs.find((log) => log.id === id);
   if (!target) return res.status(404).json({ success: false, error: 'Entrée du journal introuvable.' });
-  const archiveId = await archiveItem('audit-log', target.id, target.description, target);
   const remaining = logs.filter((l) => l.id !== id);
-  try {
-    await writeJson(AUDIT_LOGS_FILE, remaining);
-  } catch (error) {
-    await deleteArchiveRecord(archiveId);
-    throw error;
-  }
-  res.json({ success: true, message: 'Entrée du journal supprimée.' });
+  await writeJson(AUDIT_LOGS_FILE, remaining);
+  await deleteArchiveRecordsByEntityId(target.id, ['audit-log']);
+  broadcastDataChanged('archives');
+  res.json({ success: true, deletedId: target.id, message: 'Entrée du journal supprimée définitivement.' });
 }));
 
 app.delete('/api/admin/audit-logs', asyncRoute(async (req: Request, res: Response) => {
   if (!await hasPrincipalAdminSession(req)) {
     return res.status(403).json({ success: false, error: 'Seul l’administrateur principal peut vider le journal d’audit.' });
   }
-  const logs = await readJson<AuditAction[]>(AUDIT_LOGS_FILE, []);
-  if (logs.length) {
-    const archiveId = await archiveItem('audit-log-batch', `batch-${Date.now()}`, `${logs.length} entrées du journal`, logs);
-    try {
-      await writeJson(AUDIT_LOGS_FILE, []);
-    } catch (error) {
-      await deleteArchiveRecord(archiveId);
-      throw error;
-    }
-  } else {
-    await writeJson(AUDIT_LOGS_FILE, []);
-  }
-  res.json({ success: true, message: 'Journal d’audit entièrement vidé.' });
+  await writeJson(AUDIT_LOGS_FILE, []);
+  await deleteArchiveRecordsByEntityTypes(['audit-log', 'audit-log-batch']);
+  broadcastDataChanged('archives');
+  res.json({ success: true, message: 'Journal d’audit entièrement vidé définitivement.' });
 }));
 
 app.get('/api/admin/subscriptions', asyncRoute(async (req: Request, res: Response) => {
@@ -8365,19 +8593,16 @@ app.delete('/api/admin/subscriptions/:id', asyncRoute(async (req: Request, res: 
   const subscriptions = await readJson<ShareSubscription[]>(SUBSCRIPTIONS_FILE, []);
   const target = subscriptions.find((subscription) => subscription.id === id);
   if (!target) return res.status(404).json({ success: false, error: 'Souscription introuvable.' });
-  const archiveId = await archiveItem('subscription', target.id, `${target.investorName} — ${target.operationTitle || target.id}`, target);
-  try {
-    await writeJson(SUBSCRIPTIONS_FILE, subscriptions.filter((subscription) => subscription.id !== id));
-  } catch (error) {
-    await deleteArchiveRecord(archiveId);
-    throw error;
-  }
+  await writeJson(SUBSCRIPTIONS_FILE, subscriptions.filter((subscription) => subscription.id !== id));
   if (target.status !== 'rejected' && target.operationId) {
     await releaseOperationShares(target.operationId, target.shares);
   }
-  await addServerAuditLog(admin.name, 'archive_subscription', `Archivage souscription ${id}`, 'subscription', id);
+  await deleteArchiveRecordsByEntityId(target.id, ['subscription']);
+  await addServerAuditLog(admin.name, 'delete_subscription', `Suppression définitive souscription ${id}`, 'subscription', id);
   broadcastDataChanged('subscriptions');
-  res.json({ success: true, message: 'Souscription déplacée dans la corbeille.' });
+  broadcastDataChanged('operations');
+  broadcastDataChanged('archives');
+  res.json({ success: true, deletedId: target.id, message: 'Souscription supprimée définitivement.' });
 }));
 
 // Activities CRUD
@@ -8422,16 +8647,14 @@ app.delete('/api/admin/activities/:id', asyncRoute(async (req: Request, res: Res
   const acts = await readJson<InvestorActivity[]>(ACTIVITIES_FILE, []);
   const target = acts.find((activity) => activity.id === id);
   if (!target) return res.status(404).json({ success: false, error: 'Activité introuvable.' });
-  const archiveId = await archiveItem('activity', target.id, target.title, target);
   const remaining = acts.filter((a) => a.id !== id);
-  try {
-    await writeJson(ACTIVITIES_FILE, remaining);
-  } catch (error) {
-    await deleteArchiveRecord(archiveId);
-    throw error;
-  }
-  await addServerAuditLog(admin.name, 'archive_activity', `Archivage activité "${target.title}"`, 'activity', id);
-  res.json({ success: true, message: 'Activité déplacée dans la corbeille.' });
+  await writeJson(ACTIVITIES_FILE, remaining);
+  await deleteArchiveRecordsByEntityId(target.id, ['activity']);
+  await deleteSupabaseMirrorRows('investor_activities', [{ column: 'id', value: target.id }]);
+  await cleanupUnreferencedArchiveMedia([target], true);
+  await addServerAuditLog(admin.name, 'delete_activity', `Suppression définitive activité "${target.title}"`, 'activity', id);
+  broadcastDataChanged('archives');
+  res.json({ success: true, deletedId: target.id, message: 'Activité supprimée définitivement.' });
 }));
 
 // Documents CRUD
@@ -8496,16 +8719,14 @@ app.delete('/api/admin/documents/:id', asyncRoute(async (req: Request, res: Resp
   const docs = await readJson<InvestorDocument[]>(DOCUMENTS_FILE, []);
   const target = docs.find((document) => document.id === id);
   if (!target) return res.status(404).json({ success: false, error: 'Document introuvable.' });
-  const archiveId = await archiveItem('document', target.id, target.title, target);
   const remaining = docs.filter((d) => d.id !== id);
-  try {
-    await writeJson(DOCUMENTS_FILE, remaining);
-  } catch (error) {
-    await deleteArchiveRecord(archiveId);
-    throw error;
-  }
-  await addServerAuditLog(admin.name, 'archive_document', `Archivage document "${target.title}"`, 'document', id);
-  res.json({ success: true, message: 'Document déplacé dans la corbeille.' });
+  await writeJson(DOCUMENTS_FILE, remaining);
+  await deleteArchiveRecordsByEntityId(target.id, ['document']);
+  await deleteSupabaseMirrorRows('investor_documents', [{ column: 'id', value: target.id }]);
+  await cleanupUnreferencedArchiveMedia([target], true);
+  await addServerAuditLog(admin.name, 'delete_document', `Suppression définitive document "${target.title}"`, 'document', id);
+  broadcastDataChanged('archives');
+  res.json({ success: true, deletedId: target.id, message: 'Document supprimé définitivement.' });
 }));
 
 // =========================================================================
@@ -8572,17 +8793,30 @@ app.post('/api/admin/purge', sensitiveActionRateLimiter, asyncRoute(async (req: 
     broadcastDataChanged('operations');
   }
   if (target === 'investors' || target === 'all') {
+    const existingInvestors = await listInvestors<ServerInvestorUser>();
+    await deleteAllSupabaseAuthUsersByEmails(
+      existingInvestors.map((inv) => ({ id: inv.id, email: inv.email }))
+    );
     await replaceInvestors<ServerInvestorUser>([]);
+    for (const inv of existingInvestors) {
+      await purgeUserAuthArtifacts(inv.id, inv.email);
+    }
+    recentInvestorRegisterKeys.clear();
+    await deleteArchiveRecordsByEntityTypes(['investor', 'subscription', 'fund-request']);
     await writeJson(CLAUSE_ACCEPTANCES_FILE, []);
     broadcastDataChanged('investors');
+    broadcastDataChanged('clause-acceptances');
+    broadcastDataChanged('archives');
   }
   if (target === 'wallets' || target === 'all') {
     await resetAllInvestorWallets();
     await writeApplicationData('wallet-transactions', []);
     await writeJson(PROFIT_DISTRIBUTIONS_FILE, []);
+    await deleteArchiveRecordsByEntityTypes(['profit-distribution', 'wallet-transaction']);
     broadcastDataChanged('investors');
     broadcastDataChanged('profits');
     broadcastDataChanged('fund-requests');
+    broadcastDataChanged('archives');
   }
   if (target === 'all') {
     await writeJson(MESSAGES_FILE, []);
@@ -8590,6 +8824,8 @@ app.post('/api/admin/purge', sensitiveActionRateLimiter, asyncRoute(async (req: 
     await writeJson(DOCUMENTS_FILE, []);
     await writeJson(CUSTOM_ORDERS_FILE, []);
     await writeJson(COURSE_ENROLLMENTS_FILE, []);
+    await deleteArchiveRecordsByEntityTypes(['activity', 'document', 'course-enrollment']);
+    broadcastDataChanged('archives');
   }
 
   invalidateApplicationDataCache();
@@ -8621,9 +8857,19 @@ app.post('/api/admin/total-reset', sensitiveActionRateLimiter, asyncRoute(async 
   const backupName = `backup-pre-reset-${Date.now()}.json`;
   await saveApplicationBackup(backupName, backup);
 
-  // 2. Wipe all business data & operation inventories
+  // 2. Wipe all business data, Supabase Auth accounts (clients/investors), archives & operation inventories
+  const [existingClients, existingInvestorsForReset] = await Promise.all([
+    listUsersByRole<StoredUser>('client'),
+    listInvestors<ServerInvestorUser>()
+  ]);
+  await deleteAllSupabaseAuthUsersByEmails([
+    ...existingClients.map((u) => ({ id: u.id, email: u.email })),
+    ...existingInvestorsForReset.map((inv) => ({ id: inv.id, email: inv.email }))
+  ]);
   await replaceUsersByRole('client', []);
   await replaceInvestors<ServerInvestorUser>([]);
+  recentInvestorRegisterKeys.clear();
+  await clearArchiveRecords();
   await resetAllOperationInventories();
   await writeJson(OPERATIONS_FILE, []);
   await writeJson(SUBSCRIPTIONS_FILE, []);
@@ -9624,20 +9870,37 @@ app.delete('/api/admin/users/:id', asyncRoute(async (req: Request, res: Response
   if (!target) return res.status(404).json({ success: false, error: 'Administrateur introuvable.' });
   if (target.isProtected) return res.status(403).json({ success: false, error: 'Impossible de supprimer le compte propriétaire protégé.' });
 
-  const archiveId = await archiveItem('admin-user', target.id, target.name, target);
-  try {
-    const deleted = await deleteUser(id);
-    if (!deleted) {
-      await deleteArchiveRecord(archiveId);
-      return res.status(404).json({ success: false, error: 'Administrateur introuvable.' });
-    }
-  } catch (error) {
-    await deleteArchiveRecord(archiveId);
-    throw error;
+  const deleted = await deleteUser(id);
+  if (!deleted) {
+    return res.status(404).json({ success: false, error: 'Administrateur introuvable.' });
   }
-  await addServerAuditLog(actor?.name || 'Admin Principal', 'delete_secondary_admin', `Suppression du compte administrateur "${target.name}"`, 'role', id);
+  await purgeUserAuthArtifacts(target.id, target.email);
+  await deleteArchiveRecordsByEntityId(target.id, ['admin-user']);
+
+  const targetEmailNorm = normalizeInvestorEmail(target.email);
+  for (const [key, cached] of recentAdminUserIdempotencyKeys.entries()) {
+    const respAdmin = cached.response?.admin as { id?: string; email?: string } | undefined;
+    if (respAdmin?.id === target.id || (respAdmin?.email && normalizeInvestorEmail(respAdmin.email) === targetEmailNorm)) {
+      recentAdminUserIdempotencyKeys.delete(key);
+    }
+  }
+
+  const authDelete = await deleteSupabaseAuthUserByIdOrEmail({
+    id: target.id,
+    email: target.email
+  });
+
+  await addServerAuditLog(actor?.name || 'Admin Principal', 'delete_secondary_admin', `Suppression définitive du compte administrateur "${target.name}" (${targetEmailNorm})`, 'role', id);
   broadcastDataChanged('admins');
-  res.json({ success: true, deletedId: id, message: `Administrateur ${target.name} déplacé dans la corbeille.`, archiveId });
+  broadcastDataChanged('archives');
+  res.json({
+    success: true,
+    deletedId: id,
+    deletedEmail: targetEmailNorm,
+    authDeletedCount: authDelete.deletedAuthUserIds.length,
+    ...(authDelete.errors.length > 0 ? { warnings: authDelete.errors } : {}),
+    message: `Administrateur ${target.name} supprimé définitivement.`
+  });
 }));
 
 app.post('/api/admin/change-master-password', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
@@ -10537,9 +10800,11 @@ app.delete('/api/admin/custom-orders/:id', asyncRoute(async (req: Request, res: 
   if (!id) return res.status(400).json({ success: false, error: 'Identifiant invalide.' });
   const removed = await deleteApplicationRecord('custom-orders', id);
   if (!removed) return res.status(404).json({ success: false, error: 'Commande introuvable.' });
+  await deleteArchiveRecordsByEntityId(id, ['custom-order']);
   broadcastDataChanged('custom-orders');
-  await addServerAuditLog(admin.name, 'delete_custom_order', `Suppression de la commande personnalisée ${id}`, 'system', id);
-  return res.json({ success: true });
+  broadcastDataChanged('archives');
+  await addServerAuditLog(admin.name, 'delete_custom_order', `Suppression définitive de la commande personnalisée ${id}`, 'system', id);
+  return res.json({ success: true, deletedId: id });
 }));
 
 // Dedicated streaming route for videos with HTTP Range support
