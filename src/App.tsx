@@ -27,6 +27,7 @@ import { SharePaymentModal } from './components/SharePaymentModal.tsx';
 import { EmailViewerModal } from './components/EmailViewerModal.tsx';
 import { CourseEnrollmentModal } from './components/CourseEnrollmentModal.tsx';
 import { BoutiquesDirectory } from './components/BoutiquesDirectory.tsx';
+import { BusinessInfoSection } from './components/BusinessInfoSection.tsx';
 import { CustomOrderRecord } from './components/CustomOrderModal.tsx';
 
 const ScreenBoutiqueElectronique = React.lazy(() =>
@@ -52,7 +53,9 @@ import {
   CartItem,
   Product,
   AcademyConfig,
+  BusinessProfileConfig,
   DEFAULT_ACADEMY_CONFIG,
+  EMPTY_BUSINESS_PROFILE,
   Course,
   CourseEnrollment,
   CourseEnrollmentReceipt,
@@ -477,6 +480,9 @@ export default function App() {
           mergeAcademyConfigByRecency(prev, cachedConfig.academyConfig, { source: 'bootstrap' })
         );
       }
+      if (cachedConfig.businessProfile && typeof cachedConfig.businessProfile === 'object') {
+        setBusinessProfile({ ...EMPTY_BUSINESS_PROFILE, ...cachedConfig.businessProfile });
+      }
       if (typeof cachedConfig.isMaintenanceMode === 'boolean') setIsMaintenanceMode(cachedConfig.isMaintenanceMode);
       if (typeof cachedConfig.isInvestorChatOpen === 'boolean') setIsInvestorChatOpen(cachedConfig.isInvestorChatOpen);
       if (typeof cachedConfig.isInvestmentsOpen === 'boolean') setIsInvestmentsOpen(cachedConfig.isInvestmentsOpen);
@@ -506,6 +512,7 @@ export default function App() {
       heroVideoUrl?: string;
       formationsVideoUrl?: string;
       academyConfig?: AcademyConfig;
+      businessProfile?: BusinessProfileConfig;
       customAdminUrl?: string;
       adminUrlVersion?: number;
       isMaintenanceMode?: boolean;
@@ -537,6 +544,9 @@ export default function App() {
           return merged;
         });
       }
+      if (configData.businessProfile && typeof configData.businessProfile === 'object') {
+        setBusinessProfile({ ...EMPTY_BUSINESS_PROFILE, ...configData.businessProfile });
+      }
       if (configData.customAdminUrl) setAdminCustomUrl(configData.customAdminUrl);
       if (typeof configData.adminUrlVersion === 'number') {
         setAdminUrlVersion(configData.adminUrlVersion);
@@ -567,6 +577,9 @@ export default function App() {
         ...prevOfflineCfg,
         ...(configData.heroVideoUrl !== undefined ? { heroVideoUrl: configData.heroVideoUrl } : {}),
         ...(nextMergedAcademy ? { academyConfig: nextMergedAcademy } : {}),
+        ...(configData.businessProfile && typeof configData.businessProfile === 'object'
+          ? { businessProfile: { ...EMPTY_BUSINESS_PROFILE, ...configData.businessProfile } }
+          : {}),
         ...(typeof configData.isMaintenanceMode === 'boolean'
           ? { isMaintenanceMode: configData.isMaintenanceMode }
           : {}),
@@ -634,6 +647,7 @@ export default function App() {
             isMaintenanceMode?: boolean;
             isInvestorChatOpen?: boolean;
             isInvestmentsOpen?: boolean;
+            businessProfile?: BusinessProfileConfig;
             boutiques?: MarketplaceBoutique[];
             needsAdminSetup?: boolean;
           };
@@ -1122,6 +1136,43 @@ export default function App() {
     const cached = loadOfflineConfig()?.academyConfig;
     return cached ? { ...DEFAULT_ACADEMY_CONFIG, ...cached } : DEFAULT_ACADEMY_CONFIG;
   });
+
+  const [businessProfile, setBusinessProfile] = useState<BusinessProfileConfig>(() => {
+    const cached = loadOfflineConfig()?.businessProfile;
+    return cached ? { ...EMPTY_BUSINESS_PROFILE, ...cached } : { ...EMPTY_BUSINESS_PROFILE };
+  });
+
+  const handleAdminSaveBusinessProfile = async (
+    nextProfile: BusinessProfileConfig
+  ): Promise<BusinessProfileConfig> => {
+    const res = await fetch(withNoCacheParam('/api/admin/business-profile'), {
+      method: 'PUT',
+      ...NO_CACHE_FETCH_INIT,
+      headers: {
+        ...NO_CACHE_FETCH_INIT.headers,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ businessProfile: nextProfile })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.success) {
+      throw new Error(
+        data?.error || `Erreur lors de l'enregistrement des informations professionnelles (HTTP ${res.status}).`
+      );
+    }
+    const saved: BusinessProfileConfig = {
+      ...EMPTY_BUSINESS_PROFILE,
+      ...(data.businessProfile || nextProfile)
+    };
+    setBusinessProfile(saved);
+    const prevCfg = loadOfflineConfig() || {};
+    saveOfflineConfig({
+      ...prevCfg,
+      businessProfile: saved
+    });
+    invalidateCatalogCache();
+    return saved;
+  };
 
   // Live refresh on focus/visibility & gentle polling while viewing Académie or Admin (Web + Capacitor mobile)
   useEffect(() => {
@@ -6169,6 +6220,8 @@ export default function App() {
               onChangeHeroVideoUrl={setHeroVideoUrl}
               academyConfig={academyConfig}
               onSaveAcademyConfig={handleAdminSaveAcademyConfig}
+              businessProfile={businessProfile}
+              onSaveBusinessProfile={handleAdminSaveBusinessProfile}
               products={adminCatalogProducts}
               siteSupabaseConfigured={siteSupabaseConfigured}
               isLoadingProducts={isLoadingProducts}
@@ -6269,6 +6322,7 @@ export default function App() {
         {/* FOOTER PUBLIC ENTIÈREMENT DÉNUÉ DE TOUT INDICE ADMINISTRATEUR ET MASQUÉ EN CONSOLE ADMIN */}
         {!isAdminView && (
           <footer className="mt-12 pt-6 border-t border-[#E6DEC8] text-center space-y-2">
+            <BusinessInfoSection businessProfile={businessProfile} />
             <div className="flex flex-wrap items-center justify-center gap-3 text-[11px] text-slate-500">
               <span>© 2026 ELECTRO-MEN • Écosystème Industriel &amp; Finance Panafricaine</span>
               <span>•</span>

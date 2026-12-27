@@ -6,7 +6,9 @@ import {
   getStockStatusLabel,
   AcademyButtonConfig,
   AcademyConfig,
+  BusinessProfileConfig,
   DEFAULT_ACADEMY_CONFIG,
+  EMPTY_BUSINESS_PROFILE,
   Course,
   CourseEnrollment,
   CourseModule,
@@ -173,6 +175,9 @@ export interface AdminPageProps {
     verifiedHeroImageUrl?: string;
     savedConfig?: AcademyConfig;
   } | void>;
+
+  businessProfile?: BusinessProfileConfig;
+  onSaveBusinessProfile?: (nextProfile: BusinessProfileConfig) => Promise<BusinessProfileConfig | void>;
 
   products: Product[];
   siteSupabaseConfigured?: boolean;
@@ -348,6 +353,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   onChangeHeroVideoUrl,
   academyConfig = DEFAULT_ACADEMY_CONFIG,
   onSaveAcademyConfig,
+  businessProfile = EMPTY_BUSINESS_PROFILE,
+  onSaveBusinessProfile,
   products = [],
   siteSupabaseConfigured,
   isLoadingProducts = false,
@@ -783,6 +790,68 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   useEffect(() => {
     setSiteBaseUrlInput(siteBaseUrl);
   }, [siteBaseUrl]);
+
+  const [bizProfileDraft, setBizProfileDraft] = useState<BusinessProfileConfig>({
+    ...EMPTY_BUSINESS_PROFILE,
+    ...businessProfile
+  });
+  const [isSavingBizProfile, setIsSavingBizProfile] = useState(false);
+  const [bizProfileMessage, setBizProfileMessage] = useState('');
+  const [bizProfileError, setBizProfileError] = useState('');
+  const [isBizProfileOpen, setIsBizProfileOpen] = useState(true);
+
+  useEffect(() => {
+    setBizProfileDraft({
+      ...EMPTY_BUSINESS_PROFILE,
+      ...businessProfile
+    });
+  }, [businessProfile]);
+
+  const updateBizField = (field: keyof BusinessProfileConfig, value: string) => {
+    setBizProfileDraft((prev) => ({ ...prev, [field]: value }));
+    if (bizProfileError) setBizProfileError('');
+    if (bizProfileMessage) setBizProfileMessage('');
+  };
+
+  const handleSaveBizProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSaveBusinessProfile) return;
+    setBizProfileError('');
+    setBizProfileMessage('');
+    setIsSavingBizProfile(true);
+    try {
+      const payload: BusinessProfileConfig = {
+        youtubeUrl: bizProfileDraft.youtubeUrl.trim(),
+        facebookUrl: bizProfileDraft.facebookUrl.trim(),
+        tiktokUrl: bizProfileDraft.tiktokUrl.trim(),
+        whatsappNumber: bizProfileDraft.whatsappNumber.trim(),
+        zone: bizProfileDraft.zone.trim(),
+        openingHours: bizProfileDraft.openingHours.trim(),
+        about: bizProfileDraft.about.trim(),
+        howToOrder: bizProfileDraft.howToOrder.trim(),
+        warrantyReturns: bizProfileDraft.warrantyReturns.trim(),
+        faq: bizProfileDraft.faq.trim(),
+        legalNotice: bizProfileDraft.legalNotice.trim()
+      };
+      const saved = await onSaveBusinessProfile(payload);
+      if (saved) {
+        setBizProfileDraft({ ...EMPTY_BUSINESS_PROFILE, ...saved });
+      }
+      setBizProfileMessage('Informations professionnelles et réseaux sociaux enregistrés et synchronisés.');
+    } catch (err) {
+      setBizProfileError(
+        err instanceof Error ? err.message : 'Erreur lors de l’enregistrement des informations professionnelles.'
+      );
+    } finally {
+      setIsSavingBizProfile(false);
+    }
+  };
+
+  const handleClearAllBizProfile = () => {
+    setBizProfileDraft({ ...EMPTY_BUSINESS_PROFILE });
+    setBizProfileError('');
+    setBizProfileMessage('Champs vidés dans le formulaire. Cliquez sur « Enregistrer les informations » pour appliquer et masquer sur le site et l’application.');
+  };
 
   // Video URL edit state
   const [videoInput, setVideoInput] = useState(heroVideoUrl);
@@ -8417,6 +8486,240 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               </div>
             </div>
           </div>
+
+          {/* 2. Informations professionnelles & Réseaux sociaux (100% manuel, vide par défaut) */}
+          {hasPerm('manage_content') && onSaveBusinessProfile && (
+            <div className="rounded-2xl bg-white border border-[#E6DEC8] shadow-2xs overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setIsBizProfileOpen((prev) => !prev)}
+                aria-expanded={isBizProfileOpen}
+                className="w-full p-4 sm:p-5 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-[#FBF7EC]/50 transition-colors"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-8 h-8 rounded-lg bg-[#FBF7EC] border border-[#E5D29A] text-[#8A6304] flex items-center justify-center shrink-0">
+                    <span className="material-symbols-outlined text-base">contact_page</span>
+                  </span>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Informations professionnelles &amp; Réseaux sociaux
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      Saisie manuelle uniquement (vide par défaut). Seuls les champs renseignés et enregistrés apparaissent sur le site web et l&apos;application mobile.
+                    </p>
+                  </div>
+                </div>
+                <span className={`material-symbols-outlined text-slate-500 transition-transform ${isBizProfileOpen ? 'rotate-180' : ''}`}>
+                  expand_more
+                </span>
+              </button>
+
+              {isBizProfileOpen && (
+                <form onSubmit={handleSaveBizProfile} className="px-4 sm:px-5 pb-5 pt-2 border-t border-slate-100 space-y-5">
+                  {bizProfileError && (
+                    <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs font-semibold">
+                      {bizProfileError}
+                    </div>
+                  )}
+                  {bizProfileMessage && (
+                    <div role="status" className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
+                      {bizProfileMessage}
+                    </div>
+                  )}
+
+                  {/* Bloc A : Réseaux sociaux */}
+                  <div className="space-y-3 rounded-xl bg-slate-50/70 border border-slate-200 p-3.5">
+                    <div className="flex items-center gap-2">
+                      <span className="material-symbols-outlined text-sm text-[#8A6304]">share</span>
+                      <h4 className="text-xs font-bold text-slate-900">Réseaux sociaux (URLs manuelles)</h4>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      {([
+                        { key: 'youtubeUrl', label: 'YouTube' },
+                        { key: 'facebookUrl', label: 'Facebook' },
+                        { key: 'tiktokUrl', label: 'TikTok' }
+                      ] as const).map((item) => (
+                        <div key={item.key} className="space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <label htmlFor={`biz-${item.key}`} className="text-[11px] font-semibold text-slate-700">
+                              {item.label}
+                            </label>
+                            {bizProfileDraft[item.key] && (
+                              <button
+                                type="button"
+                                onClick={() => updateBizField(item.key, '')}
+                                className="text-[10px] font-semibold text-slate-500 hover:text-red-600 cursor-pointer"
+                              >
+                                Vider
+                              </button>
+                            )}
+                          </div>
+                          <input
+                            id={`biz-${item.key}`}
+                            type="url"
+                            value={bizProfileDraft[item.key]}
+                            onChange={(e) => updateBizField(item.key, e.target.value)}
+                            placeholder="Vide (masqué tant que non renseigné)"
+                            className="w-full rounded-lg bg-white border border-slate-300 px-3 py-2 text-xs text-slate-900 outline-none focus:border-[#B8860B]"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Bloc B : Contact & localisation */}
+                  <div className="space-y-3 rounded-xl bg-slate-50/70 border border-slate-200 p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="material-symbols-outlined text-sm text-[#8A6304]">location_on</span>
+                        <h4 className="text-xs font-bold text-slate-900">Contact &amp; localisation (global)</h4>
+                      </div>
+                      <span className="text-[10px] text-slate-500">
+                        Les numéros WhatsApp par boutique se règlent dans « Gestion des Boutiques » ci-dessus.
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <label htmlFor="biz-whatsappNumber" className="text-[11px] font-semibold text-slate-700">
+                            Numéro WhatsApp / téléphone
+                          </label>
+                          {bizProfileDraft.whatsappNumber && (
+                            <button
+                              type="button"
+                              onClick={() => updateBizField('whatsappNumber', '')}
+                              className="text-[10px] font-semibold text-slate-500 hover:text-red-600 cursor-pointer"
+                            >
+                              Vider
+                            </button>
+                          )}
+                        </div>
+                        <input
+                          id="biz-whatsappNumber"
+                          type="tel"
+                          value={bizProfileDraft.whatsappNumber}
+                          onChange={(e) => updateBizField('whatsappNumber', e.target.value)}
+                          placeholder="Vide (masqué)"
+                          className="w-full rounded-lg bg-white border border-slate-300 px-3 py-2 text-xs text-slate-900 outline-none focus:border-[#B8860B]"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <label htmlFor="biz-zone" className="text-[11px] font-semibold text-slate-700">
+                            Zone / quartier
+                          </label>
+                          {bizProfileDraft.zone && (
+                            <button
+                              type="button"
+                              onClick={() => updateBizField('zone', '')}
+                              className="text-[10px] font-semibold text-slate-500 hover:text-red-600 cursor-pointer"
+                            >
+                              Vider
+                            </button>
+                          )}
+                        </div>
+                        <input
+                          id="biz-zone"
+                          type="text"
+                          value={bizProfileDraft.zone}
+                          onChange={(e) => updateBizField('zone', e.target.value)}
+                          placeholder="Vide (masqué)"
+                          className="w-full rounded-lg bg-white border border-slate-300 px-3 py-2 text-xs text-slate-900 outline-none focus:border-[#B8860B]"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <label htmlFor="biz-openingHours" className="text-[11px] font-semibold text-slate-700">
+                            Horaires d&apos;ouverture
+                          </label>
+                          {bizProfileDraft.openingHours && (
+                            <button
+                              type="button"
+                              onClick={() => updateBizField('openingHours', '')}
+                              className="text-[10px] font-semibold text-slate-500 hover:text-red-600 cursor-pointer"
+                            >
+                              Vider
+                            </button>
+                          )}
+                        </div>
+                        <textarea
+                          id="biz-openingHours"
+                          rows={2}
+                          value={bizProfileDraft.openingHours}
+                          onChange={(e) => updateBizField('openingHours', e.target.value)}
+                          placeholder="Vide (masqué)"
+                          className="w-full rounded-lg bg-white border border-slate-300 px-3 py-2 text-xs text-slate-900 outline-none focus:border-[#B8860B]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Bloc C : Informations normales du site */}
+                  <div className="space-y-3 rounded-xl bg-slate-50/70 border border-slate-200 p-3.5">
+                    <div className="flex items-center gap-2">
+                      <span className="material-symbols-outlined text-sm text-[#8A6304]">description</span>
+                      <h4 className="text-xs font-bold text-slate-900">Informations du site (textes manuels, aucun texte par défaut)</h4>
+                    </div>
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                      {([
+                        { key: 'about', label: 'À propos', rows: 3 },
+                        { key: 'howToOrder', label: 'Comment commander / Livraison & retrait', rows: 3 },
+                        { key: 'warrantyReturns', label: 'Garantie / Retours & SAV', rows: 3 },
+                        { key: 'faq', label: 'FAQ', rows: 4 },
+                        { key: 'legalNotice', label: 'Mentions légales / Confidentialité', rows: 4 }
+                      ] as const).map((item) => (
+                        <div key={item.key} className={`space-y-1 ${item.key === 'legalNotice' ? 'lg:col-span-2' : ''}`}>
+                          <div className="flex items-center justify-between gap-2">
+                            <label htmlFor={`biz-${item.key}`} className="text-[11px] font-semibold text-slate-700">
+                              {item.label}
+                            </label>
+                            {bizProfileDraft[item.key] && (
+                              <button
+                                type="button"
+                                onClick={() => updateBizField(item.key, '')}
+                                className="text-[10px] font-semibold text-slate-500 hover:text-red-600 cursor-pointer"
+                              >
+                                Vider
+                              </button>
+                            )}
+                          </div>
+                          <textarea
+                            id={`biz-${item.key}`}
+                            rows={item.rows}
+                            value={bizProfileDraft[item.key]}
+                            onChange={(e) => updateBizField(item.key, e.target.value)}
+                            placeholder="Vide (masqué tant que non renseigné)"
+                            className="w-full rounded-lg bg-white border border-slate-300 px-3 py-2 text-xs text-slate-900 outline-none focus:border-[#B8860B]"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={handleClearAllBizProfile}
+                      disabled={isSavingBizProfile}
+                      className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:border-red-300 hover:text-red-700 cursor-pointer disabled:opacity-50 transition-colors"
+                    >
+                      Tout vider
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isSavingBizProfile}
+                      className="px-5 py-2 rounded-lg admin-gold-cta font-bold text-xs text-[#3B2600] cursor-pointer disabled:opacity-50 shadow-2xs transition-colors inline-flex items-center gap-1.5"
+                    >
+                      <span className="material-symbols-outlined text-sm">save</span>
+                      <span>{isSavingBizProfile ? 'Enregistrement…' : 'Enregistrer les informations'}</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          )}
         </div>
       )}
 

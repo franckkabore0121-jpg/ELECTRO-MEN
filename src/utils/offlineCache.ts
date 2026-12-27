@@ -1,5 +1,6 @@
 import {
   AcademyConfig,
+  BusinessProfileConfig,
   CartItem,
   CategoryGroup,
   Course,
@@ -30,6 +31,7 @@ export interface OfflineAppConfigSnapshot {
   heroVideoUrl?: string;
   formationsVideoUrl?: string;
   academyConfig?: AcademyConfig;
+  businessProfile?: BusinessProfileConfig;
   isMaintenanceMode?: boolean;
   isInvestorChatOpen?: boolean;
   isInvestmentsOpen?: boolean;

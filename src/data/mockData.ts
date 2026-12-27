@@ -688,3 +688,48 @@ export interface MarketplaceBoutique {
 
 export const MARKETPLACE_BOUTIQUES: MarketplaceBoutique[] = [];
 
+export interface BusinessProfileConfig {
+  youtubeUrl: string;
+  facebookUrl: string;
+  tiktokUrl: string;
+  whatsappNumber: string;
+  zone: string;
+  openingHours: string;
+  about: string;
+  howToOrder: string;
+  warrantyReturns: string;
+  faq: string;
+  legalNotice: string;
+  updatedAt?: string;
+}
+
+export const EMPTY_BUSINESS_PROFILE: BusinessProfileConfig = {
+  youtubeUrl: '',
+  facebookUrl: '',
+  tiktokUrl: '',
+  whatsappNumber: '',
+  zone: '',
+  openingHours: '',
+  about: '',
+  howToOrder: '',
+  warrantyReturns: '',
+  faq: '',
+  legalNotice: ''
+};
+
+export function hasAnyBusinessProfileContent(profile?: Partial<BusinessProfileConfig> | null): boolean {
+  if (!profile) return false;
+  return Boolean(
+    profile.youtubeUrl?.trim() ||
+    profile.facebookUrl?.trim() ||
+    profile.tiktokUrl?.trim() ||
+    profile.whatsappNumber?.trim() ||
+    profile.zone?.trim() ||
+    profile.openingHours?.trim() ||
+    profile.about?.trim() ||
+    profile.howToOrder?.trim() ||
+    profile.warrantyReturns?.trim() ||
+    profile.faq?.trim() ||
+    profile.legalNotice?.trim()
+  );
+}

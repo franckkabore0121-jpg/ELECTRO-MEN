@@ -1476,6 +1476,20 @@ export interface AdminConfig {
   heroVideoUrl?: string;
   formationsVideoUrl?: string;
   academyConfig?: Record<string, unknown>;
+  businessProfile?: {
+    youtubeUrl: string;
+    facebookUrl: string;
+    tiktokUrl: string;
+    whatsappNumber: string;
+    zone: string;
+    openingHours: string;
+    about: string;
+    howToOrder: string;
+    warrantyReturns: string;
+    faq: string;
+    legalNotice: string;
+    updatedAt?: string;
+  };
   isMaintenanceMode?: boolean;
   isInvestorChatOpen?: boolean;
   isInvestmentsOpen?: boolean;
@@ -5819,6 +5833,7 @@ app.get('/api/catalog-bootstrap', publicCatalogRateLimiter, asyncRoute(async (re
       heroVideoUrl: config.heroVideoUrl && !config.heroVideoUrl.includes('electromen-hero.mp4') ? config.heroVideoUrl : '',
       formationsVideoUrl: config.formationsVideoUrl || '',
       academyConfig: normalizeAcademyConfig(config.academyConfig, config.formationsVideoUrl),
+      businessProfile: normalizeBusinessProfile(config.businessProfile),
       isMaintenanceMode: Boolean(config.isMaintenanceMode),
       isInvestorChatOpen: config.isInvestorChatOpen !== false,
       isInvestmentsOpen: config.isInvestmentsOpen !== false,
@@ -9518,6 +9533,7 @@ app.get('/api/admin/config', publicCatalogRateLimiter, asyncRoute(async (req: Re
     heroVideoUrl: config.heroVideoUrl && !config.heroVideoUrl.includes('electromen-hero.mp4') ? config.heroVideoUrl : '',
     formationsVideoUrl: config.formationsVideoUrl || '',
     academyConfig: normalizeAcademyConfig(config.academyConfig, config.formationsVideoUrl),
+    businessProfile: normalizeBusinessProfile(config.businessProfile),
     isMaintenanceMode: Boolean(config.isMaintenanceMode),
     isInvestorChatOpen: config.isInvestorChatOpen !== false,
     isInvestmentsOpen: config.isInvestmentsOpen !== false,
@@ -9628,6 +9644,178 @@ app.put('/api/admin/boutiques', asyncRoute(async (req: Request, res: Response) =
   await saveConfig(config);
   broadcastDataChanged('config');
   res.json({ success: true, boutiques: sanitized });
+}));
+
+const EMPTY_SERVER_BUSINESS_PROFILE = {
+  youtubeUrl: '',
+  facebookUrl: '',
+  tiktokUrl: '',
+  whatsappNumber: '',
+  zone: '',
+  openingHours: '',
+  about: '',
+  howToOrder: '',
+  warrantyReturns: '',
+  faq: '',
+  legalNotice: ''
+};
+
+function validateStrictSocialHttpUrl(raw: unknown): string | null {
+  if (raw === undefined || raw === null) return '';
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const safe = validateSafeUrlOrPath(trimmed, 512);
+  if (!safe || !/^https?:\/\//i.test(safe)) return null;
+  return safe;
+}
+
+function normalizeBusinessProfile(raw: unknown): {
+  youtubeUrl: string;
+  facebookUrl: string;
+  tiktokUrl: string;
+  whatsappNumber: string;
+  zone: string;
+  openingHours: string;
+  about: string;
+  howToOrder: string;
+  warrantyReturns: string;
+  faq: string;
+  legalNotice: string;
+  updatedAt?: string;
+} {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...EMPTY_SERVER_BUSINESS_PROFILE };
+  }
+  const src = raw as Record<string, unknown>;
+  const safeStr = (val: unknown, maxLength: number, allowNewlines = false): string => {
+    const cleaned = sanitizePlainText(val, { maxLength, allowNewlines });
+    return cleaned ?? '';
+  };
+  return {
+    youtubeUrl: validateStrictSocialHttpUrl(src.youtubeUrl) ?? '',
+    facebookUrl: validateStrictSocialHttpUrl(src.facebookUrl) ?? '',
+    tiktokUrl: validateStrictSocialHttpUrl(src.tiktokUrl) ?? '',
+    whatsappNumber: safeStr(src.whatsappNumber, 40),
+    zone: safeStr(src.zone, 200),
+    openingHours: safeStr(src.openingHours, 300, true),
+    about: safeStr(src.about, 4000, true),
+    howToOrder: safeStr(src.howToOrder, 4000, true),
+    warrantyReturns: safeStr(src.warrantyReturns, 4000, true),
+    faq: safeStr(src.faq, 6000, true),
+    legalNotice: safeStr(src.legalNotice, 6000, true),
+    ...(typeof src.updatedAt === 'string' && src.updatedAt.trim() ? { updatedAt: src.updatedAt.trim() } : {})
+  };
+}
+
+app.get('/api/business-profile', publicCatalogRateLimiter, asyncRoute(async (_req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
+  const config = await loadConfig();
+  res.json({
+    success: true,
+    businessProfile: normalizeBusinessProfile(config.businessProfile)
+  });
+}));
+
+app.put('/api/admin/business-profile', asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
+  const admin = await requireAdminPermission(req, res, 'manage_content');
+  if (!admin) return;
+
+  const rawBody = (req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+    ? (req.body.businessProfile && typeof req.body.businessProfile === 'object' && !Array.isArray(req.body.businessProfile)
+        ? req.body.businessProfile
+        : req.body)
+    : null) as Record<string, unknown> | null;
+
+  if (!rawBody) {
+    return res.status(400).json({ success: false, error: 'Données d’informations professionnelles invalides.' });
+  }
+
+  const youtubeUrl = validateStrictSocialHttpUrl(rawBody.youtubeUrl);
+  if (youtubeUrl === null) {
+    return res.status(400).json({
+      success: false,
+      field: 'youtubeUrl',
+      error: 'URL YouTube invalide. Utilisez un lien complet commençant par https:// ou http://, ou laissez vide.'
+    });
+  }
+  const facebookUrl = validateStrictSocialHttpUrl(rawBody.facebookUrl);
+  if (facebookUrl === null) {
+    return res.status(400).json({
+      success: false,
+      field: 'facebookUrl',
+      error: 'URL Facebook invalide. Utilisez un lien complet commençant par https:// ou http://, ou laissez vide.'
+    });
+  }
+  const tiktokUrl = validateStrictSocialHttpUrl(rawBody.tiktokUrl);
+  if (tiktokUrl === null) {
+    return res.status(400).json({
+      success: false,
+      field: 'tiktokUrl',
+      error: 'URL TikTok invalide. Utilisez un lien complet commençant par https:// ou http://, ou laissez vide.'
+    });
+  }
+
+  const fieldChecks: Array<{ key: string; label: string; maxLength: number; allowNewlines?: boolean }> = [
+    { key: 'whatsappNumber', label: 'Numéro WhatsApp / téléphone', maxLength: 40 },
+    { key: 'zone', label: 'Zone / quartier', maxLength: 200 },
+    { key: 'openingHours', label: 'Horaires d’ouverture', maxLength: 300, allowNewlines: true },
+    { key: 'about', label: 'À propos', maxLength: 4000, allowNewlines: true },
+    { key: 'howToOrder', label: 'Comment commander / Livraison & retrait', maxLength: 4000, allowNewlines: true },
+    { key: 'warrantyReturns', label: 'Garantie / Retours & SAV', maxLength: 4000, allowNewlines: true },
+    { key: 'faq', label: 'FAQ', maxLength: 6000, allowNewlines: true },
+    { key: 'legalNotice', label: 'Mentions légales / Confidentialité', maxLength: 6000, allowNewlines: true }
+  ];
+
+  const cleanedText: Record<string, string> = {};
+  for (const field of fieldChecks) {
+    const cleaned = sanitizePlainText(rawBody[field.key], {
+      maxLength: field.maxLength,
+      allowNewlines: Boolean(field.allowNewlines)
+    });
+    if (cleaned === null) {
+      return res.status(400).json({
+        success: false,
+        field: field.key,
+        error: `Le champ "${field.label}" est invalide ou dépasse ${field.maxLength} caractères.`
+      });
+    }
+    cleanedText[field.key] = cleaned;
+  }
+
+  const nextProfile = {
+    youtubeUrl,
+    facebookUrl,
+    tiktokUrl,
+    whatsappNumber: cleanedText.whatsappNumber,
+    zone: cleanedText.zone,
+    openingHours: cleanedText.openingHours,
+    about: cleanedText.about,
+    howToOrder: cleanedText.howToOrder,
+    warrantyReturns: cleanedText.warrantyReturns,
+    faq: cleanedText.faq,
+    legalNotice: cleanedText.legalNotice,
+    updatedAt: new Date().toISOString()
+  };
+
+  const config = await loadConfig();
+  config.businessProfile = nextProfile;
+  await saveConfig(config);
+  broadcastDataChanged('config');
+
+  const populatedCount = Object.entries(nextProfile).filter(
+    ([key, val]) => key !== 'updatedAt' && typeof val === 'string' && val.trim().length > 0
+  ).length;
+  await addServerAuditLog(
+    admin.name || admin.email,
+    'update_business_profile',
+    `Mise à jour des informations professionnelles & réseaux sociaux (${populatedCount} champ(s) renseigné(s)).`,
+    'config',
+    'business-profile'
+  );
+
+  res.json({ success: true, businessProfile: nextProfile });
 }));
 
 app.post('/api/auth/setup-admin', authRateLimiter, asyncRoute(async (req: Request, res: Response) => {
