@@ -722,12 +722,16 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       context: string;
       code?: string;
       statusCode?: number;
+      messageId?: string;
       message: string;
       at: string;
     } | null;
   } | null>(null);
   const [emailDiagLoading, setEmailDiagLoading] = useState(false);
   const [emailDiagError, setEmailDiagError] = useState<string | null>(null);
+  const [emailTestTo, setEmailTestTo] = useState('');
+  const [emailTestLoading, setEmailTestLoading] = useState(false);
+  const [emailTestResult, setEmailTestResult] = useState<{ ok: boolean; message: string } | null>(null);
 
   const loadEmailDiagnostic = async () => {
     setEmailDiagLoading(true);
@@ -751,6 +755,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             context: string;
             code?: string;
             statusCode?: number;
+            messageId?: string;
             message: string;
             at: string;
           } | null;
@@ -769,6 +774,45 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       );
     } finally {
       setEmailDiagLoading(false);
+    }
+  };
+
+  const handleSendDiagnosticTestEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setEmailTestLoading(true);
+    setEmailTestResult(null);
+    try {
+      const res = await fetch(withNoCacheParam('/api/admin/email-test'), {
+        method: 'POST',
+        ...NO_CACHE_FETCH_INIT,
+        headers: {
+          ...NO_CACHE_FETCH_INIT.headers,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ to: emailTestTo.trim() })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        setEmailTestResult({
+          ok: false,
+          message: data?.error || `Échec du test e-mail (HTTP ${res.status}).`
+        });
+      } else {
+        setEmailTestResult({
+          ok: true,
+          message:
+            data?.message ||
+            `E-mail de test accepté par Brevo${data?.messageId ? ` (messageId : ${data.messageId})` : ''}.`
+        });
+      }
+      void loadEmailDiagnostic();
+    } catch (err) {
+      setEmailTestResult({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Impossible de joindre le serveur pour le test e-mail.'
+      });
+    } finally {
+      setEmailTestLoading(false);
     }
   };
 
@@ -13978,8 +14022,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         {emailDiagnostic.senderName} &lt;{emailDiagnostic.senderEmail}&gt;
                       </span>
                       <span className="block text-[11px] text-slate-500">
-                        Source : {emailDiagnostic.senderSource === 'env' ? 'Variable serveur' : 'Valeur par défaut'}
+                        Source : {emailDiagnostic.senderSource === 'env' ? 'Variable serveur (BREVO_SENDER_EMAIL)' : 'Valeur par défaut (non recommandée)'}
                       </span>
+                      {emailDiagnostic.senderSource === 'default' && (
+                        <span className="block text-[11px] text-amber-800 mt-1">
+                          Définissez <code className="font-mono">BREVO_SENDER_EMAIL</code> avec un expéditeur validé dans Brevo pour éviter les rejets DMARC ou le dossier spam.
+                        </span>
+                      )}
                     </div>
                     <div className="p-2.5 rounded-lg bg-[#F8F6F1] border border-[#EAE2CF]">
                       <span className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500">
@@ -13992,7 +14041,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                               emailDiagnostic.lastDelivery.ok ? 'text-emerald-700' : 'text-red-700'
                             }`}
                           >
-                            {emailDiagnostic.lastDelivery.ok ? 'Réussie' : `Échec (${emailDiagnostic.lastDelivery.code || 'ERREUR'})`}
+                            {emailDiagnostic.lastDelivery.ok ? 'Acceptée' : `Échec (${emailDiagnostic.lastDelivery.code || 'ERREUR'})`}
+                            {emailDiagnostic.lastDelivery.context ? ` · ${emailDiagnostic.lastDelivery.context}` : ''}
                           </span>
                           <span className="block text-[11px] text-slate-600 break-words mt-0.5">
                             {emailDiagnostic.lastDelivery.message}
@@ -14003,6 +14053,34 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       )}
                     </div>
                   </div>
+                  <form onSubmit={handleSendDiagnosticTestEmail} className="pt-2 border-t border-[#EAE2CF] flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="email"
+                      value={emailTestTo}
+                      onChange={(e) => setEmailTestTo(e.target.value)}
+                      placeholder="Adresse de test (par défaut : votre e-mail admin)"
+                      className="flex-1 rounded-lg bg-white border border-slate-300 px-3 py-2 text-xs text-slate-900 outline-none focus:border-[#B8860B]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={emailTestLoading}
+                      className="px-4 py-2 rounded-lg admin-gold-cta font-bold text-xs text-[#3B2600] cursor-pointer shrink-0 disabled:opacity-50"
+                    >
+                      {emailTestLoading ? 'Envoi du test…' : 'Envoyer un e-mail de test'}
+                    </button>
+                  </form>
+                  {emailTestResult && (
+                    <div
+                      role={emailTestResult.ok ? 'status' : 'alert'}
+                      className={`p-2.5 rounded-lg border text-xs font-medium break-words ${
+                        emailTestResult.ok
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                          : 'bg-red-50 border-red-200 text-red-800'
+                      }`}
+                    >
+                      {emailTestResult.message}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

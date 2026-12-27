@@ -23,6 +23,7 @@ export interface EmailDeliveryDiagnostic {
   context: string;
   code?: EmailErrorCode;
   statusCode?: number;
+  messageId?: string;
   message: string;
   at: string;
 }
@@ -183,6 +184,21 @@ export function getEmailConfigurationStatus(env: NodeJS.ProcessEnv = process.env
       senderSource: sender.source,
       errorMessage:
         'BREVO_API_KEY contient une clé SMTP (xsmtpsib-...) au lieu d’une clé API REST Brevo v3 (xkeysib-...).'
+    };
+  }
+
+  if (!brevoKey.startsWith('xkeysib-')) {
+    return {
+      configured: false,
+      incomplete: true,
+      provider: null,
+      code: 'EMAIL_INVALID_KEY_TYPE',
+      missingFields: ['BREVO_API_KEY'],
+      senderEmail: sender.email,
+      senderName: sender.name,
+      senderSource: sender.source,
+      errorMessage:
+        'Format de BREVO_API_KEY invalide : une clé API REST Brevo v3 doit commencer par "xkeysib-".'
     };
   }
 
@@ -451,7 +467,7 @@ async function sendEmailMessage(params: {
   text: string;
   html: string;
   context?: string;
-}): Promise<void> {
+}): Promise<{ messageId?: string; statusCode: number }> {
   const diagContext = params.context || 'transactional-email';
   const status = getEmailConfigurationStatus();
   if (!status.configured) {
@@ -571,13 +587,31 @@ async function sendEmailMessage(params: {
     throw new EmailDeliveryError(fullErrorMessage, { code: errCode, statusCode: response.status });
   }
 
+  const rawSuccessBody = await response.text().catch(() => '');
+  let messageId: string | undefined;
+  try {
+    const parsedSuccess = rawSuccessBody ? (JSON.parse(rawSuccessBody) as { messageId?: unknown }) : null;
+    if (parsedSuccess && typeof parsedSuccess.messageId === 'string' && parsedSuccess.messageId.trim()) {
+      messageId = parsedSuccess.messageId.trim();
+    }
+  } catch {
+    // Non-JSON 2xx response is still considered accepted by Brevo
+  }
+
+  const elapsedMs = Date.now() - startedAt;
   recordEmailDeliveryDiagnostic({
     ok: true,
     context: diagContext,
     statusCode: response.status,
-    message: `Dernier envoi réussi via Brevo HTTP ${response.status} (${Date.now() - startedAt}ms).`
+    ...(messageId ? { messageId } : {}),
+    message: messageId
+      ? `E-mail accepté par Brevo HTTP ${response.status} (messageId: ${messageId}, ${elapsedMs}ms).`
+      : `E-mail accepté par Brevo HTTP ${response.status} (${elapsedMs}ms).`
   });
-  console.info(`[ELECTRO-MEN Email] Envoi réussi (${diagContext}) via API HTTP Brevo v3 en ${Date.now() - startedAt}ms`);
+  console.info(
+    `[ELECTRO-MEN Email] Envoi accepté (${diagContext}) via Brevo HTTP ${response.status}${messageId ? ` messageId=${messageId}` : ''} en ${elapsedMs}ms`
+  );
+  return { ...(messageId ? { messageId } : {}), statusCode: response.status };
 }
 
 const pendingEmailWork = new Set<Promise<unknown>>();
@@ -606,8 +640,8 @@ export async function flushPendingEmailNotifications(): Promise<void> {
 
 export async function trySendTransactionalEmail(
   context: string,
-  sendFn: () => Promise<void>
-): Promise<{ sent: boolean; warning?: string }> {
+  sendFn: () => Promise<{ messageId?: string; statusCode: number } | void>
+): Promise<{ sent: boolean; messageId?: string; statusCode?: number; warning?: string }> {
   const status = getEmailConfigurationStatus();
   if (!status.configured) {
     console.error(`[ELECTRO-MEN Email] Envoi impossible (${context}) :`, status.errorMessage);
@@ -615,8 +649,14 @@ export async function trySendTransactionalEmail(
   }
   const startedAt = Date.now();
   try {
-    await sendFn();
-    return { sent: true };
+    const result = await sendFn();
+    return {
+      sent: true,
+      ...(result && typeof result === 'object' && result.messageId ? { messageId: result.messageId } : {}),
+      ...(result && typeof result === 'object' && typeof result.statusCode === 'number'
+        ? { statusCode: result.statusCode }
+        : {})
+    };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error(`[ELECTRO-MEN Email] Échec envoi (${context}, ${Date.now() - startedAt}ms):`, message);
@@ -626,7 +666,7 @@ export async function trySendTransactionalEmail(
 
 export function dispatchTransactionalEmailInBackground(
   context: string,
-  sendFn: () => Promise<void>
+  sendFn: () => Promise<{ messageId?: string; statusCode: number } | void>
 ): boolean {
   const status = getEmailConfigurationStatus();
   if (!status.configured) {
@@ -762,7 +802,7 @@ export async function sendClientVerificationOtpEmail(params: {
   recipientName?: string;
   code: string;
   expiresMinutes?: number;
-}): Promise<void> {
+}): Promise<{ messageId?: string; statusCode: number }> {
   const safeName = sanitizeEmailText(params.recipientName, 'Client');
   const content = buildClassicEmailContent(
     'ELECTRO-MEN - Vérification de votre adresse e-mail',
@@ -781,7 +821,7 @@ export async function sendClientVerificationOtpEmail(params: {
       closingNote: 'Cordialement, L’équipe ELECTRO-MEN.'
     }
   );
-  await sendEmailMessage({ to: params.to, recipientName: safeName, ...content });
+  return sendEmailMessage({ to: params.to, recipientName: safeName, context: 'client-verification-otp', ...content });
 }
 
 export async function sendAccountWelcomeEmail(params: {
@@ -830,7 +870,7 @@ export async function sendAccountWelcomeEmail(params: {
       closingNote: 'Bienvenue chez ELECTRO-MEN.'
     }
   );
-  await sendEmailMessage({ to: params.to, recipientName: safeName, ...content });
+  await sendEmailMessage({ to: params.to, recipientName: safeName, context: isInvestor ? 'investor-welcome' : 'client-welcome', ...content });
 }
 
 export async function sendPasswordChangedNotificationEmail(params: {
@@ -865,7 +905,7 @@ export async function sendPasswordChangedNotificationEmail(params: {
       closingNote: 'Cordialement, La sécurité ELECTRO-MEN.'
     }
   );
-  await sendEmailMessage({ to: params.to, recipientName: safeName, ...content });
+  await sendEmailMessage({ to: params.to, recipientName: safeName, context: 'password-changed', ...content });
 }
 
 export async function sendOrderConfirmationEmail(params: {
@@ -905,7 +945,7 @@ export async function sendOrderConfirmationEmail(params: {
       closingNote: 'Merci pour votre confiance. L’équipe ELECTRO-MEN.'
     }
   );
-  await sendEmailMessage({ to: params.to, recipientName: safeName, ...content });
+  await sendEmailMessage({ to: params.to, recipientName: safeName, context: 'order-confirmation', ...content });
 }
 
 export async function sendOrderStatusUpdateEmail(params: {
@@ -936,7 +976,7 @@ export async function sendOrderStatusUpdateEmail(params: {
       closingNote: 'Cordialement, L’équipe ELECTRO-MEN.'
     }
   );
-  await sendEmailMessage({ to: params.to, recipientName: safeName, ...content });
+  await sendEmailMessage({ to: params.to, recipientName: safeName, context: 'order-status-update', ...content });
 }
 
 export async function sendCourseEnrollmentEmail(params: {
@@ -977,7 +1017,7 @@ export async function sendCourseEnrollmentEmail(params: {
       closingNote: 'Cordialement, L’équipe Formations ELECTRO-MEN.'
     }
   );
-  await sendEmailMessage({ to: params.to, recipientName: safeName, ...content });
+  await sendEmailMessage({ to: params.to, recipientName: safeName, context: 'course-enrollment', ...content });
 }
 
 export async function sendCourseStatusUpdateEmail(params: {
@@ -1014,7 +1054,7 @@ export async function sendCourseStatusUpdateEmail(params: {
       closingNote: 'Cordialement, L’équipe Formations ELECTRO-MEN.'
     }
   );
-  await sendEmailMessage({ to: params.to, recipientName: safeName, ...content });
+  await sendEmailMessage({ to: params.to, recipientName: safeName, context: 'course-status-update', ...content });
 }
 
 export async function sendInvestorStatusUpdateEmail(params: {
@@ -1047,7 +1087,7 @@ export async function sendInvestorStatusUpdateEmail(params: {
       closingNote: 'Cordialement, L’administration ELECTRO-MEN.'
     }
   );
-  await sendEmailMessage({ to: params.to, recipientName: safeName, ...content });
+  await sendEmailMessage({ to: params.to, recipientName: safeName, context: 'investor-status-update', ...content });
 }
 
 export async function sendSubscriptionStatusUpdateEmail(params: {
@@ -1085,7 +1125,7 @@ export async function sendSubscriptionStatusUpdateEmail(params: {
       closingNote: 'Cordialement, La Direction ELECTRO-MEN.'
     }
   );
-  await sendEmailMessage({ to: params.to, recipientName: safeName, ...content });
+  await sendEmailMessage({ to: params.to, recipientName: safeName, context: 'subscription-status-update', ...content });
 }
 
 export async function sendFundOperationStatusEmail(params: {
@@ -1138,7 +1178,7 @@ export async function sendFundOperationStatusEmail(params: {
       closingNote: 'Cordialement, L’administration ELECTRO-MEN.'
     }
   );
-  await sendEmailMessage({ to: params.to, recipientName: safeName, ...content });
+  await sendEmailMessage({ to: params.to, recipientName: safeName, context: 'fund-operation-status', ...content });
 }
 
 export async function sendInvestorProfitDistributionEmail(params: {
@@ -1181,7 +1221,7 @@ export async function sendInvestorProfitDistributionEmail(params: {
       closingNote: 'Merci pour votre confiance. La Direction ELECTRO-MEN.'
     }
   );
-  await sendEmailMessage({ to: params.to, recipientName: safeName, ...content });
+  await sendEmailMessage({ to: params.to, recipientName: safeName, context: 'profit-distribution', ...content });
 }
 
 export async function sendInvestorOfferNotificationEmail(params: {
@@ -1236,7 +1276,7 @@ export async function sendInvestorOfferNotificationEmail(params: {
     },
     closingNote: 'Cordialement, La Direction ELECTRO-MEN.'
   });
-  await sendEmailMessage({ to: params.to, recipientName: safeName, ...content });
+  await sendEmailMessage({ to: params.to, recipientName: safeName, context: `investor-offer-${params.eventKind}`, ...content });
 }
 
 export async function sendInvestorAnnouncementOrTermsEmail(params: {
@@ -1286,7 +1326,7 @@ export async function sendInvestorAnnouncementOrTermsEmail(params: {
     },
     closingNote: 'Cordialement, L’administration ELECTRO-MEN.'
   });
-  await sendEmailMessage({ to: params.to, recipientName: safeName, ...content });
+  await sendEmailMessage({ to: params.to, recipientName: safeName, context: `announcement-${params.category}`, ...content });
 }
 
 export async function sendInvestorWalletAdjustmentEmail(params: {
@@ -1323,6 +1363,42 @@ export async function sendInvestorWalletAdjustmentEmail(params: {
       closingNote: 'Cordialement, L’administration ELECTRO-MEN.'
     }
   );
-  await sendEmailMessage({ to: params.to, recipientName: safeName, ...content });
+  await sendEmailMessage({ to: params.to, recipientName: safeName, context: 'wallet-adjustment', ...content });
 }
 
+export async function sendAdminDiagnosticTestEmail(params: {
+  to: string;
+  requestedBy: string;
+}): Promise<{ messageId?: string; statusCode: number; senderEmail: string; senderName: string }> {
+  const status = getEmailConfigurationStatus();
+  const safeName = sanitizeEmailText(params.requestedBy, 'Administrateur');
+  const content = buildClassicEmailContent(
+    'ELECTRO-MEN - Test de réception e-mail Brevo',
+    {
+      subtitle: 'Diagnostic d’envoi e-mail • Administration',
+      greeting: `Bonjour ${safeName},`,
+      intro: 'Cet e-mail de test confirme que l’API REST Brevo v3 accepte bien les envois depuis le serveur ELECTRO-MEN.',
+      summaryTitle: 'Détails techniques du test',
+      summaryRows: [
+        { label: 'Destinataire', value: params.to },
+        { label: 'Expéditeur', value: `${status.senderName} <${status.senderEmail}>` },
+        { label: 'Date', value: new Date().toLocaleString('fr-FR', { timeZone: 'Africa/Ouagadougou' }) }
+      ],
+      bodyParagraphs: [
+        'Si vous recevez ce message dans votre boîte de réception (et non dans les spams), la configuration Brevo est opérationnelle.'
+      ],
+      closingNote: 'ELECTRO-MEN — Test de diagnostic automatique.'
+    }
+  );
+  const result = await sendEmailMessage({
+    to: params.to,
+    recipientName: safeName,
+    context: 'admin-diagnostic-test',
+    ...content
+  });
+  return {
+    ...result,
+    senderEmail: status.senderEmail,
+    senderName: status.senderName
+  };
+}

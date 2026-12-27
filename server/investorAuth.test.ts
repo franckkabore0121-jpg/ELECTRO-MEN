@@ -1317,6 +1317,138 @@ describe('HTTP admin action triggers for automatic investor Brevo emails', () =>
       else delete process.env.DATABASE_URL;
     }
   });
+
+  it('rejects non-xkeysib keys, records Brevo messageId, and exposes POST /api/admin/email-test safely', async () => {
+    const prevBrevo = process.env.BREVO_API_KEY;
+    const prevDbUrl = process.env.DATABASE_URL;
+    const prevFetch = globalThis.fetch;
+
+    delete process.env.DATABASE_URL;
+    resetLastEmailDeliveryDiagnostic();
+
+    const malformedStatus = getEmailConfigurationStatus({
+      BREVO_API_KEY: 'not-a-valid-brevo-key'
+    });
+    expect(malformedStatus.configured).toBe(false);
+    expect(malformedStatus.code).toBe('EMAIL_INVALID_KEY_TYPE');
+    expect(malformedStatus.errorMessage).toContain('xkeysib-');
+
+    const { default: app, ensureServerInitialized } = await import('../server.ts');
+    await ensureServerInitialized();
+    await initializeUserStore({
+      legacyInvestorFile: 'data/__nonexistent_inv_email_test__.json',
+      legacyClientFile: 'data/__nonexistent_cli_email_test__.json',
+      legacyAdmins: () => []
+    });
+
+    const adminToken = 'adm-email-test-tok';
+    const adminHash = crypto.createHash('sha256').update(adminToken).digest('hex');
+    await createUser({
+      id: 'adm-email-test-1',
+      name: 'Admin Email Test',
+      email: 'admin-email-test@electromen.bf',
+      phone: '+22670000088',
+      role: 'admin_principal',
+      status: 'actif'
+    } as StoredUser);
+    await createUserSession(adminHash, 'adm-email-test-1', new Date(Date.now() + 3600_000));
+
+    const server = await new Promise<import('node:http').Server>((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    const address = server.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      // 1) Unauthenticated -> 401
+      const unauthRes = await prevFetch(`${baseUrl}/api/admin/email-test`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: baseUrl, 'X-Forwarded-For': '198.51.100.91' },
+        body: JSON.stringify({ to: 'dest@electromen.bf' })
+      });
+      expect(unauthRes.status).toBe(401);
+
+      // 2) Missing BREVO_API_KEY -> 503
+      delete process.env.BREVO_API_KEY;
+      const missingRes = await prevFetch(`${baseUrl}/api/admin/email-test`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: baseUrl,
+          Authorization: `Bearer ${adminToken}`,
+          'X-Forwarded-For': '198.51.100.92'
+        },
+        body: JSON.stringify({ to: 'dest@electromen.bf' })
+      });
+      expect(missingRes.status).toBe(503);
+      const missingBody = (await missingRes.json()) as { accepted?: boolean; code?: string };
+      expect(missingBody.accepted).toBe(false);
+      expect(missingBody.code).toBe('EMAIL_NOT_CONFIGURED');
+
+      // 3) Valid Brevo 201 acceptance -> 200 with messageId captured
+      process.env.BREVO_API_KEY = 'xkeysib-live-test-key';
+      globalThis.fetch = (async () =>
+        new Response(JSON.stringify({ messageId: '<msg-test-123@smtp-relay.mailin.fr>' }), {
+          status: 201,
+          headers: { 'Content-Type': 'application/json' }
+        })) as typeof fetch;
+
+      const okRes = await prevFetch(`${baseUrl}/api/admin/email-test`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: baseUrl,
+          Authorization: `Bearer ${adminToken}`,
+          'X-Forwarded-For': '198.51.100.93'
+        },
+        body: JSON.stringify({ to: 'dest@electromen.bf' })
+      });
+      expect(okRes.status).toBe(200);
+      const okBody = (await okRes.json()) as { accepted?: boolean; messageId?: string; statusCode?: number };
+      expect(okBody.accepted).toBe(true);
+      expect(okBody.statusCode).toBe(201);
+      expect(okBody.messageId).toBe('<msg-test-123@smtp-relay.mailin.fr>');
+
+      const lastOkDiag = getLastEmailDeliveryDiagnostic();
+      expect(lastOkDiag?.ok).toBe(true);
+      expect(lastOkDiag?.context).toBe('admin-diagnostic-test');
+      expect(lastOkDiag?.messageId).toBe('<msg-test-123@smtp-relay.mailin.fr>');
+
+      // 4) Brevo 403 rejection -> 502 with exact redacted error
+      globalThis.fetch = (async () =>
+        new Response(JSON.stringify({ code: 'permission_denied', message: 'Sender not verified xkeysib-live-test-key' }), {
+          status: 403,
+          headers: { 'Content-Type': 'application/json' }
+        })) as typeof fetch;
+
+      const failRes = await prevFetch(`${baseUrl}/api/admin/email-test`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: baseUrl,
+          Authorization: `Bearer ${adminToken}`,
+          'X-Forwarded-For': '198.51.100.94'
+        },
+        body: JSON.stringify({ to: 'dest@electromen.bf' })
+      });
+      expect(failRes.status).toBe(502);
+      const failBody = (await failRes.json()) as { accepted?: boolean; statusCode?: number; error?: string };
+      expect(failBody.accepted).toBe(false);
+      expect(failBody.statusCode).toBe(403);
+      expect(failBody.error || '').toContain('Sender not verified');
+      expect(failBody.error || '').not.toContain('xkeysib-live-test-key');
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      globalThis.fetch = prevFetch;
+      resetLastEmailDeliveryDiagnostic();
+      if (prevBrevo !== undefined) process.env.BREVO_API_KEY = prevBrevo;
+      else delete process.env.BREVO_API_KEY;
+      if (prevDbUrl !== undefined) process.env.DATABASE_URL = prevDbUrl;
+      else delete process.env.DATABASE_URL;
+    }
+  });
 });
+
 
 

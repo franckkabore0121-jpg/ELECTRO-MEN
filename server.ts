@@ -82,6 +82,7 @@ import {
   getLastEmailDeliveryDiagnostic,
   registerBackgroundWork,
   sendAccountWelcomeEmail,
+  sendAdminDiagnosticTestEmail,
   sendClientVerificationOtpEmail,
   sendCourseEnrollmentEmail,
   sendCourseStatusUpdateEmail,
@@ -1863,12 +1864,23 @@ app.post('/api/auth/send-otp', otpRegisterRateLimiter, asyncRoute(async (req: Re
     return res.status(400).json({ success: false, error: 'Adresse e-mail valide requise.' });
   }
 
+  const emailConfig = getEmailConfigurationStatus();
+  if (!emailConfig.configured) {
+    console.error(`[ELECTRO-MEN Email] /api/auth/send-otp [${emailConfig.code}] : ${emailConfig.errorMessage}`);
+    return res.status(503).json({
+      success: false,
+      emailSent: false,
+      code: emailConfig.code,
+      error: emailConfig.errorMessage,
+      emailWarning: emailConfig.errorMessage
+    });
+  }
+
   const code = generateSecureOtpCode();
   const hashedCode = hashOtpCode(cleanEmail, code);
   await saveUserOtp(cleanEmail, hashedCode, new Date(Date.now() + 10 * 60 * 1000));
 
   const existingClient = await findUserByEmail<ServerClientUser>(cleanEmail);
-  const emailConfig = getEmailConfigurationStatus();
   const emailResult = await trySendTransactionalEmail('client-otp-resend', () =>
     sendClientVerificationOtpEmail({
       to: cleanEmail,
@@ -1881,9 +1893,8 @@ app.post('/api/auth/send-otp', otpRegisterRateLimiter, asyncRoute(async (req: Re
   if (!emailResult.sent) {
     const errorDetail =
       emailResult.warning ||
-      emailConfig.errorMessage ||
       'L’envoi de l’e-mail de vérification via Brevo a échoué.';
-    return res.status(emailConfig.configured ? 502 : 503).json({
+    return res.status(502).json({
       success: false,
       emailSent: false,
       error: errorDetail,
@@ -1895,7 +1906,11 @@ app.post('/api/auth/send-otp', otpRegisterRateLimiter, asyncRoute(async (req: Re
   return res.json({
     success: true,
     emailSent: true,
-    message: `Code de vérification envoyé par e-mail à ${cleanEmail}.`,
+    ...(emailResult.messageId ? { emailMessageId: emailResult.messageId } : {}),
+    ...(emailResult.statusCode ? { emailStatusCode: emailResult.statusCode } : {}),
+    message: emailResult.messageId
+      ? `Code de vérification accepté par Brevo et envoyé à ${cleanEmail} (réf. ${emailResult.messageId}).`
+      : `Code de vérification envoyé par e-mail à ${cleanEmail}.`,
     ...(allowPreviewOtp ? { devOtp: code } : {})
   });
 }));
@@ -2131,6 +2146,8 @@ app.post('/api/auth/register-client', otpRegisterRateLimiter, asyncRoute(async (
   return res.status(201).json({
     success: true,
     emailSent: emailOutcome.sent,
+    ...(emailOutcome.sent && emailOutcome.messageId ? { emailMessageId: emailOutcome.messageId } : {}),
+    ...(emailOutcome.sent && emailOutcome.statusCode ? { emailStatusCode: emailOutcome.statusCode } : {}),
     ...(emailOutcome.sent ? {} : { emailWarning: emailOutcome.warning }),
     message: emailOutcome.sent
       ? 'Compte client créé avec succès. Veuillez saisir le code OTP envoyé par e-mail pour vérifier votre adresse.'
@@ -9595,6 +9612,89 @@ app.get('/api/admin/email-status', asyncRoute(async (req: Request, res: Response
       lastDelivery
     }
   });
+}));
+
+app.post('/api/admin/email-test', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
+  const admin = await getAuthenticatedAdmin(req);
+  if (!admin) {
+    return res.status(401).json({
+      success: false,
+      error: 'Authentification administrateur requise.'
+    });
+  }
+
+  const rawTo = typeof req.body?.to === 'string' && req.body.to.trim() ? req.body.to.trim() : admin.email;
+  const cleanTo = validateEmailInput(rawTo);
+  if (!cleanTo) {
+    return res.status(400).json({
+      success: false,
+      accepted: false,
+      error: 'Veuillez saisir une adresse e-mail de destination valide.'
+    });
+  }
+
+  const configStatus = getEmailConfigurationStatus();
+  if (!configStatus.configured) {
+    console.error(`[ELECTRO-MEN Email] /api/admin/email-test [${configStatus.code}] : ${configStatus.errorMessage}`);
+    return res.status(503).json({
+      success: false,
+      accepted: false,
+      code: configStatus.code,
+      missingFields: configStatus.missingFields,
+      error: configStatus.errorMessage
+    });
+  }
+
+  try {
+    const result = await sendAdminDiagnosticTestEmail({
+      to: cleanTo,
+      requestedBy: admin.name || admin.email
+    });
+    await addServerAuditLog(
+      admin.name || admin.email,
+      'email_diagnostic_test_ok',
+      `Test e-mail Brevo accepté HTTP ${result.statusCode} vers ${cleanTo}${result.messageId ? ` (messageId: ${result.messageId})` : ''}.`,
+      'system',
+      'email-test'
+    );
+    return res.json({
+      success: true,
+      accepted: true,
+      provider: 'brevo',
+      statusCode: result.statusCode,
+      ...(result.messageId ? { messageId: result.messageId } : {}),
+      senderEmail: result.senderEmail,
+      senderName: result.senderName,
+      to: cleanTo,
+      message: result.messageId
+        ? `E-mail de test accepté par Brevo (HTTP ${result.statusCode}, messageId : ${result.messageId}) vers ${cleanTo}.`
+        : `E-mail de test accepté par Brevo (HTTP ${result.statusCode}) vers ${cleanTo}.`
+    });
+  } catch (error) {
+    const isNotConfigured = error instanceof EmailDeliveryNotConfiguredError;
+    const isDeliveryError = error instanceof EmailDeliveryError;
+    const code = isNotConfigured || isDeliveryError ? error.code : 'EMAIL_PROVIDER_REJECTED';
+    const providerStatus = isDeliveryError ? error.statusCode : undefined;
+    const errMessage = error instanceof Error ? error.message : String(error);
+    console.error(
+      `[ELECTRO-MEN Email] /api/admin/email-test ÉCHEC [${code}] (HTTP ${providerStatus ?? 'N/A'}) : ${errMessage}`
+    );
+    await addServerAuditLog(
+      admin.name || admin.email,
+      'email_diagnostic_test_failed',
+      `Échec test e-mail Brevo vers ${cleanTo} [${code}] : ${errMessage}`,
+      'system',
+      'email-test'
+    );
+    return res.status(isNotConfigured ? 503 : 502).json({
+      success: false,
+      accepted: false,
+      code,
+      ...(providerStatus ? { statusCode: providerStatus } : {}),
+      error: errMessage
+    });
+  }
 }));
 
 app.put('/api/admin/boutiques', asyncRoute(async (req: Request, res: Response) => {

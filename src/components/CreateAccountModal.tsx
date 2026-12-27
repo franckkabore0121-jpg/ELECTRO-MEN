@@ -116,7 +116,7 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
         })
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
 
       if (!res.ok || !data.success) {
         if (res.status === 403 && data.alreadyAuthenticated) {
@@ -132,7 +132,7 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
           setDuplicateEmailConflict(true);
           setErrorMessage(data.error || 'Un compte existe déjà avec cette adresse e-mail. Veuillez vous connecter.');
         } else {
-          setErrorMessage(data.error || 'Erreur lors de l’inscription.');
+          setErrorMessage(data.error || `Erreur lors de l’inscription (HTTP ${res.status}).`);
         }
         setLoading(false);
         return;
@@ -141,7 +141,11 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
       setPendingClient(data.client);
       setDevOtpHint(data.devOtp || null);
       setEmailWarning(data.emailWarning || null);
-      setOtpStatusInfo(data.emailSent ? `Un code de vérification à 6 chiffres a été envoyé par e-mail à ${email.trim().toLowerCase()}.` : null);
+      setOtpStatusInfo(
+        data.emailSent
+          ? `Un code de vérification à 6 chiffres a été accepté par le serveur d’envoi pour ${email.trim().toLowerCase()}${data.emailMessageId ? ` (réf. ${data.emailMessageId})` : ''}. Vérifiez aussi vos spams.`
+          : null
+      );
       setStep('otp');
     } catch (err: any) {
       setErrorMessage(err.message || 'Impossible de contacter le serveur sécurisé.');
@@ -170,10 +174,10 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
         })
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
 
       if (!res.ok || !data.success) {
-        setErrorMessage(data.error || 'Code de vérification invalide ou expiré.');
+        setErrorMessage(data.error || `Code de vérification invalide ou expiré (HTTP ${res.status}).`);
         setLoading(false);
         return;
       }
@@ -244,10 +248,10 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
         })
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
 
       if (!res.ok || !data.success) {
-        setErrorMessage(data.error || 'Identifiants invalides.');
+        setErrorMessage(data.error || `Identifiants invalides (HTTP ${res.status}).`);
         setLoading(false);
         return;
       }
@@ -284,10 +288,10 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: email.trim().toLowerCase() })
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) {
         setOtpStatusInfo(null);
-        setErrorMessage(data.error || 'Impossible de renvoyer le code de vérification.');
+        setErrorMessage(data.error || `Impossible de renvoyer le code de vérification (HTTP ${res.status}).`);
         return;
       }
       if (data.devOtp) {
