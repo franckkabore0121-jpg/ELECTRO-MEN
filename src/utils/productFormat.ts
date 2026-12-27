@@ -235,11 +235,32 @@ export function normalizeClientProduct(product: Product): Product {
     pdfUrl: cleanDatasheetUrl,
     ...(() => {
       const visibility = resolveProductVisibility(safeProduct);
+      const placements = resolveProductPlacements(safeProduct);
+      const cleanWhatsapp =
+        typeof safeProduct.whatsappNumber === 'string' && safeProduct.whatsappNumber.trim()
+          ? safeProduct.whatsappNumber.trim().slice(0, 40)
+          : undefined;
       return {
         show_on_web: visibility.showOnWeb,
         show_on_app: visibility.showOnApp,
         publishedOnWebsite: visibility.showOnWeb,
-        publishedOnMobile: visibility.showOnApp
+        publishedOnMobile: visibility.showOnApp,
+        is_carousel: placements.web.carousel,
+        is_seen_section: placements.web.seenSection,
+        is_discover: placements.web.discover,
+        is_promo: placements.web.promo,
+        is_featured: placements.web.featured,
+        is_more_choice: placements.web.moreChoice,
+        app_flash: placements.app.flash,
+        app_new: placements.app.isNew,
+        app_featured: placements.app.featured,
+        isPromo: placements.web.promo,
+        isFlashSale: placements.app.flash,
+        isNew: placements.app.isNew,
+        isNewArrival: placements.app.isNew,
+        isFeaturedOnHome: placements.app.featured || placements.web.featured,
+        isPremium: placements.app.featured || placements.web.featured,
+        ...(cleanWhatsapp ? { whatsappNumber: cleanWhatsapp } : { whatsappNumber: undefined })
       };
     })()
   };
@@ -276,6 +297,95 @@ export function isProductVisibleOnChannel(
   if (product.isDraft === true || product.isPublished === false) return false;
   const { showOnWeb, showOnApp } = resolveProductVisibility(product);
   return channel === 'app' ? showOnApp : showOnWeb;
+}
+
+export interface ProductPlacementFlags {
+  web: {
+    carousel: boolean;
+    seenSection: boolean;
+    discover: boolean;
+    promo: boolean;
+    featured: boolean;
+    moreChoice: boolean;
+  };
+  app: {
+    flash: boolean;
+    isNew: boolean;
+    featured: boolean;
+  };
+}
+
+export function resolveProductPlacements(product?: Partial<Product> | null): ProductPlacementFlags {
+  if (!product || typeof product !== 'object') {
+    return {
+      web: {
+        carousel: false,
+        seenSection: false,
+        discover: false,
+        promo: false,
+        featured: false,
+        moreChoice: false
+      },
+      app: {
+        flash: false,
+        isNew: false,
+        featured: false
+      }
+    };
+  }
+  const hasExplicitPromo = typeof product.is_promo === 'boolean';
+  const hasExplicitWebFeatured = typeof product.is_featured === 'boolean';
+  const hasExplicitAppFlash = typeof product.app_flash === 'boolean';
+  const hasExplicitAppNew = typeof product.app_new === 'boolean';
+  const hasExplicitAppFeatured = typeof product.app_featured === 'boolean';
+
+  const legacyFeatured = Boolean(product.isFeaturedOnHome || product.isPremium);
+  const legacyNew = Boolean(product.isNew || product.isNewArrival);
+
+  return {
+    web: {
+      carousel: Boolean(product.is_carousel),
+      seenSection: Boolean(product.is_seen_section),
+      discover: Boolean(product.is_discover),
+      promo: hasExplicitPromo ? Boolean(product.is_promo) : Boolean(product.isPromo),
+      featured: hasExplicitWebFeatured ? Boolean(product.is_featured) : legacyFeatured,
+      moreChoice: Boolean(product.is_more_choice)
+    },
+    app: {
+      flash: hasExplicitAppFlash ? Boolean(product.app_flash) : Boolean(product.isFlashSale),
+      isNew: hasExplicitAppNew ? Boolean(product.app_new) : legacyNew,
+      featured: hasExplicitAppFeatured ? Boolean(product.app_featured) : legacyFeatured
+    }
+  };
+}
+
+export function getProductPlacementBadges(product?: Partial<Product> | null): {
+  webLabels: string[];
+  appLabels: string[];
+} {
+  const { showOnWeb, showOnApp } = resolveProductVisibility(product);
+  const placements = resolveProductPlacements(product);
+  const webLabels: string[] = [];
+  const appLabels: string[] = [];
+
+  if (showOnWeb) {
+    if (placements.web.carousel) webLabels.push('Carrousel');
+    if (placements.web.seenSection) webLabels.push('Tu as vu ça ?');
+    if (placements.web.discover) webLabels.push('À découvrir');
+    if (placements.web.promo) webLabels.push('Bonnes affaires');
+    if (placements.web.featured) webLabels.push('Vedette');
+    if (placements.web.moreChoice) webLabels.push('Encore plus');
+    if (webLabels.length === 0) webLabels.push('Catalogue complet');
+  }
+
+  if (showOnApp) {
+    if (placements.app.flash) appLabels.push('Flash');
+    if (placements.app.isNew) appLabels.push('Nouveauté');
+    if (placements.app.featured) appLabels.push('Vedette');
+    if (appLabels.length === 0) appLabels.push('Catalogue mobile');
+  }
+
+  return { webLabels, appLabels };
 }
 
 export function detectStorefrontChannel(): StorefrontChannel {

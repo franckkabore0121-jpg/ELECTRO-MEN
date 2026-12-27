@@ -9,7 +9,9 @@ import {
   parseProductSpecsToRows,
   resolveProductDatasheetUrl,
   resolveProductImageUrl,
+  resolveProductPlacements,
   resolveProductVisibility,
+  getProductPlacementBadges,
   serializeProductSpecRows,
   withNoCacheParam
 } from './productFormat.ts';
@@ -149,5 +151,65 @@ describe('productFormat', () => {
     expect(withNoCacheParam('/api/products?_t=111&domain=informatique#top', 999)).toBe(
       '/api/products?domain=informatique&_t=999#top'
     );
+  });
+
+  it('defaults show_on_web and show_on_app to true and filters channels accurately', () => {
+    const defaults = normalizeClientProduct(makeProduct());
+    expect(defaults.show_on_web).toBe(true);
+    expect(defaults.show_on_app).toBe(true);
+    expect(resolveProductVisibility(defaults)).toEqual({ showOnWeb: true, showOnApp: true });
+
+    const webOnly = normalizeClientProduct(makeProduct({ show_on_web: true, show_on_app: false }));
+    expect(isProductVisibleOnChannel(webOnly, 'web')).toBe(true);
+    expect(isProductVisibleOnChannel(webOnly, 'app')).toBe(false);
+
+    const appOnly = normalizeClientProduct(makeProduct({ show_on_web: false, show_on_app: true }));
+    expect(isProductVisibleOnChannel(appOnly, 'web')).toBe(false);
+    expect(isProductVisibleOnChannel(appOnly, 'app')).toBe(true);
+  });
+
+  it('normalizes website & mobile app placement flags and formats Admin badges accurately', () => {
+    const product = normalizeClientProduct(
+      makeProduct({
+        show_on_web: true,
+        show_on_app: true,
+        is_carousel: true,
+        is_seen_section: true,
+        is_discover: false,
+        is_promo: true,
+        is_featured: false,
+        is_more_choice: true,
+        app_flash: true,
+        app_new: true,
+        app_featured: false,
+        whatsappNumber: '  +226 65 00 11 22  '
+      })
+    );
+    expect(product.whatsappNumber).toBe('+226 65 00 11 22');
+    expect(resolveProductPlacements(product)).toEqual({
+      web: {
+        carousel: true,
+        seenSection: true,
+        discover: false,
+        promo: true,
+        featured: false,
+        moreChoice: true
+      },
+      app: {
+        flash: true,
+        isNew: true,
+        featured: false
+      }
+    });
+    expect(getProductPlacementBadges(product)).toEqual({
+      webLabels: ['Carrousel', 'Tu as vu ça ?', 'Bonnes affaires', 'Encore plus'],
+      appLabels: ['Flash', 'Nouveauté']
+    });
+
+    const plain = normalizeClientProduct(makeProduct({ show_on_web: true, show_on_app: true }));
+    expect(getProductPlacementBadges(plain)).toEqual({
+      webLabels: ['Catalogue complet'],
+      appLabels: ['Catalogue mobile']
+    });
   });
 });

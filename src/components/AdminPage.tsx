@@ -45,10 +45,12 @@ import { exportProductCatalogPdf, triggerPdfDownload } from '../utils/brandPdf.t
 import { exportProductsToCsv } from '../utils/csvProducts.ts';
 import {
   formatProductTitle,
+  getProductPlacementBadges,
   NO_CACHE_FETCH_INIT,
   parseProductSpecsToRows,
   ProductSpecRow,
   resolveProductDatasheetUrl,
+  resolveProductPlacements,
   resolveProductVisibility,
   serializeProductSpecRows,
   withNoCacheParam
@@ -902,6 +904,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [newProdIsPromo, setNewProdIsPromo] = useState(false);
   const [newProdIsNew, setNewProdIsNew] = useState(false);
   const [newProdIsFlashSale, setNewProdIsFlashSale] = useState(false);
+  const [newProdWhatsappNumber, setNewProdWhatsappNumber] = useState('');
+  const [newProdWebCarousel, setNewProdWebCarousel] = useState(false);
+  const [newProdWebSeenSection, setNewProdWebSeenSection] = useState(false);
+  const [newProdWebDiscover, setNewProdWebDiscover] = useState(false);
+  const [newProdWebFeatured, setNewProdWebFeatured] = useState(false);
+  const [newProdWebMoreChoice, setNewProdWebMoreChoice] = useState(false);
+  const [newProdAppFeatured, setNewProdAppFeatured] = useState(false);
   const [notifyUsersOnPublish, setNotifyUsersOnPublish] = useState(true);
   const effectiveSiteSupabaseConfigured =
     siteSupabaseConfigured ?? isSiteSupabaseConfigured();
@@ -2987,12 +2996,22 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       pdfUrl: cleanDatasheetUrl || undefined,
       isPublished: !newProdIsDraft,
       isDraft: newProdIsDraft,
-      isFeaturedOnHome: newProdIsFeaturedOnHome,
-      isPremium: newProdIsFeaturedOnHome,
+      isFeaturedOnHome: newProdWebFeatured || newProdAppFeatured || newProdIsFeaturedOnHome,
+      isPremium: newProdWebFeatured || newProdAppFeatured || newProdIsFeaturedOnHome,
       isPromo: newProdIsPromo,
       isNew: newProdIsNew,
       isNewArrival: newProdIsNew,
       isFlashSale: newProdIsFlashSale,
+      whatsappNumber: newProdWhatsappNumber.trim() || undefined,
+      is_carousel: newProdWebCarousel,
+      is_seen_section: newProdWebSeenSection,
+      is_discover: newProdWebDiscover,
+      is_promo: newProdIsPromo,
+      is_featured: newProdWebFeatured,
+      is_more_choice: newProdWebMoreChoice,
+      app_flash: newProdIsFlashSale,
+      app_new: newProdIsNew,
+      app_featured: newProdAppFeatured,
       show_on_web: selectedPublishTargets.website,
       show_on_app: selectedPublishTargets.mobile,
       publishedOnWebsite: selectedPublishTargets.website,
@@ -3069,6 +3088,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       setNewProdIsPromo(false);
       setNewProdIsNew(false);
       setNewProdIsFlashSale(false);
+      setNewProdWhatsappNumber('');
+      setNewProdWebCarousel(false);
+      setNewProdWebSeenSection(false);
+      setNewProdWebDiscover(false);
+      setNewProdWebFeatured(false);
+      setNewProdWebMoreChoice(false);
+      setNewProdAppFeatured(false);
       setPublishToMobile(true);
       setPublishToWebsite(true);
       userTouchedWebsiteToggleRef.current = false;
@@ -3230,11 +3256,19 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     setNewProdImage(prod.image || '');
     setNewProdHasRealPhoto(Boolean(prod.hasRealPhoto));
     setNewProdVideoUrl(prod.videoUrl || '');
+    const prodPlacements = resolveProductPlacements(prod);
     setNewProdIsDraft(Boolean(prod.isDraft));
-    setNewProdIsFeaturedOnHome(Boolean(prod.isFeaturedOnHome));
-    setNewProdIsPromo(Boolean(prod.isPromo || (prod.oldPrice && prod.oldPrice > prod.price)));
-    setNewProdIsNew(Boolean(prod.isNew || prod.isNewArrival));
-    setNewProdIsFlashSale(Boolean(prod.isFlashSale));
+    setNewProdIsFeaturedOnHome(Boolean(prodPlacements.app.featured || prodPlacements.web.featured));
+    setNewProdIsPromo(Boolean(prodPlacements.web.promo || (prod.oldPrice && prod.oldPrice > prod.price)));
+    setNewProdIsNew(Boolean(prodPlacements.app.isNew));
+    setNewProdIsFlashSale(Boolean(prodPlacements.app.flash));
+    setNewProdWhatsappNumber(prod.whatsappNumber || '');
+    setNewProdWebCarousel(prodPlacements.web.carousel);
+    setNewProdWebSeenSection(prodPlacements.web.seenSection);
+    setNewProdWebDiscover(prodPlacements.web.discover);
+    setNewProdWebFeatured(prodPlacements.web.featured);
+    setNewProdWebMoreChoice(prodPlacements.web.moreChoice);
+    setNewProdAppFeatured(prodPlacements.app.featured);
     setPublishToMobile(initialMobile);
     setPublishToWebsite(initialWebsite);
     setPublishTargetError(null);
@@ -4860,6 +4894,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       setNewProdIsPromo(false);
                       setNewProdIsNew(false);
                       setNewProdIsFlashSale(false);
+                      setNewProdWhatsappNumber('');
+                      setNewProdWebCarousel(false);
+                      setNewProdWebSeenSection(false);
+                      setNewProdWebDiscover(false);
+                      setNewProdWebFeatured(false);
+                      setNewProdWebMoreChoice(false);
+                      setNewProdAppFeatured(false);
                       setPublishToMobile(true);
                       setPublishToWebsite(true);
                       userTouchedWebsiteToggleRef.current = false;
@@ -4897,6 +4938,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 </span>
               </div>
 
+              {/* Carte 1 : Infos & Prix */}
+              <div className="p-3.5 sm:p-4 rounded-xl bg-white border border-[#E6DEC8] space-y-3">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                  <h4 className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
+                    <span className="w-5 h-5 rounded-full bg-[#FCEAA7] text-[#3B2600] text-[10px] font-black inline-flex items-center justify-center">1</span>
+                    <span>Infos &amp; Prix</span>
+                  </h4>
+                  <span className="text-[10px] font-semibold text-slate-500">Champs essentiels du produit</span>
+                </div>
               {/* 1. Rayon & Nom */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
@@ -5515,88 +5565,50 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   {renderVideoUploadFeedback('product')}
                 </div>
 
-                <div className="flex flex-col justify-end space-y-2">
-                  <label className="flex items-center gap-2 text-slate-700 font-semibold cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={newProdIsDraft}
-                      onChange={(e) => setNewProdIsDraft(e.target.checked)}
-                      className="rounded accent-[#9E7308] focus:ring-0"
-                    />
-                    <span>Conserver comme Brouillon (non visible du public)</span>
-                  </label>
-
-                  <label className="flex items-center gap-2 text-slate-700 font-semibold cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={notifyUsersOnPublish}
-                      onChange={(e) => setNotifyUsersOnPublish(e.target.checked)}
-                      className="rounded accent-emerald-600 focus:ring-0"
-                    />
-                    <span>Diffuser une notification WhatsApp aux utilisateurs</span>
-                  </label>
-
-                  <label className="flex items-center gap-2 text-slate-800 font-semibold cursor-pointer bg-[#FBF7EC]/90 p-2 rounded-xl border border-[#E5D29A]">
-                    <input
-                      type="checkbox"
-                      checked={newProdIsFeaturedOnHome}
-                      onChange={(e) => setNewProdIsFeaturedOnHome(e.target.checked)}
-                      className="rounded accent-[#9E7308] focus:ring-0"
-                    />
-                    <span className="flex items-center gap-1.5">
-                      <span className="material-symbols-outlined text-sm text-[#8A6304]">star</span>
-                      <span>Produit Premium (Filtre Premium sur l&apos;Accueil)</span>
-                    </span>
-                  </label>
-
-                  <label className="flex items-center gap-2 text-slate-800 font-semibold cursor-pointer bg-amber-50/70 p-2 rounded-xl border border-amber-200">
-                    <input
-                      type="checkbox"
-                      checked={newProdIsPromo}
-                      onChange={(e) => setNewProdIsPromo(e.target.checked)}
-                      className="rounded accent-amber-600 focus:ring-0"
-                    />
-                    <span className="flex items-center gap-1.5">
-                      <span className="material-symbols-outlined text-sm text-amber-600">sell</span>
-                      <span>Produit en Promotion (Filtre Promos sur l&apos;Accueil)</span>
-                    </span>
-                  </label>
-
-                  <label className="flex items-center gap-2 text-slate-800 font-semibold cursor-pointer bg-slate-50 p-2 rounded-xl border border-slate-200">
-                    <input
-                      type="checkbox"
-                      checked={newProdIsNew}
-                      onChange={(e) => setNewProdIsNew(e.target.checked)}
-                      className="rounded accent-[#9E7308] focus:ring-0"
-                    />
-                    <span className="flex items-center gap-1.5">
-                      <span className="material-symbols-outlined text-sm text-[#8A6304]">new_releases</span>
-                      <span>Produit Nouveauté (Filtre Nouveautés sur l&apos;Accueil)</span>
-                    </span>
-                  </label>
-
-                  <label className="flex items-center gap-2 text-rose-900 font-semibold cursor-pointer bg-rose-50/70 p-2 rounded-xl border border-rose-200">
-                    <input
-                      type="checkbox"
-                      checked={newProdIsFlashSale}
-                      onChange={(e) => setNewProdIsFlashSale(e.target.checked)}
-                      className="rounded accent-rose-600 focus:ring-0"
-                    />
-                    <span className="flex items-center gap-1.5">
-                      <span className="material-symbols-outlined text-sm text-rose-600">bolt</span>
-                      <span>Intégrer ce produit à la VENTE FLASH sur l&apos;accueil</span>
-                    </span>
-                  </label>
-                </div>
+                {/* Carte 2 : Boutique & Numéro WhatsApp manuel */}
+                {(() => {
+                  const matchedShop = marketplaceBoutiques.find((b) => b.category === newProdDomain);
+                  const defaultShopPhone = matchedShop?.whatsapp || matchedShop?.phone || '';
+                  return (
+                    <div className="p-3.5 rounded-xl bg-[#FBF7EC]/70 border border-[#E5D29A] space-y-2.5 flex flex-col justify-between">
+                      <div>
+                        <h4 className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
+                          <span className="w-5 h-5 rounded-full bg-[#FCEAA7] text-[#3B2600] text-[10px] font-black inline-flex items-center justify-center">2</span>
+                          <span>Boutique &amp; Numéro WhatsApp manuel</span>
+                        </h4>
+                        <p className="text-[10px] text-slate-600 mt-1">
+                          Boutique rattachée : <strong className="text-slate-900">{matchedShop?.name || newProdDomain}</strong>
+                          {defaultShopPhone ? ` (${defaultShopPhone})` : ''}.
+                        </p>
+                      </div>
+                      <div>
+                        <label className="text-[11px] text-slate-700 font-semibold block mb-1">
+                          Numéro WhatsApp spécifique à ce produit <span className="text-slate-400 font-normal">(optionnel)</span>
+                        </label>
+                        <input
+                          type="tel"
+                          value={newProdWhatsappNumber}
+                          onChange={(e) => setNewProdWhatsappNumber(e.target.value)}
+                          placeholder={defaultShopPhone || '+226 65 48 47 38'}
+                          className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs text-slate-900 font-mono outline-none focus:border-[#B8860B]"
+                        />
+                        <p className="text-[10px] text-slate-500 mt-1">
+                          Si vide, le numéro WhatsApp de la boutique est utilisé automatiquement.
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
               </div>
 
-              {/* 7. Ciblage de publication : Site web vs Application mobile */}
-              <div className="p-3.5 rounded-xl bg-[#FBF7EC] border border-[#E5D29A] space-y-2.5">
+              {/* Carte 3 : Où publier : Site web / Application mobile */}
+              <div className="p-3.5 sm:p-4 rounded-xl bg-[#FBF7EC] border border-[#E5D29A] space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h4 className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
-                      <span className="material-symbols-outlined text-sm text-[#8A6304]">devices</span>
-                      <span>Ciblage de publication</span>
+                      <span className="w-5 h-5 rounded-full bg-[#FCEAA7] text-[#3B2600] text-[10px] font-black inline-flex items-center justify-center">3</span>
+                      <span>Où publier : Site web / Application mobile</span>
                     </h4>
                     <p className="text-[11px] text-slate-600">
                       Choisissez si ce produit est visible sur le site web, dans l&apos;application mobile (APK/PWA), ou sur les deux.
@@ -5636,7 +5648,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         <span>Afficher sur le site web</span>
                       </div>
                       <p className="text-[10px] text-slate-500">
-                        Carrousels, &quot;Tu as vu ça ?&quot;, catalogue complet et catégories web.
+                        Publie ce produit sur le site web ELECTRO-MEN.
                       </p>
                     </div>
                   </label>
@@ -5663,17 +5675,150 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         <span>Afficher dans l&apos;application mobile</span>
                       </div>
                       <p className="text-[10px] text-slate-500">
-                        Visible dans l&apos;application mobile (APK/PWA) et son API dédiée.
+                        Publie ce produit dans l&apos;application mobile (APK/PWA).
                       </p>
                     </div>
                   </label>
                 </div>
+
+                <div className="flex flex-wrap items-center gap-4 pt-1 border-t border-[#E5D29A]/60">
+                  <label className="flex items-center gap-2 text-slate-700 font-semibold cursor-pointer text-[11px]">
+                    <input
+                      type="checkbox"
+                      checked={newProdIsDraft}
+                      onChange={(e) => setNewProdIsDraft(e.target.checked)}
+                      className="w-3.5 h-3.5 accent-[#9E7308]"
+                    />
+                    <span>Conserver comme Brouillon (masqué du public)</span>
+                  </label>
+                  <label className="flex items-center gap-2 text-slate-700 font-semibold cursor-pointer text-[11px]">
+                    <input
+                      type="checkbox"
+                      checked={notifyUsersOnPublish}
+                      onChange={(e) => setNotifyUsersOnPublish(e.target.checked)}
+                      className="w-3.5 h-3.5 accent-emerald-600"
+                    />
+                    <span>Diffuser une notification WhatsApp aux utilisateurs</span>
+                  </label>
+                </div>
+
                 {publishTargetError && (
                   <p className="text-[11px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
                     {publishTargetError}
                   </p>
                 )}
               </div>
+
+              {/* Carte 4 : Emplacements sur le site web */}
+              {publishToWebsite && (
+                <div className="p-3.5 sm:p-4 rounded-xl bg-white border border-[#E6DEC8] space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                    <h4 className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
+                      <span className="w-5 h-5 rounded-full bg-[#FCEAA7] text-[#3B2600] text-[10px] font-black inline-flex items-center justify-center">4</span>
+                      <span>Emplacements sur le site web</span>
+                    </h4>
+                    <span className="text-[10px] font-semibold text-[#7A5403] bg-[#FBF7EC] border border-[#E5D29A] px-2 py-0.5 rounded-md">
+                      Catalogue complet garanti
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                    <label className="flex items-center gap-2 p-2.5 rounded-xl border border-[#D4AF37] bg-[#FBF7EC] text-slate-900 font-bold cursor-not-allowed">
+                      <input type="checkbox" checked disabled className="w-4 h-4 accent-[#B8860B]" />
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <span className="material-symbols-outlined text-sm text-[#8A6304]">check_circle</span>
+                        <span className="truncate">Catalogue complet</span>
+                      </span>
+                    </label>
+                    <label className={`flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer transition-colors ${newProdWebCarousel ? 'bg-[#FBF7EC]/90 border-[#D4AF37] text-slate-900 font-bold' : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'}`}>
+                      <input type="checkbox" checked={newProdWebCarousel} onChange={(e) => setNewProdWebCarousel(e.target.checked)} className="w-4 h-4 accent-[#B8860B] cursor-pointer" />
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <span className="material-symbols-outlined text-sm text-[#8A6304]">view_carousel</span>
+                        <span className="truncate">Carrousels</span>
+                      </span>
+                    </label>
+                    <label className={`flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer transition-colors ${newProdWebSeenSection ? 'bg-[#FBF7EC]/90 border-[#D4AF37] text-slate-900 font-bold' : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'}`}>
+                      <input type="checkbox" checked={newProdWebSeenSection} onChange={(e) => setNewProdWebSeenSection(e.target.checked)} className="w-4 h-4 accent-[#B8860B] cursor-pointer" />
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <span className="material-symbols-outlined text-sm text-[#8A6304]">visibility</span>
+                        <span className="truncate">Tu as vu ça ?</span>
+                      </span>
+                    </label>
+                    <label className={`flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer transition-colors ${newProdWebDiscover ? 'bg-[#FBF7EC]/90 border-[#D4AF37] text-slate-900 font-bold' : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'}`}>
+                      <input type="checkbox" checked={newProdWebDiscover} onChange={(e) => setNewProdWebDiscover(e.target.checked)} className="w-4 h-4 accent-[#B8860B] cursor-pointer" />
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <span className="material-symbols-outlined text-sm text-[#8A6304]">explore</span>
+                        <span className="truncate">À découvrir aujourd&apos;hui</span>
+                      </span>
+                    </label>
+                    <label className={`flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer transition-colors ${newProdIsPromo ? 'bg-amber-50/90 border-amber-300 text-amber-900 font-bold' : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'}`}>
+                      <input type="checkbox" checked={newProdIsPromo} onChange={(e) => setNewProdIsPromo(e.target.checked)} className="w-4 h-4 accent-amber-600 cursor-pointer" />
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <span className="material-symbols-outlined text-sm text-amber-600">sell</span>
+                        <span className="truncate">Les bonnes affaires</span>
+                      </span>
+                    </label>
+                    <label className={`flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer transition-colors ${newProdWebFeatured ? 'bg-[#FBF7EC]/90 border-[#D4AF37] text-slate-900 font-bold' : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'}`}>
+                      <input type="checkbox" checked={newProdWebFeatured} onChange={(e) => { const checked = e.target.checked; setNewProdWebFeatured(checked); setNewProdIsFeaturedOnHome(checked || newProdAppFeatured); }} className="w-4 h-4 accent-[#B8860B] cursor-pointer" />
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <span className="material-symbols-outlined text-sm text-[#8A6304]">star</span>
+                        <span className="truncate">Produit phare / Modèle vedette</span>
+                      </span>
+                    </label>
+                    <label className={`flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer transition-colors sm:col-span-2 lg:col-span-3 ${newProdWebMoreChoice ? 'bg-[#FBF7EC]/90 border-[#D4AF37] text-slate-900 font-bold' : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'}`}>
+                      <input type="checkbox" checked={newProdWebMoreChoice} onChange={(e) => setNewProdWebMoreChoice(e.target.checked)} className="w-4 h-4 accent-[#B8860B] cursor-pointer" />
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <span className="material-symbols-outlined text-sm text-[#8A6304]">grid_view</span>
+                        <span className="truncate">Autres sections / Encore plus de choix</span>
+                      </span>
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              {/* Carte 5 : Emplacements dans l'application mobile */}
+              {publishToMobile && (
+                <div className="p-3.5 sm:p-4 rounded-xl bg-white border border-[#E6DEC8] space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                    <h4 className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
+                      <span className="w-5 h-5 rounded-full bg-[#FCEAA7] text-[#3B2600] text-[10px] font-black inline-flex items-center justify-center">5</span>
+                      <span>Emplacements dans l&apos;application mobile</span>
+                    </h4>
+                    <span className="text-[10px] font-semibold text-[#7A5403] bg-[#FBF7EC] border border-[#E5D29A] px-2 py-0.5 rounded-md">
+                      Synchronisé avec l&apos;APK/PWA
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                    <label className="flex items-center gap-2 p-2.5 rounded-xl border border-[#D4AF37] bg-[#FBF7EC] text-slate-900 font-bold cursor-not-allowed">
+                      <input type="checkbox" checked disabled className="w-4 h-4 accent-[#B8860B]" />
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <span className="material-symbols-outlined text-sm text-[#8A6304]">check_circle</span>
+                        <span className="truncate">Catalogue mobile</span>
+                      </span>
+                    </label>
+                    <label className={`flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer transition-colors ${newProdIsFlashSale ? 'bg-rose-50/90 border-rose-300 text-rose-900 font-bold' : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'}`}>
+                      <input type="checkbox" checked={newProdIsFlashSale} onChange={(e) => setNewProdIsFlashSale(e.target.checked)} className="w-4 h-4 accent-rose-600 cursor-pointer" />
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <span className="material-symbols-outlined text-sm text-rose-600">bolt</span>
+                        <span className="truncate">Vente Flash / Flash</span>
+                      </span>
+                    </label>
+                    <label className={`flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer transition-colors ${newProdIsNew ? 'bg-[#FBF7EC]/90 border-[#D4AF37] text-slate-900 font-bold' : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'}`}>
+                      <input type="checkbox" checked={newProdIsNew} onChange={(e) => setNewProdIsNew(e.target.checked)} className="w-4 h-4 accent-[#B8860B] cursor-pointer" />
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <span className="material-symbols-outlined text-sm text-[#8A6304]">new_releases</span>
+                        <span className="truncate">Nouveau produit / Nouveautés</span>
+                      </span>
+                    </label>
+                    <label className={`flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer transition-colors ${newProdAppFeatured ? 'bg-[#FBF7EC]/90 border-[#D4AF37] text-slate-900 font-bold' : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'}`}>
+                      <input type="checkbox" checked={newProdAppFeatured} onChange={(e) => { const checked = e.target.checked; setNewProdAppFeatured(checked); setNewProdIsFeaturedOnHome(checked || newProdWebFeatured); }} className="w-4 h-4 accent-[#B8860B] cursor-pointer" />
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <span className="material-symbols-outlined text-sm text-[#8A6304]">star</span>
+                        <span className="truncate">Produit phare / Vedette</span>
+                      </span>
+                    </label>
+                  </div>
+                </div>
+              )}
 
               {/* Buttons */}
               <div className="pt-3 flex items-center justify-end gap-2 border-t border-slate-100">
@@ -6337,6 +6482,26 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                               </>
                             )}
                           </div>
+                          {(() => {
+                            const { webLabels, appLabels } = getProductPlacementBadges(prod);
+                            if (webLabels.length === 0 && appLabels.length === 0) return null;
+                            return (
+                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                {webLabels.length > 0 && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FBF7EC] border border-[#E5D29A] text-[#7A5403] text-[10px] font-semibold">
+                                    <span className="material-symbols-outlined text-[11px]">language</span>
+                                    <span>Site : {webLabels.join(', ')}</span>
+                                  </span>
+                                )}
+                                {appLabels.length > 0 && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-50 border border-slate-200 text-slate-700 text-[10px] font-semibold">
+                                    <span className="material-symbols-outlined text-[11px]">smartphone</span>
+                                    <span>App : {appLabels.join(', ')}</span>
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </div>
                       </div>
 
@@ -6386,9 +6551,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                               <button
                                 type="button"
                                 onClick={() => {
+                                  const nextFeatured = !(prod.isFeaturedOnHome || prod.is_featured || prod.app_featured);
                                   const updated: Product = {
                                     ...prod,
-                                    isFeaturedOnHome: !prod.isFeaturedOnHome
+                                    isFeaturedOnHome: nextFeatured,
+                                    isPremium: nextFeatured,
+                                    is_featured: nextFeatured,
+                                    app_featured: nextFeatured
                                   };
                                   const vis = resolveProductVisibility(prod);
                                   onUpdateProduct(updated, { mobile: vis.showOnApp, website: vis.showOnWeb });
@@ -6417,9 +6586,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                               <button
                                 type="button"
                                 onClick={() => {
+                                  const nextFlash = !(typeof prod.app_flash === 'boolean' ? prod.app_flash : prod.isFlashSale);
                                   const updated: Product = {
                                     ...prod,
-                                    isFlashSale: !prod.isFlashSale
+                                    isFlashSale: nextFlash,
+                                    app_flash: nextFlash
                                   };
                                   const vis = resolveProductVisibility(prod);
                                   onUpdateProduct(updated, { mobile: vis.showOnApp, website: vis.showOnWeb });

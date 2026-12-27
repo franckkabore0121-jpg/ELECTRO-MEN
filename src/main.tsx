@@ -2,8 +2,10 @@ import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
+import { installAntiZoomProtection } from './utils/antiZoom.ts';
 import { initPWAListeners } from './utils/pwa.ts';
 
+installAntiZoomProtection();
 initPWAListeners();
 
 const rootElement = document.getElementById('root');

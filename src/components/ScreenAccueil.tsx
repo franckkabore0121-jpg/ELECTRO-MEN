@@ -51,7 +51,10 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
 
   // Uniquement les produits de la vente flash mis par l'administrateur
   const flashSaleProducts = useMemo(
-    () => publishedProducts.filter((p) => p.isFlashSale === true),
+    () =>
+      publishedProducts.filter((p) =>
+        typeof p.app_flash === 'boolean' ? p.app_flash : p.isFlashSale === true
+      ),
     [publishedProducts]
   );
 
@@ -110,9 +113,19 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
         return false;
       }
       // Quick filter
-      if (quickFilter === 'featured' && !p.isFeaturedOnHome && !p.isPremium) return false;
-      if (quickFilter === 'promos' && !p.isPromo && !p.isFlashSale && !(p.oldPrice && p.oldPrice > p.price)) return false;
-      if (quickFilter === 'new' && !p.isNew && !p.isNewArrival) return false;
+      const isAppFeatured =
+        typeof p.app_featured === 'boolean'
+          ? p.app_featured
+          : Boolean(p.isFeaturedOnHome || p.isPremium);
+      const isAppNew =
+        typeof p.app_new === 'boolean' ? p.app_new : Boolean(p.isNew || p.isNewArrival);
+      const isPromoMatch =
+        typeof p.is_promo === 'boolean'
+          ? p.is_promo
+          : Boolean(p.isPromo || p.isFlashSale || (p.oldPrice && p.oldPrice > p.price));
+      if (quickFilter === 'featured' && !isAppFeatured) return false;
+      if (quickFilter === 'promos' && !isPromoMatch && !(p.oldPrice && p.oldPrice > p.price)) return false;
+      if (quickFilter === 'new' && !isAppNew) return false;
       // Search query from header (debounced)
       if (debouncedSearchQuery.trim()) {
         const q = debouncedSearchQuery.toLowerCase().trim();
@@ -134,9 +147,12 @@ export const ScreenAccueil: React.FC<ScreenAccueilProps> = ({
 
   const toggleProductFlash = (prod: Product) => {
     if (onUpdateProduct) {
+      const currentFlash =
+        typeof prod.app_flash === 'boolean' ? prod.app_flash : Boolean(prod.isFlashSale);
       onUpdateProduct({
         ...prod,
-        isFlashSale: !prod.isFlashSale
+        isFlashSale: !currentFlash,
+        app_flash: !currentFlash
       });
     }
   };

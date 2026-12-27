@@ -1018,6 +1018,37 @@ export function normalizeSiteSupabaseProductRow(raw: unknown): Product | null {
     publishedOnWebsite: isActiveDefined
       ? rawIsActive
       : (source.publishedOnWebsite ?? source.published_on_website) !== false,
+    ...(typeof (source.is_carousel ?? source.isCarousel) === 'boolean'
+      ? { is_carousel: Boolean(source.is_carousel ?? source.isCarousel) }
+      : {}),
+    ...(typeof (source.is_seen_section ?? source.isSeenSection) === 'boolean'
+      ? { is_seen_section: Boolean(source.is_seen_section ?? source.isSeenSection) }
+      : {}),
+    ...(typeof (source.is_discover ?? source.isDiscover) === 'boolean'
+      ? { is_discover: Boolean(source.is_discover ?? source.isDiscover) }
+      : {}),
+    ...(typeof (source.is_promo ?? source.isPromo) === 'boolean'
+      ? { is_promo: Boolean(source.is_promo ?? source.isPromo) }
+      : {}),
+    ...(typeof (source.is_featured ?? source.isFeatured) === 'boolean'
+      ? { is_featured: Boolean(source.is_featured ?? source.isFeatured) }
+      : {}),
+    ...(typeof (source.is_more_choice ?? source.isMoreChoice) === 'boolean'
+      ? { is_more_choice: Boolean(source.is_more_choice ?? source.isMoreChoice) }
+      : {}),
+    ...(typeof (source.app_flash ?? source.appFlash) === 'boolean'
+      ? { app_flash: Boolean(source.app_flash ?? source.appFlash) }
+      : {}),
+    ...(typeof (source.app_new ?? source.appNew) === 'boolean'
+      ? { app_new: Boolean(source.app_new ?? source.appNew) }
+      : {}),
+    ...(typeof (source.app_featured ?? source.appFeatured) === 'boolean'
+      ? { app_featured: Boolean(source.app_featured ?? source.appFeatured) }
+      : {}),
+    ...(typeof (source.whatsappNumber ?? source.whatsapp_number) === 'string' &&
+    String(source.whatsappNumber ?? source.whatsapp_number).trim()
+      ? { whatsappNumber: String(source.whatsappNumber ?? source.whatsapp_number).trim() }
+      : {}),
     ...(typeof (source.countryCode ?? source.country_code) === 'string' &&
     String(source.countryCode ?? source.country_code).trim()
       ? { countryCode: String(source.countryCode ?? source.country_code).trim().toUpperCase() }

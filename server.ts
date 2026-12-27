@@ -5626,6 +5626,25 @@ function normalizeProductRecord(raw: unknown): Record<string, unknown> | null {
       ? item.publishedOnMobile
       : true;
 
+  const coerceFlag = (val: unknown, fallback = false): boolean =>
+    typeof val === 'boolean' ? val : val === 'true' ? true : val === 'false' ? false : fallback;
+
+  const isCarousel = coerceFlag(item.is_carousel, false);
+  const isSeenSection = coerceFlag(item.is_seen_section, false);
+  const isDiscover = coerceFlag(item.is_discover, false);
+  const isMoreChoice = coerceFlag(item.is_more_choice, false);
+  const isPromoFlag = coerceFlag(item.is_promo, coerceFlag(item.isPromo, false));
+  const legacyFeatured = coerceFlag(item.isFeaturedOnHome, coerceFlag(item.isPremium, false));
+  const isWebFeatured = coerceFlag(item.is_featured, legacyFeatured);
+  const isAppFlash = coerceFlag(item.app_flash, coerceFlag(item.isFlashSale, false));
+  const legacyNew = coerceFlag(item.isNew, coerceFlag(item.isNewArrival, false));
+  const isAppNew = coerceFlag(item.app_new, legacyNew);
+  const isAppFeatured = coerceFlag(item.app_featured, legacyFeatured);
+  const cleanWhatsappNumber =
+    typeof item.whatsappNumber === 'string' && item.whatsappNumber.trim()
+      ? sanitizePlainText(item.whatsappNumber, { maxLength: 40 }) || undefined
+      : undefined;
+
   const normalized: Record<string, unknown> = {
     ...item,
     ...(cleanName ? { name: cleanName } : {}),
@@ -5642,8 +5661,25 @@ function normalizeProductRecord(raw: unknown): Record<string, unknown> | null {
     show_on_web: rawShowOnWeb,
     show_on_app: rawShowOnApp,
     publishedOnWebsite: rawShowOnWeb,
-    publishedOnMobile: rawShowOnApp
+    publishedOnMobile: rawShowOnApp,
+    is_carousel: isCarousel,
+    is_seen_section: isSeenSection,
+    is_discover: isDiscover,
+    is_promo: isPromoFlag,
+    is_featured: isWebFeatured,
+    is_more_choice: isMoreChoice,
+    app_flash: isAppFlash,
+    app_new: isAppNew,
+    app_featured: isAppFeatured,
+    isPromo: isPromoFlag,
+    isFlashSale: isAppFlash,
+    isNew: isAppNew,
+    isNewArrival: isAppNew,
+    isFeaturedOnHome: isAppFeatured || isWebFeatured,
+    isPremium: isAppFeatured || isWebFeatured
   };
+  if (cleanWhatsappNumber) normalized.whatsappNumber = cleanWhatsappNumber;
+  else delete normalized.whatsappNumber;
 
   if (parsedOldPrice !== undefined && Number.isFinite(parsedOldPrice) && parsedOldPrice > 0) {
     normalized.oldPrice = parsedOldPrice;

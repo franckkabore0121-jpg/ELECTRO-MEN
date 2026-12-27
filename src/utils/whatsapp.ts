@@ -86,6 +86,8 @@ export function getBoutiqueContact(
  */
 export function buildBoutiqueWhatsAppUrl(product: Product, quantity = 1): string {
   const contact = getBoutiqueContact(product.domain);
+  const manualDigits = cleanWhatsAppDigits(product.whatsappNumber);
+  const targetCleanNumber = manualDigits.length >= 8 ? manualDigits : contact.cleanNumber;
   const stockStatus = getProductStockStatus(product);
   const totalPrice = (product.price * quantity).toLocaleString('fr-FR');
   const unitPrice = product.price.toLocaleString('fr-FR');
@@ -120,7 +122,7 @@ export function buildBoutiqueWhatsAppUrl(product: Product, quantity = 1): string
   ].filter((l): l is string => Boolean(l));
 
   const text = lines.join('\n');
-  return `https://wa.me/${contact.cleanNumber}?text=${encodeURIComponent(text)}`;
+  return `https://wa.me/${targetCleanNumber}?text=${encodeURIComponent(text)}`;
 }
 
 /**

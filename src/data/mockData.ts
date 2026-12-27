@@ -41,6 +41,19 @@ export interface Product {
   publishedOnWebsite?: boolean;
   show_on_web?: boolean;
   show_on_app?: boolean;
+  // Optional manual WhatsApp contact number overriding the boutique default
+  whatsappNumber?: string;
+  // Website section placements (when show_on_web = true; Catalogue complet is always included)
+  is_carousel?: boolean;
+  is_seen_section?: boolean;
+  is_discover?: boolean;
+  is_promo?: boolean;
+  is_featured?: boolean;
+  is_more_choice?: boolean;
+  // Mobile app section placements (when show_on_app = true; Catalogue mobile is always included)
+  app_flash?: boolean;
+  app_new?: boolean;
+  app_featured?: boolean;
   countryCode?: string;
   country?: string;
   flag?: string;
