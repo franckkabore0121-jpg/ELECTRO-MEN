@@ -846,7 +846,7 @@ export function buildSiteSupabaseProductPayload(
     short_description: rawDescription,
     image_url: String(rawImage).trim(),
     specs: isValidJsonValue(rawSpecs) ? rawSpecs : [],
-    is_active: Boolean(!product.isDraft && product.isPublished !== false),
+    is_active: Boolean(!product.isDraft && product.isPublished !== false && product.show_on_web !== false),
     category: normalizeSiteProductCategory(
       product.category || normalized.category,
       product.domain
@@ -1006,6 +1006,15 @@ export function normalizeSiteSupabaseProductRow(raw: unknown): Product | null {
     ...(typeof (source.publishedOnMobile ?? source.published_on_mobile) === 'boolean'
       ? { publishedOnMobile: Boolean(source.publishedOnMobile ?? source.published_on_mobile) }
       : {}),
+    ...(typeof (source.show_on_app ?? source.showOnApp) === 'boolean'
+      ? { show_on_app: Boolean(source.show_on_app ?? source.showOnApp) }
+      : {}),
+    show_on_web:
+      typeof (source.show_on_web ?? source.showOnWeb) === 'boolean'
+        ? Boolean(source.show_on_web ?? source.showOnWeb)
+        : isActiveDefined
+        ? rawIsActive
+        : (source.publishedOnWebsite ?? source.published_on_website) !== false,
     publishedOnWebsite: isActiveDefined
       ? rawIsActive
       : (source.publishedOnWebsite ?? source.published_on_website) !== false,
@@ -2292,12 +2301,20 @@ export function mergeAdminCatalogProducts(
   );
 
   if (!siteConfigured) {
-    return safeMobile.map((item) => ({
-      ...item,
-      domain: normalizeSiteProductCategory(item.category, item.domain),
-      publishedOnMobile: item.publishedOnMobile !== false,
-      publishedOnWebsite: Boolean(item.publishedOnWebsite)
-    }));
+    return safeMobile.map((item) => {
+      const showOnWeb =
+        typeof item.show_on_web === 'boolean' ? item.show_on_web : Boolean(item.publishedOnWebsite ?? true);
+      const showOnApp =
+        typeof item.show_on_app === 'boolean' ? item.show_on_app : item.publishedOnMobile !== false;
+      return {
+        ...item,
+        domain: normalizeSiteProductCategory(item.category, item.domain),
+        show_on_web: showOnWeb,
+        show_on_app: showOnApp,
+        publishedOnMobile: showOnApp,
+        publishedOnWebsite: showOnWeb
+      };
+    });
   }
 
   const websiteById = new Map<string, Product>();
@@ -2341,14 +2358,24 @@ export function mergeAdminCatalogProducts(
       }
     }
 
+    const resolvedShowOnApp =
+      typeof mobItem.show_on_app === 'boolean'
+        ? mobItem.show_on_app
+        : mobItem.publishedOnMobile !== false;
+    const resolvedShowOnWeb =
+      typeof mobItem.show_on_web === 'boolean'
+        ? mobItem.show_on_web
+        : Boolean(match) ||
+          Boolean(mobItem.publishedOnWebsite) ||
+          isSiteProductSyncedLocally(mobItem);
+
     merged.push({
       ...mobItem,
       domain: normalizeSiteProductCategory(mobItem.category, mobItem.domain),
-      publishedOnMobile: true,
-      publishedOnWebsite:
-        Boolean(match) ||
-        Boolean(mobItem.publishedOnWebsite) ||
-        isSiteProductSyncedLocally(mobItem)
+      show_on_app: resolvedShowOnApp,
+      show_on_web: resolvedShowOnWeb,
+      publishedOnMobile: resolvedShowOnApp,
+      publishedOnWebsite: resolvedShowOnWeb
     });
   }
 
@@ -2357,6 +2384,8 @@ export function mergeAdminCatalogProducts(
     merged.push({
       ...webItem,
       domain: normalizeSiteProductCategory(webItem.category, webItem.domain),
+      show_on_app: false,
+      show_on_web: webItem.show_on_web !== false,
       publishedOnMobile: false,
       publishedOnWebsite: true
     });

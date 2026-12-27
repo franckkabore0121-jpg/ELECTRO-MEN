@@ -5605,6 +5605,27 @@ function normalizeProductRecord(raw: unknown): Record<string, unknown> | null {
   const cleanSubGroupLabel =
     typeof item.subGroupLabel === 'string' && item.subGroupLabel.trim() ? item.subGroupLabel.trim() : undefined;
 
+  const rawShowOnWeb =
+    typeof item.show_on_web === 'boolean'
+      ? item.show_on_web
+      : item.show_on_web === 'true'
+      ? true
+      : item.show_on_web === 'false'
+      ? false
+      : typeof item.publishedOnWebsite === 'boolean'
+      ? item.publishedOnWebsite
+      : true;
+  const rawShowOnApp =
+    typeof item.show_on_app === 'boolean'
+      ? item.show_on_app
+      : item.show_on_app === 'true'
+      ? true
+      : item.show_on_app === 'false'
+      ? false
+      : typeof item.publishedOnMobile === 'boolean'
+      ? item.publishedOnMobile
+      : true;
+
   const normalized: Record<string, unknown> = {
     ...item,
     ...(cleanName ? { name: cleanName } : {}),
@@ -5617,7 +5638,11 @@ function normalizeProductRecord(raw: unknown): Record<string, unknown> | null {
     price: Number.isFinite(parsedPrice) && parsedPrice >= 0 ? parsedPrice : 0,
     stock: Number.isFinite(parsedStock) && parsedStock >= 0 ? parsedStock : 0,
     isDraft,
-    isPublished
+    isPublished,
+    show_on_web: rawShowOnWeb,
+    show_on_app: rawShowOnApp,
+    publishedOnWebsite: rawShowOnWeb,
+    publishedOnMobile: rawShowOnApp
   };
 
   if (parsedOldPrice !== undefined && Number.isFinite(parsedOldPrice) && parsedOldPrice > 0) {
@@ -5701,10 +5726,24 @@ app.get('/api/catalog-bootstrap', publicCatalogRateLimiter, asyncRoute(async (re
       ? config.deletedProductIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
       : []
   );
-  const products = rawProducts
+  const rawCatalogTarget = normalizeTokenText(req.query.target || req.query.channel);
+  const allActiveProducts = rawProducts
     .map(normalizeProductRecord)
     .filter((item): item is Record<string, unknown> => Boolean(item))
     .filter((item) => !deletedProductIdSet.has(String(item.id || '')));
+
+  const products =
+    authAdmin || !rawCatalogTarget || rawCatalogTarget === 'all'
+      ? allActiveProducts
+      : rawCatalogTarget === 'web'
+      ? allActiveProducts.filter(
+          (item) => item.isPublished !== false && item.isDraft !== true && item.show_on_web !== false
+        )
+      : rawCatalogTarget === 'app' || rawCatalogTarget === 'mobile' || rawCatalogTarget === 'apk'
+      ? allActiveProducts.filter(
+          (item) => item.isPublished !== false && item.isDraft !== true && item.show_on_app !== false
+        )
+      : allActiveProducts;
 
   const inventories = new Map(inventoriesList.map((item) => [item.operationId, item]));
   const publishedOps = operations
@@ -5758,10 +5797,11 @@ app.get('/api/catalog-bootstrap', publicCatalogRateLimiter, asyncRoute(async (re
 
 app.get('/api/products', publicCatalogRateLimiter, asyncRoute(async (req: Request, res: Response) => {
   applyNoCacheHeaders(res);
-  const [rawProducts, storedGroups, config] = await Promise.all([
+  const [rawProducts, storedGroups, config, authAdmin] = await Promise.all([
     readJson<any[]>(PRODUCTS_FILE, []),
     readJson<Record<string, unknown>>(GROUPS_FILE, {}),
-    loadConfig()
+    loadConfig(),
+    getAuthenticatedAdmin(req)
   ]);
   const deletedProductIdSet = new Set(
     Array.isArray(config.deletedProductIds)
@@ -5769,12 +5809,121 @@ app.get('/api/products', publicCatalogRateLimiter, asyncRoute(async (req: Reques
       : []
   );
   const domainFilter = normalizeTokenText(req.query.domain);
+  const rawTarget = normalizeTokenText(req.query.target || req.query.channel);
+  const effectiveTarget =
+    rawTarget === 'all' && authAdmin
+      ? 'all'
+      : rawTarget === 'web' || rawTarget === 'site'
+      ? 'web'
+      : 'app';
+
   const products = rawProducts
     .map(normalizeProductRecord)
     .filter((item): item is Record<string, unknown> => Boolean(item))
     .filter((item) => !deletedProductIdSet.has(String(item.id || '')))
-    .filter((item) => !domainFilter || item.domain === domainFilter);
-  res.json({ success: true, products, groups: storedGroups });
+    .filter((item) => !domainFilter || item.domain === domainFilter)
+    .filter((item) => {
+      if (effectiveTarget === 'all') return true;
+      if (item.isPublished === false || item.isDraft === true) return false;
+      return effectiveTarget === 'web' ? item.show_on_web !== false : item.show_on_app !== false;
+    });
+  res.json({ success: true, target: effectiveTarget, products, groups: storedGroups });
+}));
+
+app.get('/api/admin/products', asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
+  const admin = await requireAdminPermission(req, res, 'manage_products');
+  if (!admin) return;
+  const [rawProducts, config] = await Promise.all([
+    readJson<any[]>(PRODUCTS_FILE, []),
+    loadConfig()
+  ]);
+  const deletedProductIdSet = new Set(
+    Array.isArray(config.deletedProductIds)
+      ? config.deletedProductIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+      : []
+  );
+  const products = rawProducts
+    .map(normalizeProductRecord)
+    .filter((item): item is Record<string, unknown> => Boolean(item))
+    .filter((item) => !deletedProductIdSet.has(String(item.id || '')));
+  return res.json({ success: true, products });
+}));
+
+app.patch('/api/admin/products/bulk-visibility', asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
+  const admin = await requireAdminPermission(req, res, 'manage_products');
+  if (!admin) return;
+  const rawIds = Array.isArray(req.body?.ids) ? req.body.ids : [];
+  const validIds = Array.from(
+    new Set(
+      rawIds
+        .map((value: unknown) => (typeof value === 'string' ? validateSafeId(value) : null))
+        .filter((value: string | null): value is string => Boolean(value))
+    )
+  ).slice(0, 500);
+
+  if (validIds.length === 0) {
+    return res.status(400).json({ success: false, error: 'Sélectionnez au moins un produit valide.' });
+  }
+
+  const hasWeb = typeof req.body?.show_on_web === 'boolean';
+  const hasApp = typeof req.body?.show_on_app === 'boolean';
+  if (!hasWeb && !hasApp) {
+    return res.status(400).json({
+      success: false,
+      error: 'Précisez au moins une visibilité à modifier (show_on_web et/ou show_on_app).'
+    });
+  }
+
+  const nextShowOnWeb = hasWeb ? Boolean(req.body.show_on_web) : undefined;
+  const nextShowOnApp = hasApp ? Boolean(req.body.show_on_app) : undefined;
+  const idSet = new Set(validIds);
+  const nowIso = new Date().toISOString();
+  const products = await readJson<any[]>(PRODUCTS_FILE, []);
+  const updatedProducts: Record<string, unknown>[] = [];
+
+  for (let i = 0; i < products.length; i += 1) {
+    const current = products[i];
+    if (!current || typeof current !== 'object' || !idSet.has(String(current.id || ''))) {
+      continue;
+    }
+    const merged = {
+      ...current,
+      ...(nextShowOnWeb !== undefined
+        ? { show_on_web: nextShowOnWeb, publishedOnWebsite: nextShowOnWeb }
+        : {}),
+      ...(nextShowOnApp !== undefined
+        ? { show_on_app: nextShowOnApp, publishedOnMobile: nextShowOnApp }
+        : {}),
+      updatedAt: nowIso
+    };
+    const normalized = normalizeProductRecord(merged) || merged;
+    products[i] = normalized;
+    updatedProducts.push(normalized);
+  }
+
+  if (updatedProducts.length === 0) {
+    return res.status(404).json({ success: false, error: 'Aucun produit correspondant trouvé.' });
+  }
+
+  await writeJson(PRODUCTS_FILE, products);
+  const summaryParts: string[] = [];
+  if (nextShowOnWeb !== undefined) summaryParts.push(`Site web=${nextShowOnWeb ? 'ON' : 'OFF'}`);
+  if (nextShowOnApp !== undefined) summaryParts.push(`App mobile=${nextShowOnApp ? 'ON' : 'OFF'}`);
+  await addServerAuditLog(
+    admin.name,
+    'bulk_update_product_visibility',
+    `Visibilité mise à jour sur ${updatedProducts.length} produit(s) (${summaryParts.join(', ')})`,
+    'product',
+    validIds.slice(0, 10).join(',')
+  );
+  broadcastDataChanged('products');
+  return res.json({
+    success: true,
+    updatedCount: updatedProducts.length,
+    products: updatedProducts
+  });
 }));
 
 app.get('/api/groups', publicCatalogRateLimiter, asyncRoute(async (_req: Request, res: Response) => {

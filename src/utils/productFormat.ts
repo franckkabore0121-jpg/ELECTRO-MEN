@@ -232,6 +232,81 @@ export function normalizeClientProduct(product: Product): Product {
     videoUrl: cleanVideoUrl,
     youtubeUrl: cleanYoutubeUrl,
     datasheetUrl: cleanDatasheetUrl,
-    pdfUrl: cleanDatasheetUrl
+    pdfUrl: cleanDatasheetUrl,
+    ...(() => {
+      const visibility = resolveProductVisibility(safeProduct);
+      return {
+        show_on_web: visibility.showOnWeb,
+        show_on_app: visibility.showOnApp,
+        publishedOnWebsite: visibility.showOnWeb,
+        publishedOnMobile: visibility.showOnApp
+      };
+    })()
   };
+}
+
+export type StorefrontChannel = 'web' | 'app';
+
+export function resolveProductVisibility(
+  product?: Partial<Pick<Product, 'show_on_web' | 'show_on_app' | 'publishedOnWebsite' | 'publishedOnMobile'>> | null
+): { showOnWeb: boolean; showOnApp: boolean } {
+  if (!product || typeof product !== 'object') {
+    return { showOnWeb: true, showOnApp: true };
+  }
+  const hasExplicitWeb = typeof product.show_on_web === 'boolean';
+  const hasExplicitApp = typeof product.show_on_app === 'boolean';
+  const showOnWeb = hasExplicitWeb
+    ? Boolean(product.show_on_web)
+    : typeof product.publishedOnWebsite === 'boolean'
+    ? Boolean(product.publishedOnWebsite)
+    : true;
+  const showOnApp = hasExplicitApp
+    ? Boolean(product.show_on_app)
+    : typeof product.publishedOnMobile === 'boolean'
+    ? Boolean(product.publishedOnMobile)
+    : true;
+  return { showOnWeb, showOnApp };
+}
+
+export function isProductVisibleOnChannel(
+  product: Partial<Product> | null | undefined,
+  channel: StorefrontChannel
+): boolean {
+  if (!product || typeof product !== 'object') return false;
+  if (product.isDraft === true || product.isPublished === false) return false;
+  const { showOnWeb, showOnApp } = resolveProductVisibility(product);
+  return channel === 'app' ? showOnApp : showOnWeb;
+}
+
+export function detectStorefrontChannel(): StorefrontChannel {
+  if (typeof window === 'undefined') return 'web';
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const explicit = (params.get('channel') || params.get('platform') || '').trim().toLowerCase();
+    if (explicit === 'app' || explicit === 'apk' || explicit === 'mobile') return 'app';
+    if (explicit === 'web' || explicit === 'site') return 'web';
+  } catch {
+    // Ignore malformed query string
+  }
+  try {
+    const isStandaloneMedia =
+      typeof window.matchMedia === 'function' &&
+      (window.matchMedia('(display-mode: standalone)').matches ||
+        window.matchMedia('(display-mode: fullscreen)').matches);
+    const isIosStandalone =
+      typeof window.navigator === 'object' &&
+      Boolean((window.navigator as Navigator & { standalone?: boolean }).standalone);
+    const hasCapacitor =
+      typeof (window as Window & { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform ===
+        'function' &&
+      Boolean(
+        (window as Window & { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()
+      );
+    if (isStandaloneMedia || isIosStandalone || hasCapacitor) {
+      return 'app';
+    }
+  } catch {
+    // Keep web default
+  }
+  return 'web';
 }

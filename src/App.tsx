@@ -118,8 +118,11 @@ import {
   type AcademySaveResult
 } from './utils/academyPersistence.ts';
 import {
+  detectStorefrontChannel,
+  isProductVisibleOnChannel,
   NO_CACHE_FETCH_INIT,
   normalizeClientProduct,
+  resolveProductVisibility,
   withNoCacheParam
 } from './utils/productFormat.ts';
 import {
@@ -152,6 +155,7 @@ import {
 import { sanitizeSafeNavigationUrl } from './utils/validation.ts';
 import {
   adminApiDelete,
+  adminApiFetch,
   AdminApiError,
   buildAdminAuthHeaders,
   clearAdminSessionToken,
@@ -310,6 +314,8 @@ export default function App() {
   const [products, setProducts] = useState<Product[]>(() =>
     filterTombstonedEntities('products', loadOfflineProducts())
   );
+  const storefrontChannel = useMemo(() => detectStorefrontChannel(), []);
+  const [adminProductsList, setAdminProductsList] = useState<Product[] | null>(null);
   const [siteProducts, setSiteProducts] = useState<Product[]>([]);
   const [siteBoutiques, setSiteBoutiques] = useState<MarketplaceBoutique[]>([]);
   const [siteCourses, setSiteCourses] = useState<Course[]>([]);
@@ -402,9 +408,22 @@ export default function App() {
     }
   }, [siteSupabaseConfigured]);
 
+  const storefrontProducts = useMemo(
+    () =>
+      Array.isArray(products)
+        ? products.filter((p) => isProductVisibleOnChannel(p, storefrontChannel))
+        : [],
+    [products, storefrontChannel]
+  );
+
   const adminCatalogProducts = useMemo(
-    () => mergeAdminCatalogProducts(products, siteProducts, siteSupabaseConfigured),
-    [products, siteProducts, siteSupabaseConfigured]
+    () =>
+      mergeAdminCatalogProducts(
+        adminProductsList ?? products,
+        siteProducts,
+        siteSupabaseConfigured
+      ),
+    [adminProductsList, products, siteProducts, siteSupabaseConfigured]
   );
 
   const applyServerGroups = useCallback(
@@ -620,7 +639,7 @@ export default function App() {
           };
         }>(
           'catalog-bootstrap',
-          withNoCacheParam('/api/catalog-bootstrap'),
+          withNoCacheParam(`/api/catalog-bootstrap?target=${storefrontChannel}`),
           {
             ...NO_CACHE_FETCH_INIT,
             timeoutMs: 7500
@@ -2612,6 +2631,11 @@ export default function App() {
         currentAdminPermissions.includes('manage_funds') ||
         currentAdminPermissions.includes('manage_subscriptions');
 
+      const canReadAdminProducts =
+        currentAdminRole === 'admin_principal' ||
+        currentAdminPermissions.includes('manage_products') ||
+        currentAdminPermissions.includes('delete_products');
+
       const shouldFetchPublic = forcePublicRefresh || !isCatalogCacheFresh();
 
       const [
@@ -2627,7 +2651,8 @@ export default function App() {
         messagesData,
         profitDistributionsData,
         adminCoursesData,
-        adminCourseEnrollmentsData
+        adminCourseEnrollmentsData,
+        adminProductsData
       ] = await Promise.all([
         shouldFetchPublic
           ? fetchProductsNow(false, forcePublicRefresh || Boolean(currentAdminRole))
@@ -2677,6 +2702,9 @@ export default function App() {
           : Promise.resolve(null),
         canReadAdminCourseEnrollments
           ? fetchSnapshot<{ success?: boolean; enrollments?: CourseEnrollment[] }>('/api/admin/course-enrollments', controller.signal)
+          : Promise.resolve(null),
+        canReadAdminProducts
+          ? fetchSnapshot<{ success?: boolean; products?: Product[] }>('/api/admin/products', controller.signal)
           : Promise.resolve(null)
       ]);
 
@@ -2710,6 +2738,13 @@ export default function App() {
         );
       } else if (!canReadAdminCourseEnrollments) {
         setAdminCourseEnrollments([]);
+      }
+      if (adminProductsData && Array.isArray(adminProductsData.products)) {
+        setAdminProductsList(
+          reconcileTombstones('products', adminProductsData.products.map(normalizeClientProduct))
+        );
+      } else if (!canReadAdminProducts) {
+        setAdminProductsList(null);
       }
       if (investorMeData?.success && investorMeData.investor) {
         const me = investorMeData.investor;
@@ -3023,81 +3058,95 @@ export default function App() {
       alert('Connexion Internet requise : impossible de modifier un produit en mode hors ligne.');
       return;
     }
-    const effectiveTargets = targets ?? getProductPublicationDestinations(updated);
-    if (!effectiveTargets.mobile && !effectiveTargets.website) {
-      const msg = 'Sélectionnez au moins une destination de publication (Application mobile et/ou Site officiel).';
-      alert(msg);
-      throw new Error(msg);
-    }
+    const baseVisibility = resolveProductVisibility(updated);
+    const showOnWeb = targets ? Boolean(targets.website) : baseVisibility.showOnWeb;
+    const showOnApp = targets ? Boolean(targets.mobile) : baseVisibility.showOnApp;
 
     const cleanUpdated = normalizeClientProduct({
       ...updated,
-      publishedOnMobile: effectiveTargets.mobile,
-      publishedOnWebsite: effectiveTargets.website
+      show_on_web: showOnWeb,
+      show_on_app: showOnApp,
+      publishedOnWebsite: showOnWeb,
+      publishedOnMobile: showOnApp
     });
     const previousSite = siteProducts;
+    const targetSku = normalizeSiteProductSku(cleanUpdated.ref || cleanUpdated.id);
+    const existsOnSite = siteProducts.some(
+      (p) =>
+        p.id === cleanUpdated.id ||
+        (targetSku !== 'SKU-ND' && normalizeSiteProductSku(p.ref || p.id) === targetSku)
+    );
 
-    if (effectiveTargets.mobile) {
-      const putPayload = {
-        ...cleanUpdated,
-        brand: cleanUpdated.brand ?? null,
-        badge: cleanUpdated.badge ?? null,
-        badgeStyle: cleanUpdated.badgeStyle ?? null,
-        oldPrice: cleanUpdated.oldPrice ?? null,
-        subGroup: cleanUpdated.subGroup ?? null,
-        subGroupLabel: cleanUpdated.subGroupLabel ?? null,
-        videoUrl: cleanUpdated.videoUrl ?? null,
-        youtubeUrl: cleanUpdated.youtubeUrl ?? null,
-        datasheetUrl: cleanUpdated.datasheetUrl ?? null,
-        pdfUrl: cleanUpdated.pdfUrl ?? null
-      };
-      const res = await fetch(withNoCacheParam(`/api/admin/products/${encodeURIComponent(cleanUpdated.id)}`), {
-        method: 'PUT',
-        ...NO_CACHE_FETCH_INIT,
-        headers: {
-          ...NO_CACHE_FETCH_INIT.headers,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(putPayload)
+    const putPayload = {
+      ...cleanUpdated,
+      show_on_web: showOnWeb,
+      show_on_app: showOnApp,
+      publishedOnWebsite: showOnWeb,
+      publishedOnMobile: showOnApp,
+      brand: cleanUpdated.brand ?? null,
+      badge: cleanUpdated.badge ?? null,
+      badgeStyle: cleanUpdated.badgeStyle ?? null,
+      oldPrice: cleanUpdated.oldPrice ?? null,
+      subGroup: cleanUpdated.subGroup ?? null,
+      subGroupLabel: cleanUpdated.subGroupLabel ?? null,
+      videoUrl: cleanUpdated.videoUrl ?? null,
+      youtubeUrl: cleanUpdated.youtubeUrl ?? null,
+      datasheetUrl: cleanUpdated.datasheetUrl ?? null,
+      pdfUrl: cleanUpdated.pdfUrl ?? null
+    };
+    const res = await fetch(withNoCacheParam(`/api/admin/products/${encodeURIComponent(cleanUpdated.id)}`), {
+      method: 'PUT',
+      ...NO_CACHE_FETCH_INIT,
+      headers: {
+        ...NO_CACHE_FETCH_INIT.headers,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(putPayload)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      const msg = data.error || 'La mise à jour du produit a été refusée par le serveur.';
+      setSyncToast({
+        kind: 'error',
+        action: 'Modification produit',
+        target: 'products (API)',
+        code: `HTTP_${res.status}`,
+        message: msg
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.success) {
-        const msg = data.error || 'La mise à jour du produit a été refusée par le serveur.';
-        setSyncToast({
-          kind: 'error',
-          action: 'Modification produit',
-          target: 'products (API)',
-          code: `HTTP_${res.status}`,
-          message: msg
-        });
-        throw new Error(`[HTTP ${res.status}] ${msg}`);
-      }
-      if (data.product) {
-        const normalizedServer = normalizeClientProduct({
-          ...data.product,
-          publishedOnMobile: true,
-          publishedOnWebsite: effectiveTargets.website
-        });
-        setProducts((prev) => {
-          const exists = prev.some((p) => p.id === cleanUpdated.id);
-          const next = exists
-            ? prev.map((p) => (p.id === cleanUpdated.id ? normalizedServer : p))
-            : [normalizedServer, ...prev];
-          saveOfflineProducts(next);
-          return next;
-        });
-      }
-      invalidateCatalogCache();
-      void fetchProductsNow(false, true);
+      throw new Error(`[HTTP ${res.status}] ${msg}`);
     }
+    const normalizedServer = normalizeClientProduct({
+      ...(data.product || cleanUpdated),
+      show_on_web: showOnWeb,
+      show_on_app: showOnApp,
+      publishedOnWebsite: showOnWeb,
+      publishedOnMobile: showOnApp
+    });
+    setProducts((prev) => {
+      const exists = prev.some((p) => p.id === cleanUpdated.id);
+      const next = exists
+        ? prev.map((p) => (p.id === cleanUpdated.id ? normalizedServer : p))
+        : [normalizedServer, ...prev];
+      saveOfflineProducts(next);
+      return next;
+    });
+    setAdminProductsList((prev) => {
+      if (!prev) return prev;
+      const exists = prev.some((p) => p.id === cleanUpdated.id);
+      return exists
+        ? prev.map((p) => (p.id === cleanUpdated.id ? normalizedServer : p))
+        : [normalizedServer, ...prev];
+    });
+    invalidateCatalogCache();
+    void fetchProductsNow(false, true);
 
-    if (effectiveTargets.website) {
+    if (siteSupabaseConfigured && (showOnWeb || existsOnSite)) {
       try {
-        const savedSiteProd = await syncProductToSiteSupabase(cleanUpdated, undefined, {
-          onSyncSuccess: (res) => {
+        const savedSiteProd = await syncProductToSiteSupabase(normalizedServer, undefined, {
+          onSyncSuccess: (resSync) => {
             setSyncToast({
               kind: 'success',
-              message: res.message
+              message: resSync.message
             });
           }
         });
@@ -3121,17 +3170,13 @@ export default function App() {
         setSiteProducts(previousSite);
         const code = err instanceof SiteSupabaseError && err.code ? err.code : 'SUPABASE_UPDATE_ERROR';
         const msg = err instanceof Error ? err.message : 'Erreur lors de la mise à jour sur siteSupabase.';
-        const fullMsg = effectiveTargets.mobile
-          ? `Mis à jour sur l’application mobile, mais échec sur le site officiel (siteSupabase) [${code}] : ${msg}`
-          : `[${code}] ${msg}`;
         setSyncToast({
-          kind: 'error',
-          action: 'Modification produit',
+          kind: 'warning',
+          action: 'Synchronisation Site web',
           target: 'public.products (Supabase)',
           code,
-          message: fullMsg
+          message: `Produit enregistré dans la base principale, mais la synchronisation distante siteSupabase a échoué [${code}] : ${msg}`
         });
-        throw new Error(fullMsg);
       }
     }
   };
@@ -3144,71 +3189,74 @@ export default function App() {
       alert('Connexion Internet requise : impossible d’ajouter un produit en mode hors ligne.');
       return;
     }
-    const effectiveTargets = targets ?? { mobile: true, website: false };
-    if (!effectiveTargets.mobile && !effectiveTargets.website) {
-      const msg = 'Sélectionnez au moins une destination de publication (Application mobile et/ou Site officiel).';
-      alert(msg);
-      throw new Error(msg);
-    }
+    const baseVisibility = resolveProductVisibility(newProd);
+    const showOnWeb = targets ? Boolean(targets.website) : baseVisibility.showOnWeb;
+    const showOnApp = targets ? Boolean(targets.mobile) : baseVisibility.showOnApp;
 
     const cleanNewProd = normalizeClientProduct({
       ...newProd,
-      publishedOnMobile: effectiveTargets.mobile,
-      publishedOnWebsite: effectiveTargets.website
+      show_on_web: showOnWeb,
+      show_on_app: showOnApp,
+      publishedOnWebsite: showOnWeb,
+      publishedOnMobile: showOnApp
     });
     const previousSite = siteProducts;
-    let persistedProduct = cleanNewProd;
 
-    if (effectiveTargets.mobile) {
-      const res = await fetch(withNoCacheParam('/api/admin/products'), {
-        method: 'POST',
-        ...NO_CACHE_FETCH_INIT,
-        headers: {
-          ...NO_CACHE_FETCH_INIT.headers,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(cleanNewProd)
+    const res = await fetch(withNoCacheParam('/api/admin/products'), {
+      method: 'POST',
+      ...NO_CACHE_FETCH_INIT,
+      headers: {
+        ...NO_CACHE_FETCH_INIT.headers,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(cleanNewProd)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      const msg = data.error || 'L’ajout du produit a été refusé par le serveur.';
+      setSyncToast({
+        kind: 'error',
+        action: 'Création produit',
+        target: 'products (API)',
+        code: `HTTP_${res.status}`,
+        message: msg
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.success) {
-        const msg = data.error || 'L’ajout du produit a été refusé par le serveur.';
-        setSyncToast({
-          kind: 'error',
-          action: 'Création produit',
-          target: 'products (API)',
-          code: `HTTP_${res.status}`,
-          message: msg
-        });
-        throw new Error(`[HTTP ${res.status}] ${msg}`);
-      }
-      if (data.product) {
-        const normalizedServer = normalizeClientProduct({
-          ...data.product,
-          publishedOnMobile: true,
-          publishedOnWebsite: effectiveTargets.website
-        });
-        persistedProduct = normalizedServer;
-        unmarkEntityDeleted('products', normalizedServer.id);
-        setProducts((prev) => {
-          const next = [
+      throw new Error(`[HTTP ${res.status}] ${msg}`);
+    }
+    const normalizedServer = normalizeClientProduct({
+      ...(data.product || cleanNewProd),
+      show_on_web: showOnWeb,
+      show_on_app: showOnApp,
+      publishedOnWebsite: showOnWeb,
+      publishedOnMobile: showOnApp
+    });
+    unmarkEntityDeleted('products', normalizedServer.id);
+    setProducts((prev) => {
+      const next = [
+        normalizedServer,
+        ...prev.filter((p) => p.id !== cleanNewProd.id && p.id !== normalizedServer.id)
+      ];
+      saveOfflineProducts(next);
+      return next;
+    });
+    setAdminProductsList((prev) =>
+      prev
+        ? [
             normalizedServer,
             ...prev.filter((p) => p.id !== cleanNewProd.id && p.id !== normalizedServer.id)
-          ];
-          saveOfflineProducts(next);
-          return next;
-        });
-      }
-      invalidateCatalogCache();
-      void fetchProductsNow(false, true);
-    }
+          ]
+        : [normalizedServer]
+    );
+    invalidateCatalogCache();
+    void fetchProductsNow(false, true);
 
-    if (effectiveTargets.website) {
+    if (siteSupabaseConfigured && showOnWeb) {
       try {
-        const savedSiteProd = await syncProductToSiteSupabase(persistedProduct, undefined, {
-          onSyncSuccess: (res) => {
+        const savedSiteProd = await syncProductToSiteSupabase(normalizedServer, undefined, {
+          onSyncSuccess: (resSync) => {
             setSyncToast({
               kind: 'success',
-              message: res.message
+              message: resSync.message
             });
           }
         });
@@ -3225,19 +3273,95 @@ export default function App() {
         setSiteProducts(previousSite);
         const code = err instanceof SiteSupabaseError && err.code ? err.code : 'SUPABASE_INSERT_ERROR';
         const msg = err instanceof Error ? err.message : 'Erreur lors de la publication sur siteSupabase.';
-        const fullMsg = effectiveTargets.mobile
-          ? `Créé sur l’application mobile, mais échec sur le site officiel (siteSupabase) [${code}] : ${msg}`
-          : `[${code}] ${msg}`;
         setSyncToast({
-          kind: 'error',
-          action: 'Création produit',
+          kind: 'warning',
+          action: 'Synchronisation Site web',
           target: 'public.products (Supabase)',
           code,
-          message: fullMsg
+          message: `Produit créé dans la base principale, mais la synchronisation distante siteSupabase a échoué [${code}] : ${msg}`
         });
-        throw new Error(fullMsg);
       }
     }
+  };
+
+  const handleAdminBulkUpdateProductVisibility = async (
+    ids: string[],
+    patch: { show_on_web?: boolean; show_on_app?: boolean }
+  ) => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      alert('Connexion Internet requise : impossible de modifier la visibilité en mode hors ligne.');
+      return;
+    }
+    if (!Array.isArray(ids) || ids.length === 0) return;
+
+    const result = await adminApiFetch<{
+      success?: boolean;
+      error?: string;
+      updatedCount?: number;
+      products?: Product[];
+    }>('/api/admin/products/bulk-visibility', {
+      method: 'PATCH',
+      body: { ids, ...patch }
+    });
+    if (!result?.success) {
+      throw new Error(result?.error || 'La mise à jour groupée de la visibilité a échoué.');
+    }
+
+    const updatedMap = new Map<string, Product>();
+    for (const item of Array.isArray(result.products) ? result.products : []) {
+      const normalized = normalizeClientProduct(item);
+      updatedMap.set(normalized.id, normalized);
+    }
+
+    const applyPatch = (list: Product[]): Product[] =>
+      list.map((item) => {
+        const fromServer = updatedMap.get(item.id);
+        if (fromServer) return fromServer;
+        if (!ids.includes(item.id)) return item;
+        const nextWeb = typeof patch.show_on_web === 'boolean' ? patch.show_on_web : resolveProductVisibility(item).showOnWeb;
+        const nextApp = typeof patch.show_on_app === 'boolean' ? patch.show_on_app : resolveProductVisibility(item).showOnApp;
+        return normalizeClientProduct({
+          ...item,
+          show_on_web: nextWeb,
+          show_on_app: nextApp,
+          publishedOnWebsite: nextWeb,
+          publishedOnMobile: nextApp
+        });
+      });
+
+    setProducts((prev) => {
+      const next = applyPatch(prev);
+      saveOfflineProducts(next);
+      return next;
+    });
+    setAdminProductsList((prev) => (prev ? applyPatch(prev) : prev));
+    invalidateCatalogCache();
+    void fetchProductsNow(false, true);
+
+    if (siteSupabaseConfigured && typeof patch.show_on_web === 'boolean' && updatedMap.size > 0) {
+      const failed: string[] = [];
+      for (const updatedProd of updatedMap.values()) {
+        try {
+          await syncProductToSiteSupabase(updatedProd);
+        } catch {
+          failed.push(updatedProd.name || updatedProd.id);
+        }
+      }
+      if (failed.length > 0) {
+        setSyncToast({
+          kind: 'warning',
+          action: 'Visibilité groupée',
+          target: 'public.products (Supabase)',
+          code: 'SUPABASE_BULK_PARTIAL',
+          message: `Visibilité mise à jour dans la base principale, mais échec de synchro distante pour ${failed.length} produit(s).`
+        });
+      }
+    }
+
+    setSyncToast({
+      kind: 'success',
+      message: `Visibilité mise à jour sur ${result.updatedCount ?? ids.length} produit(s).`
+    });
   };
 
   const handleAdminDeleteProduct = async (
@@ -3278,6 +3402,7 @@ export default function App() {
           saveOfflineProducts(next);
           return next;
         });
+        setAdminProductsList((prev) => (prev ? prev.filter((p) => p.id !== id) : prev));
         setSelectedProduct((prev) => (prev?.id === id ? null : prev));
         invalidateCatalogCache();
         void fetchProductsNow(false, true);
@@ -3330,6 +3455,7 @@ export default function App() {
             }
             return next;
           });
+          setAdminProductsList((prev) => (prev ? prev.filter((p) => p.id !== id) : prev));
         }
         if (deleteResult.alreadyAbsent) {
           setSyncToast({
@@ -3390,6 +3516,7 @@ export default function App() {
     if (Array.isArray(data.products)) {
       const normalizedAll = data.products.map(normalizeClientProduct);
       setProducts(normalizedAll);
+      setAdminProductsList(normalizedAll);
       saveOfflineProducts(normalizedAll);
       markCatalogCacheUpdated();
     }
@@ -3422,6 +3549,7 @@ export default function App() {
     if (Array.isArray(data.products)) {
       const normalizedAll = data.products.map(normalizeClientProduct);
       setProducts(normalizedAll);
+      setAdminProductsList(normalizedAll);
       saveOfflineProducts(normalizedAll);
     }
     if (Array.isArray(data.boutiques) && data.boutiques.length > 0) {
@@ -5837,7 +5965,7 @@ export default function App() {
           {/* PAGE D'ACCUEIL FLAGSHIP : ÉLECTROTECHNIQUE & ÉLECTRONIQUE */}
           {currentTab === 'accueil' && (
           <ScreenAccueil
-            products={Array.isArray(products) ? products : []}
+            products={storefrontProducts}
             isLoadingProducts={isLoadingProducts}
             productsLoadError={productsLoadError}
             onRetryLoadProducts={handleManualCatalogRefresh}
@@ -5874,7 +6002,7 @@ export default function App() {
           const shopMeta = safeBoutiquesList.find((b) => b.category === 'electronique');
           return (
             <ScreenBoutiqueElectronique
-              products={Array.isArray(products) ? products : []}
+              products={storefrontProducts}
               isLoadingProducts={isLoadingProducts}
               productsLoadError={productsLoadError}
               onRetryLoadProducts={handleManualCatalogRefresh}
@@ -5901,7 +6029,7 @@ export default function App() {
           const shopMeta = safeBoutiquesList.find((b) => b.category === 'electrotechnique');
           return (
             <ScreenBoutiqueElectrotechnique
-              products={Array.isArray(products) ? products : []}
+              products={storefrontProducts}
               isLoadingProducts={isLoadingProducts}
               productsLoadError={productsLoadError}
               onRetryLoadProducts={handleManualCatalogRefresh}
@@ -5928,7 +6056,7 @@ export default function App() {
           const shopMeta = safeBoutiquesList.find((b) => b.category === 'informatique');
           return (
             <ScreenBoutiqueInformatique
-              products={Array.isArray(products) ? products : []}
+              products={storefrontProducts}
               isLoadingProducts={isLoadingProducts}
               productsLoadError={productsLoadError}
               onRetryLoadProducts={handleManualCatalogRefresh}
@@ -6048,6 +6176,7 @@ export default function App() {
               onUpdateProduct={handleAdminUpdateProduct}
               onAddProduct={handleAdminAddProduct}
               onDeleteProduct={handleAdminDeleteProduct}
+              onBulkUpdateProductVisibility={handleAdminBulkUpdateProductVisibility}
               onImportProducts={handleAdminImportProducts}
               onOptimizeImages={handleAdminOptimizeImages}
               courses={adminCourses}
@@ -6201,7 +6330,7 @@ export default function App() {
       <SearchModal
         isOpen={isSearchOpen}
         onClose={() => setIsSearchOpen(false)}
-        products={products}
+        products={storefrontProducts}
         courses={courses}
         projects={projects}
         onSelectProduct={(prod) => setSelectedProduct(prod)}

@@ -49,6 +49,7 @@ import {
   parseProductSpecsToRows,
   ProductSpecRow,
   resolveProductDatasheetUrl,
+  resolveProductVisibility,
   serializeProductSpecRows,
   withNoCacheParam
 } from '../utils/productFormat.ts';
@@ -178,6 +179,10 @@ export interface AdminPageProps {
   onUpdateProduct: (p: Product, targets?: PublishDestinationSelection) => void | Promise<void>;
   onAddProduct: (p: Product, targets?: PublishDestinationSelection) => void | Promise<void>;
   onDeleteProduct: (id: string, targets?: PublishDestinationSelection) => void | Promise<boolean | void>;
+  onBulkUpdateProductVisibility?: (
+    ids: string[],
+    patch: { show_on_web?: boolean; show_on_app?: boolean }
+  ) => Promise<void> | void;
   onImportProducts?: (
     items: Product[],
     options: { upsertByRef: boolean; filename: string; importMode?: 'csv' | 'single' | 'batch' }
@@ -348,6 +353,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   onUpdateProduct,
   onAddProduct,
   onDeleteProduct,
+  onBulkUpdateProductVisibility,
   onImportProducts,
   onOptimizeImages,
   courses = [],
@@ -841,9 +847,31 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     { informatique: 0, electronique: 0, electrotechnique: 0 }
   );
 
+  const [productChannelFilter, setProductChannelFilter] = useState<'all' | 'web_only' | 'app_only' | 'both'>('all');
+  const [selectedProductIds, setSelectedProductIds] = useState<string[]>([]);
+  const [isBulkUpdatingVisibility, setIsBulkUpdatingVisibility] = useState(false);
+
+  const catalogChannelCounts = products.reduce(
+    (acc, p) => {
+      const { showOnWeb, showOnApp } = resolveProductVisibility(p);
+      acc.all += 1;
+      if (showOnWeb && showOnApp) acc.both += 1;
+      else if (showOnWeb && !showOnApp) acc.web_only += 1;
+      else if (!showOnWeb && showOnApp) acc.app_only += 1;
+      return acc;
+    },
+    { all: 0, web_only: 0, app_only: 0, both: 0 }
+  );
+
   const filteredCatalogProducts = products.filter((p) => {
     const normalizedDomain = normalizeSiteProductCategory(p.category, p.domain);
     if (productDomainFilter !== 'all' && normalizedDomain !== productDomainFilter) return false;
+    if (productChannelFilter !== 'all') {
+      const { showOnWeb, showOnApp } = resolveProductVisibility(p);
+      if (productChannelFilter === 'web_only' && !(showOnWeb && !showOnApp)) return false;
+      if (productChannelFilter === 'app_only' && !(!showOnWeb && showOnApp)) return false;
+      if (productChannelFilter === 'both' && !(showOnWeb && showOnApp)) return false;
+    }
     if (productStockFilter !== 'all') {
       if ((productStockFilter as string) === 'featured' && !p.isFeaturedOnHome) return false;
       if ((productStockFilter as string) === 'flash' && !p.isFlashSale) return false;
@@ -878,7 +906,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const effectiveSiteSupabaseConfigured =
     siteSupabaseConfigured ?? isSiteSupabaseConfigured();
   const [publishToMobile, setPublishToMobile] = useState(true);
-  const [publishToWebsite, setPublishToWebsite] = useState(false);
+  const [publishToWebsite, setPublishToWebsite] = useState(true);
   const [publishTargetError, setPublishTargetError] = useState<string | null>(null);
   const userTouchedWebsiteToggleRef = useRef(false);
   const activeEditCheckIdRef = useRef<string | null>(null);
@@ -886,7 +914,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   useEffect(() => {
     if (!isAddProdOpen || !editingProductId || userTouchedWebsiteToggleRef.current) return;
     const currentProd = products.find((p) => p.id === editingProductId);
-    if (!currentProd) return;
+    if (!currentProd || typeof currentProd.show_on_web === 'boolean') return;
     const isSynced =
       Boolean(getProductPublicationDestinations(currentProd).website) ||
       isSiteProductSyncedLocally(currentProd);
@@ -2865,18 +2893,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       return;
     }
 
-    if (!publishToMobile && !publishToWebsite) {
-      setPublishTargetError(
-        'Veuillez sélectionner au moins une destination de publication (Application mobile et/ou Site officiel).'
-      );
-      return;
-    }
-    if (publishToWebsite && !effectiveSiteSupabaseConfigured) {
-      setPublishTargetError(
-        'Le client siteSupabase du Site officiel n’est pas configuré (variables VITE_SITE_SUPABASE_URL et VITE_SITE_SUPABASE_ANON_KEY manquantes).'
-      );
-      return;
-    }
     setPublishTargetError(null);
     const selectedPublishTargets: PublishDestinationSelection = {
       mobile: publishToMobile,
@@ -2976,16 +2992,24 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       isPromo: newProdIsPromo,
       isNew: newProdIsNew,
       isNewArrival: newProdIsNew,
-      isFlashSale: newProdIsFlashSale
+      isFlashSale: newProdIsFlashSale,
+      show_on_web: selectedPublishTargets.website,
+      show_on_app: selectedPublishTargets.mobile,
+      publishedOnWebsite: selectedPublishTargets.website,
+      publishedOnMobile: selectedPublishTargets.mobile
     };
 
     try {
+      const destLabel =
+        selectedPublishTargets.website && selectedPublishTargets.mobile
+          ? 'Site + App'
+          : selectedPublishTargets.website
+          ? 'Site web uniquement'
+          : selectedPublishTargets.mobile
+          ? 'Application uniquement'
+          : 'Masqué';
       if (editingProductId) {
         await Promise.resolve(onUpdateProduct(productData, selectedPublishTargets));
-        const destLabel = getProductPublicationBadge({
-          publishedOnMobile: selectedPublishTargets.mobile,
-          publishedOnWebsite: selectedPublishTargets.website
-        }).label;
         onAddAuditLog({
           author: currentAdminName,
           date: new Date().toLocaleString('fr-FR'),
@@ -2997,10 +3021,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         });
       } else {
         await Promise.resolve(onAddProduct(productData, selectedPublishTargets));
-        const destLabel = getProductPublicationBadge({
-          publishedOnMobile: selectedPublishTargets.mobile,
-          publishedOnWebsite: selectedPublishTargets.website
-        }).label;
         onAddAuditLog({
           author: currentAdminName,
           date: new Date().toLocaleString('fr-FR'),
@@ -3050,7 +3070,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       setNewProdIsNew(false);
       setNewProdIsFlashSale(false);
       setPublishToMobile(true);
-      setPublishToWebsite(false);
+      setPublishToWebsite(true);
       userTouchedWebsiteToggleRef.current = false;
       activeEditCheckIdRef.current = null;
       setPublishTargetError(null);
@@ -3073,7 +3093,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       inStock: newStatus === 'in_stock' && (prod.stock > 0),
       stock: newStatus === 'out_of_stock' ? 0 : prod.stock
     };
-    onUpdateProduct(updatedProd, getProductPublicationDestinations(prod));
+    const prodVisibility = resolveProductVisibility(prod);
+    onUpdateProduct(updatedProd, { mobile: prodVisibility.showOnApp, website: prodVisibility.showOnWeb });
     onAddAuditLog({
       author: currentAdminName,
       date: new Date().toLocaleString('fr-FR'),
@@ -3086,14 +3107,102 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     });
   };
 
+  const handleBulkVisibilityApply = async (
+    ids: string[],
+    patch: { show_on_web?: boolean; show_on_app?: boolean }
+  ) => {
+    if (!hasPerm('manage_products') || ids.length === 0) return;
+    if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+      alert('Mode hors ligne : la mise à jour de la visibilité nécessite une connexion Internet.');
+      return;
+    }
+    setIsBulkUpdatingVisibility(true);
+    try {
+      if (onBulkUpdateProductVisibility) {
+        await Promise.resolve(onBulkUpdateProductVisibility(ids, patch));
+      } else {
+        for (const id of ids) {
+          const prod = products.find((p) => p.id === id);
+          if (!prod) continue;
+          const currentVis = resolveProductVisibility(prod);
+          const nextWeb = typeof patch.show_on_web === 'boolean' ? patch.show_on_web : currentVis.showOnWeb;
+          const nextApp = typeof patch.show_on_app === 'boolean' ? patch.show_on_app : currentVis.showOnApp;
+          await Promise.resolve(
+            onUpdateProduct(
+              {
+                ...prod,
+                show_on_web: nextWeb,
+                show_on_app: nextApp,
+                publishedOnWebsite: nextWeb,
+                publishedOnMobile: nextApp
+              },
+              { mobile: nextApp, website: nextWeb }
+            )
+          );
+        }
+      }
+      const labelParts: string[] = [];
+      if (typeof patch.show_on_web === 'boolean') labelParts.push(`Site web: ${patch.show_on_web ? 'affiché' : 'masqué'}`);
+      if (typeof patch.show_on_app === 'boolean') labelParts.push(`Application: ${patch.show_on_app ? 'affiché' : 'masqué'}`);
+      onAddAuditLog({
+        author: currentAdminName,
+        date: new Date().toLocaleString('fr-FR'),
+        actionType: 'update_product',
+        description: `Visibilité groupée (${ids.length} produit(s)) — ${labelParts.join(', ')}`,
+        entityType: 'product',
+        targetId: ids[0]
+      });
+      setSelectedProductIds([]);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Erreur lors de la mise à jour groupée de la visibilité.');
+    } finally {
+      setIsBulkUpdatingVisibility(false);
+    }
+  };
+
+  const handleToggleSingleProductChannel = async (
+    prod: Product,
+    channel: 'web' | 'app'
+  ) => {
+    if (!hasPerm('manage_products')) return;
+    if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+      alert('Mode hors ligne : la mise à jour de la visibilité nécessite une connexion Internet.');
+      return;
+    }
+    const vis = resolveProductVisibility(prod);
+    const nextWeb = channel === 'web' ? !vis.showOnWeb : vis.showOnWeb;
+    const nextApp = channel === 'app' ? !vis.showOnApp : vis.showOnApp;
+    const updated: Product = {
+      ...prod,
+      show_on_web: nextWeb,
+      show_on_app: nextApp,
+      publishedOnWebsite: nextWeb,
+      publishedOnMobile: nextApp
+    };
+    try {
+      await Promise.resolve(onUpdateProduct(updated, { mobile: nextApp, website: nextWeb }));
+      onAddAuditLog({
+        author: currentAdminName,
+        date: new Date().toLocaleString('fr-FR'),
+        actionType: 'update_product',
+        description: `Visibilité ${channel === 'web' ? 'Site web' : 'Application mobile'} ${
+          (channel === 'web' ? nextWeb : nextApp) ? 'activée' : 'désactivée'
+        } : "${prod.name}"`,
+        entityType: 'product',
+        targetId: prod.id
+      });
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Impossible de mettre à jour la visibilité.');
+    }
+  };
+
   // Open edit modal for an existing product
   const handleEditProduct = (prod: Product) => {
     if (!hasPerm('manage_products')) return;
-    const destinations = getProductPublicationDestinations(prod);
-    const initialWebsite = Boolean(
-      destinations.website || isSiteProductSyncedLocally(prod)
-    );
-    userTouchedWebsiteToggleRef.current = false;
+    const prodVis = resolveProductVisibility(prod);
+    const initialWebsite = prodVis.showOnWeb;
+    const initialMobile = prodVis.showOnApp;
+    userTouchedWebsiteToggleRef.current = typeof prod.show_on_web === 'boolean';
     activeEditCheckIdRef.current = prod.id;
     setEditingProductId(prod.id);
     setNewProdName(prod.name);
@@ -3126,12 +3235,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     setNewProdIsPromo(Boolean(prod.isPromo || (prod.oldPrice && prod.oldPrice > prod.price)));
     setNewProdIsNew(Boolean(prod.isNew || prod.isNewArrival));
     setNewProdIsFlashSale(Boolean(prod.isFlashSale));
-    setPublishToMobile(destinations.mobile);
+    setPublishToMobile(initialMobile);
     setPublishToWebsite(initialWebsite);
     setPublishTargetError(null);
     setIsAddProdOpen(true);
 
-    if (!initialWebsite && effectiveSiteSupabaseConfigured) {
+    if (typeof prod.show_on_web !== 'boolean' && !initialWebsite && effectiveSiteSupabaseConfigured) {
       const targetEditId = prod.id;
       void checkProductExistsOnSiteSupabaseBySku({
         id: prod.id,
@@ -4752,7 +4861,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       setNewProdIsNew(false);
                       setNewProdIsFlashSale(false);
                       setPublishToMobile(true);
-                      setPublishToWebsite(false);
+                      setPublishToWebsite(true);
                       userTouchedWebsiteToggleRef.current = false;
                       activeEditCheckIdRef.current = null;
                       setPublishTargetError(null);
@@ -5481,22 +5590,90 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 </div>
               </div>
 
-              {/* 7. Destination de publication */}
-              {renderDestinationSelector({
-                mobile: publishToMobile,
-                website: publishToWebsite,
-                onChangeMobile: (checked) => {
-                  setPublishToMobile(checked);
-                  if (checked || publishToWebsite) setPublishTargetError(null);
-                },
-                onChangeWebsite: (checked) => {
-                  userTouchedWebsiteToggleRef.current = true;
-                  setPublishToWebsite(checked);
-                  if (checked || publishToMobile) setPublishTargetError(null);
-                },
-                error: publishTargetError,
-                subtitle: 'Choisissez manuellement sur quelle(s) base(s) enregistrer, mettre à jour ou publier ce produit.'
-              })}
+              {/* 7. Ciblage de publication : Site web vs Application mobile */}
+              <div className="p-3.5 rounded-xl bg-[#FBF7EC] border border-[#E5D29A] space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
+                      <span className="material-symbols-outlined text-sm text-[#8A6304]">devices</span>
+                      <span>Ciblage de publication</span>
+                    </h4>
+                    <p className="text-[11px] text-slate-600">
+                      Choisissez si ce produit est visible sur le site web, dans l&apos;application mobile (APK/PWA), ou sur les deux.
+                    </p>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-white border border-[#E5D29A] text-[#7A5403] whitespace-nowrap">
+                    {publishToWebsite && publishToMobile
+                      ? 'Site + App'
+                      : publishToWebsite
+                      ? 'Site web uniquement'
+                      : publishToMobile
+                      ? 'Application uniquement'
+                      : 'Masqué partout'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <label
+                    className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition-colors ${
+                      publishToWebsite
+                        ? 'bg-white border-[#D4AF37] shadow-xs'
+                        : 'bg-white/60 border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={publishToWebsite}
+                      onChange={(e) => {
+                        userTouchedWebsiteToggleRef.current = true;
+                        setPublishToWebsite(e.target.checked);
+                        setPublishTargetError(null);
+                      }}
+                      className="mt-0.5 w-4 h-4 accent-[#B8860B] cursor-pointer"
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-900 flex items-center gap-1">
+                        <span className="material-symbols-outlined text-[14px] text-[#8A6304]">language</span>
+                        <span>Afficher sur le site web</span>
+                      </div>
+                      <p className="text-[10px] text-slate-500">
+                        Carrousels, &quot;Tu as vu ça ?&quot;, catalogue complet et catégories web.
+                      </p>
+                    </div>
+                  </label>
+
+                  <label
+                    className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition-colors ${
+                      publishToMobile
+                        ? 'bg-white border-[#D4AF37] shadow-xs'
+                        : 'bg-white/60 border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={publishToMobile}
+                      onChange={(e) => {
+                        setPublishToMobile(e.target.checked);
+                        setPublishTargetError(null);
+                      }}
+                      className="mt-0.5 w-4 h-4 accent-[#B8860B] cursor-pointer"
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-900 flex items-center gap-1">
+                        <span className="material-symbols-outlined text-[14px] text-[#8A6304]">smartphone</span>
+                        <span>Afficher dans l&apos;application mobile</span>
+                      </div>
+                      <p className="text-[10px] text-slate-500">
+                        Visible dans l&apos;application mobile (APK/PWA) et son API dédiée.
+                      </p>
+                    </div>
+                  </label>
+                </div>
+                {publishTargetError && (
+                  <p className="text-[11px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
+                    {publishTargetError}
+                  </p>
+                )}
+              </div>
 
               {/* Buttons */}
               <div className="pt-3 flex items-center justify-end gap-2 border-t border-slate-100">
@@ -5675,6 +5852,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       const isFiltered =
                         productStockFilter !== 'all' ||
                         productDomainFilter !== 'all' ||
+                        productChannelFilter !== 'all' ||
                         productSearchQuery.trim().length > 0;
                       const target = isFiltered ? filteredCatalogProducts : products;
                       if (target.length === 0 || isExportingCatalogPdf) return;
@@ -5705,6 +5883,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       const isFiltered =
                         productStockFilter !== 'all' ||
                         productDomainFilter !== 'all' ||
+                        productChannelFilter !== 'all' ||
                         productSearchQuery.trim().length > 0;
                       const target = isFiltered ? filteredCatalogProducts : products;
                       if (target.length === 0) return;
@@ -5847,6 +6026,111 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   </button>
                 </div>
               </div>
+
+              {/* Channel Visibility Filters & Bulk Actions */}
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2 pt-2 border-t border-slate-200/70">
+                <div className="flex items-center gap-1 overflow-x-auto pb-0.5 tabular-nums">
+                  <span className="text-[11px] text-slate-500 font-semibold mr-1 shrink-0">Canal :</span>
+                  {[
+                    { id: 'all' as const, label: 'Tous', count: catalogChannelCounts.all, icon: 'layers' },
+                    { id: 'web_only' as const, label: 'Site web uniquement', count: catalogChannelCounts.web_only, icon: 'language' },
+                    { id: 'app_only' as const, label: 'Application uniquement', count: catalogChannelCounts.app_only, icon: 'smartphone' },
+                    { id: 'both' as const, label: 'Site + App', count: catalogChannelCounts.both, icon: 'devices' }
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setProductChannelFilter(opt.id)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors flex items-center gap-1 whitespace-nowrap shrink-0 border ${
+                        productChannelFilter === opt.id
+                          ? 'admin-gold-cta border-[#D4AF37] text-[#3B2600]'
+                          : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      <span className="material-symbols-outlined text-[13px]">{opt.icon}</span>
+                      <span>{opt.label} ({opt.count})</span>
+                    </button>
+                  ))}
+                </div>
+
+                {hasPerm('manage_products') && filteredCatalogProducts.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-slate-700 cursor-pointer whitespace-nowrap">
+                      <input
+                        type="checkbox"
+                        checked={
+                          filteredCatalogProducts.length > 0 &&
+                          filteredCatalogProducts.every((p) => selectedProductIds.includes(p.id))
+                        }
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            setSelectedProductIds(
+                              Array.from(
+                                new Set([
+                                  ...selectedProductIds,
+                                  ...filteredCatalogProducts.map((p) => p.id)
+                                ])
+                              )
+                            );
+                          } else {
+                            const visibleSet = new Set(filteredCatalogProducts.map((p) => p.id));
+                            setSelectedProductIds((prev) => prev.filter((id) => !visibleSet.has(id)));
+                          }
+                        }}
+                        className="w-3.5 h-3.5 accent-[#B8860B] cursor-pointer"
+                      />
+                      <span>Tout sélectionner</span>
+                    </label>
+                    {selectedProductIds.length > 0 && (
+                      <>
+                        <span className="text-[11px] font-bold text-[#7A5403] bg-[#FBF7EC] border border-[#E5D29A] px-2 py-1 rounded-lg tabular-nums">
+                          {selectedProductIds.length} sélectionné(s)
+                        </span>
+                        <button
+                          type="button"
+                          disabled={isBulkUpdatingVisibility}
+                          onClick={() => void handleBulkVisibilityApply(selectedProductIds, { show_on_web: true })}
+                          className="px-2 py-1 rounded-lg bg-white hover:bg-[#FBF7EC] border border-[#E5D29A] text-[#7A5403] text-[11px] font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                        >
+                          + Site web
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBulkUpdatingVisibility}
+                          onClick={() => void handleBulkVisibilityApply(selectedProductIds, { show_on_web: false })}
+                          className="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                        >
+                          − Site web
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBulkUpdatingVisibility}
+                          onClick={() => void handleBulkVisibilityApply(selectedProductIds, { show_on_app: true })}
+                          className="px-2 py-1 rounded-lg bg-white hover:bg-[#FBF7EC] border border-[#E5D29A] text-[#7A5403] text-[11px] font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                        >
+                          + App mobile
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBulkUpdatingVisibility}
+                          onClick={() => void handleBulkVisibilityApply(selectedProductIds, { show_on_app: false })}
+                          className="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                        >
+                          − App mobile
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBulkUpdatingVisibility}
+                          onClick={() => setSelectedProductIds([])}
+                          className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                        >
+                          Effacer
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
 
             <div className="divide-y divide-slate-100 max-h-[600px] overflow-y-auto">
@@ -5867,13 +6151,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 <div className="p-10 text-center space-y-2 text-slate-500">
                   <span className="material-symbols-outlined text-3xl text-slate-300">inventory_2</span>
                   <p className="text-xs font-bold text-slate-700">Aucun produit dans cette sélection.</p>
-                  {(productSearchQuery || productDomainFilter !== 'all' || productStockFilter !== 'all') && (
+                  {(productSearchQuery || productDomainFilter !== 'all' || productStockFilter !== 'all' || productChannelFilter !== 'all') && (
                     <button
                       type="button"
                       onClick={() => {
                         setProductSearchQuery('');
                         setProductDomainFilter('all');
                         setProductStockFilter('all');
+                        setProductChannelFilter('all');
                       }}
                       className="px-3 py-1.5 rounded-lg bg-[#FBF7EC] hover:bg-[#EFE0B4] text-[#8A6304] text-xs font-semibold cursor-pointer"
                     >
@@ -5885,13 +6170,39 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 filteredCatalogProducts.map((prod) => {
                   const status = getProductStockStatus(prod);
                   const displayTitle = formatProductTitle(prod.name);
-                  const publicationBadge = getProductPublicationBadge(prod);
+                  const { showOnWeb, showOnApp } = resolveProductVisibility(prod);
+                  const isSelected = selectedProductIds.includes(prod.id);
+                  const channelLabel =
+                    showOnWeb && showOnApp
+                      ? 'Site + App'
+                      : showOnWeb
+                      ? 'Site web'
+                      : showOnApp
+                      ? 'Application'
+                      : 'Masqué';
                   return (
                     <div
                       key={prod.id}
-                      className="p-3 sm:p-4 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3 hover:bg-slate-50/80 transition-colors"
+                      className={`p-3 sm:p-4 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3 transition-colors ${
+                        isSelected ? 'bg-[#FBF7EC]/70' : 'hover:bg-slate-50/80'
+                      }`}
                     >
                       <div className="flex items-center gap-3 min-w-0 flex-1">
+                        {hasPerm('manage_products') && (
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={(e) => {
+                              setSelectedProductIds((prev) =>
+                                e.target.checked
+                                  ? Array.from(new Set([...prev, prod.id]))
+                                  : prev.filter((id) => id !== prod.id)
+                              );
+                            }}
+                            aria-label={`Sélectionner ${displayTitle}`}
+                            className="w-4 h-4 accent-[#B8860B] shrink-0 cursor-pointer"
+                          />
+                        )}
                         {/* Thumbnail */}
                         <div className="w-12 h-12 rounded-xl border border-slate-200 overflow-hidden bg-slate-100 shrink-0 flex items-center justify-center">
                           <ProductImage
@@ -5920,25 +6231,60 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-[#FBF7EC] text-[#8A6304] border border-[#E5D29A]">
                               {prod.domain || 'Électro'}
                             </span>
-                            <span
-                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border whitespace-nowrap ${
-                                publicationBadge.label === 'Mobile + Site web'
-                                  ? 'bg-[#FCEAA7]/70 text-[#4A3100] border-[#D4AF37]'
-                                  : publicationBadge.label === 'Site web'
-                                  ? 'bg-[#FBF7EC] text-[#7A5403] border-[#E5D29A]'
-                                  : 'bg-slate-100 text-slate-700 border-slate-200'
-                              }`}
-                              title={`Publié sur : ${publicationBadge.label}`}
-                            >
-                              <span className="material-symbols-outlined text-[11px]">
-                                {publicationBadge.label === 'Mobile + Site web'
-                                  ? 'devices'
-                                  : publicationBadge.label === 'Site web'
-                                  ? 'language'
-                                  : 'smartphone'}
+                            {hasPerm('manage_products') ? (
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleToggleSingleProductChannel(prod, 'web')}
+                                  title={showOnWeb ? 'Masquer du site web' : 'Afficher sur le site web'}
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border whitespace-nowrap cursor-pointer transition-colors ${
+                                    showOnWeb
+                                      ? 'bg-[#FCEAA7]/70 text-[#4A3100] border-[#D4AF37]'
+                                      : 'bg-white text-slate-400 border-slate-200 hover:text-slate-600'
+                                  }`}
+                                >
+                                  <span className="material-symbols-outlined text-[11px]">language</span>
+                                  <span>Site</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleToggleSingleProductChannel(prod, 'app')}
+                                  title={showOnApp ? "Masquer de l'application mobile" : "Afficher dans l'application mobile"}
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border whitespace-nowrap cursor-pointer transition-colors ${
+                                    showOnApp
+                                      ? 'bg-[#FCEAA7]/70 text-[#4A3100] border-[#D4AF37]'
+                                      : 'bg-white text-slate-400 border-slate-200 hover:text-slate-600'
+                                  }`}
+                                >
+                                  <span className="material-symbols-outlined text-[11px]">smartphone</span>
+                                  <span>App</span>
+                                </button>
+                              </div>
+                            ) : (
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border whitespace-nowrap ${
+                                  showOnWeb && showOnApp
+                                    ? 'bg-[#FCEAA7]/70 text-[#4A3100] border-[#D4AF37]'
+                                    : showOnWeb
+                                    ? 'bg-[#FBF7EC] text-[#7A5403] border-[#E5D29A]'
+                                    : showOnApp
+                                    ? 'bg-slate-100 text-slate-700 border-slate-200'
+                                    : 'bg-rose-50 text-rose-700 border-rose-200'
+                                }`}
+                                title={`Visibilité : ${channelLabel}`}
+                              >
+                                <span className="material-symbols-outlined text-[11px]">
+                                  {showOnWeb && showOnApp
+                                    ? 'devices'
+                                    : showOnWeb
+                                    ? 'language'
+                                    : showOnApp
+                                    ? 'smartphone'
+                                    : 'visibility_off'}
+                                </span>
+                                <span>{channelLabel}</span>
                               </span>
-                              <span>{publicationBadge.label}</span>
-                            </span>
+                            )}
                             {prod.isDraft && (
                               <span className="text-[9px] bg-slate-200 text-slate-700 font-bold px-1.5 py-0.5 rounded">
                                 Brouillon
@@ -6044,7 +6390,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                     ...prod,
                                     isFeaturedOnHome: !prod.isFeaturedOnHome
                                   };
-                                  onUpdateProduct(updated, getProductPublicationDestinations(prod));
+                                  const vis = resolveProductVisibility(prod);
+                                  onUpdateProduct(updated, { mobile: vis.showOnApp, website: vis.showOnWeb });
                                   onAddAuditLog({
                                     author: currentAdminName,
                                     date: new Date().toLocaleString('fr-FR'),
@@ -6074,7 +6421,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                     ...prod,
                                     isFlashSale: !prod.isFlashSale
                                   };
-                                  onUpdateProduct(updated, getProductPublicationDestinations(prod));
+                                  const vis = resolveProductVisibility(prod);
+                                  onUpdateProduct(updated, { mobile: vis.showOnApp, website: vis.showOnWeb });
                                   onAddAuditLog({
                                     author: currentAdminName,
                                     date: new Date().toLocaleString('fr-FR'),

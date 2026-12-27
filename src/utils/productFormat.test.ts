@@ -4,10 +4,12 @@ import {
   collectRealProductSpecs,
   formatProductTitle,
   hasProductRealImage,
+  isProductVisibleOnChannel,
   normalizeClientProduct,
   parseProductSpecsToRows,
   resolveProductDatasheetUrl,
   resolveProductImageUrl,
+  resolveProductVisibility,
   serializeProductSpecRows,
   withNoCacheParam
 } from './productFormat.ts';
