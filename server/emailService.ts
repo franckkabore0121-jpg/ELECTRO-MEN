@@ -1,12 +1,9 @@
 import { waitUntil } from '@vercel/functions';
 
-export const BREVO_API_URL = 'https://api.brevo.com/v3/smtp/email';
-export const BREVO_SENDER = {
-  name: 'ELECTRO-MEN',
-  email: 'franckkabore0121@gmail.com'
-} as const;
+export const RESEND_API_URL = 'https://api.resend.com/emails';
+export const DEFAULT_SENDER_NAME = 'ELECTRO-MEN';
 
-const BREVO_API_TIMEOUT_MS = 8000;
+const RESEND_API_TIMEOUT_MS = 8000;
 
 export type EmailErrorCode =
   | 'EMAIL_NOT_CONFIGURED'
@@ -49,7 +46,7 @@ export class EmailDeliveryNotConfiguredError extends Error {
   readonly code: EmailErrorCode;
 
   constructor(
-    message = 'Clé API Brevo manquante : BREVO_API_KEY non configurée sur le serveur.',
+    message = 'Clé API Resend manquante : RESEND_API_KEY non configurée sur le serveur.',
     code: EmailErrorCode = 'EMAIL_NOT_CONFIGURED'
   ) {
     super(message);
@@ -63,7 +60,7 @@ export class EmailDeliveryError extends Error {
   readonly statusCode?: number;
 
   constructor(
-    message = 'Impossible d’envoyer l’e-mail via Brevo pour le moment.',
+    message = 'Impossible d’envoyer l’e-mail via Resend pour le moment.',
     options: { code?: EmailErrorCode; statusCode?: number } = {}
   ) {
     super(message);
@@ -76,7 +73,7 @@ export class EmailDeliveryError extends Error {
 export interface EmailConfigurationStatus {
   configured: boolean;
   incomplete: boolean;
-  provider: 'brevo' | null;
+  provider: 'resend' | null;
   code: EmailErrorCode | 'OK';
   missingFields: string[];
   senderEmail: string;
@@ -127,100 +124,130 @@ function sanitizeEmailErrorText(raw: string, secretToRedact?: string): string {
   return cleaned.slice(0, 500);
 }
 
-export function resolveBrevoSender(env: NodeJS.ProcessEnv = process.env): {
+function parseSenderParts(rawValue: string, fallbackName: string): {
   name: string;
   email: string;
+  from: string;
+  valid: boolean;
+} {
+  const trimmed = rawValue.trim();
+  const angleMatch = /^([^<>]*)<([^<>]+)>$/.exec(trimmed);
+  if (angleMatch) {
+    const parsedName = angleMatch[1].replace(/["']/g, '').replace(/[\r\n]+/g, ' ').trim() || fallbackName;
+    const parsedEmail = angleMatch[2].trim().toLowerCase();
+    const valid = looksLikeEmailAddress(parsedEmail);
+    return {
+      name: parsedName,
+      email: parsedEmail,
+      from: parsedName ? `${parsedName} <${parsedEmail}>` : parsedEmail,
+      valid
+    };
+  }
+  const cleanEmail = trimmed.toLowerCase();
+  const valid = looksLikeEmailAddress(cleanEmail);
+  return {
+    name: fallbackName,
+    email: cleanEmail,
+    from: fallbackName ? `${fallbackName} <${cleanEmail}>` : cleanEmail,
+    valid
+  };
+}
+
+export function resolveResendSender(env: NodeJS.ProcessEnv = process.env): {
+  name: string;
+  email: string;
+  from: string;
   source: 'env' | 'default';
   valid: boolean;
 } {
-  const rawEmail = cleanEnvValue(env.BREVO_SENDER_EMAIL);
-  const rawName = cleanEnvValue(env.BREVO_SENDER_NAME);
-  const senderName = rawName && !isPlaceholderValue(rawName) ? rawName.replace(/[\r\n]+/g, ' ').trim() : BREVO_SENDER.name;
+  const rawEmail = cleanEnvValue(env.RESEND_SENDER_EMAIL);
+  const rawName = cleanEnvValue(env.RESEND_SENDER_NAME);
+  const senderName =
+    rawName && !isPlaceholderValue(rawName)
+      ? rawName.replace(/[\r\n]+/g, ' ').trim()
+      : DEFAULT_SENDER_NAME;
+
   if (!rawEmail || isPlaceholderValue(rawEmail)) {
     return {
-      name: senderName || BREVO_SENDER.name,
-      email: BREVO_SENDER.email,
+      name: senderName || DEFAULT_SENDER_NAME,
+      email: '',
+      from: '',
       source: 'default',
-      valid: true
+      valid: false
     };
   }
-  const cleanEmail = rawEmail.toLowerCase();
+
+  const parsed = parseSenderParts(rawEmail, senderName || DEFAULT_SENDER_NAME);
   return {
-    name: senderName || BREVO_SENDER.name,
-    email: cleanEmail,
-    source: 'env',
-    valid: looksLikeEmailAddress(cleanEmail)
+    ...parsed,
+    source: 'env'
   };
 }
 
 export function getEmailConfigurationStatus(env: NodeJS.ProcessEnv = process.env): EmailConfigurationStatus {
-  const brevoKey = cleanEnvValue(env.BREVO_API_KEY);
-  const sender = resolveBrevoSender(env);
+  const resendKey = cleanEnvValue(env.RESEND_API_KEY);
+  const sender = resolveResendSender(env);
+  const missingFields: string[] = [];
 
-  if (!brevoKey || isPlaceholderValue(brevoKey)) {
+  if (!resendKey || isPlaceholderValue(resendKey)) {
+    missingFields.push('RESEND_API_KEY');
+  }
+  if (!sender.email) {
+    missingFields.push('RESEND_SENDER_EMAIL');
+  }
+
+  if (!resendKey || isPlaceholderValue(resendKey)) {
     return {
       configured: false,
-      incomplete: false,
+      incomplete: Boolean(sender.email),
       provider: null,
       code: 'EMAIL_NOT_CONFIGURED',
-      missingFields: ['BREVO_API_KEY'],
+      missingFields,
       senderEmail: sender.email,
       senderName: sender.name,
       senderSource: sender.source,
       errorMessage:
-        'Clé API Brevo manquante : la variable d’environnement serveur BREVO_API_KEY n’est pas configurée.'
+        missingFields.length > 1
+          ? 'Configuration Resend manquante : les variables serveur RESEND_API_KEY et RESEND_SENDER_EMAIL ne sont pas configurées.'
+          : 'Clé API Resend manquante : la variable d’environnement serveur RESEND_API_KEY n’est pas configurée.'
     };
   }
 
-  if (brevoKey.startsWith('xsmtpsib-')) {
+  if (!resendKey.startsWith('re_')) {
     return {
       configured: false,
       incomplete: true,
       provider: null,
       code: 'EMAIL_INVALID_KEY_TYPE',
-      missingFields: ['BREVO_API_KEY'],
+      missingFields: ['RESEND_API_KEY'],
       senderEmail: sender.email,
       senderName: sender.name,
       senderSource: sender.source,
       errorMessage:
-        'BREVO_API_KEY contient une clé SMTP (xsmtpsib-...) au lieu d’une clé API REST Brevo v3 (xkeysib-...).'
+        'Format de RESEND_API_KEY invalide : une clé API Resend officielle doit commencer par "re_".'
     };
   }
 
-  if (!brevoKey.startsWith('xkeysib-')) {
+  if (!sender.email || !sender.valid) {
     return {
       configured: false,
       incomplete: true,
-      provider: null,
-      code: 'EMAIL_INVALID_KEY_TYPE',
-      missingFields: ['BREVO_API_KEY'],
-      senderEmail: sender.email,
-      senderName: sender.name,
-      senderSource: sender.source,
-      errorMessage:
-        'Format de BREVO_API_KEY invalide : une clé API REST Brevo v3 doit commencer par "xkeysib-".'
-    };
-  }
-
-  if (!sender.valid) {
-    return {
-      configured: false,
-      incomplete: true,
-      provider: 'brevo',
+      provider: 'resend',
       code: 'EMAIL_SENDER_INVALID',
-      missingFields: ['BREVO_SENDER_EMAIL'],
+      missingFields: ['RESEND_SENDER_EMAIL'],
       senderEmail: sender.email,
       senderName: sender.name,
       senderSource: sender.source,
-      errorMessage:
-        'Adresse expéditeur invalide : vérifiez la variable d’environnement serveur BREVO_SENDER_EMAIL.'
+      errorMessage: !sender.email
+        ? 'Adresse expéditeur manquante : configurez la variable d’environnement serveur RESEND_SENDER_EMAIL avec une adresse d’un domaine vérifié dans Resend.'
+        : 'Adresse expéditeur invalide : vérifiez la variable d’environnement serveur RESEND_SENDER_EMAIL.'
     };
   }
 
   return {
     configured: true,
     incomplete: false,
-    provider: 'brevo',
+    provider: 'resend',
     code: 'OK',
     missingFields: [],
     senderEmail: sender.email,
@@ -471,7 +498,7 @@ async function sendEmailMessage(params: {
   const diagContext = params.context || 'transactional-email';
   const status = getEmailConfigurationStatus();
   if (!status.configured) {
-    console.error(`[ELECTRO-MEN Email] Configuration Brevo invalide [${status.code}] : ${status.errorMessage}`);
+    console.error(`[ELECTRO-MEN Email][Resend] Configuration invalide [${status.code}] (${diagContext}) : ${status.errorMessage}`);
     recordEmailDeliveryDiagnostic({
       ok: false,
       context: diagContext,
@@ -496,34 +523,26 @@ async function sendEmailMessage(params: {
     throw new EmailDeliveryError(msg, { code: 'EMAIL_RECIPIENT_INVALID' });
   }
   const cleanSubjectHeader = sanitizeSingleLineEmailText(params.subject, 'Notification ELECTRO-MEN');
-  const cleanToName = sanitizeSingleLineEmailText(params.recipientName, '');
-  const brevoApiKey = cleanEnvValue(process.env.BREVO_API_KEY);
+  const sender = resolveResendSender();
+  const resendApiKey = cleanEnvValue(process.env.RESEND_API_KEY);
   const startedAt = Date.now();
 
   let response: Response;
   try {
-    response = await fetch(BREVO_API_URL, {
+    response = await fetch(RESEND_API_URL, {
       method: 'POST',
-      signal: AbortSignal.timeout(BREVO_API_TIMEOUT_MS),
+      signal: AbortSignal.timeout(RESEND_API_TIMEOUT_MS),
       headers: {
-        'api-key': brevoApiKey,
+        Authorization: `Bearer ${resendApiKey}`,
         'Content-Type': 'application/json',
         Accept: 'application/json'
       },
       body: JSON.stringify({
-        sender: {
-          name: status.senderName,
-          email: status.senderEmail
-        },
-        to: [
-          {
-            email: cleanRecipient,
-            ...(cleanToName ? { name: cleanToName } : {})
-          }
-        ],
+        from: sender.from,
+        to: [cleanRecipient],
         subject: cleanSubjectHeader,
-        htmlContent: params.html,
-        textContent: params.text
+        html: params.html,
+        text: params.text
       })
     });
   } catch (error) {
@@ -532,12 +551,12 @@ async function sendEmailMessage(params: {
       error instanceof Error &&
       (error.name === 'TimeoutError' || error.name === 'AbortError' || /timeout|aborted/i.test(error.message));
     const rawMsg = error instanceof Error ? error.message : String(error);
-    const safeMsg = sanitizeEmailErrorText(rawMsg, brevoApiKey) || 'Erreur réseau inconnue';
+    const safeMsg = sanitizeEmailErrorText(rawMsg, resendApiKey) || 'Erreur réseau inconnue';
     const errCode: EmailErrorCode = isTimeout ? 'EMAIL_TIMEOUT' : 'EMAIL_NETWORK_ERROR';
     const fullMsg = isTimeout
-      ? `Délai dépassé lors de la connexion à l’API Brevo (${BREVO_API_TIMEOUT_MS}ms).`
-      : `Impossible de joindre l’API Brevo : ${safeMsg}`;
-    console.error(`[ELECTRO-MEN Email] Erreur réseau API Brevo [${errCode}] (${durationMs}ms):`, safeMsg);
+      ? `Délai dépassé lors de la connexion à l’API Resend (${RESEND_API_TIMEOUT_MS}ms).`
+      : `Impossible de joindre l’API Resend : ${safeMsg}`;
+    console.error(`[ELECTRO-MEN Email][Resend] Erreur réseau (${diagContext}) [${errCode}] (${durationMs}ms):`, safeMsg);
     recordEmailDeliveryDiagnostic({
       ok: false,
       context: diagContext,
@@ -550,32 +569,37 @@ async function sendEmailMessage(params: {
   if (!response.ok) {
     const durationMs = Date.now() - startedAt;
     const rawDetails = await response.text().catch(() => '');
-    let parsedCode = '';
+    let parsedName = '';
     let parsedMessage = '';
     try {
-      const parsed = JSON.parse(rawDetails) as { code?: unknown; message?: unknown };
-      parsedCode = typeof parsed.code === 'string' ? parsed.code.trim() : '';
+      const parsed = JSON.parse(rawDetails) as { name?: unknown; code?: unknown; message?: unknown };
+      parsedName =
+        typeof parsed.name === 'string' && parsed.name.trim()
+          ? parsed.name.trim()
+          : typeof parsed.code === 'string'
+            ? parsed.code.trim()
+            : '';
       parsedMessage = typeof parsed.message === 'string' ? parsed.message.trim() : '';
     } catch {
       // Fallback to raw response text below
     }
 
-    const brevoExactMessage = parsedMessage
-      ? parsedCode
-        ? `${parsedMessage} (${parsedCode})`
+    const resendExactMessage = parsedMessage
+      ? parsedName
+        ? `${parsedMessage} (${parsedName})`
         : parsedMessage
       : rawDetails.trim() || response.statusText || 'Réponse d’erreur vide';
 
-    const safeExactMessage = sanitizeEmailErrorText(brevoExactMessage, brevoApiKey);
+    const safeExactMessage = sanitizeEmailErrorText(resendExactMessage, resendApiKey);
     const errCode: EmailErrorCode =
       response.status === 401 || response.status === 403
         ? 'EMAIL_PROVIDER_AUTH_FAILED'
         : 'EMAIL_PROVIDER_REJECTED';
-    const fullErrorMessage = `Erreur Brevo (${response.status}) : ${safeExactMessage}`;
+    const fullErrorMessage = `Erreur Resend (${response.status}) : ${safeExactMessage}`;
 
     console.error(
-      `[ELECTRO-MEN Email] Échec API Brevo [${errCode}] HTTP ${response.status} (${durationMs}ms):`,
-      sanitizeEmailErrorText(rawDetails || safeExactMessage, brevoApiKey)
+      `[ELECTRO-MEN Email][Resend] Échec API (${diagContext}) [${errCode}] HTTP ${response.status} (${durationMs}ms):`,
+      sanitizeEmailErrorText(rawDetails || safeExactMessage, resendApiKey)
     );
     recordEmailDeliveryDiagnostic({
       ok: false,
@@ -590,12 +614,16 @@ async function sendEmailMessage(params: {
   const rawSuccessBody = await response.text().catch(() => '');
   let messageId: string | undefined;
   try {
-    const parsedSuccess = rawSuccessBody ? (JSON.parse(rawSuccessBody) as { messageId?: unknown }) : null;
-    if (parsedSuccess && typeof parsedSuccess.messageId === 'string' && parsedSuccess.messageId.trim()) {
+    const parsedSuccess = rawSuccessBody
+      ? (JSON.parse(rawSuccessBody) as { id?: unknown; messageId?: unknown })
+      : null;
+    if (parsedSuccess && typeof parsedSuccess.id === 'string' && parsedSuccess.id.trim()) {
+      messageId = parsedSuccess.id.trim();
+    } else if (parsedSuccess && typeof parsedSuccess.messageId === 'string' && parsedSuccess.messageId.trim()) {
       messageId = parsedSuccess.messageId.trim();
     }
   } catch {
-    // Non-JSON 2xx response is still considered accepted by Brevo
+    // Non-JSON 2xx response is still considered accepted by Resend
   }
 
   const elapsedMs = Date.now() - startedAt;
@@ -605,11 +633,11 @@ async function sendEmailMessage(params: {
     statusCode: response.status,
     ...(messageId ? { messageId } : {}),
     message: messageId
-      ? `E-mail accepté par Brevo HTTP ${response.status} (messageId: ${messageId}, ${elapsedMs}ms).`
-      : `E-mail accepté par Brevo HTTP ${response.status} (${elapsedMs}ms).`
+      ? `E-mail accepté par Resend HTTP ${response.status} (id: ${messageId}, ${elapsedMs}ms).`
+      : `E-mail accepté par Resend HTTP ${response.status} (${elapsedMs}ms).`
   });
   console.info(
-    `[ELECTRO-MEN Email] Envoi accepté (${diagContext}) via Brevo HTTP ${response.status}${messageId ? ` messageId=${messageId}` : ''} en ${elapsedMs}ms`
+    `[ELECTRO-MEN Email][Resend] Envoi accepté (${diagContext}) HTTP ${response.status}${messageId ? ` id=${messageId}` : ''} en ${elapsedMs}ms`
   );
   return { ...(messageId ? { messageId } : {}), statusCode: response.status };
 }
@@ -1366,6 +1394,65 @@ export async function sendInvestorWalletAdjustmentEmail(params: {
   await sendEmailMessage({ to: params.to, recipientName: safeName, context: 'wallet-adjustment', ...content });
 }
 
+export async function sendAccountProfileUpdatedEmail(params: {
+  to: string;
+  recipientName?: string;
+  changedFields: string[];
+  updatedBy?: 'self' | 'admin';
+  oldEmail?: string;
+  newEmail?: string;
+  isPreviousEmailAlert?: boolean;
+  investorSpaceUrl?: string;
+}): Promise<{ messageId?: string; statusCode: number }> {
+  const safeName = sanitizeEmailText(params.recipientName, 'Utilisateur');
+  const fieldsLabel = params.changedFields.length > 0 ? params.changedFields.join(', ') : 'Informations du compte';
+  const timestamp = new Date().toLocaleString('fr-FR', { timeZone: 'Africa/Ouagadougou' });
+  const isOldAlert = Boolean(params.isPreviousEmailAlert);
+  const actorText = params.updatedBy === 'admin' ? 'l’administration ELECTRO-MEN' : 'vous-même depuis votre espace';
+
+  const content = buildClassicEmailContent(
+    isOldAlert
+      ? 'ELECTRO-MEN - Alerte : modification de votre adresse e-mail'
+      : 'ELECTRO-MEN - Confirmation de mise à jour de votre compte',
+    {
+      subtitle: isOldAlert ? 'Alerte de sécurité du compte' : 'Espace Membre • Mise à jour du profil',
+      greeting: `Bonjour ${safeName},`,
+      intro: isOldAlert
+        ? `L’adresse e-mail associée à votre compte ELECTRO-MEN a été modifiée par ${actorText}.`
+        : `Les informations de votre compte ELECTRO-MEN ont bien été mises à jour par ${actorText}.`,
+      summaryTitle: 'Récapitulatif de la modification',
+      summaryRows: [
+        { label: 'Champs modifiés', value: fieldsLabel },
+        ...(params.oldEmail && params.newEmail && params.oldEmail !== params.newEmail
+          ? [
+              { label: 'Ancienne adresse', value: params.oldEmail },
+              { label: 'Nouvelle adresse', value: params.newEmail }
+            ]
+          : [{ label: 'Compte concerné', value: params.to }]),
+        { label: 'Date et heure', value: timestamp }
+      ],
+      bodyParagraphs: [
+        'Si vous n’êtes pas à l’origine de cette modification, contactez immédiatement l’administration ELECTRO-MEN afin de sécuriser votre compte.'
+      ],
+      ...(params.investorSpaceUrl
+        ? {
+            ctaButton: {
+              label: 'Accéder à mon espace',
+              url: resolveInvestorCtaUrl(params.investorSpaceUrl, DEFAULT_INVESTOR_SPACE_URL)
+            }
+          }
+        : {}),
+      closingNote: 'Cordialement, La sécurité ELECTRO-MEN.'
+    }
+  );
+  return sendEmailMessage({
+    to: params.to,
+    recipientName: safeName,
+    context: isOldAlert ? 'account-email-changed-alert' : 'account-profile-updated',
+    ...content
+  });
+}
+
 export async function sendAdminDiagnosticTestEmail(params: {
   to: string;
   requestedBy: string;
@@ -1373,11 +1460,11 @@ export async function sendAdminDiagnosticTestEmail(params: {
   const status = getEmailConfigurationStatus();
   const safeName = sanitizeEmailText(params.requestedBy, 'Administrateur');
   const content = buildClassicEmailContent(
-    'ELECTRO-MEN - Test de réception e-mail Brevo',
+    'ELECTRO-MEN - Test de réception e-mail Resend',
     {
       subtitle: 'Diagnostic d’envoi e-mail • Administration',
       greeting: `Bonjour ${safeName},`,
-      intro: 'Cet e-mail de test confirme que l’API REST Brevo v3 accepte bien les envois depuis le serveur ELECTRO-MEN.',
+      intro: 'Cet e-mail de test confirme que l’API officielle Resend accepte bien les envois depuis le serveur ELECTRO-MEN.',
       summaryTitle: 'Détails techniques du test',
       summaryRows: [
         { label: 'Destinataire', value: params.to },
@@ -1385,7 +1472,7 @@ export async function sendAdminDiagnosticTestEmail(params: {
         { label: 'Date', value: new Date().toLocaleString('fr-FR', { timeZone: 'Africa/Ouagadougou' }) }
       ],
       bodyParagraphs: [
-        'Si vous recevez ce message dans votre boîte de réception (et non dans les spams), la configuration Brevo est opérationnelle.'
+        'Si vous recevez ce message dans votre boîte de réception (et non dans les spams), la configuration Resend est opérationnelle.'
       ],
       closingNote: 'ELECTRO-MEN — Test de diagnostic automatique.'
     }

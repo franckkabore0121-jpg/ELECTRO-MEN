@@ -34,11 +34,11 @@ services:
         sync: false
       - key: ADMIN_MASTER_PASSWORD
         sync: false
-      - key: BREVO_API_KEY
+      - key: RESEND_API_KEY
         sync: false
-      - key: BREVO_SENDER_EMAIL
+      - key: RESEND_SENDER_EMAIL
         sync: false
-      - key: BREVO_SENDER_NAME
+      - key: RESEND_SENDER_NAME
         sync: false
       - key: OTP_HMAC_SECRET
         sync: false

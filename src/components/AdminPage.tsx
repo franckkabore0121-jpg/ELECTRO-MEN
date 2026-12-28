@@ -706,11 +706,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [masterPasswordError, setMasterPasswordError] = useState<string | null>(null);
   const [isSavingMasterPassword, setIsSavingMasterPassword] = useState(false);
 
-  // Diagnostic serveur e-mail (Brevo HTTP v3 / OTP Mot de passe oublié)
+  // Diagnostic serveur e-mail (Resend API / OTP Mot de passe oublié)
   const [emailDiagnostic, setEmailDiagnostic] = useState<{
     configured: boolean;
     incomplete: boolean;
-    provider: 'brevo' | null;
+    provider: 'resend' | null;
     code: string;
     missingFields: string[];
     senderEmail: string;
@@ -743,7 +743,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         emailStatus?: {
           configured: boolean;
           incomplete: boolean;
-          provider: 'brevo' | null;
+          provider: 'resend' | null;
           code: string;
           missingFields: string[];
           senderEmail: string;
@@ -802,7 +802,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           ok: true,
           message:
             data?.message ||
-            `E-mail de test accepté par Brevo${data?.messageId ? ` (messageId : ${data.messageId})` : ''}.`
+            `E-mail de test accepté par Resend${data?.messageId ? ` (id : ${data.messageId})` : ''}.`
         });
       }
       void loadEmailDiagnostic();
@@ -8875,7 +8875,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <span>Diffusion Officielle : Annonces, Conditions Générales &amp; Clauses (E-mail + Espace)</span>
                 </h3>
                 <span className="text-[11px] font-semibold text-[#7A5403] bg-[#FBF7EC] border border-[#E5D29A] rounded-md px-2.5 py-0.5">
-                  Envoi automatique Brevo aux investisseurs inscrits
+                  Envoi automatique Resend aux investisseurs inscrits
                 </span>
               </div>
 
@@ -14001,7 +14001,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   >
                     <p className="font-bold">
                       {emailDiagnostic.configured
-                        ? 'Envoi e-mail actif via API Brevo v3'
+                        ? 'Envoi e-mail actif via API Resend'
                         : `Configuration e-mail requise (${emailDiagnostic.code})`}
                     </p>
                     {!emailDiagnostic.configured && emailDiagnostic.errorMessage && (
@@ -14019,14 +14019,16 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         Expéditeur actif
                       </span>
                       <span className="font-semibold text-slate-900 break-all">
-                        {emailDiagnostic.senderName} &lt;{emailDiagnostic.senderEmail}&gt;
+                        {emailDiagnostic.senderEmail
+                          ? `${emailDiagnostic.senderName} <${emailDiagnostic.senderEmail}>`
+                          : 'Non configuré'}
                       </span>
                       <span className="block text-[11px] text-slate-500">
-                        Source : {emailDiagnostic.senderSource === 'env' ? 'Variable serveur (BREVO_SENDER_EMAIL)' : 'Valeur par défaut (non recommandée)'}
+                        Source : {emailDiagnostic.senderSource === 'env' ? 'Variable serveur (RESEND_SENDER_EMAIL)' : 'Non définie'}
                       </span>
-                      {emailDiagnostic.senderSource === 'default' && (
+                      {emailDiagnostic.senderSource !== 'env' && (
                         <span className="block text-[11px] text-amber-800 mt-1">
-                          Définissez <code className="font-mono">BREVO_SENDER_EMAIL</code> avec un expéditeur validé dans Brevo pour éviter les rejets DMARC ou le dossier spam.
+                          Définissez <code className="font-mono">RESEND_SENDER_EMAIL</code> avec une adresse d’un domaine vérifié dans Resend.
                         </span>
                       )}
                     </div>

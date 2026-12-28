@@ -81,6 +81,7 @@ import {
   getEmailConfigurationStatus,
   getLastEmailDeliveryDiagnostic,
   registerBackgroundWork,
+  sendAccountProfileUpdatedEmail,
   sendAccountWelcomeEmail,
   sendAdminDiagnosticTestEmail,
   sendClientVerificationOtpEmail,
@@ -1893,7 +1894,7 @@ app.post('/api/auth/send-otp', otpRegisterRateLimiter, asyncRoute(async (req: Re
   if (!emailResult.sent) {
     const errorDetail =
       emailResult.warning ||
-      'L’envoi de l’e-mail de vérification via Brevo a échoué.';
+      'L’envoi de l’e-mail de vérification via Resend a échoué.';
     return res.status(502).json({
       success: false,
       emailSent: false,
@@ -1909,7 +1910,7 @@ app.post('/api/auth/send-otp', otpRegisterRateLimiter, asyncRoute(async (req: Re
     ...(emailResult.messageId ? { emailMessageId: emailResult.messageId } : {}),
     ...(emailResult.statusCode ? { emailStatusCode: emailResult.statusCode } : {}),
     message: emailResult.messageId
-      ? `Code de vérification accepté par Brevo et envoyé à ${cleanEmail} (réf. ${emailResult.messageId}).`
+      ? `Code de vérification accepté par Resend et envoyé à ${cleanEmail} (réf. ${emailResult.messageId}).`
       : `Code de vérification envoyé par e-mail à ${cleanEmail}.`,
     ...(allowPreviewOtp ? { devOtp: code } : {})
   });
@@ -2916,6 +2917,46 @@ app.patch('/api/investor/contact', sensitiveActionRateLimiter, asyncRoute(async 
       return res.status(404).json({ success: false, error: 'Compte investisseur introuvable.' });
     }
     broadcastDataChanged('investors');
+    const previousEmail = investor.email.trim().toLowerCase();
+    const nextEmail = updatedInvestor.email.trim().toLowerCase();
+    const changedFields: string[] = [];
+    if (previousEmail !== nextEmail) changedFields.push('Adresse e-mail');
+    if ((investor.firstName || '') !== (updatedInvestor.firstName || '') || (investor.lastName || '') !== (updatedInvestor.lastName || '')) {
+      changedFields.push('Nom / Prénom');
+    }
+    if ((investor.phone || '') !== (updatedInvestor.phone || '')) changedFields.push('Téléphone');
+    if ((investor.whatsapp || '') !== (updatedInvestor.whatsapp || '')) changedFields.push('WhatsApp');
+    if ((investor.city || '') !== (updatedInvestor.city || '')) changedFields.push('Ville');
+    if ((investor.country || '') !== (updatedInvestor.country || '')) changedFields.push('Pays');
+
+    if (changedFields.length > 0) {
+      const profileUrl = resolveInvestorSpaceUrl(req, 'profil');
+      dispatchTransactionalEmailInBackground('account-profile-updated', () =>
+        sendAccountProfileUpdatedEmail({
+          to: nextEmail,
+          recipientName: updatedInvestor.firstName || updatedInvestor.name,
+          changedFields,
+          updatedBy: 'self',
+          ...(previousEmail !== nextEmail ? { oldEmail: previousEmail, newEmail: nextEmail } : {}),
+          investorSpaceUrl: profileUrl
+        })
+      );
+      if (previousEmail && previousEmail !== nextEmail) {
+        dispatchTransactionalEmailInBackground('account-email-changed-alert', () =>
+          sendAccountProfileUpdatedEmail({
+            to: previousEmail,
+            recipientName: investor.firstName || investor.name,
+            changedFields: ['Adresse e-mail'],
+            updatedBy: 'self',
+            oldEmail: previousEmail,
+            newEmail: nextEmail,
+            isPreviousEmailAlert: true,
+            investorSpaceUrl: profileUrl
+          })
+        );
+      }
+    }
+
     return res.json({
       success: true,
       investor: publicInvestor(updatedInvestor),
@@ -8105,6 +8146,47 @@ app.patch('/api/admin/investors/:id', asyncRoute(async (req: Request, res: Respo
         })
       );
     }
+
+    const oldAdminInvEmail = investor.email.trim().toLowerCase();
+    const newAdminInvEmail = updatedInvestor.email.trim().toLowerCase();
+    const adminChangedFields: string[] = [];
+    if (oldAdminInvEmail !== newAdminInvEmail) adminChangedFields.push('Adresse e-mail');
+    if ((investor.firstName || '') !== (updatedInvestor.firstName || '') || (investor.lastName || '') !== (updatedInvestor.lastName || '')) {
+      adminChangedFields.push('Nom / Prénom');
+    }
+    if ((investor.phone || '') !== (updatedInvestor.phone || '')) adminChangedFields.push('Téléphone');
+    if (adminChangedFields.length > 0) {
+      const profileUrl = resolveInvestorSpaceUrl(req, 'profil');
+      if (newAdminInvEmail) {
+        dispatchTransactionalEmailInBackground('admin-investor-profile-updated', () =>
+          sendAccountProfileUpdatedEmail({
+            to: newAdminInvEmail,
+            recipientName: updatedInvestor.firstName || updatedInvestor.name,
+            changedFields: adminChangedFields,
+            updatedBy: 'admin',
+            ...(oldAdminInvEmail !== newAdminInvEmail
+              ? { oldEmail: oldAdminInvEmail, newEmail: newAdminInvEmail }
+              : {}),
+            investorSpaceUrl: profileUrl
+          })
+        );
+      }
+      if (oldAdminInvEmail && oldAdminInvEmail !== newAdminInvEmail) {
+        dispatchTransactionalEmailInBackground('admin-investor-email-changed-alert', () =>
+          sendAccountProfileUpdatedEmail({
+            to: oldAdminInvEmail,
+            recipientName: investor.firstName || investor.name,
+            changedFields: ['Adresse e-mail'],
+            updatedBy: 'admin',
+            oldEmail: oldAdminInvEmail,
+            newEmail: newAdminInvEmail,
+            isPreviousEmailAlert: true,
+            investorSpaceUrl: profileUrl
+          })
+        );
+      }
+    }
+
     return res.json({ success: true, investor: publicInvestor(updatedInvestor) });
   } catch (error) {
     const conflictMessage = investorConflictMessage(error);
@@ -8180,6 +8262,17 @@ app.put('/api/admin/investors/:id/password', sensitiveActionRateLimiter, asyncRo
     updatedInvestor.id
   );
   broadcastDataChanged('investors');
+  if (updatedInvestor.email) {
+    const profileUrl = resolveInvestorSpaceUrl(req, 'profil');
+    dispatchTransactionalEmailInBackground('admin-investor-password-changed', () =>
+      sendPasswordChangedNotificationEmail({
+        to: updatedInvestor.email,
+        recipientName: updatedInvestor.firstName || updatedInvestor.name,
+        methodLabel: 'Réinitialisation par l’administration ELECTRO-MEN',
+        investorSpaceUrl: profileUrl
+      })
+    );
+  }
   return res.json({
     success: true,
     message: 'Mot de passe mis à jour; l’investisseur pourra se connecter immédiatement avec ce mot de passe.',
@@ -9654,22 +9747,22 @@ app.post('/api/admin/email-test', sensitiveActionRateLimiter, asyncRoute(async (
     await addServerAuditLog(
       admin.name || admin.email,
       'email_diagnostic_test_ok',
-      `Test e-mail Brevo accepté HTTP ${result.statusCode} vers ${cleanTo}${result.messageId ? ` (messageId: ${result.messageId})` : ''}.`,
+      `Test e-mail Resend accepté HTTP ${result.statusCode} vers ${cleanTo}${result.messageId ? ` (id: ${result.messageId})` : ''}.`,
       'system',
       'email-test'
     );
     return res.json({
       success: true,
       accepted: true,
-      provider: 'brevo',
+      provider: 'resend',
       statusCode: result.statusCode,
       ...(result.messageId ? { messageId: result.messageId } : {}),
       senderEmail: result.senderEmail,
       senderName: result.senderName,
       to: cleanTo,
       message: result.messageId
-        ? `E-mail de test accepté par Brevo (HTTP ${result.statusCode}, messageId : ${result.messageId}) vers ${cleanTo}.`
-        : `E-mail de test accepté par Brevo (HTTP ${result.statusCode}) vers ${cleanTo}.`
+        ? `E-mail de test accepté par Resend (HTTP ${result.statusCode}, id : ${result.messageId}) vers ${cleanTo}.`
+        : `E-mail de test accepté par Resend (HTTP ${result.statusCode}) vers ${cleanTo}.`
     });
   } catch (error) {
     const isNotConfigured = error instanceof EmailDeliveryNotConfiguredError;
@@ -9678,12 +9771,12 @@ app.post('/api/admin/email-test', sensitiveActionRateLimiter, asyncRoute(async (
     const providerStatus = isDeliveryError ? error.statusCode : undefined;
     const errMessage = error instanceof Error ? error.message : String(error);
     console.error(
-      `[ELECTRO-MEN Email] /api/admin/email-test ÉCHEC [${code}] (HTTP ${providerStatus ?? 'N/A'}) : ${errMessage}`
+      `[ELECTRO-MEN Email][Resend] /api/admin/email-test ÉCHEC [${code}] (HTTP ${providerStatus ?? 'N/A'}) : ${errMessage}`
     );
     await addServerAuditLog(
       admin.name || admin.email,
       'email_diagnostic_test_failed',
-      `Échec test e-mail Brevo vers ${cleanTo} [${code}] : ${errMessage}`,
+      `Échec test e-mail Resend vers ${cleanTo} [${code}] : ${errMessage}`,
       'system',
       'email-test'
     );

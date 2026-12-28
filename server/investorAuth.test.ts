@@ -103,8 +103,7 @@ import {
 } from './applicationStore.ts';
 import { generateSecureOtpCode, hashOtpCode, verifyOtpCodeConstantTime } from './security.ts';
 import {
-  BREVO_API_URL,
-  BREVO_SENDER,
+  RESEND_API_URL,
   dispatchTransactionalEmailInBackground,
   ELECTROMEN_EMAIL_LOGO_URL,
   EmailDeliveryError,
@@ -114,6 +113,7 @@ import {
   getLastEmailDeliveryDiagnostic,
   isEmailDeliveryConfigured,
   resetLastEmailDeliveryDiagnostic,
+  sendAccountProfileUpdatedEmail,
   sendAccountWelcomeEmail,
   sendClientVerificationOtpEmail,
   sendEmailsInControlledBatches,
@@ -292,8 +292,8 @@ describe('investor 3-step OTP password reset flow', () => {
     }
   });
 
-  it('uses Brevo HTTP v3 API exclusively with exact sender and propagates exact Brevo errors', async () => {
-    const envKeys = ['BREVO_API_KEY'] as const;
+  it('uses Resend REST API exclusively with exact sender and propagates exact Resend errors', async () => {
+    const envKeys = ['RESEND_API_KEY', 'RESEND_SENDER_EMAIL', 'RESEND_SENDER_NAME'] as const;
     const savedEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
     const prevFetch = globalThis.fetch;
     const prevConsoleError = console.error;
@@ -306,27 +306,44 @@ describe('investor 3-step OTP password reset flow', () => {
 
       const missingStatus = getEmailConfigurationStatus({} as NodeJS.ProcessEnv);
       expect(missingStatus.configured).toBe(false);
-      expect(missingStatus.missingFields).toEqual(['BREVO_API_KEY']);
-      expect(missingStatus.errorMessage).toContain('BREVO_API_KEY');
+      expect(missingStatus.missingFields).toEqual(['RESEND_API_KEY', 'RESEND_SENDER_EMAIL']);
+      expect(missingStatus.errorMessage).toContain('RESEND_API_KEY');
+      expect(missingStatus.errorMessage).toContain('RESEND_SENDER_EMAIL');
 
-      const smtpKeyStatus = getEmailConfigurationStatus({
-        BREVO_API_KEY: 'xsmtpsib-wrong-key-type'
+      const missingSenderStatus = getEmailConfigurationStatus({
+        RESEND_API_KEY: 're_test_token'
       } as unknown as NodeJS.ProcessEnv);
-      expect(smtpKeyStatus.configured).toBe(false);
-      expect(smtpKeyStatus.incomplete).toBe(true);
-      expect(smtpKeyStatus.errorMessage).toContain('xkeysib-');
+      expect(missingSenderStatus.configured).toBe(false);
+      expect(missingSenderStatus.incomplete).toBe(true);
+      expect(missingSenderStatus.code).toBe('EMAIL_SENDER_INVALID');
+      expect(missingSenderStatus.missingFields).toEqual(['RESEND_SENDER_EMAIL']);
 
-      const validBrevoStatus = getEmailConfigurationStatus({
-        BREVO_API_KEY: '"xkeysib-test-token"'
+      const invalidKeyStatus = getEmailConfigurationStatus({
+        RESEND_API_KEY: 'xkeysib-wrong-provider',
+        RESEND_SENDER_EMAIL: 'no-reply@electromen.bf'
       } as unknown as NodeJS.ProcessEnv);
-      expect(validBrevoStatus).toMatchObject({
+      expect(invalidKeyStatus.configured).toBe(false);
+      expect(invalidKeyStatus.incomplete).toBe(true);
+      expect(invalidKeyStatus.code).toBe('EMAIL_INVALID_KEY_TYPE');
+      expect(invalidKeyStatus.errorMessage).toContain('re_');
+
+      const validResendStatus = getEmailConfigurationStatus({
+        RESEND_API_KEY: '"re_test_token"',
+        RESEND_SENDER_EMAIL: 'no-reply@electromen.bf'
+      } as unknown as NodeJS.ProcessEnv);
+      expect(validResendStatus).toMatchObject({
         configured: true,
         incomplete: false,
-        provider: 'brevo',
-        missingFields: []
+        provider: 'resend',
+        missingFields: [],
+        senderEmail: 'no-reply@electromen.bf',
+        senderName: 'ELECTRO-MEN',
+        senderSource: 'env'
       });
 
-      delete process.env.BREVO_API_KEY;
+      delete process.env.RESEND_API_KEY;
+      delete process.env.RESEND_SENDER_EMAIL;
+      delete process.env.RESEND_SENDER_NAME;
       expect(isEmailDeliveryConfigured()).toBe(false);
       await expect(
         sendInvestorPasswordResetOtpEmail({
@@ -345,9 +362,10 @@ describe('investor 3-step OTP password reset flow', () => {
         })
       );
       expect(missingKeyOutcome.sent).toBe(false);
-      expect(missingKeyOutcome.warning).toContain('BREVO_API_KEY');
+      expect(missingKeyOutcome.warning).toContain('RESEND_API_KEY');
 
-      process.env.BREVO_API_KEY = '"xkeysib-test-token"';
+      process.env.RESEND_API_KEY = '"re_test_token"';
+      process.env.RESEND_SENDER_EMAIL = 'no-reply@electromen.bf';
       expect(isEmailDeliveryConfigured()).toBe(true);
 
       const calls: Array<{ url: string; method?: string; headers: Record<string, string>; body: string }> = [];
@@ -358,7 +376,7 @@ describe('investor 3-step OTP password reset flow', () => {
           headers: (init?.headers || {}) as Record<string, string>,
           body: String(init?.body || '')
         });
-        return new Response(JSON.stringify({ messageId: '<brevo-123@relay>' }), { status: 201 });
+        return new Response(JSON.stringify({ id: 'resend-id-123' }), { status: 200 });
       }) as typeof fetch;
 
       await sendInvestorPasswordResetOtpEmail({
@@ -372,6 +390,13 @@ describe('investor 3-step OTP password reset flow', () => {
         recipientName: 'Aminata {{test}} <img src=x onerror=alert(1)>',
         accountKind: 'investor',
         phone: '+226 65 48 47 38'
+      });
+      await sendAccountProfileUpdatedEmail({
+        to: 'new.email@electromen.bf',
+        recipientName: 'Aminata',
+        changedFields: ['Adresse e-mail', 'Téléphone'],
+        updatedBy: 'self',
+        newEmail: 'new.email@electromen.bf'
       });
       await sendOrderConfirmationEmail({
         to: 'client@electromen.bf',
@@ -396,54 +421,57 @@ describe('investor 3-step OTP password reset flow', () => {
         adminNote: 'Disponible en boutique'
       });
 
-      expect(calls).toHaveLength(5);
+      expect(calls).toHaveLength(6);
       for (const call of calls) {
-        expect(call.url).toBe(BREVO_API_URL);
-        expect(call.url).toBe('https://api.brevo.com/v3/smtp/email');
+        expect(call.url).toBe(RESEND_API_URL);
+        expect(call.url).toBe('https://api.resend.com/emails');
         expect(call.method).toBe('POST');
         expect(call.headers).toMatchObject({
-          'api-key': 'xkeysib-test-token',
+          Authorization: 'Bearer re_test_token',
           'Content-Type': 'application/json',
           Accept: 'application/json'
         });
         const payload = JSON.parse(call.body) as {
-          sender: { name: string; email: string };
-          to: Array<{ email: string; name?: string }>;
+          from: string;
+          to: string[];
           subject: string;
-          htmlContent: string;
-          textContent: string;
+          html: string;
+          text: string;
         };
-        expect(payload.sender).toEqual(BREVO_SENDER);
-        expect(payload.sender).toEqual({
-          name: 'ELECTRO-MEN',
-          email: 'franckkabore0121@gmail.com'
-        });
-        expect(payload.htmlContent).toContain('ELECTRO-MEN');
-        expect(payload.htmlContent).toContain(`src="${ELECTROMEN_EMAIL_LOGO_URL}"`);
-        expect(payload.htmlContent).toContain('#d4af37');
-        expect(payload.htmlContent).toContain('background-color:#ffffff;color:#111111');
-        expect(payload.htmlContent).not.toMatch(/#(?:1e293b|0f172a|334155|475569|64748b|cbd5e1|e2e8f0|f8fafc)/i);
-        expect(payload.htmlContent).not.toContain('<script>');
-        expect(payload.htmlContent).not.toContain('<img src=x');
-        expect(payload.htmlContent).not.toMatch(/\{\{[^}]*\}\}/);
-        expect(payload.textContent).not.toMatch(/\{\{[^}]*\}\}/);
+        expect(payload.from).toBe('ELECTRO-MEN <no-reply@electromen.bf>');
+        expect(Array.isArray(payload.to)).toBe(true);
+        expect(payload.to).toHaveLength(1);
+        expect(payload.html).toContain('ELECTRO-MEN');
+        expect(payload.html).toContain(`src="${ELECTROMEN_EMAIL_LOGO_URL}"`);
+        expect(payload.html).toContain('#d4af37');
+        expect(payload.html).toContain('background-color:#ffffff;color:#111111');
+        expect(payload.html).not.toMatch(/#(?:1e293b|0f172a|334155|475569|64748b|cbd5e1|e2e8f0|f8fafc)/i);
+        expect(payload.html).not.toContain('<script>');
+        expect(payload.html).not.toContain('<img src=x');
+        expect(payload.html).not.toMatch(/\{\{[^}]*\}\}/);
+        expect(payload.text).not.toMatch(/\{\{[^}]*\}\}/);
       }
 
-      const otpPayload = JSON.parse(calls[0].body) as { htmlContent: string; textContent: string };
-      expect(otpPayload.htmlContent).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
-      expect(otpPayload.htmlContent).toContain('739104');
-      expect(otpPayload.htmlContent).toContain('border:2px solid #d4af37');
-      expect(otpPayload.textContent).toContain('739104');
+      const otpPayload = JSON.parse(calls[0].body) as { html: string; text: string };
+      expect(otpPayload.html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+      expect(otpPayload.html).toContain('739104');
+      expect(otpPayload.html).toContain('border:2px solid #d4af37');
+      expect(otpPayload.text).toContain('739104');
 
-      const investorWelcomePayload = JSON.parse(calls[1].body) as { htmlContent: string; textContent: string };
-      expect(investorWelcomePayload.htmlContent).toContain('color:#000000;font-weight:700');
-      expect(investorWelcomePayload.htmlContent).toContain('color:#111111');
-      expect(investorWelcomePayload.htmlContent).toContain('&lt;img src=x onerror=alert(1)&gt;');
+      const investorWelcomePayload = JSON.parse(calls[1].body) as { html: string; text: string };
+      expect(investorWelcomePayload.html).toContain('color:#000000;font-weight:700');
+      expect(investorWelcomePayload.html).toContain('color:#111111');
+      expect(investorWelcomePayload.html).toContain('&lt;img src=x onerror=alert(1)&gt;');
 
-      // Exact Brevo HTTP 401 error message returned and logged without exposing API key
+      const profileUpdatedPayload = JSON.parse(calls[2].body) as { subject: string; html: string };
+      expect(profileUpdatedPayload.subject).toContain('Confirmation de mise à jour de votre compte');
+      expect(profileUpdatedPayload.html).toContain('Adresse e-mail');
+      expect(profileUpdatedPayload.html).toContain('new.email@electromen.bf');
+
+      // Exact Resend HTTP 401 error message returned and logged without exposing API key
       loggedErrors.length = 0;
       globalThis.fetch = (async () => {
-        return new Response(JSON.stringify({ code: 'unauthorized', message: 'Key not found xkeysib-test-token' }), {
+        return new Response(JSON.stringify({ name: 'invalid_api_key', message: 'API key is invalid re_test_token' }), {
           status: 401
         });
       }) as typeof fetch;
@@ -455,17 +483,17 @@ describe('investor 3-step OTP password reset flow', () => {
           code: '739104',
           expiresMinutes: 10
         })
-      ).rejects.toThrow(/Erreur Brevo \(401\) : Key not found \[REDACTED\] \(unauthorized\)/);
-      expect(loggedErrors.some((entry) => entry.includes('Key not found') && !entry.includes('xkeysib-test-token'))).toBe(true);
+      ).rejects.toThrow(/Erreur Resend \(401\) : API key is invalid \[REDACTED\] \(invalid_api_key\)/);
+      expect(loggedErrors.some((entry) => entry.includes('API key is invalid') && !entry.includes('re_test_token'))).toBe(true);
 
-      // Exact Brevo HTTP 400 error returned via trySendTransactionalEmail warning
+      // Exact Resend HTTP 400 error returned via trySendTransactionalEmail warning
       globalThis.fetch = (async () => {
-        return new Response(JSON.stringify({ code: 'invalid_parameter', message: 'sender email is invalid' }), {
+        return new Response(JSON.stringify({ name: 'validation_error', message: 'from field is invalid' }), {
           status: 400
         });
       }) as typeof fetch;
 
-      const failedOutcome = await trySendTransactionalEmail('test-brevo-400', () =>
+      const failedOutcome = await trySendTransactionalEmail('test-resend-400', () =>
         sendClientVerificationOtpEmail({
           to: 'client@electromen.bf',
           recipientName: 'Koffi',
@@ -473,14 +501,14 @@ describe('investor 3-step OTP password reset flow', () => {
         })
       );
       expect(failedOutcome.sent).toBe(false);
-      expect(failedOutcome.warning).toContain('Erreur Brevo (400) : sender email is invalid (invalid_parameter)');
+      expect(failedOutcome.warning).toContain('Erreur Resend (400) : from field is invalid (validation_error)');
 
-      // Background dispatch returns synchronously and executes Brevo call cleanly
+      // Background dispatch returns synchronously and executes Resend call cleanly
       let delayedCompleted = false;
       globalThis.fetch = (async () => {
         await new Promise((resolve) => setTimeout(resolve, 25));
         delayedCompleted = true;
-        return new Response(JSON.stringify({ messageId: 'bg-ok' }), { status: 201 });
+        return new Response(JSON.stringify({ id: 'bg-ok' }), { status: 200 });
       }) as typeof fetch;
 
       const dispatched = dispatchTransactionalEmailInBackground('test-bg', () =>
@@ -565,10 +593,12 @@ describe('investment contract clauses and PDF export', () => {
 describe('HTTP password-reset OTP continuous session flow', () => {
   it('consumes OTP once, opens an authenticated session on confirm, revokes prior sessions, and blocks OTP/token replay', async () => {
     const prevDbUrl = process.env.DATABASE_URL;
-    const prevBrevo = process.env.BREVO_API_KEY;
+    const prevResendKey = process.env.RESEND_API_KEY;
+    const prevResendSender = process.env.RESEND_SENDER_EMAIL;
     const prevFetch = globalThis.fetch;
     delete process.env.DATABASE_URL;
-    process.env.BREVO_API_KEY = 'xkeysib-test-token';
+    process.env.RESEND_API_KEY = 're_test_token';
+    process.env.RESEND_SENDER_EMAIL = 'no-reply@electromen.bf';
 
     await ensureServerInitialized();
     await initializeUserStore({
@@ -591,11 +621,11 @@ describe('HTTP password-reset OTP continuous session flow', () => {
     let capturedOtpCode = '';
     const originalFetch = prevFetch;
     globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
-      if (String(url) === 'https://api.brevo.com/v3/smtp/email') {
-        const body = JSON.parse(String(init?.body || '{}')) as { textContent?: string };
-        const match = body.textContent?.match(/\b(\d{6})\b/);
+      if (String(url) === RESEND_API_URL) {
+        const body = JSON.parse(String(init?.body || '{}')) as { text?: string };
+        const match = body.text?.match(/\b(\d{6})\b/);
         capturedOtpCode = match?.[1] || '';
-        return new Response(JSON.stringify({ messageId: '<otp-msg-1>' }), { status: 201 });
+        return new Response(JSON.stringify({ id: 'otp-msg-1' }), { status: 200 });
       }
       return originalFetch(url, init);
     }) as typeof fetch;
@@ -713,8 +743,10 @@ describe('HTTP password-reset OTP continuous session flow', () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       globalThis.fetch = prevFetch;
-      if (prevBrevo !== undefined) process.env.BREVO_API_KEY = prevBrevo;
-      else delete process.env.BREVO_API_KEY;
+      if (prevResendKey !== undefined) process.env.RESEND_API_KEY = prevResendKey;
+      else delete process.env.RESEND_API_KEY;
+      if (prevResendSender !== undefined) process.env.RESEND_SENDER_EMAIL = prevResendSender;
+      else delete process.env.RESEND_SENDER_EMAIL;
       if (prevDbUrl !== undefined) process.env.DATABASE_URL = prevDbUrl;
     }
   });
@@ -722,14 +754,16 @@ describe('HTTP password-reset OTP continuous session flow', () => {
 
 describe('investor notification templates and controlled batch delivery', () => {
   it('renders mobile-responsive gold/black/white investor templates with official logo, zero blue, CTA button, and XSS escaping', async () => {
-    const prevBrevo = process.env.BREVO_API_KEY;
+    const prevResendKey = process.env.RESEND_API_KEY;
+    const prevResendSender = process.env.RESEND_SENDER_EMAIL;
     const prevFetch = globalThis.fetch;
-    process.env.BREVO_API_KEY = 'xkeysib-test-templates';
+    process.env.RESEND_API_KEY = 're_test_templates';
+    process.env.RESEND_SENDER_EMAIL = 'no-reply@electromen.bf';
 
-    const sentPayloads: Array<{ to: Array<{ email: string }>; subject: string; htmlContent: string; textContent: string }> = [];
+    const sentPayloads: Array<{ to: string[]; subject: string; html: string; text: string }> = [];
     globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
       sentPayloads.push(JSON.parse(String(init?.body || '{}')));
-      return new Response(JSON.stringify({ messageId: '<notif-test>' }), { status: 201 });
+      return new Response(JSON.stringify({ id: 'notif-test' }), { status: 200 });
     }) as typeof fetch;
 
     try {
@@ -797,57 +831,61 @@ describe('investor notification templates and controlled batch delivery', () => 
       expect(sentPayloads).toHaveLength(6);
 
       for (const payload of sentPayloads) {
-        expect(payload.htmlContent).toContain(ELECTROMEN_EMAIL_LOGO_URL);
-        expect(payload.htmlContent).not.toContain('font-size:20px;font-weight:800">E</div>');
-        expect(payload.htmlContent).toContain('background-color:#ffffff;color:#111111;');
-        expect(payload.htmlContent).toContain('<meta name="color-scheme" content="light only">');
-        expect(payload.htmlContent).toContain('<meta name="supported-color-schemes" content="light only">');
-        expect(payload.htmlContent).toContain('color-scheme:light only;supported-color-schemes:light only;');
-        expect(payload.htmlContent).toContain('#d4af37');
-        expect(payload.htmlContent).toContain('@media only screen and (max-width:600px)');
-        expect(payload.htmlContent).toContain('.em-cta-btn');
-        expect(payload.htmlContent).toContain('Accéder à mon espace investisseur');
+        expect(payload.html).toContain(ELECTROMEN_EMAIL_LOGO_URL);
+        expect(payload.html).not.toContain('font-size:20px;font-weight:800">E</div>');
+        expect(payload.html).toContain('background-color:#ffffff;color:#111111;');
+        expect(payload.html).toContain('<meta name="color-scheme" content="light only">');
+        expect(payload.html).toContain('<meta name="supported-color-schemes" content="light only">');
+        expect(payload.html).toContain('color-scheme:light only;supported-color-schemes:light only;');
+        expect(payload.html).toContain('#d4af37');
+        expect(payload.html).toContain('@media only screen and (max-width:600px)');
+        expect(payload.html).toContain('.em-cta-btn');
+        expect(payload.html).toContain('Accéder à mon espace investisseur');
         // Entire email must remain black on pure white (never dark #111111 / #000000 backgrounds)
-        expect(payload.htmlContent).not.toMatch(/background-color:#(?:111111|000000|0f172a|1e293b)/i);
+        expect(payload.html).not.toMatch(/background-color:#(?:111111|000000|0f172a|1e293b)/i);
         // No blue colors anywhere in template
-        expect(payload.htmlContent).not.toMatch(/#(?:0000ff|1d4ed8|2563eb|3b82f6|0284c7|0ea5e9|1e40af|1e3a8a)\b/i);
+        expect(payload.html).not.toMatch(/#(?:0000ff|1d4ed8|2563eb|3b82f6|0284c7|0ea5e9|1e40af|1e3a8a)\b/i);
         // XSS escaped cleanly
-        expect(payload.htmlContent).not.toContain('<script>');
-        expect(payload.htmlContent).not.toContain('<img src=x');
+        expect(payload.html).not.toContain('<script>');
+        expect(payload.html).not.toContain('<img src=x');
       }
 
-      expect(sentPayloads[0].htmlContent).toContain('+75');
-      expect(sentPayloads[0].htmlContent).toContain('225');
-      expect(sentPayloads[0].htmlContent).toContain('150');
-      expect(sentPayloads[0].htmlContent).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
-      expect(sentPayloads[2].htmlContent).toContain('&lt;img src=x onerror=alert(2)&gt;');
-      expect(sentPayloads[4].htmlContent).toContain('En cours de traitement');
-      expect(sentPayloads[5].htmlContent).toContain('Situation du compte');
-      expect(sentPayloads[5].htmlContent).toContain('bgcolor="#ffffff"');
-      expect(sentPayloads[5].htmlContent).toContain('color:#000000;font-weight:700');
+      expect(sentPayloads[0].html).toContain('+75');
+      expect(sentPayloads[0].html).toContain('225');
+      expect(sentPayloads[0].html).toContain('150');
+      expect(sentPayloads[0].html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+      expect(sentPayloads[2].html).toContain('&lt;img src=x onerror=alert(2)&gt;');
+      expect(sentPayloads[4].html).toContain('En cours de traitement');
+      expect(sentPayloads[5].html).toContain('Situation du compte');
+      expect(sentPayloads[5].html).toContain('bgcolor="#ffffff"');
+      expect(sentPayloads[5].html).toContain('color:#000000;font-weight:700');
     } finally {
       globalThis.fetch = prevFetch;
-      if (prevBrevo !== undefined) process.env.BREVO_API_KEY = prevBrevo;
-      else delete process.env.BREVO_API_KEY;
+      if (prevResendKey !== undefined) process.env.RESEND_API_KEY = prevResendKey;
+      else delete process.env.RESEND_API_KEY;
+      if (prevResendSender !== undefined) process.env.RESEND_SENDER_EMAIL = prevResendSender;
+      else delete process.env.RESEND_SENDER_EMAIL;
     }
   });
 
   it('sends controlled batches and isolates partial recipient errors cleanly', async () => {
-    const prevBrevo = process.env.BREVO_API_KEY;
+    const prevResendKey = process.env.RESEND_API_KEY;
+    const prevResendSender = process.env.RESEND_SENDER_EMAIL;
     const prevFetch = globalThis.fetch;
     const prevConsoleError = console.error;
-    process.env.BREVO_API_KEY = 'xkeysib-test-batch';
+    process.env.RESEND_API_KEY = 're_test_batch';
+    process.env.RESEND_SENDER_EMAIL = 'no-reply@electromen.bf';
     console.error = () => {};
 
     const deliveredTo: string[] = [];
     globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
-      const body = JSON.parse(String(init?.body || '{}')) as { to: Array<{ email: string }> };
-      const email = body.to[0]?.email || '';
+      const body = JSON.parse(String(init?.body || '{}')) as { to: string[] };
+      const email = body.to[0] || '';
       if (email === 'bad.recipient@electromen.bf') {
-        return new Response(JSON.stringify({ code: 'invalid_parameter', message: 'rejected address' }), { status: 400 });
+        return new Response(JSON.stringify({ name: 'validation_error', message: 'rejected address' }), { status: 400 });
       }
       deliveredTo.push(email);
-      return new Response(JSON.stringify({ messageId: `<ok-${email}>` }), { status: 201 });
+      return new Response(JSON.stringify({ id: `ok-${email}` }), { status: 200 });
     }) as typeof fetch;
 
     try {
@@ -881,19 +919,23 @@ describe('investor notification templates and controlled batch delivery', () => 
     } finally {
       console.error = prevConsoleError;
       globalThis.fetch = prevFetch;
-      if (prevBrevo !== undefined) process.env.BREVO_API_KEY = prevBrevo;
-      else delete process.env.BREVO_API_KEY;
+      if (prevResendKey !== undefined) process.env.RESEND_API_KEY = prevResendKey;
+      else delete process.env.RESEND_API_KEY;
+      if (prevResendSender !== undefined) process.env.RESEND_SENDER_EMAIL = prevResendSender;
+      else delete process.env.RESEND_SENDER_EMAIL;
     }
   });
 });
 
-describe('HTTP admin action triggers for automatic investor Brevo emails', () => {
-  it('enforces admin auth and sends Brevo notifications on profit sharing, offer lifecycle, fund confirmation, and official announcements', async () => {
+describe('HTTP admin action triggers for automatic investor Resend emails', () => {
+  it('enforces admin auth and sends Resend notifications on profit sharing, offer lifecycle, fund confirmation, and official announcements', async () => {
     const prevDbUrl = process.env.DATABASE_URL;
-    const prevBrevo = process.env.BREVO_API_KEY;
+    const prevResendKey = process.env.RESEND_API_KEY;
+    const prevResendSender = process.env.RESEND_SENDER_EMAIL;
     const prevFetch = globalThis.fetch;
     delete process.env.DATABASE_URL;
-    process.env.BREVO_API_KEY = 'xkeysib-test-admin-triggers';
+    process.env.RESEND_API_KEY = 're_test_admin_triggers';
+    process.env.RESEND_SENDER_EMAIL = 'ELECTRO-MEN <no-reply@electromen.bf>';
 
     await ensureServerInitialized();
     await initializeUserStore({
@@ -1034,23 +1076,23 @@ describe('HTTP admin action triggers for automatic investor Brevo emails', () =>
     await writeApplicationData('wallet-transactions', []);
     await writeApplicationData('investor-messages', []);
 
-    const sentEmails: Array<{ to: string; subject: string; htmlContent: string }> = [];
+    const sentEmails: Array<{ to: string; subject: string; html: string }> = [];
     const originalFetch = prevFetch;
     globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
-      if (String(url) === BREVO_API_URL) {
+      if (String(url) === RESEND_API_URL) {
         const body = JSON.parse(String(init?.body || '{}')) as {
-          sender?: { name: string; email: string };
-          to: Array<{ email: string }>;
+          from?: string;
+          to: string[];
           subject: string;
-          htmlContent: string;
+          html: string;
         };
-        expect(body.sender).toEqual(BREVO_SENDER);
+        expect(body.from).toBe('ELECTRO-MEN <no-reply@electromen.bf>');
         sentEmails.push({
-          to: body.to[0]?.email || '',
+          to: body.to[0] || '',
           subject: body.subject,
-          htmlContent: body.htmlContent
+          html: body.html
         });
-        return new Response(JSON.stringify({ messageId: `<msg-${sentEmails.length}>` }), { status: 201 });
+        return new Response(JSON.stringify({ id: `msg-${sentEmails.length}` }), { status: 200 });
       }
       return originalFetch(url, init);
     }) as typeof fetch;
@@ -1098,8 +1140,8 @@ describe('HTTP admin action triggers for automatic investor Brevo emails', () =>
       expect(sentEmails).toHaveLength(1);
       expect(sentEmails[0].to).toBe('active.investor@electromen.bf');
       expect(sentEmails[0].subject).toContain('Bénéfices crédités');
-      expect(sentEmails[0].htmlContent).toContain('140');
-      expect(sentEmails[0].htmlContent).toContain('60');
+      expect(sentEmails[0].html).toContain('140');
+      expect(sentEmails[0].html).toContain('60');
 
       // 2. Fund request processing + confirmation sends targeted emails
       sentEmails.length = 0;
@@ -1131,7 +1173,7 @@ describe('HTTP admin action triggers for automatic investor Brevo emails', () =>
       await flushPendingEmailNotifications();
       expect(sentEmails).toHaveLength(1);
       expect(sentEmails[0].subject).toContain('Confirmé');
-      expect(sentEmails[0].htmlContent).toContain('115');
+      expect(sentEmails[0].html).toContain('115');
 
       // 3. Closing an operation notifies ONLY active approved investors (not pending or blocked)
       sentEmails.length = 0;
@@ -1179,33 +1221,35 @@ describe('HTTP admin action triggers for automatic investor Brevo emails', () =>
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       globalThis.fetch = prevFetch;
-      if (prevBrevo !== undefined) process.env.BREVO_API_KEY = prevBrevo;
-      else delete process.env.BREVO_API_KEY;
+      if (prevResendKey !== undefined) process.env.RESEND_API_KEY = prevResendKey;
+      else delete process.env.RESEND_API_KEY;
+      if (prevResendSender !== undefined) process.env.RESEND_SENDER_EMAIL = prevResendSender;
+      else delete process.env.RESEND_SENDER_EMAIL;
       if (prevDbUrl !== undefined) process.env.DATABASE_URL = prevDbUrl;
     }
   });
 
   it('keeps visitor reset errors safe while exposing structured diagnostics to Admin only', async () => {
-    const prevBrevo = process.env.BREVO_API_KEY;
-    const prevSenderEmail = process.env.BREVO_SENDER_EMAIL;
+    const prevResendKey = process.env.RESEND_API_KEY;
+    const prevSenderEmail = process.env.RESEND_SENDER_EMAIL;
     const prevDbUrl = process.env.DATABASE_URL;
     const prevFetch = globalThis.fetch;
     delete process.env.DATABASE_URL;
-    delete process.env.BREVO_API_KEY;
-    delete process.env.BREVO_SENDER_EMAIL;
+    delete process.env.RESEND_API_KEY;
+    delete process.env.RESEND_SENDER_EMAIL;
     resetLastEmailDeliveryDiagnostic();
 
     const invalidSenderStatus = getEmailConfigurationStatus({
-      BREVO_API_KEY: 'xkeysib-test-token',
-      BREVO_SENDER_EMAIL: 'not-an-email'
+      RESEND_API_KEY: 're_test_token',
+      RESEND_SENDER_EMAIL: 'not-an-email'
     } as unknown as NodeJS.ProcessEnv);
     expect(invalidSenderStatus.configured).toBe(false);
     expect(invalidSenderStatus.code).toBe('EMAIL_SENDER_INVALID');
-    expect(invalidSenderStatus.missingFields).toEqual(['BREVO_SENDER_EMAIL']);
+    expect(invalidSenderStatus.missingFields).toEqual(['RESEND_SENDER_EMAIL']);
 
     const validSenderStatus = getEmailConfigurationStatus({
-      BREVO_API_KEY: 'xkeysib-test-token',
-      BREVO_SENDER_EMAIL: 'no-reply@electromen.bf'
+      RESEND_API_KEY: 're_test_token',
+      RESEND_SENDER_EMAIL: 'no-reply@electromen.bf'
     } as unknown as NodeJS.ProcessEnv);
     expect(validSenderStatus.configured).toBe(true);
     expect(validSenderStatus.senderEmail).toBe('no-reply@electromen.bf');
@@ -1238,7 +1282,7 @@ describe('HTTP admin action triggers for automatic investor Brevo emails', () =>
     const baseUrl = `http://127.0.0.1:${port}`;
 
     try {
-      // 1) Missing BREVO_API_KEY returns safe 503 to visitor (does not leak env var name)
+      // 1) Missing RESEND_API_KEY / RESEND_SENDER_EMAIL returns safe 503 to visitor (does not leak env var names)
       const unconfiguredRes = await prevFetch(`${baseUrl}/api/investor/password-reset/request`, {
         method: 'POST',
         headers: {
@@ -1251,8 +1295,9 @@ describe('HTTP admin action triggers for automatic investor Brevo emails', () =>
       expect(unconfiguredRes.status).toBe(503);
       const unconfiguredBody = (await unconfiguredRes.json()) as { code?: string; error?: string };
       expect(unconfiguredBody.code).toBe('EMAIL_SERVICE_UNAVAILABLE');
-      expect(unconfiguredBody.error || '').not.toContain('BREVO_API_KEY');
-      expect(unconfiguredBody.error || '').not.toContain('xkeysib');
+      expect(unconfiguredBody.error || '').not.toContain('RESEND_API_KEY');
+      expect(unconfiguredBody.error || '').not.toContain('RESEND_SENDER_EMAIL');
+      expect(unconfiguredBody.error || '').not.toContain('re_');
 
       // 2) Unauthenticated /api/admin/email-status is rejected with 401
       const unauthAdminRes = await prevFetch(`${baseUrl}/api/admin/email-status`, {
@@ -1276,12 +1321,13 @@ describe('HTTP admin action triggers for automatic investor Brevo emails', () =>
       expect(authAdminBody.success).toBe(true);
       expect(authAdminBody.emailStatus.configured).toBe(false);
       expect(authAdminBody.emailStatus.code).toBe('EMAIL_NOT_CONFIGURED');
-      expect(authAdminBody.emailStatus.missingFields).toEqual(['BREVO_API_KEY']);
+      expect(authAdminBody.emailStatus.missingFields).toEqual(['RESEND_API_KEY', 'RESEND_SENDER_EMAIL']);
 
-      // 4) Brevo 401 auth failure records diagnostic and returns safe 502 to visitor
-      process.env.BREVO_API_KEY = 'xkeysib-bad-key';
+      // 4) Resend 401 auth failure records diagnostic and returns safe 502 to visitor
+      process.env.RESEND_API_KEY = 're_bad_key_secret';
+      process.env.RESEND_SENDER_EMAIL = 'no-reply@electromen.bf';
       globalThis.fetch = (async () =>
-        new Response(JSON.stringify({ code: 'unauthorized', message: 'Invalid api key xkeysib-bad-key' }), {
+        new Response(JSON.stringify({ name: 'invalid_api_key', message: 'Invalid api key re_bad_key_secret' }), {
           status: 401
         })) as typeof fetch;
 
@@ -1297,29 +1343,30 @@ describe('HTTP admin action triggers for automatic investor Brevo emails', () =>
       expect(failedSendRes.status).toBe(502);
       const failedSendBody = (await failedSendRes.json()) as { code?: string; error?: string };
       expect(failedSendBody.code).toBe('EMAIL_DELIVERY_FAILED');
-      expect(failedSendBody.error || '').not.toContain('xkeysib-bad-key');
-      expect(failedSendBody.error || '').not.toContain('unauthorized');
+      expect(failedSendBody.error || '').not.toContain('re_bad_key_secret');
+      expect(failedSendBody.error || '').not.toContain('invalid_api_key');
 
       const lastDiag = getLastEmailDeliveryDiagnostic();
       expect(lastDiag?.ok).toBe(false);
       expect(lastDiag?.code).toBe('EMAIL_PROVIDER_AUTH_FAILED');
       expect(lastDiag?.statusCode).toBe(401);
-      expect(lastDiag?.message).not.toContain('xkeysib-bad-key');
+      expect(lastDiag?.message).not.toContain('re_bad_key_secret');
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       globalThis.fetch = prevFetch;
       resetLastEmailDeliveryDiagnostic();
-      if (prevBrevo !== undefined) process.env.BREVO_API_KEY = prevBrevo;
-      else delete process.env.BREVO_API_KEY;
-      if (prevSenderEmail !== undefined) process.env.BREVO_SENDER_EMAIL = prevSenderEmail;
-      else delete process.env.BREVO_SENDER_EMAIL;
+      if (prevResendKey !== undefined) process.env.RESEND_API_KEY = prevResendKey;
+      else delete process.env.RESEND_API_KEY;
+      if (prevSenderEmail !== undefined) process.env.RESEND_SENDER_EMAIL = prevSenderEmail;
+      else delete process.env.RESEND_SENDER_EMAIL;
       if (prevDbUrl !== undefined) process.env.DATABASE_URL = prevDbUrl;
       else delete process.env.DATABASE_URL;
     }
   });
 
-  it('rejects non-xkeysib keys, records Brevo messageId, and exposes POST /api/admin/email-test safely', async () => {
-    const prevBrevo = process.env.BREVO_API_KEY;
+  it('rejects non-re_ keys, records Resend id, and exposes POST /api/admin/email-test safely', async () => {
+    const prevResendKey = process.env.RESEND_API_KEY;
+    const prevResendSender = process.env.RESEND_SENDER_EMAIL;
     const prevDbUrl = process.env.DATABASE_URL;
     const prevFetch = globalThis.fetch;
 
@@ -1327,11 +1374,12 @@ describe('HTTP admin action triggers for automatic investor Brevo emails', () =>
     resetLastEmailDeliveryDiagnostic();
 
     const malformedStatus = getEmailConfigurationStatus({
-      BREVO_API_KEY: 'not-a-valid-brevo-key'
+      RESEND_API_KEY: 'not-a-valid-resend-key',
+      RESEND_SENDER_EMAIL: 'no-reply@electromen.bf'
     });
     expect(malformedStatus.configured).toBe(false);
     expect(malformedStatus.code).toBe('EMAIL_INVALID_KEY_TYPE');
-    expect(malformedStatus.errorMessage).toContain('xkeysib-');
+    expect(malformedStatus.errorMessage).toContain('re_');
 
     const { default: app, ensureServerInitialized } = await import('../server.ts');
     await ensureServerInitialized();
@@ -1369,8 +1417,9 @@ describe('HTTP admin action triggers for automatic investor Brevo emails', () =>
       });
       expect(unauthRes.status).toBe(401);
 
-      // 2) Missing BREVO_API_KEY -> 503
-      delete process.env.BREVO_API_KEY;
+      // 2) Missing RESEND_API_KEY -> 503
+      delete process.env.RESEND_API_KEY;
+      delete process.env.RESEND_SENDER_EMAIL;
       const missingRes = await prevFetch(`${baseUrl}/api/admin/email-test`, {
         method: 'POST',
         headers: {
@@ -1386,11 +1435,12 @@ describe('HTTP admin action triggers for automatic investor Brevo emails', () =>
       expect(missingBody.accepted).toBe(false);
       expect(missingBody.code).toBe('EMAIL_NOT_CONFIGURED');
 
-      // 3) Valid Brevo 201 acceptance -> 200 with messageId captured
-      process.env.BREVO_API_KEY = 'xkeysib-live-test-key';
+      // 3) Valid Resend 200 acceptance -> 200 with messageId captured
+      process.env.RESEND_API_KEY = 're_live_test_key';
+      process.env.RESEND_SENDER_EMAIL = 'no-reply@electromen.bf';
       globalThis.fetch = (async () =>
-        new Response(JSON.stringify({ messageId: '<msg-test-123@smtp-relay.mailin.fr>' }), {
-          status: 201,
+        new Response(JSON.stringify({ id: '49a3999c-0ce1-4ea6-ab68-afcd6dc2e794' }), {
+          status: 200,
           headers: { 'Content-Type': 'application/json' }
         })) as typeof fetch;
 
@@ -1407,17 +1457,17 @@ describe('HTTP admin action triggers for automatic investor Brevo emails', () =>
       expect(okRes.status).toBe(200);
       const okBody = (await okRes.json()) as { accepted?: boolean; messageId?: string; statusCode?: number };
       expect(okBody.accepted).toBe(true);
-      expect(okBody.statusCode).toBe(201);
-      expect(okBody.messageId).toBe('<msg-test-123@smtp-relay.mailin.fr>');
+      expect(okBody.statusCode).toBe(200);
+      expect(okBody.messageId).toBe('49a3999c-0ce1-4ea6-ab68-afcd6dc2e794');
 
       const lastOkDiag = getLastEmailDeliveryDiagnostic();
       expect(lastOkDiag?.ok).toBe(true);
       expect(lastOkDiag?.context).toBe('admin-diagnostic-test');
-      expect(lastOkDiag?.messageId).toBe('<msg-test-123@smtp-relay.mailin.fr>');
+      expect(lastOkDiag?.messageId).toBe('49a3999c-0ce1-4ea6-ab68-afcd6dc2e794');
 
-      // 4) Brevo 403 rejection -> 502 with exact redacted error
+      // 4) Resend 403 rejection -> 502 with exact redacted error
       globalThis.fetch = (async () =>
-        new Response(JSON.stringify({ code: 'permission_denied', message: 'Sender not verified xkeysib-live-test-key' }), {
+        new Response(JSON.stringify({ name: 'validation_error', message: 'Domain not verified re_live_test_key' }), {
           status: 403,
           headers: { 'Content-Type': 'application/json' }
         })) as typeof fetch;
@@ -1436,14 +1486,16 @@ describe('HTTP admin action triggers for automatic investor Brevo emails', () =>
       const failBody = (await failRes.json()) as { accepted?: boolean; statusCode?: number; error?: string };
       expect(failBody.accepted).toBe(false);
       expect(failBody.statusCode).toBe(403);
-      expect(failBody.error || '').toContain('Sender not verified');
-      expect(failBody.error || '').not.toContain('xkeysib-live-test-key');
+      expect(failBody.error || '').toContain('Domain not verified');
+      expect(failBody.error || '').not.toContain('re_live_test_key');
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       globalThis.fetch = prevFetch;
       resetLastEmailDeliveryDiagnostic();
-      if (prevBrevo !== undefined) process.env.BREVO_API_KEY = prevBrevo;
-      else delete process.env.BREVO_API_KEY;
+      if (prevResendKey !== undefined) process.env.RESEND_API_KEY = prevResendKey;
+      else delete process.env.RESEND_API_KEY;
+      if (prevResendSender !== undefined) process.env.RESEND_SENDER_EMAIL = prevResendSender;
+      else delete process.env.RESEND_SENDER_EMAIL;
       if (prevDbUrl !== undefined) process.env.DATABASE_URL = prevDbUrl;
       else delete process.env.DATABASE_URL;
     }
