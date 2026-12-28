@@ -847,7 +847,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success || !data.investor) {
-        if (res.status === 401 || res.status === 400 || res.status === 429) {
+        if (res.status === 401 || res.status === 429) {
           const nextSessionCount = investorSessionFailedLoginsCache + 1;
           investorSessionFailedLoginsCache = nextSessionCount;
           setSessionFailedLogins(nextSessionCount);
@@ -2169,15 +2169,20 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
                     showHint={false}
                   />
 
-                  <div className="flex justify-end -mt-1">
-                    <button
-                      type="button"
-                      onClick={openForgotPasswordFlow}
-                      className="text-[13px] font-medium text-[#9a720e] hover:text-[#785706] hover:underline cursor-pointer active:scale-100 focus-visible:outline-[#b8860b]"
-                    >
-                      Mot de passe oublié ?
-                    </button>
-                  </div>
+                  {canShowForgotPassword && (
+                    <div className="animate-forgot-reveal flex items-center justify-between gap-2 rounded-lg border border-amber-200/80 bg-amber-50/70 px-3 py-2">
+                      <span className="text-[12px] text-slate-700 leading-snug">
+                        Besoin d’aide pour accéder à votre compte ?
+                      </span>
+                      <button
+                        type="button"
+                        onClick={openForgotPasswordFlow}
+                        className="shrink-0 text-[13px] font-semibold text-[#9a720e] hover:text-[#785706] hover:underline cursor-pointer active:scale-100 focus-visible:outline-[#b8860b]"
+                      >
+                        Mot de passe oublié ?
+                      </button>
+                    </div>
+                  )}
 
                   {loginError && (
                     <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium flex items-start gap-2">

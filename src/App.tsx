@@ -5771,9 +5771,9 @@ export default function App() {
         setAdminAuthError(
           data?.error ||
             (res.status >= 500
-              ? `Erreur technique serveur (HTTP ${res.status}). Vérifiez /api/health et les logs Vercel (DATABASE_URL).`
+              ? `Erreur technique serveur (HTTP ${res.status}). Le service est momentanément indisponible, veuillez réessayer.`
               : res.status === 404
-                ? 'Route d’authentification introuvable (HTTP 404). Vérifiez le routage Vercel (/api/auth/login).'
+                ? 'Route d’authentification introuvable (HTTP 404). Vérifiez le déploiement de l’API.'
                 : 'Identifiants administrateur incorrects.')
         );
         return;

@@ -625,7 +625,8 @@
 @media (prefers-reduced-motion: reduce) {
   .academy-hero-floating,
   .academy-hero-parallax,
-  .academy-hero-gold-shimmer::after {
+  .academy-hero-gold-shimmer::after,
+  .animate-forgot-reveal {
     animation: none !important;
     transform: none !important;
   }
@@ -633,4 +634,20 @@
     display: none;
   }
 }
+
+@keyframes forgotRevealSoft {
+  0% {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-forgot-reveal {
+  animation: forgotRevealSoft 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 

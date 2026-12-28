@@ -465,12 +465,20 @@ describe('investor 3-step OTP password reset flow', () => {
         expect(mail.html || '').not.toContain('<img src=x');
         expect(mail.html || '').not.toMatch(/\{\{[^}]*\}\}/);
         expect(mail.text || '').not.toMatch(/\{\{[^}]*\}\}/);
+        expect(mail.html || '').toContain('#f7f7f5');
+        expect(mail.html || '').toContain('#c89b2b');
+        expect(mail.html || '').toContain('border-radius:14px');
+        expect(mail.html || '').toContain('Tous droits réservés');
+        expect(mail.text || '').toContain('Tous droits réservés');
       }
 
       expect(sentMails[0].html || '').toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
       expect(sentMails[0].html || '').toContain('739104');
       expect(sentMails[0].html || '').toContain('border:2px solid #d4af37');
+      expect(sentMails[0].html || '').toContain('Ce code expire dans 10 minutes.');
+      expect(sentMails[0].html || '').toContain('ignorez simplement cet e-mail.');
       expect(sentMails[0].text || '').toContain('739104');
+      expect(sentMails[0].text || '').toContain('Ce code expire dans 10 minutes.');
 
       expect(sentMails[1].html || '').toContain('color:#000000;font-weight:700');
       expect(sentMails[1].html || '').toContain('color:#111111');

@@ -1,6 +1,17 @@
 import crypto from 'node:crypto';
 import nodemailer, { type SentMessageInfo, type Transporter } from 'nodemailer';
 import { waitUntil } from '@vercel/functions';
+import {
+  ELECTROMEN_EMAIL_LOGO_URL,
+  buildElectromenEmailTemplate,
+  sanitizeEmailText,
+  sanitizeHttpsActionUrl,
+  sanitizeSingleLineEmailText,
+  type EmailSummaryRow as SummaryRow,
+  type EmailTemplateInput
+} from './emailTemplate.ts';
+
+export { ELECTROMEN_EMAIL_LOGO_URL };
 
 export const GMAIL_SMTP_HOST = 'smtp.gmail.com';
 export const GMAIL_SMTP_PORT = 465;
@@ -266,230 +277,15 @@ export function isEmailDeliveryConfigured(env: NodeJS.ProcessEnv = process.env):
   return getEmailConfigurationStatus(env).configured;
 }
 
-function sanitizeEmailText(value: unknown, fallback = ''): string {
-  if (typeof value !== 'string') return fallback;
-  const cleaned = value
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, ' ')
-    .replace(/\{\{[^}]*\}\}/g, '')
-    .trim();
-  return cleaned || fallback;
-}
-
-function sanitizeSingleLineEmailText(value: unknown, fallback = ''): string {
-  const cleaned = sanitizeEmailText(value, '')
-    .replace(/[\r\n]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return cleaned || fallback;
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-export const ELECTROMEN_EMAIL_LOGO_URL =
-  'https://lh3.googleusercontent.com/aida-public/AB6AXuCYQK9PHK1gxPYmsjSpM_WzArRpu3_NpauDk6vI_qVevEsnKANKxumB_VZQl8HRRqW4P8Od5XOJ4Fux7G9O8CMLXh1671NfdLfV5pZ-qOYBY6-qkri1HLIefnkxFKYsWA06s6Xix5hj26MVCs-Cl28xSDEgbcuWJCnF6dni86E2RzGgdv6JgPzsJp8LN3x78yez4MqF6EOf5-k0VknrCJB_xjbzW43R2NnrApiO3dc1z8mWQ5vQDcc50XM16IymZEbat4M';
-
-interface SummaryRow {
-  label: string;
-  value: string;
-}
-
-interface ClassicEmailTemplateInput {
-  subtitle?: string;
-  greeting: string;
-  intro: string;
-  highlightCode?: {
-    label: string;
-    code: string;
-  };
-  summaryTitle?: string;
-  summaryRows?: SummaryRow[];
-  bodyParagraphs?: string[];
-  ctaButton?: {
-    label: string;
-    url: string;
-  };
-  closingNote?: string;
-}
-
-function sanitizeHttpsActionUrl(raw: unknown): string {
-  if (typeof raw !== 'string') return '';
-  try {
-    const parsed = new URL(raw.trim());
-    return parsed.protocol === 'https:' ? parsed.toString() : '';
-  } catch {
-    return '';
-  }
-}
-
 function buildClassicEmailContent(
   subject: string,
-  template: ClassicEmailTemplateInput
+  template: EmailTemplateInput
 ): { subject: string; text: string; html: string } {
-  const cleanSubject = sanitizeSingleLineEmailText(subject, 'Notification ELECTRO-MEN');
-  const cleanSubtitle = sanitizeSingleLineEmailText(template.subtitle, 'ELECTRO-MEN • Ouagadougou');
-  const cleanGreeting = sanitizeSingleLineEmailText(template.greeting, 'Bonjour,');
-  const cleanIntro = sanitizeEmailText(template.intro);
-  const cleanRows = (template.summaryRows || [])
-    .map((row) => ({
-      label: sanitizeSingleLineEmailText(row.label),
-      value: sanitizeSingleLineEmailText(row.value)
-    }))
-    .filter((row) => row.label && row.value);
-  const cleanParagraphs = (template.bodyParagraphs || [])
-    .map((p) => sanitizeEmailText(p))
-    .filter(Boolean);
-  const cleanCtaUrl = template.ctaButton ? sanitizeHttpsActionUrl(template.ctaButton.url) : '';
-  const cleanCtaLabel = template.ctaButton ? sanitizeSingleLineEmailText(template.ctaButton.label) : '';
-  const cleanClosing = sanitizeEmailText(
-    template.closingNote,
-    'Merci de votre confiance. L’équipe ELECTRO-MEN.'
-  );
-
-  const textLines: string[] = [cleanGreeting, '', cleanIntro];
-  if (template.highlightCode?.code) {
-    textLines.push('', `${sanitizeSingleLineEmailText(template.highlightCode.label)} : ${sanitizeSingleLineEmailText(template.highlightCode.code)}`);
-  }
-  if (cleanRows.length > 0) {
-    if (template.summaryTitle) {
-      textLines.push('', `${sanitizeSingleLineEmailText(template.summaryTitle)} :`);
-    } else {
-      textLines.push('');
-    }
-    for (const row of cleanRows) {
-      textLines.push(`- ${row.label} : ${row.value}`);
-    }
-  }
-  if (cleanParagraphs.length > 0) {
-    textLines.push('', ...cleanParagraphs);
-  }
-  if (cleanCtaUrl && cleanCtaLabel) {
-    textLines.push('', `${cleanCtaLabel} : ${cleanCtaUrl}`);
-  }
-  textLines.push('', cleanClosing, '', 'ELECTRO-MEN — Message automatique.');
-
-  const highlightHtml = template.highlightCode?.code
-    ? `
-      <div class="em-otp-box" style="margin:20px 0;padding:18px 20px;background-color:#ffffff;border:2px solid #d4af37;border-radius:8px;text-align:center;">
-        <div style="font-size:12px;color:#111111;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;margin-bottom:8px;">
-          ${escapeHtml(sanitizeEmailText(template.highlightCode.label))}
-        </div>
-        <div style="font-family:'Courier New',Courier,monospace;font-size:30px;font-weight:800;letter-spacing:8px;color:#000000;">
-          ${escapeHtml(sanitizeEmailText(template.highlightCode.code))}
-        </div>
-      </div>`
-    : '';
-
-  const summaryHtml =
-    cleanRows.length > 0
-      ? `
-      <div class="em-summary-box" style="margin:18px 0;border:1.5px solid #d4af37;border-radius:8px;overflow:hidden;background-color:#ffffff;color:#000000;">
-        ${
-          template.summaryTitle
-            ? `<div class="em-summary-head" style="padding:10px 14px;background-color:#ffffff;border-bottom:2px solid #d4af37;font-size:12px;font-weight:800;color:#000000;text-transform:uppercase;letter-spacing:0.04em;">
-                 ${escapeHtml(sanitizeEmailText(template.summaryTitle))}
-               </div>`
-            : ''
-        }
-        <table class="em-summary-table" role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#ffffff" style="border-collapse:collapse;background-color:#ffffff;color:#000000;">
-          ${cleanRows
-            .map(
-              (row, idx) => `
-              <tr class="em-summary-row" bgcolor="#ffffff" style="background-color:#ffffff;">
-                <td class="em-summary-label" bgcolor="#ffffff" style="padding:10px 14px;font-size:13px;color:#111111;font-weight:600;width:42%;vertical-align:top;background-color:#ffffff;${
-                  idx < cleanRows.length - 1 ? 'border-bottom:1px solid #e5dcc5;' : ''
-                }">
-                  ${escapeHtml(row.label)}
-                </td>
-                <td class="em-summary-value" bgcolor="#ffffff" style="padding:10px 14px;font-size:13px;color:#000000;font-weight:700;vertical-align:top;word-break:break-word;background-color:#ffffff;${
-                  idx < cleanRows.length - 1 ? 'border-bottom:1px solid #e5dcc5;' : ''
-                }">
-                  ${escapeHtml(row.value)}
-                </td>
-              </tr>`
-            )
-            .join('')}
-        </table>
-      </div>`
-      : '';
-
-  const paragraphsHtml = cleanParagraphs
-    .map(
-      (paragraph) =>
-        `<p class="em-text" style="margin:0 0 12px 0;font-size:14px;line-height:1.6;color:#111111;word-break:break-word;">${escapeHtml(paragraph)}</p>`
-    )
-    .join('');
-
-  const ctaHtml =
-    cleanCtaUrl && cleanCtaLabel
-      ? `<div style="margin:22px 0 8px 0;text-align:center;">
-           <a class="em-cta-btn" href="${escapeHtml(cleanCtaUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 24px;background-color:#d4af37;border:1.5px solid #9a720e;border-radius:8px;color:#000000 !important;font-size:14px;font-weight:800;text-decoration:none !important;letter-spacing:0.02em;">
-             ${escapeHtml(cleanCtaLabel)}
-           </a>
-         </div>`
-      : '';
-
-  const compactHtml = [
-    '<!doctype html><html lang="fr"><head><meta charset="utf-8">',
-    '<meta name="viewport" content="width=device-width,initial-scale=1.0">',
-    '<meta name="color-scheme" content="light only">',
-    '<meta name="supported-color-schemes" content="light only">',
-    '<meta name="format-detection" content="telephone=no,date=no,address=no,email=no">',
-    `<title>${escapeHtml(cleanSubject)}</title>`,
-    '<style type="text/css">',
-    ':root{color-scheme:light only;supported-color-schemes:light only;}',
-    'a,a:link,a:visited{color:#111111 !important;text-decoration:none !important;}',
-    '.em-summary-value a,.em-summary-value a:link,.em-summary-value a:visited{color:#000000 !important;text-decoration:none !important;}',
-    '.em-cta-btn,.em-cta-btn:link,.em-cta-btn:visited{color:#000000 !important;background-color:#d4af37 !important;border:1.5px solid #9a720e !important;text-decoration:none !important;}',
-    '[data-ogsc] .em-body,[data-ogsb] .em-body,[data-ogsc] .em-outer,[data-ogsb] .em-outer,[data-ogsc] .em-card,[data-ogsb] .em-card,[data-ogsc] .em-header,[data-ogsb] .em-header,[data-ogsc] .em-content,[data-ogsb] .em-content,[data-ogsc] .em-summary-box,[data-ogsb] .em-summary-box,[data-ogsc] .em-summary-head,[data-ogsb] .em-summary-head,[data-ogsc] .em-summary-label,[data-ogsb] .em-summary-label,[data-ogsc] .em-summary-value,[data-ogsb] .em-summary-value,[data-ogsc] .em-otp-box,[data-ogsb] .em-otp-box,[data-ogsc] .em-footer,[data-ogsb] .em-footer,[data-ogsc] .em-text,[data-ogsb] .em-text{background-color:#ffffff !important;color:#000000 !important;}',
-    '@media (prefers-color-scheme: dark){',
-    'body,.em-body,.em-outer,.em-card,.em-header,.em-content,.em-summary-box,.em-summary-head,.em-summary-table,.em-summary-row,.em-summary-label,.em-summary-value,.em-otp-box,.em-footer,.em-text{background-color:#ffffff !important;color:#000000 !important;}',
-    '.em-cta-btn,.em-cta-btn:link,.em-cta-btn:visited{background-color:#d4af37 !important;color:#000000 !important;}',
-    '}',
-    '@media only screen and (max-width:600px){',
-    '.em-outer-pad{padding:10px 6px !important;}',
-    '.em-header-pad{padding:16px 16px !important;}',
-    '.em-body-pad{padding:18px 16px !important;}',
-    '.em-footer-pad{padding:12px 16px !important;}',
-    '.em-summary-row td{display:block !important;width:100% !important;box-sizing:border-box !important;}',
-    '.em-summary-label{padding:10px 12px 2px 12px !important;border-bottom:none !important;font-size:12px !important;}',
-    '.em-summary-value{padding:2px 12px 10px 12px !important;font-size:14px !important;}',
-    '.em-cta-btn{display:block !important;width:100% !important;box-sizing:border-box !important;text-align:center !important;padding:14px 16px !important;font-size:15px !important;}',
-    '}',
-    '</style>',
-    '</head>',
-    '<body class="em-body" bgcolor="#ffffff" style="margin:0;padding:0;background-color:#ffffff;font-family:Arial,Helvetica,sans-serif;color:#111111;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%;">',
-    '<table class="em-outer" role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#ffffff" style="border-collapse:collapse;background-color:#ffffff;"><tr><td class="em-outer em-outer-pad" align="center" bgcolor="#ffffff" style="padding:20px 12px;background-color:#ffffff;">',
-    '<table class="em-card" role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#ffffff" style="max-width:560px;background-color:#ffffff;color:#111111;border:2px solid #d4af37;border-radius:10px;overflow:hidden;">',
-    '<tr><td class="em-header em-header-pad" bgcolor="#ffffff" style="padding:18px 24px;background-color:#ffffff;color:#000000;border-bottom:3px solid #d4af37;">',
-    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#ffffff" style="border-collapse:collapse;background-color:#ffffff;"><tr>',
-    `<td width="64" valign="middle" bgcolor="#ffffff" style="width:64px;padding-right:12px;background-color:#ffffff;"><img src="${ELECTROMEN_EMAIL_LOGO_URL}" alt="ELECTRO-MEN" width="52" height="52" style="display:block;width:52px;height:52px;border-radius:10px;border:2px solid #d4af37;background-color:#ffffff;object-fit:cover;"></td>`,
-    `<td valign="middle" bgcolor="#ffffff" style="background-color:#ffffff;"><div style="font-size:17px;font-weight:800;letter-spacing:0.06em;color:#000000;line-height:1.2;">ELECTRO<span style="color:#9a720e;">-MEN</span></div><div style="font-size:12px;color:#111111;font-weight:600;margin-top:3px;line-height:1.3;">${escapeHtml(cleanSubtitle)}</div></td>`,
-    '</tr></table>',
-    '</td></tr><tr><td class="em-content em-body-pad" bgcolor="#ffffff" style="padding:24px;background-color:#ffffff;color:#111111;">',
-    `<p class="em-text" style="margin:0 0 12px 0;font-size:15px;line-height:1.5;color:#000000;font-weight:700;">${escapeHtml(cleanGreeting)}</p>`,
-    `<p class="em-text" style="margin:0 0 12px 0;font-size:14px;line-height:1.6;color:#111111;">${escapeHtml(cleanIntro)}</p>`,
-    highlightHtml.replace(/\n\s+/g, ''),
-    summaryHtml.replace(/\n\s+/g, ''),
-    paragraphsHtml,
-    ctaHtml.replace(/\n\s+/g, ''),
-    `<p class="em-text" style="margin:18px 0 0 0;font-size:13px;line-height:1.5;color:#000000;font-weight:600;">${escapeHtml(cleanClosing)}</p>`,
-    '</td></tr><tr><td class="em-footer em-footer-pad" bgcolor="#ffffff" style="padding:14px 24px;background-color:#ffffff;border-top:2px solid #d4af37;font-size:11px;line-height:1.5;color:#111111;">',
-    '<strong style="color:#000000;">ELECTRO<span style="color:#9a720e;">-MEN</span></strong> — Message automatique, merci de ne pas y répondre directement.',
-    '</td></tr></table></td></tr></table></body></html>'
-  ].join('');
-
-  return {
-    subject: cleanSubject,
-    text: textLines.join('\n'),
-    html: compactHtml
-  };
+  const sender = resolveSmtpSender();
+  return buildElectromenEmailTemplate(subject, {
+    ...template,
+    contactEmail: template.contactEmail ?? (sender.valid ? sender.email : undefined)
+  });
 }
 
 async function sendEmailMessage(params: {
@@ -804,6 +600,7 @@ export async function sendInvestorPasswordResetOtpEmail(
   params: PasswordResetOtpEmailParams
 ): Promise<void> {
   const safeName = sanitizeEmailText(params.recipientName, 'Investisseur');
+  const expiryMinutes = Math.max(1, Math.round(params.expiresMinutes || 10));
   const content = buildClassicEmailContent(
     'ELECTRO-MEN - Code de réinitialisation de mot de passe',
     {
@@ -812,11 +609,13 @@ export async function sendInvestorPasswordResetOtpEmail(
       intro: 'Vous avez demandé la réinitialisation du mot de passe de votre compte investisseur ELECTRO-MEN.',
       highlightCode: {
         label: 'Code de vérification à usage unique',
-        code: params.code
+        code: params.code,
+        expiresNote: `Ce code expire dans ${expiryMinutes} minute${expiryMinutes > 1 ? 's' : ''}.`,
+        securityNotice: 'Si vous n’êtes pas à l’origine de cette demande, ignorez simplement cet e-mail.'
       },
       bodyParagraphs: [
-        'Ne partagez ce code avec personne.',
-        'Si vous n’êtes pas à l’origine de cette demande, vous pouvez ignorer cet e-mail : votre mot de passe actuel reste inchangé.'
+        'Ne partagez jamais ce code avec personne, y compris un membre de l’équipe.',
+        'Sans action de votre part, votre mot de passe actuel reste inchangé et votre compte demeure sécurisé.'
       ],
       closingNote: 'Cordialement, L’équipe ELECTRO-MEN.'
     }
@@ -831,6 +630,7 @@ export async function sendClientVerificationOtpEmail(params: {
   expiresMinutes?: number;
 }): Promise<{ messageId?: string; statusCode: number }> {
   const safeName = sanitizeEmailText(params.recipientName, 'Client');
+  const expiryMinutes = Math.max(1, Math.round(params.expiresMinutes || 10));
   const content = buildClassicEmailContent(
     'ELECTRO-MEN - Vérification de votre adresse e-mail',
     {
@@ -839,11 +639,12 @@ export async function sendClientVerificationOtpEmail(params: {
       intro: 'Merci pour votre inscription sur ELECTRO-MEN. Utilisez le code ci-dessous pour confirmer votre adresse e-mail et activer votre compte.',
       highlightCode: {
         label: 'Code de vérification à 6 chiffres',
-        code: params.code
+        code: params.code,
+        expiresNote: `Ce code expire dans ${expiryMinutes} minute${expiryMinutes > 1 ? 's' : ''}.`,
+        securityNotice: 'Si vous n’êtes pas à l’origine de cette demande, ignorez simplement cet e-mail.'
       },
       bodyParagraphs: [
-        'Saisissez ce code dans l’application pour finaliser votre vérification. Ne le partagez avec personne.',
-        'Si vous n’avez pas créé de compte sur ELECTRO-MEN, ignorez simplement ce message.'
+        'Saisissez ce code dans l’application pour finaliser votre vérification. Ne le partagez avec personne.'
       ],
       closingNote: 'Cordialement, L’équipe ELECTRO-MEN.'
     }
