@@ -1894,7 +1894,7 @@ app.post('/api/auth/send-otp', otpRegisterRateLimiter, asyncRoute(async (req: Re
   if (!emailResult.sent) {
     const errorDetail =
       emailResult.warning ||
-      'L’envoi de l’e-mail de vérification via Resend a échoué.';
+      'L’envoi de l’e-mail de vérification via Gmail SMTP a échoué.';
     return res.status(502).json({
       success: false,
       emailSent: false,
@@ -1910,7 +1910,7 @@ app.post('/api/auth/send-otp', otpRegisterRateLimiter, asyncRoute(async (req: Re
     ...(emailResult.messageId ? { emailMessageId: emailResult.messageId } : {}),
     ...(emailResult.statusCode ? { emailStatusCode: emailResult.statusCode } : {}),
     message: emailResult.messageId
-      ? `Code de vérification accepté par Resend et envoyé à ${cleanEmail} (réf. ${emailResult.messageId}).`
+      ? `Code de vérification accepté par Gmail SMTP et envoyé à ${cleanEmail} (réf. ${emailResult.messageId}).`
       : `Code de vérification envoyé par e-mail à ${cleanEmail}.`,
     ...(allowPreviewOtp ? { devOtp: code } : {})
   });
@@ -9747,22 +9747,22 @@ app.post('/api/admin/email-test', sensitiveActionRateLimiter, asyncRoute(async (
     await addServerAuditLog(
       admin.name || admin.email,
       'email_diagnostic_test_ok',
-      `Test e-mail Resend accepté HTTP ${result.statusCode} vers ${cleanTo}${result.messageId ? ` (id: ${result.messageId})` : ''}.`,
+      `Test e-mail Gmail SMTP accepté (${result.statusCode}) vers ${cleanTo}${result.messageId ? ` (id: ${result.messageId})` : ''}.`,
       'system',
       'email-test'
     );
     return res.json({
       success: true,
       accepted: true,
-      provider: 'resend',
+      provider: 'gmail-smtp',
       statusCode: result.statusCode,
       ...(result.messageId ? { messageId: result.messageId } : {}),
       senderEmail: result.senderEmail,
       senderName: result.senderName,
       to: cleanTo,
       message: result.messageId
-        ? `E-mail de test accepté par Resend (HTTP ${result.statusCode}, id : ${result.messageId}) vers ${cleanTo}.`
-        : `E-mail de test accepté par Resend (HTTP ${result.statusCode}) vers ${cleanTo}.`
+        ? `E-mail de test accepté par Gmail SMTP (code ${result.statusCode}, id : ${result.messageId}) vers ${cleanTo}.`
+        : `E-mail de test accepté par Gmail SMTP (code ${result.statusCode}) vers ${cleanTo}.`
     });
   } catch (error) {
     const isNotConfigured = error instanceof EmailDeliveryNotConfiguredError;
@@ -9771,12 +9771,12 @@ app.post('/api/admin/email-test', sensitiveActionRateLimiter, asyncRoute(async (
     const providerStatus = isDeliveryError ? error.statusCode : undefined;
     const errMessage = error instanceof Error ? error.message : String(error);
     console.error(
-      `[ELECTRO-MEN Email][Resend] /api/admin/email-test ÉCHEC [${code}] (HTTP ${providerStatus ?? 'N/A'}) : ${errMessage}`
+      `[ELECTRO-MEN Email][Gmail SMTP] /api/admin/email-test ÉCHEC [${code}] (SMTP ${providerStatus ?? 'N/A'}) : ${errMessage}`
     );
     await addServerAuditLog(
       admin.name || admin.email,
       'email_diagnostic_test_failed',
-      `Échec test e-mail Resend vers ${cleanTo} [${code}] : ${errMessage}`,
+      `Échec test e-mail Gmail SMTP vers ${cleanTo} [${code}] : ${errMessage}`,
       'system',
       'email-test'
     );

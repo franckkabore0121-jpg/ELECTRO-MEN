@@ -1,9 +1,14 @@
+import crypto from 'node:crypto';
+import nodemailer, { type SentMessageInfo, type Transporter } from 'nodemailer';
 import { waitUntil } from '@vercel/functions';
 
-export const RESEND_API_URL = 'https://api.resend.com/emails';
+export const GMAIL_SMTP_HOST = 'smtp.gmail.com';
+export const GMAIL_SMTP_PORT = 465;
+export const GMAIL_SMTP_SECURE = true;
 export const DEFAULT_SENDER_NAME = 'ELECTRO-MEN';
 
-const RESEND_API_TIMEOUT_MS = 8000;
+const SMTP_CONNECTION_TIMEOUT_MS = 8000;
+const SMTP_SOCKET_TIMEOUT_MS = 10000;
 
 export type EmailErrorCode =
   | 'EMAIL_NOT_CONFIGURED'
@@ -46,7 +51,7 @@ export class EmailDeliveryNotConfiguredError extends Error {
   readonly code: EmailErrorCode;
 
   constructor(
-    message = 'Clé API Resend manquante : RESEND_API_KEY non configurée sur le serveur.',
+    message = 'Configuration SMTP Gmail manquante : SMTP_USER et SMTP_PASS ne sont pas configurées sur le serveur.',
     code: EmailErrorCode = 'EMAIL_NOT_CONFIGURED'
   ) {
     super(message);
@@ -60,7 +65,7 @@ export class EmailDeliveryError extends Error {
   readonly statusCode?: number;
 
   constructor(
-    message = 'Impossible d’envoyer l’e-mail via Resend pour le moment.',
+    message = 'Impossible d’envoyer l’e-mail via Gmail SMTP pour le moment.',
     options: { code?: EmailErrorCode; statusCode?: number } = {}
   ) {
     super(message);
@@ -73,7 +78,7 @@ export class EmailDeliveryError extends Error {
 export interface EmailConfigurationStatus {
   configured: boolean;
   incomplete: boolean;
-  provider: 'resend' | null;
+  provider: 'gmail-smtp' | null;
   code: EmailErrorCode | 'OK';
   missingFields: string[];
   senderEmail: string;
@@ -113,63 +118,34 @@ function looksLikeEmailAddress(value: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(extracted);
 }
 
-function sanitizeEmailErrorText(raw: string, secretToRedact?: string): string {
+function cleanSmtpPassword(raw: string | undefined): string {
+  return cleanEnvValue(raw).replace(/\s+/g, '');
+}
+
+function sanitizeEmailErrorText(raw: string, secretsToRedact: Array<string | undefined> = []): string {
   let cleaned = raw
     .replace(/[\u0000-\u001F\u007F]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  if (secretToRedact && secretToRedact.length >= 6) {
-    cleaned = cleaned.split(secretToRedact).join('[REDACTED]');
+  for (const secret of secretsToRedact) {
+    if (secret && secret.length >= 6) {
+      cleaned = cleaned.split(secret).join('[REDACTED]');
+    }
   }
   return cleaned.slice(0, 500);
 }
 
-function parseSenderParts(rawValue: string, fallbackName: string): {
-  name: string;
-  email: string;
-  from: string;
-  valid: boolean;
-} {
-  const trimmed = rawValue.trim();
-  const angleMatch = /^([^<>]*)<([^<>]+)>$/.exec(trimmed);
-  if (angleMatch) {
-    const parsedName = angleMatch[1].replace(/["']/g, '').replace(/[\r\n]+/g, ' ').trim() || fallbackName;
-    const parsedEmail = angleMatch[2].trim().toLowerCase();
-    const valid = looksLikeEmailAddress(parsedEmail);
-    return {
-      name: parsedName,
-      email: parsedEmail,
-      from: parsedName ? `${parsedName} <${parsedEmail}>` : parsedEmail,
-      valid
-    };
-  }
-  const cleanEmail = trimmed.toLowerCase();
-  const valid = looksLikeEmailAddress(cleanEmail);
-  return {
-    name: fallbackName,
-    email: cleanEmail,
-    from: fallbackName ? `${fallbackName} <${cleanEmail}>` : cleanEmail,
-    valid
-  };
-}
-
-export function resolveResendSender(env: NodeJS.ProcessEnv = process.env): {
+export function resolveSmtpSender(env: NodeJS.ProcessEnv = process.env): {
   name: string;
   email: string;
   from: string;
   source: 'env' | 'default';
   valid: boolean;
 } {
-  const rawEmail = cleanEnvValue(env.RESEND_SENDER_EMAIL);
-  const rawName = cleanEnvValue(env.RESEND_SENDER_NAME);
-  const senderName =
-    rawName && !isPlaceholderValue(rawName)
-      ? rawName.replace(/[\r\n]+/g, ' ').trim()
-      : DEFAULT_SENDER_NAME;
-
-  if (!rawEmail || isPlaceholderValue(rawEmail)) {
+  const rawUser = cleanEnvValue(env.SMTP_USER);
+  if (!rawUser || isPlaceholderValue(rawUser)) {
     return {
-      name: senderName || DEFAULT_SENDER_NAME,
+      name: DEFAULT_SENDER_NAME,
       email: '',
       from: '',
       source: 'default',
@@ -177,29 +153,72 @@ export function resolveResendSender(env: NodeJS.ProcessEnv = process.env): {
     };
   }
 
-  const parsed = parseSenderParts(rawEmail, senderName || DEFAULT_SENDER_NAME);
+  const cleanEmail = rawUser.toLowerCase();
+  const valid = looksLikeEmailAddress(cleanEmail);
   return {
-    ...parsed,
-    source: 'env'
+    name: DEFAULT_SENDER_NAME,
+    email: cleanEmail,
+    from: `${DEFAULT_SENDER_NAME} <${cleanEmail}>`,
+    source: 'env',
+    valid
   };
 }
 
+let cachedTransporterKey = '';
+let cachedTransporter: Transporter | null = null;
+
+export function resetSmtpTransporterCache(): void {
+  if (cachedTransporter && typeof cachedTransporter.close === 'function') {
+    try {
+      cachedTransporter.close();
+    } catch {
+      // ignore close errors on reset
+    }
+  }
+  cachedTransporter = null;
+  cachedTransporterKey = '';
+}
+
+function getGmailSmtpTransporter(smtpUser: string, smtpPass: string): Transporter {
+  const keyHash = crypto.createHash('sha256').update(`${smtpUser}\0${smtpPass}`).digest('hex');
+  if (cachedTransporter && cachedTransporterKey === keyHash) {
+    return cachedTransporter;
+  }
+  resetSmtpTransporterCache();
+  const transporter = nodemailer.createTransport({
+    host: GMAIL_SMTP_HOST,
+    port: GMAIL_SMTP_PORT,
+    secure: GMAIL_SMTP_SECURE,
+    auth: {
+      user: smtpUser,
+      pass: smtpPass
+    },
+    connectionTimeout: SMTP_CONNECTION_TIMEOUT_MS,
+    greetingTimeout: SMTP_CONNECTION_TIMEOUT_MS,
+    socketTimeout: SMTP_SOCKET_TIMEOUT_MS
+  });
+  cachedTransporter = transporter;
+  cachedTransporterKey = keyHash;
+  return transporter;
+}
+
 export function getEmailConfigurationStatus(env: NodeJS.ProcessEnv = process.env): EmailConfigurationStatus {
-  const resendKey = cleanEnvValue(env.RESEND_API_KEY);
-  const sender = resolveResendSender(env);
+  const sender = resolveSmtpSender(env);
+  const smtpPass = cleanSmtpPassword(env.SMTP_PASS);
+  const hasPass = Boolean(smtpPass && !isPlaceholderValue(smtpPass));
   const missingFields: string[] = [];
 
-  if (!resendKey || isPlaceholderValue(resendKey)) {
-    missingFields.push('RESEND_API_KEY');
-  }
   if (!sender.email) {
-    missingFields.push('RESEND_SENDER_EMAIL');
+    missingFields.push('SMTP_USER');
+  }
+  if (!hasPass) {
+    missingFields.push('SMTP_PASS');
   }
 
-  if (!resendKey || isPlaceholderValue(resendKey)) {
+  if (missingFields.length > 0) {
     return {
       configured: false,
-      incomplete: Boolean(sender.email),
+      incomplete: Boolean(sender.email || hasPass),
       provider: null,
       code: 'EMAIL_NOT_CONFIGURED',
       missingFields,
@@ -208,46 +227,32 @@ export function getEmailConfigurationStatus(env: NodeJS.ProcessEnv = process.env
       senderSource: sender.source,
       errorMessage:
         missingFields.length > 1
-          ? 'Configuration Resend manquante : les variables serveur RESEND_API_KEY et RESEND_SENDER_EMAIL ne sont pas configurées.'
-          : 'Clé API Resend manquante : la variable d’environnement serveur RESEND_API_KEY n’est pas configurée.'
+          ? 'Configuration Gmail SMTP manquante : les variables serveur SMTP_USER et SMTP_PASS ne sont pas configurées.'
+          : missingFields[0] === 'SMTP_USER'
+            ? 'Adresse Gmail manquante : la variable d’environnement serveur SMTP_USER n’est pas configurée.'
+            : 'Mot de passe d’application Gmail manquant : la variable d’environnement serveur SMTP_PASS n’est pas configurée.'
     };
   }
 
-  if (!resendKey.startsWith('re_')) {
+  if (!sender.valid) {
     return {
       configured: false,
       incomplete: true,
-      provider: null,
-      code: 'EMAIL_INVALID_KEY_TYPE',
-      missingFields: ['RESEND_API_KEY'],
+      provider: 'gmail-smtp',
+      code: 'EMAIL_SENDER_INVALID',
+      missingFields: ['SMTP_USER'],
       senderEmail: sender.email,
       senderName: sender.name,
       senderSource: sender.source,
       errorMessage:
-        'Format de RESEND_API_KEY invalide : une clé API Resend officielle doit commencer par "re_".'
-    };
-  }
-
-  if (!sender.email || !sender.valid) {
-    return {
-      configured: false,
-      incomplete: true,
-      provider: 'resend',
-      code: 'EMAIL_SENDER_INVALID',
-      missingFields: ['RESEND_SENDER_EMAIL'],
-      senderEmail: sender.email,
-      senderName: sender.name,
-      senderSource: sender.source,
-      errorMessage: !sender.email
-        ? 'Adresse expéditeur manquante : configurez la variable d’environnement serveur RESEND_SENDER_EMAIL avec une adresse d’un domaine vérifié dans Resend.'
-        : 'Adresse expéditeur invalide : vérifiez la variable d’environnement serveur RESEND_SENDER_EMAIL.'
+        'Adresse expéditeur invalide : vérifiez la variable d’environnement serveur SMTP_USER (adresse Gmail valide attendue).'
     };
   }
 
   return {
     configured: true,
     incomplete: false,
-    provider: 'resend',
+    provider: 'gmail-smtp',
     code: 'OK',
     missingFields: [],
     senderEmail: sender.email,
@@ -498,7 +503,7 @@ async function sendEmailMessage(params: {
   const diagContext = params.context || 'transactional-email';
   const status = getEmailConfigurationStatus();
   if (!status.configured) {
-    console.error(`[ELECTRO-MEN Email][Resend] Configuration invalide [${status.code}] (${diagContext}) : ${status.errorMessage}`);
+    console.error(`[ELECTRO-MEN Email][Gmail SMTP] Configuration invalide [${status.code}] (${diagContext}) : ${status.errorMessage}`);
     recordEmailDeliveryDiagnostic({
       ok: false,
       context: diagContext,
@@ -523,123 +528,117 @@ async function sendEmailMessage(params: {
     throw new EmailDeliveryError(msg, { code: 'EMAIL_RECIPIENT_INVALID' });
   }
   const cleanSubjectHeader = sanitizeSingleLineEmailText(params.subject, 'Notification ELECTRO-MEN');
-  const sender = resolveResendSender();
-  const resendApiKey = cleanEnvValue(process.env.RESEND_API_KEY);
+  const sender = resolveSmtpSender();
+  const rawSmtpPass = cleanEnvValue(process.env.SMTP_PASS);
+  const smtpPass = cleanSmtpPassword(process.env.SMTP_PASS);
+  const secretsToRedact = [rawSmtpPass, smtpPass];
   const startedAt = Date.now();
 
-  let response: Response;
+  let info: SentMessageInfo;
   try {
-    response = await fetch(RESEND_API_URL, {
-      method: 'POST',
-      signal: AbortSignal.timeout(RESEND_API_TIMEOUT_MS),
-      headers: {
-        Authorization: `Bearer ${resendApiKey}`,
-        'Content-Type': 'application/json',
-        Accept: 'application/json'
-      },
-      body: JSON.stringify({
-        from: sender.from,
-        to: [cleanRecipient],
-        subject: cleanSubjectHeader,
-        html: params.html,
-        text: params.text
-      })
+    const transporter = getGmailSmtpTransporter(sender.email, smtpPass);
+    info = await transporter.sendMail({
+      from: sender.from,
+      to: cleanRecipient,
+      subject: cleanSubjectHeader,
+      text: params.text,
+      html: params.html
     });
   } catch (error) {
     const durationMs = Date.now() - startedAt;
+    const errObj = error as {
+      code?: unknown;
+      responseCode?: unknown;
+      response?: unknown;
+      command?: unknown;
+      message?: unknown;
+      name?: unknown;
+    };
+    const smtpCode = typeof errObj?.code === 'string' ? errObj.code.trim() : '';
+    const responseCode =
+      typeof errObj?.responseCode === 'number' && Number.isFinite(errObj.responseCode)
+        ? errObj.responseCode
+        : undefined;
+    const command = typeof errObj?.command === 'string' ? errObj.command.trim() : '';
+    const rawDetail =
+      (typeof errObj?.response === 'string' && errObj.response.trim()) ||
+      (typeof errObj?.message === 'string' && errObj.message.trim()) ||
+      String(error);
+    const safeMsg = sanitizeEmailErrorText(rawDetail, secretsToRedact) || 'Erreur SMTP inconnue';
+
     const isTimeout =
-      error instanceof Error &&
-      (error.name === 'TimeoutError' || error.name === 'AbortError' || /timeout|aborted/i.test(error.message));
-    const rawMsg = error instanceof Error ? error.message : String(error);
-    const safeMsg = sanitizeEmailErrorText(rawMsg, resendApiKey) || 'Erreur réseau inconnue';
-    const errCode: EmailErrorCode = isTimeout ? 'EMAIL_TIMEOUT' : 'EMAIL_NETWORK_ERROR';
-    const fullMsg = isTimeout
-      ? `Délai dépassé lors de la connexion à l’API Resend (${RESEND_API_TIMEOUT_MS}ms).`
-      : `Impossible de joindre l’API Resend : ${safeMsg}`;
-    console.error(`[ELECTRO-MEN Email][Resend] Erreur réseau (${diagContext}) [${errCode}] (${durationMs}ms):`, safeMsg);
-    recordEmailDeliveryDiagnostic({
-      ok: false,
-      context: diagContext,
-      code: errCode,
-      message: fullMsg
-    });
-    throw new EmailDeliveryError(fullMsg, { code: errCode });
-  }
+      smtpCode === 'ETIMEDOUT' ||
+      (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) ||
+      /timeout|timed out/i.test(safeMsg);
+    const isAuthError =
+      smtpCode === 'EAUTH' ||
+      responseCode === 534 ||
+      responseCode === 535 ||
+      /invalid login|username and password not accepted|badcredentials|authentication failed/i.test(safeMsg);
+    const isNetworkError =
+      smtpCode === 'ECONNECTION' ||
+      smtpCode === 'ENOTFOUND' ||
+      smtpCode === 'ECONNREFUSED' ||
+      smtpCode === 'ECONNRESET' ||
+      smtpCode === 'EHOSTUNREACH' ||
+      smtpCode === 'EAI_AGAIN' ||
+      smtpCode === 'ESOCKET';
 
-  if (!response.ok) {
-    const durationMs = Date.now() - startedAt;
-    const rawDetails = await response.text().catch(() => '');
-    let parsedName = '';
-    let parsedMessage = '';
-    try {
-      const parsed = JSON.parse(rawDetails) as { name?: unknown; code?: unknown; message?: unknown };
-      parsedName =
-        typeof parsed.name === 'string' && parsed.name.trim()
-          ? parsed.name.trim()
-          : typeof parsed.code === 'string'
-            ? parsed.code.trim()
-            : '';
-      parsedMessage = typeof parsed.message === 'string' ? parsed.message.trim() : '';
-    } catch {
-      // Fallback to raw response text below
-    }
-
-    const resendExactMessage = parsedMessage
-      ? parsedName
-        ? `${parsedMessage} (${parsedName})`
-        : parsedMessage
-      : rawDetails.trim() || response.statusText || 'Réponse d’erreur vide';
-
-    const safeExactMessage = sanitizeEmailErrorText(resendExactMessage, resendApiKey);
-    const errCode: EmailErrorCode =
-      response.status === 401 || response.status === 403
+    const errCode: EmailErrorCode = isTimeout
+      ? 'EMAIL_TIMEOUT'
+      : isAuthError
         ? 'EMAIL_PROVIDER_AUTH_FAILED'
-        : 'EMAIL_PROVIDER_REJECTED';
-    const fullErrorMessage = `Erreur Resend (${response.status}) : ${safeExactMessage}`;
+        : isNetworkError
+          ? 'EMAIL_NETWORK_ERROR'
+          : 'EMAIL_PROVIDER_REJECTED';
+
+    const label = responseCode ? String(responseCode) : smtpCode || 'SMTP';
+    const fullErrorMessage = isTimeout
+      ? `Délai dépassé lors de la connexion à Gmail SMTP (${GMAIL_SMTP_HOST}:${GMAIL_SMTP_PORT}) : ${safeMsg}`
+      : isAuthError
+        ? `Erreur Gmail SMTP (${label}) : authentification refusée — vérifiez SMTP_USER et le mot de passe d’application Google (SMTP_PASS). Détail : ${safeMsg}`
+        : `Erreur Gmail SMTP (${label}) : ${safeMsg}`;
 
     console.error(
-      `[ELECTRO-MEN Email][Resend] Échec API (${diagContext}) [${errCode}] HTTP ${response.status} (${durationMs}ms):`,
-      sanitizeEmailErrorText(rawDetails || safeExactMessage, resendApiKey)
+      `[ELECTRO-MEN Email][Gmail SMTP] Échec (${diagContext}) [${errCode}]` +
+        `${smtpCode ? ` code=${smtpCode}` : ''}` +
+        `${responseCode ? ` smtpStatus=${responseCode}` : ''}` +
+        `${command ? ` cmd=${command}` : ''}` +
+        ` (${durationMs}ms): ${safeMsg}`
     );
     recordEmailDeliveryDiagnostic({
       ok: false,
       context: diagContext,
       code: errCode,
-      statusCode: response.status,
+      ...(responseCode ? { statusCode: responseCode } : {}),
       message: fullErrorMessage
     });
-    throw new EmailDeliveryError(fullErrorMessage, { code: errCode, statusCode: response.status });
+    throw new EmailDeliveryError(fullErrorMessage, {
+      code: errCode,
+      ...(responseCode ? { statusCode: responseCode } : {})
+    });
   }
 
-  const rawSuccessBody = await response.text().catch(() => '');
-  let messageId: string | undefined;
-  try {
-    const parsedSuccess = rawSuccessBody
-      ? (JSON.parse(rawSuccessBody) as { id?: unknown; messageId?: unknown })
-      : null;
-    if (parsedSuccess && typeof parsedSuccess.id === 'string' && parsedSuccess.id.trim()) {
-      messageId = parsedSuccess.id.trim();
-    } else if (parsedSuccess && typeof parsedSuccess.messageId === 'string' && parsedSuccess.messageId.trim()) {
-      messageId = parsedSuccess.messageId.trim();
-    }
-  } catch {
-    // Non-JSON 2xx response is still considered accepted by Resend
-  }
-
+  const messageId =
+    typeof info?.messageId === 'string' && info.messageId.trim() ? info.messageId.trim() : undefined;
+  const responseText = typeof info?.response === 'string' ? info.response.trim() : '';
+  const responseCodeMatch = /^(\d{3})\b/.exec(responseText);
+  const statusCode = responseCodeMatch ? Number(responseCodeMatch[1]) : 250;
   const elapsedMs = Date.now() - startedAt;
+
   recordEmailDeliveryDiagnostic({
     ok: true,
     context: diagContext,
-    statusCode: response.status,
+    statusCode,
     ...(messageId ? { messageId } : {}),
     message: messageId
-      ? `E-mail accepté par Resend HTTP ${response.status} (id: ${messageId}, ${elapsedMs}ms).`
-      : `E-mail accepté par Resend HTTP ${response.status} (${elapsedMs}ms).`
+      ? `E-mail accepté par Gmail SMTP ${statusCode} (id: ${messageId}, ${elapsedMs}ms).`
+      : `E-mail accepté par Gmail SMTP ${statusCode} (${elapsedMs}ms).`
   });
   console.info(
-    `[ELECTRO-MEN Email][Resend] Envoi accepté (${diagContext}) HTTP ${response.status}${messageId ? ` id=${messageId}` : ''} en ${elapsedMs}ms`
+    `[ELECTRO-MEN Email][Gmail SMTP] Envoi accepté (${diagContext}) SMTP ${statusCode}${messageId ? ` id=${messageId}` : ''} en ${elapsedMs}ms`
   );
-  return { ...(messageId ? { messageId } : {}), statusCode: response.status };
+  return { ...(messageId ? { messageId } : {}), statusCode };
 }
 
 const pendingEmailWork = new Set<Promise<unknown>>();
@@ -1460,19 +1459,20 @@ export async function sendAdminDiagnosticTestEmail(params: {
   const status = getEmailConfigurationStatus();
   const safeName = sanitizeEmailText(params.requestedBy, 'Administrateur');
   const content = buildClassicEmailContent(
-    'ELECTRO-MEN - Test de réception e-mail Resend',
+    'ELECTRO-MEN - Test de réception Gmail SMTP',
     {
       subtitle: 'Diagnostic d’envoi e-mail • Administration',
       greeting: `Bonjour ${safeName},`,
-      intro: 'Cet e-mail de test confirme que l’API officielle Resend accepte bien les envois depuis le serveur ELECTRO-MEN.',
+      intro: 'Cet e-mail de test confirme que le serveur SMTP Gmail (smtp.gmail.com:465) accepte bien les envois depuis ELECTRO-MEN.',
       summaryTitle: 'Détails techniques du test',
       summaryRows: [
         { label: 'Destinataire', value: params.to },
         { label: 'Expéditeur', value: `${status.senderName} <${status.senderEmail}>` },
+        { label: 'Serveur SMTP', value: `${GMAIL_SMTP_HOST}:${GMAIL_SMTP_PORT} (SSL/TLS)` },
         { label: 'Date', value: new Date().toLocaleString('fr-FR', { timeZone: 'Africa/Ouagadougou' }) }
       ],
       bodyParagraphs: [
-        'Si vous recevez ce message dans votre boîte de réception (et non dans les spams), la configuration Resend est opérationnelle.'
+        'Si vous recevez ce message dans votre boîte de réception (et non dans les spams), la configuration Gmail SMTP est opérationnelle.'
       ],
       closingNote: 'ELECTRO-MEN — Test de diagnostic automatique.'
     }

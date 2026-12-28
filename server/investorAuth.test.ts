@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import nodemailer from 'nodemailer';
 import {
   type InvestorPasswordRecord,
   decryptInvestorEscrowPassword,
@@ -103,7 +104,9 @@ import {
 } from './applicationStore.ts';
 import { generateSecureOtpCode, hashOtpCode, verifyOtpCodeConstantTime } from './security.ts';
 import {
-  RESEND_API_URL,
+  GMAIL_SMTP_HOST,
+  GMAIL_SMTP_PORT,
+  GMAIL_SMTP_SECURE,
   dispatchTransactionalEmailInBackground,
   ELECTROMEN_EMAIL_LOGO_URL,
   EmailDeliveryError,
@@ -113,6 +116,7 @@ import {
   getLastEmailDeliveryDiagnostic,
   isEmailDeliveryConfigured,
   resetLastEmailDeliveryDiagnostic,
+  resetSmtpTransporterCache,
   sendAccountProfileUpdatedEmail,
   sendAccountWelcomeEmail,
   sendClientVerificationOtpEmail,
@@ -129,6 +133,22 @@ import {
   sendPasswordChangedNotificationEmail,
   trySendTransactionalEmail
 } from './emailService.ts';
+
+function mockNodemailerTransport(
+  sendMailImpl: (mailOptions: {
+    from?: string;
+    to?: string;
+    subject?: string;
+    text?: string;
+    html?: string;
+  }) => Promise<{ messageId?: string; response?: string }>
+) {
+  const createSpy = vi.spyOn(nodemailer, 'createTransport').mockImplementation((() => ({
+    sendMail: sendMailImpl,
+    close: vi.fn()
+  })) as unknown as typeof nodemailer.createTransport);
+  return createSpy;
+}
 import app, { computeOperationClauseDigest, ensureServerInitialized, hasValidOperationClause } from '../server.ts';
 import { generateClausePdfBlob } from '../src/utils/clausePdf.ts';
 
@@ -292,58 +312,58 @@ describe('investor 3-step OTP password reset flow', () => {
     }
   });
 
-  it('uses Resend REST API exclusively with exact sender and propagates exact Resend errors', async () => {
-    const envKeys = ['RESEND_API_KEY', 'RESEND_SENDER_EMAIL', 'RESEND_SENDER_NAME'] as const;
+  it('uses Gmail SMTP via Nodemailer exclusively with exact sender and propagates redacted SMTP errors', async () => {
+    const envKeys = ['SMTP_USER', 'SMTP_PASS'] as const;
     const savedEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
-    const prevFetch = globalThis.fetch;
     const prevConsoleError = console.error;
     const loggedErrors: string[] = [];
+    let transportSpy: ReturnType<typeof vi.spyOn> | null = null;
 
     try {
+      resetSmtpTransporterCache();
       console.error = (...args: unknown[]) => {
         loggedErrors.push(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' '));
       };
 
       const missingStatus = getEmailConfigurationStatus({} as NodeJS.ProcessEnv);
       expect(missingStatus.configured).toBe(false);
-      expect(missingStatus.missingFields).toEqual(['RESEND_API_KEY', 'RESEND_SENDER_EMAIL']);
-      expect(missingStatus.errorMessage).toContain('RESEND_API_KEY');
-      expect(missingStatus.errorMessage).toContain('RESEND_SENDER_EMAIL');
+      expect(missingStatus.missingFields).toEqual(['SMTP_USER', 'SMTP_PASS']);
+      expect(missingStatus.errorMessage).toContain('SMTP_USER');
+      expect(missingStatus.errorMessage).toContain('SMTP_PASS');
 
-      const missingSenderStatus = getEmailConfigurationStatus({
-        RESEND_API_KEY: 're_test_token'
+      const missingPassStatus = getEmailConfigurationStatus({
+        SMTP_USER: 'owner@gmail.com'
       } as unknown as NodeJS.ProcessEnv);
-      expect(missingSenderStatus.configured).toBe(false);
-      expect(missingSenderStatus.incomplete).toBe(true);
-      expect(missingSenderStatus.code).toBe('EMAIL_SENDER_INVALID');
-      expect(missingSenderStatus.missingFields).toEqual(['RESEND_SENDER_EMAIL']);
+      expect(missingPassStatus.configured).toBe(false);
+      expect(missingPassStatus.incomplete).toBe(true);
+      expect(missingPassStatus.code).toBe('EMAIL_NOT_CONFIGURED');
+      expect(missingPassStatus.missingFields).toEqual(['SMTP_PASS']);
 
-      const invalidKeyStatus = getEmailConfigurationStatus({
-        RESEND_API_KEY: 'xkeysib-wrong-provider',
-        RESEND_SENDER_EMAIL: 'no-reply@electromen.bf'
+      const invalidSenderStatus = getEmailConfigurationStatus({
+        SMTP_USER: 'not-an-email',
+        SMTP_PASS: 'abcd efgh ijkl mnop'
       } as unknown as NodeJS.ProcessEnv);
-      expect(invalidKeyStatus.configured).toBe(false);
-      expect(invalidKeyStatus.incomplete).toBe(true);
-      expect(invalidKeyStatus.code).toBe('EMAIL_INVALID_KEY_TYPE');
-      expect(invalidKeyStatus.errorMessage).toContain('re_');
+      expect(invalidSenderStatus.configured).toBe(false);
+      expect(invalidSenderStatus.incomplete).toBe(true);
+      expect(invalidSenderStatus.code).toBe('EMAIL_SENDER_INVALID');
+      expect(invalidSenderStatus.missingFields).toEqual(['SMTP_USER']);
 
-      const validResendStatus = getEmailConfigurationStatus({
-        RESEND_API_KEY: '"re_test_token"',
-        RESEND_SENDER_EMAIL: 'no-reply@electromen.bf'
+      const validSmtpStatus = getEmailConfigurationStatus({
+        SMTP_USER: '"owner@gmail.com"',
+        SMTP_PASS: '"abcd efgh ijkl mnop"'
       } as unknown as NodeJS.ProcessEnv);
-      expect(validResendStatus).toMatchObject({
+      expect(validSmtpStatus).toMatchObject({
         configured: true,
         incomplete: false,
-        provider: 'resend',
+        provider: 'gmail-smtp',
         missingFields: [],
-        senderEmail: 'no-reply@electromen.bf',
+        senderEmail: 'owner@gmail.com',
         senderName: 'ELECTRO-MEN',
         senderSource: 'env'
       });
 
-      delete process.env.RESEND_API_KEY;
-      delete process.env.RESEND_SENDER_EMAIL;
-      delete process.env.RESEND_SENDER_NAME;
+      delete process.env.SMTP_USER;
+      delete process.env.SMTP_PASS;
       expect(isEmailDeliveryConfigured()).toBe(false);
       await expect(
         sendInvestorPasswordResetOtpEmail({
@@ -354,7 +374,7 @@ describe('investor 3-step OTP password reset flow', () => {
         })
       ).rejects.toBeInstanceOf(EmailDeliveryNotConfiguredError);
 
-      const missingKeyOutcome = await trySendTransactionalEmail('test-missing-key', () =>
+      const missingKeyOutcome = await trySendTransactionalEmail('test-missing-smtp', () =>
         sendClientVerificationOtpEmail({
           to: 'client@electromen.bf',
           recipientName: 'Koffi',
@@ -362,22 +382,17 @@ describe('investor 3-step OTP password reset flow', () => {
         })
       );
       expect(missingKeyOutcome.sent).toBe(false);
-      expect(missingKeyOutcome.warning).toContain('RESEND_API_KEY');
+      expect(missingKeyOutcome.warning).toContain('SMTP_USER');
 
-      process.env.RESEND_API_KEY = '"re_test_token"';
-      process.env.RESEND_SENDER_EMAIL = 'no-reply@electromen.bf';
+      process.env.SMTP_USER = 'owner@gmail.com';
+      process.env.SMTP_PASS = 'abcd efgh ijkl mnop';
       expect(isEmailDeliveryConfigured()).toBe(true);
 
-      const calls: Array<{ url: string; method?: string; headers: Record<string, string>; body: string }> = [];
-      globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
-        calls.push({
-          url: String(url),
-          method: init?.method,
-          headers: (init?.headers || {}) as Record<string, string>,
-          body: String(init?.body || '')
-        });
-        return new Response(JSON.stringify({ id: 'resend-id-123' }), { status: 200 });
-      }) as typeof fetch;
+      const sentMails: Array<{ from?: string; to?: string; subject?: string; text?: string; html?: string }> = [];
+      transportSpy = mockNodemailerTransport(async (mailOptions) => {
+        sentMails.push(mailOptions);
+        return { messageId: '<smtp-id-123@gmail.com>', response: '250 2.0.0 OK' };
+      });
 
       await sendInvestorPasswordResetOtpEmail({
         to: 'inv@electromen.bf',
@@ -421,60 +436,61 @@ describe('investor 3-step OTP password reset flow', () => {
         adminNote: 'Disponible en boutique'
       });
 
-      expect(calls).toHaveLength(6);
-      for (const call of calls) {
-        expect(call.url).toBe(RESEND_API_URL);
-        expect(call.url).toBe('https://api.resend.com/emails');
-        expect(call.method).toBe('POST');
-        expect(call.headers).toMatchObject({
-          Authorization: 'Bearer re_test_token',
-          'Content-Type': 'application/json',
-          Accept: 'application/json'
-        });
-        const payload = JSON.parse(call.body) as {
-          from: string;
-          to: string[];
-          subject: string;
-          html: string;
-          text: string;
-        };
-        expect(payload.from).toBe('ELECTRO-MEN <no-reply@electromen.bf>');
-        expect(Array.isArray(payload.to)).toBe(true);
-        expect(payload.to).toHaveLength(1);
-        expect(payload.html).toContain('ELECTRO-MEN');
-        expect(payload.html).toContain(`src="${ELECTROMEN_EMAIL_LOGO_URL}"`);
-        expect(payload.html).toContain('#d4af37');
-        expect(payload.html).toContain('background-color:#ffffff;color:#111111');
-        expect(payload.html).not.toMatch(/#(?:1e293b|0f172a|334155|475569|64748b|cbd5e1|e2e8f0|f8fafc)/i);
-        expect(payload.html).not.toContain('<script>');
-        expect(payload.html).not.toContain('<img src=x');
-        expect(payload.html).not.toMatch(/\{\{[^}]*\}\}/);
-        expect(payload.text).not.toMatch(/\{\{[^}]*\}\}/);
+      expect(transportSpy).toHaveBeenCalledTimes(1);
+      expect(transportSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          host: GMAIL_SMTP_HOST,
+          port: GMAIL_SMTP_PORT,
+          secure: GMAIL_SMTP_SECURE,
+          auth: {
+            user: 'owner@gmail.com',
+            pass: 'abcdefghijklmnop'
+          }
+        })
+      );
+      expect(GMAIL_SMTP_HOST).toBe('smtp.gmail.com');
+      expect(GMAIL_SMTP_PORT).toBe(465);
+      expect(GMAIL_SMTP_SECURE).toBe(true);
+
+      expect(sentMails).toHaveLength(6);
+      for (const mail of sentMails) {
+        expect(mail.from).toBe('ELECTRO-MEN <owner@gmail.com>');
+        expect(typeof mail.to).toBe('string');
+        expect(mail.html || '').toContain('ELECTRO-MEN');
+        expect(mail.html || '').toContain(`src="${ELECTROMEN_EMAIL_LOGO_URL}"`);
+        expect(mail.html || '').toContain('#d4af37');
+        expect(mail.html || '').toContain('background-color:#ffffff;color:#111111');
+        expect(mail.html || '').not.toMatch(/#(?:1e293b|0f172a|334155|475569|64748b|cbd5e1|e2e8f0|f8fafc)/i);
+        expect(mail.html || '').not.toContain('<script>');
+        expect(mail.html || '').not.toContain('<img src=x');
+        expect(mail.html || '').not.toMatch(/\{\{[^}]*\}\}/);
+        expect(mail.text || '').not.toMatch(/\{\{[^}]*\}\}/);
       }
 
-      const otpPayload = JSON.parse(calls[0].body) as { html: string; text: string };
-      expect(otpPayload.html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
-      expect(otpPayload.html).toContain('739104');
-      expect(otpPayload.html).toContain('border:2px solid #d4af37');
-      expect(otpPayload.text).toContain('739104');
+      expect(sentMails[0].html || '').toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+      expect(sentMails[0].html || '').toContain('739104');
+      expect(sentMails[0].html || '').toContain('border:2px solid #d4af37');
+      expect(sentMails[0].text || '').toContain('739104');
 
-      const investorWelcomePayload = JSON.parse(calls[1].body) as { html: string; text: string };
-      expect(investorWelcomePayload.html).toContain('color:#000000;font-weight:700');
-      expect(investorWelcomePayload.html).toContain('color:#111111');
-      expect(investorWelcomePayload.html).toContain('&lt;img src=x onerror=alert(1)&gt;');
+      expect(sentMails[1].html || '').toContain('color:#000000;font-weight:700');
+      expect(sentMails[1].html || '').toContain('color:#111111');
+      expect(sentMails[1].html || '').toContain('&lt;img src=x onerror=alert(1)&gt;');
 
-      const profileUpdatedPayload = JSON.parse(calls[2].body) as { subject: string; html: string };
-      expect(profileUpdatedPayload.subject).toContain('Confirmation de mise à jour de votre compte');
-      expect(profileUpdatedPayload.html).toContain('Adresse e-mail');
-      expect(profileUpdatedPayload.html).toContain('new.email@electromen.bf');
+      expect(sentMails[2].subject || '').toContain('Confirmation de mise à jour de votre compte');
+      expect(sentMails[2].html || '').toContain('Adresse e-mail');
+      expect(sentMails[2].html || '').toContain('new.email@electromen.bf');
 
-      // Exact Resend HTTP 401 error message returned and logged without exposing API key
+      // Exact Gmail SMTP 535 auth error returned and logged without exposing SMTP_PASS
       loggedErrors.length = 0;
-      globalThis.fetch = (async () => {
-        return new Response(JSON.stringify({ name: 'invalid_api_key', message: 'API key is invalid re_test_token' }), {
-          status: 401
-        });
-      }) as typeof fetch;
+      resetSmtpTransporterCache();
+      transportSpy.mockRestore();
+      transportSpy = mockNodemailerTransport(async () => {
+        const err = Object.assign(
+          new Error('Invalid login: 535-5.7.8 Username and Password not accepted abcdefghijklmnop'),
+          { code: 'EAUTH', responseCode: 535, command: 'AUTH PLAIN' }
+        );
+        throw err;
+      });
 
       await expect(
         sendInvestorPasswordResetOtpEmail({
@@ -483,17 +499,29 @@ describe('investor 3-step OTP password reset flow', () => {
           code: '739104',
           expiresMinutes: 10
         })
-      ).rejects.toThrow(/Erreur Resend \(401\) : API key is invalid \[REDACTED\] \(invalid_api_key\)/);
-      expect(loggedErrors.some((entry) => entry.includes('API key is invalid') && !entry.includes('re_test_token'))).toBe(true);
+      ).rejects.toThrow(/Erreur Gmail SMTP \(535\) : authentification refusée/);
+      expect(
+        loggedErrors.some(
+          (entry) =>
+            entry.includes('Username and Password not accepted') &&
+            !entry.includes('abcdefghijklmnop') &&
+            !entry.includes('abcd efgh ijkl mnop')
+        )
+      ).toBe(true);
 
-      // Exact Resend HTTP 400 error returned via trySendTransactionalEmail warning
-      globalThis.fetch = (async () => {
-        return new Response(JSON.stringify({ name: 'validation_error', message: 'from field is invalid' }), {
-          status: 400
+      // Exact Gmail SMTP rejection error returned via trySendTransactionalEmail warning
+      resetSmtpTransporterCache();
+      transportSpy.mockRestore();
+      transportSpy = mockNodemailerTransport(async () => {
+        const err = Object.assign(new Error('Recipient address rejected'), {
+          code: 'EENVELOPE',
+          responseCode: 550,
+          command: 'RCPT TO'
         });
-      }) as typeof fetch;
+        throw err;
+      });
 
-      const failedOutcome = await trySendTransactionalEmail('test-resend-400', () =>
+      const failedOutcome = await trySendTransactionalEmail('test-smtp-550', () =>
         sendClientVerificationOtpEmail({
           to: 'client@electromen.bf',
           recipientName: 'Koffi',
@@ -501,15 +529,17 @@ describe('investor 3-step OTP password reset flow', () => {
         })
       );
       expect(failedOutcome.sent).toBe(false);
-      expect(failedOutcome.warning).toContain('Erreur Resend (400) : from field is invalid (validation_error)');
+      expect(failedOutcome.warning).toContain('Erreur Gmail SMTP (550) : Recipient address rejected');
 
-      // Background dispatch returns synchronously and executes Resend call cleanly
+      // Background dispatch returns synchronously and executes SMTP call cleanly
       let delayedCompleted = false;
-      globalThis.fetch = (async () => {
+      resetSmtpTransporterCache();
+      transportSpy.mockRestore();
+      transportSpy = mockNodemailerTransport(async () => {
         await new Promise((resolve) => setTimeout(resolve, 25));
         delayedCompleted = true;
-        return new Response(JSON.stringify({ id: 'bg-ok' }), { status: 200 });
-      }) as typeof fetch;
+        return { messageId: '<bg-ok@gmail.com>', response: '250 OK' };
+      });
 
       const dispatched = dispatchTransactionalEmailInBackground('test-bg', () =>
         sendAccountWelcomeEmail({
@@ -523,8 +553,9 @@ describe('investor 3-step OTP password reset flow', () => {
       await new Promise((resolve) => setTimeout(resolve, 60));
       expect(delayedCompleted).toBe(true);
     } finally {
+      transportSpy?.mockRestore();
+      resetSmtpTransporterCache();
       console.error = prevConsoleError;
-      globalThis.fetch = prevFetch;
       for (const k of envKeys) {
         if (savedEnv[k] !== undefined) process.env[k] = savedEnv[k];
         else delete process.env[k];
@@ -593,12 +624,13 @@ describe('investment contract clauses and PDF export', () => {
 describe('HTTP password-reset OTP continuous session flow', () => {
   it('consumes OTP once, opens an authenticated session on confirm, revokes prior sessions, and blocks OTP/token replay', async () => {
     const prevDbUrl = process.env.DATABASE_URL;
-    const prevResendKey = process.env.RESEND_API_KEY;
-    const prevResendSender = process.env.RESEND_SENDER_EMAIL;
-    const prevFetch = globalThis.fetch;
+    const prevSmtpUser = process.env.SMTP_USER;
+    const prevSmtpPass = process.env.SMTP_PASS;
+    const originalFetch = globalThis.fetch;
     delete process.env.DATABASE_URL;
-    process.env.RESEND_API_KEY = 're_test_token';
-    process.env.RESEND_SENDER_EMAIL = 'no-reply@electromen.bf';
+    process.env.SMTP_USER = 'owner@gmail.com';
+    process.env.SMTP_PASS = 'abcdefghijklmnop';
+    resetSmtpTransporterCache();
 
     await ensureServerInitialized();
     await initializeUserStore({
@@ -619,16 +651,11 @@ describe('HTTP password-reset OTP continuous session flow', () => {
     await createInvestorSession(oldTokenHash, investor.id, new Date(Date.now() + 3600_000));
 
     let capturedOtpCode = '';
-    const originalFetch = prevFetch;
-    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
-      if (String(url) === RESEND_API_URL) {
-        const body = JSON.parse(String(init?.body || '{}')) as { text?: string };
-        const match = body.text?.match(/\b(\d{6})\b/);
-        capturedOtpCode = match?.[1] || '';
-        return new Response(JSON.stringify({ id: 'otp-msg-1' }), { status: 200 });
-      }
-      return originalFetch(url, init);
-    }) as typeof fetch;
+    const transportSpy = mockNodemailerTransport(async (mail) => {
+      const match = mail.text?.match(/\b(\d{6})\b/);
+      capturedOtpCode = match?.[1] || '';
+      return { messageId: '<otp-msg-1@gmail.com>', response: '250 2.0.0 OK' };
+    });
 
     const server = await new Promise<import('node:http').Server>((resolve) => {
       const s = app.listen(0, '127.0.0.1', () => resolve(s));
@@ -742,11 +769,12 @@ describe('HTTP password-reset OTP continuous session flow', () => {
       expect(replayConfirmRes.status).toBe(400);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
-      globalThis.fetch = prevFetch;
-      if (prevResendKey !== undefined) process.env.RESEND_API_KEY = prevResendKey;
-      else delete process.env.RESEND_API_KEY;
-      if (prevResendSender !== undefined) process.env.RESEND_SENDER_EMAIL = prevResendSender;
-      else delete process.env.RESEND_SENDER_EMAIL;
+      transportSpy.mockRestore();
+      resetSmtpTransporterCache();
+      if (prevSmtpUser !== undefined) process.env.SMTP_USER = prevSmtpUser;
+      else delete process.env.SMTP_USER;
+      if (prevSmtpPass !== undefined) process.env.SMTP_PASS = prevSmtpPass;
+      else delete process.env.SMTP_PASS;
       if (prevDbUrl !== undefined) process.env.DATABASE_URL = prevDbUrl;
     }
   });
@@ -754,17 +782,17 @@ describe('HTTP password-reset OTP continuous session flow', () => {
 
 describe('investor notification templates and controlled batch delivery', () => {
   it('renders mobile-responsive gold/black/white investor templates with official logo, zero blue, CTA button, and XSS escaping', async () => {
-    const prevResendKey = process.env.RESEND_API_KEY;
-    const prevResendSender = process.env.RESEND_SENDER_EMAIL;
-    const prevFetch = globalThis.fetch;
-    process.env.RESEND_API_KEY = 're_test_templates';
-    process.env.RESEND_SENDER_EMAIL = 'no-reply@electromen.bf';
+    const prevSmtpUser = process.env.SMTP_USER;
+    const prevSmtpPass = process.env.SMTP_PASS;
+    process.env.SMTP_USER = 'owner@gmail.com';
+    process.env.SMTP_PASS = 'abcdefghijklmnop';
+    resetSmtpTransporterCache();
 
-    const sentPayloads: Array<{ to: string[]; subject: string; html: string; text: string }> = [];
-    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
-      sentPayloads.push(JSON.parse(String(init?.body || '{}')));
-      return new Response(JSON.stringify({ id: 'notif-test' }), { status: 200 });
-    }) as typeof fetch;
+    const sentPayloads: Array<{ to?: string; subject?: string; html?: string; text?: string }> = [];
+    const transportSpy = mockNodemailerTransport(async (mail) => {
+      sentPayloads.push(mail);
+      return { messageId: '<notif-test@gmail.com>', response: '250 2.0.0 OK' };
+    });
 
     try {
       await sendInvestorProfitDistributionEmail({
@@ -860,33 +888,33 @@ describe('investor notification templates and controlled batch delivery', () => 
       expect(sentPayloads[5].html).toContain('bgcolor="#ffffff"');
       expect(sentPayloads[5].html).toContain('color:#000000;font-weight:700');
     } finally {
-      globalThis.fetch = prevFetch;
-      if (prevResendKey !== undefined) process.env.RESEND_API_KEY = prevResendKey;
-      else delete process.env.RESEND_API_KEY;
-      if (prevResendSender !== undefined) process.env.RESEND_SENDER_EMAIL = prevResendSender;
-      else delete process.env.RESEND_SENDER_EMAIL;
+      transportSpy.mockRestore();
+      resetSmtpTransporterCache();
+      if (prevSmtpUser !== undefined) process.env.SMTP_USER = prevSmtpUser;
+      else delete process.env.SMTP_USER;
+      if (prevSmtpPass !== undefined) process.env.SMTP_PASS = prevSmtpPass;
+      else delete process.env.SMTP_PASS;
     }
   });
 
   it('sends controlled batches and isolates partial recipient errors cleanly', async () => {
-    const prevResendKey = process.env.RESEND_API_KEY;
-    const prevResendSender = process.env.RESEND_SENDER_EMAIL;
-    const prevFetch = globalThis.fetch;
+    const prevSmtpUser = process.env.SMTP_USER;
+    const prevSmtpPass = process.env.SMTP_PASS;
     const prevConsoleError = console.error;
-    process.env.RESEND_API_KEY = 're_test_batch';
-    process.env.RESEND_SENDER_EMAIL = 'no-reply@electromen.bf';
+    process.env.SMTP_USER = 'owner@gmail.com';
+    process.env.SMTP_PASS = 'abcdefghijklmnop';
+    resetSmtpTransporterCache();
     console.error = () => {};
 
     const deliveredTo: string[] = [];
-    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
-      const body = JSON.parse(String(init?.body || '{}')) as { to: string[] };
-      const email = body.to[0] || '';
+    const transportSpy = mockNodemailerTransport(async (mail) => {
+      const email = mail.to || '';
       if (email === 'bad.recipient@electromen.bf') {
-        return new Response(JSON.stringify({ name: 'validation_error', message: 'rejected address' }), { status: 400 });
+        throw Object.assign(new Error('rejected address'), { code: 'EENVELOPE', responseCode: 550 });
       }
       deliveredTo.push(email);
-      return new Response(JSON.stringify({ id: `ok-${email}` }), { status: 200 });
-    }) as typeof fetch;
+      return { messageId: `<ok-${email}@gmail.com>`, response: '250 2.0.0 OK' };
+    });
 
     try {
       const recipients = [
@@ -918,24 +946,26 @@ describe('investor notification templates and controlled batch delivery', () => 
       expect(deliveredTo).toEqual(['inv1@electromen.bf', 'inv2@electromen.bf', 'inv3@electromen.bf']);
     } finally {
       console.error = prevConsoleError;
-      globalThis.fetch = prevFetch;
-      if (prevResendKey !== undefined) process.env.RESEND_API_KEY = prevResendKey;
-      else delete process.env.RESEND_API_KEY;
-      if (prevResendSender !== undefined) process.env.RESEND_SENDER_EMAIL = prevResendSender;
-      else delete process.env.RESEND_SENDER_EMAIL;
+      transportSpy.mockRestore();
+      resetSmtpTransporterCache();
+      if (prevSmtpUser !== undefined) process.env.SMTP_USER = prevSmtpUser;
+      else delete process.env.SMTP_USER;
+      if (prevSmtpPass !== undefined) process.env.SMTP_PASS = prevSmtpPass;
+      else delete process.env.SMTP_PASS;
     }
   });
 });
 
-describe('HTTP admin action triggers for automatic investor Resend emails', () => {
-  it('enforces admin auth and sends Resend notifications on profit sharing, offer lifecycle, fund confirmation, and official announcements', async () => {
+describe('HTTP admin action triggers for automatic investor Gmail SMTP emails', () => {
+  it('enforces admin auth and sends Gmail SMTP notifications on profit sharing, offer lifecycle, fund confirmation, and official announcements', async () => {
     const prevDbUrl = process.env.DATABASE_URL;
-    const prevResendKey = process.env.RESEND_API_KEY;
-    const prevResendSender = process.env.RESEND_SENDER_EMAIL;
-    const prevFetch = globalThis.fetch;
+    const prevSmtpUser = process.env.SMTP_USER;
+    const prevSmtpPass = process.env.SMTP_PASS;
+    const originalFetch = globalThis.fetch;
     delete process.env.DATABASE_URL;
-    process.env.RESEND_API_KEY = 're_test_admin_triggers';
-    process.env.RESEND_SENDER_EMAIL = 'ELECTRO-MEN <no-reply@electromen.bf>';
+    process.env.SMTP_USER = 'owner@gmail.com';
+    process.env.SMTP_PASS = 'abcdefghijklmnop';
+    resetSmtpTransporterCache();
 
     await ensureServerInitialized();
     await initializeUserStore({
@@ -1077,25 +1107,15 @@ describe('HTTP admin action triggers for automatic investor Resend emails', () =
     await writeApplicationData('investor-messages', []);
 
     const sentEmails: Array<{ to: string; subject: string; html: string }> = [];
-    const originalFetch = prevFetch;
-    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
-      if (String(url) === RESEND_API_URL) {
-        const body = JSON.parse(String(init?.body || '{}')) as {
-          from?: string;
-          to: string[];
-          subject: string;
-          html: string;
-        };
-        expect(body.from).toBe('ELECTRO-MEN <no-reply@electromen.bf>');
-        sentEmails.push({
-          to: body.to[0] || '',
-          subject: body.subject,
-          html: body.html
-        });
-        return new Response(JSON.stringify({ id: `msg-${sentEmails.length}` }), { status: 200 });
-      }
-      return originalFetch(url, init);
-    }) as typeof fetch;
+    const transportSpy = mockNodemailerTransport(async (mail) => {
+      expect(mail.from).toBe('ELECTRO-MEN <owner@gmail.com>');
+      sentEmails.push({
+        to: mail.to || '',
+        subject: mail.subject || '',
+        html: mail.html || ''
+      });
+      return { messageId: `<msg-${sentEmails.length}@gmail.com>`, response: '250 2.0.0 OK' };
+    });
 
     const server = await new Promise<import('node:http').Server>((resolve) => {
       const s = app.listen(0, '127.0.0.1', () => resolve(s));
@@ -1220,39 +1240,42 @@ describe('HTTP admin action triggers for automatic investor Resend emails', () =
       expect(sentEmails[0].subject).toContain('Modification des Clauses Investisseurs');
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
-      globalThis.fetch = prevFetch;
-      if (prevResendKey !== undefined) process.env.RESEND_API_KEY = prevResendKey;
-      else delete process.env.RESEND_API_KEY;
-      if (prevResendSender !== undefined) process.env.RESEND_SENDER_EMAIL = prevResendSender;
-      else delete process.env.RESEND_SENDER_EMAIL;
+      transportSpy.mockRestore();
+      resetSmtpTransporterCache();
+      if (prevSmtpUser !== undefined) process.env.SMTP_USER = prevSmtpUser;
+      else delete process.env.SMTP_USER;
+      if (prevSmtpPass !== undefined) process.env.SMTP_PASS = prevSmtpPass;
+      else delete process.env.SMTP_PASS;
       if (prevDbUrl !== undefined) process.env.DATABASE_URL = prevDbUrl;
     }
   });
 
   it('keeps visitor reset errors safe while exposing structured diagnostics to Admin only', async () => {
-    const prevResendKey = process.env.RESEND_API_KEY;
-    const prevSenderEmail = process.env.RESEND_SENDER_EMAIL;
+    const prevSmtpUser = process.env.SMTP_USER;
+    const prevSmtpPass = process.env.SMTP_PASS;
     const prevDbUrl = process.env.DATABASE_URL;
     const prevFetch = globalThis.fetch;
+    let transportSpy: ReturnType<typeof vi.spyOn> | null = null;
     delete process.env.DATABASE_URL;
-    delete process.env.RESEND_API_KEY;
-    delete process.env.RESEND_SENDER_EMAIL;
+    delete process.env.SMTP_USER;
+    delete process.env.SMTP_PASS;
+    resetSmtpTransporterCache();
     resetLastEmailDeliveryDiagnostic();
 
     const invalidSenderStatus = getEmailConfigurationStatus({
-      RESEND_API_KEY: 're_test_token',
-      RESEND_SENDER_EMAIL: 'not-an-email'
+      SMTP_USER: 'not-an-email',
+      SMTP_PASS: 'abcdefghijklmnop'
     } as unknown as NodeJS.ProcessEnv);
     expect(invalidSenderStatus.configured).toBe(false);
     expect(invalidSenderStatus.code).toBe('EMAIL_SENDER_INVALID');
-    expect(invalidSenderStatus.missingFields).toEqual(['RESEND_SENDER_EMAIL']);
+    expect(invalidSenderStatus.missingFields).toEqual(['SMTP_USER']);
 
     const validSenderStatus = getEmailConfigurationStatus({
-      RESEND_API_KEY: 're_test_token',
-      RESEND_SENDER_EMAIL: 'no-reply@electromen.bf'
+      SMTP_USER: 'owner@gmail.com',
+      SMTP_PASS: 'abcd efgh ijkl mnop'
     } as unknown as NodeJS.ProcessEnv);
     expect(validSenderStatus.configured).toBe(true);
-    expect(validSenderStatus.senderEmail).toBe('no-reply@electromen.bf');
+    expect(validSenderStatus.senderEmail).toBe('owner@gmail.com');
     expect(validSenderStatus.senderSource).toBe('env');
 
     await initializeUserStore({
@@ -1282,7 +1305,7 @@ describe('HTTP admin action triggers for automatic investor Resend emails', () =
     const baseUrl = `http://127.0.0.1:${port}`;
 
     try {
-      // 1) Missing RESEND_API_KEY / RESEND_SENDER_EMAIL returns safe 503 to visitor (does not leak env var names)
+      // 1) Missing SMTP_USER / SMTP_PASS returns safe 503 to visitor (does not leak env var names)
       const unconfiguredRes = await prevFetch(`${baseUrl}/api/investor/password-reset/request`, {
         method: 'POST',
         headers: {
@@ -1295,9 +1318,8 @@ describe('HTTP admin action triggers for automatic investor Resend emails', () =
       expect(unconfiguredRes.status).toBe(503);
       const unconfiguredBody = (await unconfiguredRes.json()) as { code?: string; error?: string };
       expect(unconfiguredBody.code).toBe('EMAIL_SERVICE_UNAVAILABLE');
-      expect(unconfiguredBody.error || '').not.toContain('RESEND_API_KEY');
-      expect(unconfiguredBody.error || '').not.toContain('RESEND_SENDER_EMAIL');
-      expect(unconfiguredBody.error || '').not.toContain('re_');
+      expect(unconfiguredBody.error || '').not.toContain('SMTP_USER');
+      expect(unconfiguredBody.error || '').not.toContain('SMTP_PASS');
 
       // 2) Unauthenticated /api/admin/email-status is rejected with 401
       const unauthAdminRes = await prevFetch(`${baseUrl}/api/admin/email-status`, {
@@ -1321,15 +1343,19 @@ describe('HTTP admin action triggers for automatic investor Resend emails', () =
       expect(authAdminBody.success).toBe(true);
       expect(authAdminBody.emailStatus.configured).toBe(false);
       expect(authAdminBody.emailStatus.code).toBe('EMAIL_NOT_CONFIGURED');
-      expect(authAdminBody.emailStatus.missingFields).toEqual(['RESEND_API_KEY', 'RESEND_SENDER_EMAIL']);
+      expect(authAdminBody.emailStatus.missingFields).toEqual(['SMTP_USER', 'SMTP_PASS']);
 
-      // 4) Resend 401 auth failure records diagnostic and returns safe 502 to visitor
-      process.env.RESEND_API_KEY = 're_bad_key_secret';
-      process.env.RESEND_SENDER_EMAIL = 'no-reply@electromen.bf';
-      globalThis.fetch = (async () =>
-        new Response(JSON.stringify({ name: 'invalid_api_key', message: 'Invalid api key re_bad_key_secret' }), {
-          status: 401
-        })) as typeof fetch;
+      // 4) Gmail SMTP 535 auth failure records diagnostic and returns safe 502 to visitor
+      process.env.SMTP_USER = 'owner@gmail.com';
+      process.env.SMTP_PASS = 'badsecretpassword';
+      resetSmtpTransporterCache();
+      transportSpy = mockNodemailerTransport(async () => {
+        throw Object.assign(new Error('535 5.7.8 BadCredentials badsecretpassword'), {
+          code: 'EAUTH',
+          responseCode: 535,
+          command: 'AUTH PLAIN'
+        });
+      });
 
       const failedSendRes = await prevFetch(`${baseUrl}/api/investor/password-reset/request`, {
         method: 'POST',
@@ -1343,43 +1369,46 @@ describe('HTTP admin action triggers for automatic investor Resend emails', () =
       expect(failedSendRes.status).toBe(502);
       const failedSendBody = (await failedSendRes.json()) as { code?: string; error?: string };
       expect(failedSendBody.code).toBe('EMAIL_DELIVERY_FAILED');
-      expect(failedSendBody.error || '').not.toContain('re_bad_key_secret');
-      expect(failedSendBody.error || '').not.toContain('invalid_api_key');
+      expect(failedSendBody.error || '').not.toContain('badsecretpassword');
+      expect(failedSendBody.error || '').not.toContain('BadCredentials');
 
       const lastDiag = getLastEmailDeliveryDiagnostic();
       expect(lastDiag?.ok).toBe(false);
       expect(lastDiag?.code).toBe('EMAIL_PROVIDER_AUTH_FAILED');
-      expect(lastDiag?.statusCode).toBe(401);
-      expect(lastDiag?.message).not.toContain('re_bad_key_secret');
+      expect(lastDiag?.statusCode).toBe(535);
+      expect(lastDiag?.message).not.toContain('badsecretpassword');
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
-      globalThis.fetch = prevFetch;
+      transportSpy?.mockRestore();
+      resetSmtpTransporterCache();
       resetLastEmailDeliveryDiagnostic();
-      if (prevResendKey !== undefined) process.env.RESEND_API_KEY = prevResendKey;
-      else delete process.env.RESEND_API_KEY;
-      if (prevSenderEmail !== undefined) process.env.RESEND_SENDER_EMAIL = prevSenderEmail;
-      else delete process.env.RESEND_SENDER_EMAIL;
+      if (prevSmtpUser !== undefined) process.env.SMTP_USER = prevSmtpUser;
+      else delete process.env.SMTP_USER;
+      if (prevSmtpPass !== undefined) process.env.SMTP_PASS = prevSmtpPass;
+      else delete process.env.SMTP_PASS;
       if (prevDbUrl !== undefined) process.env.DATABASE_URL = prevDbUrl;
       else delete process.env.DATABASE_URL;
     }
   });
 
-  it('rejects non-re_ keys, records Resend id, and exposes POST /api/admin/email-test safely', async () => {
-    const prevResendKey = process.env.RESEND_API_KEY;
-    const prevResendSender = process.env.RESEND_SENDER_EMAIL;
+  it('validates SMTP_USER, records SMTP messageId, and exposes POST /api/admin/email-test safely', async () => {
+    const prevSmtpUser = process.env.SMTP_USER;
+    const prevSmtpPass = process.env.SMTP_PASS;
     const prevDbUrl = process.env.DATABASE_URL;
     const prevFetch = globalThis.fetch;
+    let transportSpy: ReturnType<typeof vi.spyOn> | null = null;
 
     delete process.env.DATABASE_URL;
+    resetSmtpTransporterCache();
     resetLastEmailDeliveryDiagnostic();
 
     const malformedStatus = getEmailConfigurationStatus({
-      RESEND_API_KEY: 'not-a-valid-resend-key',
-      RESEND_SENDER_EMAIL: 'no-reply@electromen.bf'
+      SMTP_USER: 'not-a-valid-gmail',
+      SMTP_PASS: 'abcdefghijklmnop'
     });
     expect(malformedStatus.configured).toBe(false);
-    expect(malformedStatus.code).toBe('EMAIL_INVALID_KEY_TYPE');
-    expect(malformedStatus.errorMessage).toContain('re_');
+    expect(malformedStatus.code).toBe('EMAIL_SENDER_INVALID');
+    expect(malformedStatus.missingFields).toEqual(['SMTP_USER']);
 
     const { default: app, ensureServerInitialized } = await import('../server.ts');
     await ensureServerInitialized();
@@ -1417,9 +1446,9 @@ describe('HTTP admin action triggers for automatic investor Resend emails', () =
       });
       expect(unauthRes.status).toBe(401);
 
-      // 2) Missing RESEND_API_KEY -> 503
-      delete process.env.RESEND_API_KEY;
-      delete process.env.RESEND_SENDER_EMAIL;
+      // 2) Missing SMTP_USER / SMTP_PASS -> 503
+      delete process.env.SMTP_USER;
+      delete process.env.SMTP_PASS;
       const missingRes = await prevFetch(`${baseUrl}/api/admin/email-test`, {
         method: 'POST',
         headers: {
@@ -1435,14 +1464,14 @@ describe('HTTP admin action triggers for automatic investor Resend emails', () =
       expect(missingBody.accepted).toBe(false);
       expect(missingBody.code).toBe('EMAIL_NOT_CONFIGURED');
 
-      // 3) Valid Resend 200 acceptance -> 200 with messageId captured
-      process.env.RESEND_API_KEY = 're_live_test_key';
-      process.env.RESEND_SENDER_EMAIL = 'no-reply@electromen.bf';
-      globalThis.fetch = (async () =>
-        new Response(JSON.stringify({ id: '49a3999c-0ce1-4ea6-ab68-afcd6dc2e794' }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' }
-        })) as typeof fetch;
+      // 3) Valid Gmail SMTP 250 acceptance -> 200 with messageId captured
+      process.env.SMTP_USER = 'owner@gmail.com';
+      process.env.SMTP_PASS = 'livesecretpassword';
+      resetSmtpTransporterCache();
+      transportSpy = mockNodemailerTransport(async () => ({
+        messageId: '<49a3999c-0ce1-4ea6@gmail.com>',
+        response: '250 2.0.0 OK'
+      }));
 
       const okRes = await prevFetch(`${baseUrl}/api/admin/email-test`, {
         method: 'POST',
@@ -1455,22 +1484,32 @@ describe('HTTP admin action triggers for automatic investor Resend emails', () =
         body: JSON.stringify({ to: 'dest@electromen.bf' })
       });
       expect(okRes.status).toBe(200);
-      const okBody = (await okRes.json()) as { accepted?: boolean; messageId?: string; statusCode?: number };
+      const okBody = (await okRes.json()) as {
+        accepted?: boolean;
+        provider?: string;
+        messageId?: string;
+        statusCode?: number;
+      };
       expect(okBody.accepted).toBe(true);
-      expect(okBody.statusCode).toBe(200);
-      expect(okBody.messageId).toBe('49a3999c-0ce1-4ea6-ab68-afcd6dc2e794');
+      expect(okBody.provider).toBe('gmail-smtp');
+      expect(okBody.statusCode).toBe(250);
+      expect(okBody.messageId).toBe('<49a3999c-0ce1-4ea6@gmail.com>');
 
       const lastOkDiag = getLastEmailDeliveryDiagnostic();
       expect(lastOkDiag?.ok).toBe(true);
       expect(lastOkDiag?.context).toBe('admin-diagnostic-test');
-      expect(lastOkDiag?.messageId).toBe('49a3999c-0ce1-4ea6-ab68-afcd6dc2e794');
+      expect(lastOkDiag?.messageId).toBe('<49a3999c-0ce1-4ea6@gmail.com>');
 
-      // 4) Resend 403 rejection -> 502 with exact redacted error
-      globalThis.fetch = (async () =>
-        new Response(JSON.stringify({ name: 'validation_error', message: 'Domain not verified re_live_test_key' }), {
-          status: 403,
-          headers: { 'Content-Type': 'application/json' }
-        })) as typeof fetch;
+      // 4) Gmail SMTP 534/535 rejection -> 502 with exact redacted error
+      resetSmtpTransporterCache();
+      transportSpy.mockRestore();
+      transportSpy = mockNodemailerTransport(async () => {
+        throw Object.assign(new Error('535 Application-specific password required livesecretpassword'), {
+          code: 'EAUTH',
+          responseCode: 535,
+          command: 'AUTH PLAIN'
+        });
+      });
 
       const failRes = await prevFetch(`${baseUrl}/api/admin/email-test`, {
         method: 'POST',
@@ -1485,17 +1524,18 @@ describe('HTTP admin action triggers for automatic investor Resend emails', () =
       expect(failRes.status).toBe(502);
       const failBody = (await failRes.json()) as { accepted?: boolean; statusCode?: number; error?: string };
       expect(failBody.accepted).toBe(false);
-      expect(failBody.statusCode).toBe(403);
-      expect(failBody.error || '').toContain('Domain not verified');
-      expect(failBody.error || '').not.toContain('re_live_test_key');
+      expect(failBody.statusCode).toBe(535);
+      expect(failBody.error || '').toContain('Application-specific password required');
+      expect(failBody.error || '').not.toContain('livesecretpassword');
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
-      globalThis.fetch = prevFetch;
+      transportSpy?.mockRestore();
+      resetSmtpTransporterCache();
       resetLastEmailDeliveryDiagnostic();
-      if (prevResendKey !== undefined) process.env.RESEND_API_KEY = prevResendKey;
-      else delete process.env.RESEND_API_KEY;
-      if (prevResendSender !== undefined) process.env.RESEND_SENDER_EMAIL = prevResendSender;
-      else delete process.env.RESEND_SENDER_EMAIL;
+      if (prevSmtpUser !== undefined) process.env.SMTP_USER = prevSmtpUser;
+      else delete process.env.SMTP_USER;
+      if (prevSmtpPass !== undefined) process.env.SMTP_PASS = prevSmtpPass;
+      else delete process.env.SMTP_PASS;
       if (prevDbUrl !== undefined) process.env.DATABASE_URL = prevDbUrl;
       else delete process.env.DATABASE_URL;
     }

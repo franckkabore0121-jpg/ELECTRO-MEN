@@ -34,11 +34,9 @@ services:
         sync: false
       - key: ADMIN_MASTER_PASSWORD
         sync: false
-      - key: RESEND_API_KEY
+      - key: SMTP_USER
         sync: false
-      - key: RESEND_SENDER_EMAIL
-        sync: false
-      - key: RESEND_SENDER_NAME
+      - key: SMTP_PASS
         sync: false
       - key: OTP_HMAC_SECRET
         sync: false
