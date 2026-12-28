@@ -1,0 +1,153 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  SiteGestionProxyError,
+  createSiteGestionManager,
+  fetchSiteGestionDecisions,
+  getSiteGestionStatus,
+  listSiteGestionManagers,
+  resolveOfficialSiteBaseUrl,
+  updateSiteGestionManagerPermissions
+} from './gestionApiProxy.ts';
+
+describe('gestionApiProxy', () => {
+  it('reports missing SITE_GESTION_API_TOKEN clearly without exposing secrets', () => {
+    const status = getSiteGestionStatus({
+      OFFICIAL_SITE_URL: 'https://electromen-site-officiel.vercel.app'
+    });
+    expect(status.configured).toBe(false);
+    expect(status.missingEnv).toContain('SITE_GESTION_API_TOKEN');
+    expect(status.gestionUrl).toBe('https://electromen-site-officiel.vercel.app/gestion');
+    expect(status.message).toMatch(/SITE_GESTION_API_TOKEN/);
+  });
+
+  it('blocks SSRF targets such as cloud metadata and private IP addresses', () => {
+    expect(() =>
+      resolveOfficialSiteBaseUrl({ OFFICIAL_SITE_URL: 'http://169.254.169.254/latest' })
+    ).toThrow(SiteGestionProxyError);
+    expect(() =>
+      resolveOfficialSiteBaseUrl({ OFFICIAL_SITE_URL: 'https://10.0.0.1' })
+    ).toThrow(SiteGestionProxyError);
+    expect(() =>
+      resolveOfficialSiteBaseUrl({ OFFICIAL_SITE_URL: 'https://192.168.1.5' })
+    ).toThrow(SiteGestionProxyError);
+  });
+
+  it('creates a gestion manager, toggles permissions immediately, and syncs decisions via the website API', async () => {
+    const env = {
+      OFFICIAL_SITE_URL: 'https://electromen-site-officiel.vercel.app',
+      SITE_GESTION_API_TOKEN: 'secret-token-for-test-only'
+    };
+
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            success: true,
+            manager: {
+              id: 'mgr-1',
+              email: 'gestion1@electromen.bf',
+              name: 'Gestionnaire Un',
+              role: 'gestion',
+              permissions: ['view_investments', 'view_orders']
+            }
+          }),
+          { status: 201 }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            success: true,
+            manager: {
+              id: 'mgr-1',
+              email: 'gestion1@electromen.bf',
+              role: 'gestion',
+              permissions: ['view_investments', 'confirm_investments', 'view_orders']
+            }
+          }),
+          { status: 200 }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            success: true,
+            managers: [
+              {
+                id: 'mgr-1',
+                email: 'gestion1@electromen.bf',
+                role: 'gestion',
+                permissions: ['view_investments', 'confirm_investments', 'view_orders']
+              }
+            ]
+          }),
+          { status: 200 }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            success: true,
+            decisions: [
+              {
+                id: 'fund-99',
+                entityType: 'fund_request',
+                reference: 'DEP-99',
+                status: 'Confirmé',
+                source: 'gestion_web',
+                decidedBy: 'gestion1@electromen.bf',
+                decidedAt: '2026-12-28T11:00:00.000Z'
+              }
+            ]
+          }),
+          { status: 200 }
+        )
+      );
+
+    const created = await createSiteGestionManager(
+      {
+        email: 'Gestion1@Electromen.BF',
+        password: 'StrongPassword123!',
+        name: 'Gestionnaire Un',
+        permissions: ['view_investments', 'view_orders', 'unauthorized_perm']
+      },
+      { env, fetchImpl: fetchMock }
+    );
+    expect(created.role).toBe('gestion');
+    expect(created.permissions).toEqual(['view_investments', 'view_orders']);
+
+    const sentBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
+    expect(sentBody.role).toBe('gestion');
+    expect(sentBody.permissions).toEqual(['view_investments', 'view_orders']);
+
+    const updated = await updateSiteGestionManagerPermissions(
+      'mgr-1',
+      ['view_investments', 'confirm_investments', 'view_orders'],
+      { env, fetchImpl: fetchMock }
+    );
+    expect(updated.permissions).toContain('confirm_investments');
+
+    const listed = await listSiteGestionManagers({ env, fetchImpl: fetchMock });
+    expect(listed).toHaveLength(1);
+
+    const synced = await fetchSiteGestionDecisions({ env, fetchImpl: fetchMock });
+    expect(synced.decisions).toHaveLength(1);
+    expect(synced.decisions[0].source).toBe('gestion_web');
+    expect(synced.gestionUrl).toBe('https://electromen-site-officiel.vercel.app/gestion');
+  });
+
+  it('redacts the API token and returns explicit French errors when upstream fails', async () => {
+    const env = {
+      OFFICIAL_SITE_URL: 'https://electromen-site-officiel.vercel.app',
+      SITE_GESTION_API_TOKEN: 'super-secret-token-xyz'
+    };
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ error: 'Invalid token super-secret-token-xyz' }),
+        { status: 401 }
+      )
+    );
+
+    await expect(listSiteGestionManagers({ env, fetchImpl: fetchMock })).rejects.toThrow(/\[REDACTED\]/);
+  });
+});

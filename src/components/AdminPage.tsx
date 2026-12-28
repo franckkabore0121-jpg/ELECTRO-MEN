@@ -1,4 +1,15 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { GestionManagersSection } from './GestionManagersSection.tsx';
+import {
+  applyGestionDecisionsToCustomOrders,
+  applyGestionDecisionsToFundRequests,
+  applyGestionDecisionsToSubscriptions,
+  buildGestionUrl,
+  isProcessedViaGestionWeb,
+  type SiteGestionDecision,
+  type SiteGestionStatus,
+  type SiteGestionSyncPayload
+} from '../utils/gestionSync.ts';
 import {
   Product,
   ProductStockStatus,
@@ -452,8 +463,53 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 }) => {
   // Navigation tabs in clean white admin
   const [activeTab, setActiveTab] = useState<
-    'dashboard' | 'realtime' | 'market' | 'academy' | 'investors' | 'subscriptions' | 'funds' | 'content' | 'audit' | 'roles' | 'archives'
+    'dashboard' | 'realtime' | 'market' | 'academy' | 'investors' | 'subscriptions' | 'funds' | 'content' | 'audit' | 'roles' | 'gestion' | 'archives'
   >('dashboard');
+  const [siteGestionDecisions, setSiteGestionDecisions] = useState<SiteGestionDecision[]>([]);
+  const [siteGestionUrl, setSiteGestionUrl] = useState<string>(() => buildGestionUrl(siteBaseUrl));
+  const [siteGestionLastSyncedAt, setSiteGestionLastSyncedAt] = useState<string | null>(null);
+  const [siteGestionSyncError, setSiteGestionSyncError] = useState<string | null>(null);
+  const [isSyncingSiteGestion, setIsSyncingSiteGestion] = useState(false);
+
+  const syncSiteGestionDecisions = useCallback(async () => {
+    setIsSyncingSiteGestion(true);
+    setSiteGestionSyncError(null);
+    try {
+      const data = await adminApiFetch<SiteGestionSyncPayload & { success: boolean }>(
+        '/api/admin/site-gestion/sync'
+      );
+      if (data.gestionUrl) {
+        setSiteGestionUrl(data.gestionUrl);
+      }
+      setSiteGestionDecisions(Array.isArray(data.decisions) ? data.decisions : []);
+      setSiteGestionLastSyncedAt(data.syncedAt || new Date().toISOString());
+    } catch (err) {
+      setSiteGestionSyncError(
+        err instanceof Error
+          ? err.message
+          : 'Impossible de synchroniser les décisions depuis l’API du site web (/gestion).'
+      );
+    } finally {
+      setIsSyncingSiteGestion(false);
+    }
+  }, []);
+
+  const handleSiteGestionStatusLoaded = useCallback((st: SiteGestionStatus) => {
+    if (st.gestionUrl) setSiteGestionUrl(st.gestionUrl);
+  }, []);
+
+  const syncedFundRequests = useMemo(
+    () => applyGestionDecisionsToFundRequests(fundRequests, siteGestionDecisions),
+    [fundRequests, siteGestionDecisions]
+  );
+  const syncedSubscriptions = useMemo(
+    () => applyGestionDecisionsToSubscriptions(subscriptions, siteGestionDecisions),
+    [subscriptions, siteGestionDecisions]
+  );
+  const syncedCustomOrders = useMemo(
+    () => applyGestionDecisionsToCustomOrders(customOrders, siteGestionDecisions),
+    [customOrders, siteGestionDecisions]
+  );
   const isOnline = useOnlineStatus();
   const [archivesLoading, setArchivesLoading] = useState(false);
   const [isExportingCatalogPdf, setIsExportingCatalogPdf] = useState(false);
@@ -536,8 +592,19 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     isPrincipal || (currentAdminRole === 'admin_secondaire' && currentAdminPermissions.includes(perm));
   const canViewRealtime = hasPerm('view_realtime');
 
+  useEffect(() => {
+    if (
+      activeTab === 'gestion' ||
+      activeTab === 'funds' ||
+      activeTab === 'subscriptions' ||
+      activeTab === 'investors'
+    ) {
+      void syncSiteGestionDecisions();
+    }
+  }, [activeTab, syncSiteGestionDecisions]);
+
   const allAdminTabs: Array<{
-    id: 'dashboard' | 'realtime' | 'market' | 'academy' | 'content' | 'investors' | 'subscriptions' | 'funds' | 'roles' | 'archives' | 'audit';
+    id: 'dashboard' | 'realtime' | 'market' | 'academy' | 'content' | 'investors' | 'subscriptions' | 'funds' | 'roles' | 'gestion' | 'archives' | 'audit';
     label: string;
     shortLabel: string;
     group: 'pilotage' | 'catalogue' | 'finance' | 'securite';
@@ -571,6 +638,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     },
     { id: 'funds', label: 'Dépôts & Retraits', shortLabel: 'Trésorerie', group: 'finance', icon: 'account_balance', visible: hasPerm('manage_funds') || hasPerm('manage_wallet_adjust') },
     { id: 'roles', label: 'Rôles & Sécurité', shortLabel: 'Rôles & Sécurité', group: 'securite', icon: 'key', visible: isPrincipal },
+    { id: 'gestion', label: 'Gestionnaires & Rôles', shortLabel: 'Gestion (/gestion)', group: 'securite', icon: 'manage_accounts', visible: isPrincipal },
     { id: 'archives', label: 'Corbeille / Archives', shortLabel: 'Archives', group: 'securite', icon: 'delete', visible: isPrincipal || hasPerm('view_audit') },
     { id: 'audit', label: 'Journal Audit', shortLabel: 'Journal Audit', group: 'securite', icon: 'history', visible: hasPerm('view_audit') }
   ];
@@ -4087,17 +4155,17 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   };
 
   const activeTabMeta = allowedAdminTabs.find((tab) => tab.id === activeTab) || allowedAdminTabs[0];
-  const pendingFundRequestsCount = fundRequests.filter(
+  const pendingFundRequestsCount = syncedFundRequests.filter(
     (req) => req.status === 'En attente' || req.status === 'En cours de traitement'
   ).length;
-  const pendingSubscriptionsCount = subscriptions.filter(
+  const pendingSubscriptionsCount = syncedSubscriptions.filter(
     (sub) => sub.status === 'pending_admin' || sub.status === 'approved_pending_payment'
   ).length;
   const pendingEnrollmentsCount = courseEnrollments.filter((enr) => enr.status === 'En attente').length;
-  const pendingCustomOrdersCount = customOrders.filter((ord) => ord.status === 'nouvelle').length;
+  const pendingCustomOrdersCount = syncedCustomOrders.filter((ord) => ord.status === 'nouvelle').length;
 
   const getTabPendingCount = (
-    tabId: 'dashboard' | 'realtime' | 'market' | 'academy' | 'content' | 'investors' | 'subscriptions' | 'funds' | 'roles' | 'archives' | 'audit'
+    tabId: 'dashboard' | 'realtime' | 'market' | 'academy' | 'content' | 'investors' | 'subscriptions' | 'funds' | 'roles' | 'gestion' | 'archives' | 'audit'
   ): number => {
     if (tabId === 'funds') return pendingFundRequestsCount;
     if (tabId === 'subscriptions') return pendingSubscriptionsCount;
@@ -9097,8 +9165,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           {investorSectionTab === 'custom_orders' && (hasPerm('manage_content') || hasPerm('manage_products') || hasPerm('manage_investors')) && (() => {
             const filteredOrders =
               customOrderFilter === 'all'
-                ? customOrders
-                : customOrders.filter((order) => order.status === customOrderFilter);
+                ? syncedCustomOrders
+                : syncedCustomOrders.filter((order) => order.status === customOrderFilter);
             const domainLabels: Record<CustomOrderRecord['domain'], string> = {
               electronique: 'Électronique',
               electrotechnique: 'Électrotechnique',
@@ -9126,11 +9194,31 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       <span className="w-7 h-7 rounded-lg bg-[#FBF7EC] border border-[#E5D29A] text-[#8A6304] flex items-center justify-center shrink-0">
                         <span className="material-symbols-outlined text-base">edit_note</span>
                       </span>
-                      <span className="tabular-nums">Commandes Personnalisées par Écrit ({customOrders.length})</span>
+                      <span className="tabular-nums">Commandes Personnalisées par Écrit ({syncedCustomOrders.length})</span>
                     </h3>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      Demandes libres d’articles non listés envoyées depuis les boutiques ou la messagerie.
+                      Demandes libres d’articles non listés envoyées depuis les boutiques ou la messagerie. Synchronisées avec /gestion.
                     </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <button
+                      type="button"
+                      disabled={isSyncingSiteGestion}
+                      onClick={() => void syncSiteGestionDecisions()}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#FBF7EC] hover:bg-[#F5E8C3] border border-[#E5D29A] text-[#7A5403] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      <span className={`material-symbols-outlined text-xs ${isSyncingSiteGestion ? 'animate-spin' : ''}`}>sync</span>
+                      <span>Synchro /gestion</span>
+                    </button>
+                    <a
+                      href={siteGestionUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-2.5 py-1.5 rounded-lg admin-gold-cta text-[#3B2600] font-bold inline-flex items-center gap-1 whitespace-nowrap"
+                    >
+                      <span className="material-symbols-outlined text-xs">open_in_new</span>
+                      <span>Ouvrir /gestion</span>
+                    </a>
                   </div>
                   <div className="flex flex-wrap gap-1.5 text-[11px]">
                     {(['all', 'nouvelle', 'en_cours', 'traitee', 'annulee'] as const).map((statusKey) => (
@@ -9183,6 +9271,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                 <span className={`px-2 py-0.5 rounded border text-[10px] font-bold ${statusClasses[order.status]}`}>
                                   {statusLabels[order.status]}
                                 </span>
+                                {isProcessedViaGestionWeb(order) && (
+                                  <span className="px-2 py-0.5 rounded bg-[#FBF7EC] border border-[#D4AF37] text-[#7A5403] text-[10px] font-bold inline-flex items-center gap-1">
+                                    <span className="material-symbols-outlined text-[12px]">verified</span>
+                                    <span>
+                                      Traité via gestion_web{order.validatedBy ? ` · ${order.validatedBy}` : ''}{order.validatedAt ? ` · ${order.validatedAt}` : ''}
+                                    </span>
+                                  </span>
+                                )}
                               </div>
                               <h4 className="font-bold text-slate-900 text-sm">{order.articleTitle}</h4>
                               <p className="text-[11px] text-slate-600">
@@ -9202,7 +9298,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
                           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              {onUpdateCustomOrderStatus && (
+                              {isProcessedViaGestionWeb(order) ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-semibold">
+                                  <span className="material-symbols-outlined text-xs">lock</span>
+                                  <span>Décision synchronisée (aucune double validation)</span>
+                                </span>
+                              ) : onUpdateCustomOrderStatus && (
                                 <select
                                   value={order.status}
                                   disabled={updatingCustomOrderId === order.id}
@@ -11405,10 +11506,28 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         {/* SECTION 2: LISTE DES DEMANDES DE SOUSCRIPTION */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
             <div className="p-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs font-bold text-slate-800">
-              <span>Demandes de Souscriptions Enregistrées ({subscriptions.length})</span>
-              <div className="flex items-center gap-2">
+              <span>Demandes de Souscriptions Enregistrées ({syncedSubscriptions.length})</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isSyncingSiteGestion}
+                  onClick={() => void syncSiteGestionDecisions()}
+                  className="px-2 py-1 rounded-lg bg-[#FBF7EC] hover:bg-[#F5E8C3] border border-[#E5D29A] text-[#7A5403] text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                >
+                  <span className={`material-symbols-outlined text-xs ${isSyncingSiteGestion ? 'animate-spin' : ''}`}>sync</span>
+                  <span>Synchro /gestion</span>
+                </button>
+                <a
+                  href={siteGestionUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-2 py-1 rounded-lg admin-gold-cta text-[#3B2600] text-[10px] font-bold inline-flex items-center gap-1 whitespace-nowrap"
+                >
+                  <span className="material-symbols-outlined text-xs">open_in_new</span>
+                  <span>Ouvrir /gestion</span>
+                </a>
                 <span className="text-[11px] text-slate-500 font-normal">
-                  Paiement direct en agence ou sur WhatsApp validé par l'admin
+                  Paiement direct en agence ou sur WhatsApp validé par l&apos;admin ou /gestion
                 </span>
                 {isPrincipal && subscriptions.length > 0 && onPurgeTestData && (
                   <button
@@ -11442,15 +11561,17 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             </div>
 
             <div className="divide-y divide-slate-100">
-              {subscriptions.length === 0 ? (
+              {syncedSubscriptions.length === 0 ? (
                 <div className="p-6 text-center text-xs text-slate-400">
                   Aucune souscription enregistrée pour le moment.
                 </div>
               ) : (
-                subscriptions.map((sub) => (
+                syncedSubscriptions.map((sub) => {
+                  const processedOnGestionWeb = isProcessedViaGestionWeb(sub);
+                  return (
                   <div key={sub.id} className="p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="font-bold text-slate-900 text-xs">{sub.investorName}</span>
                         <span className="text-[10px] font-mono text-slate-500">{sub.id}</span>
                         <span
@@ -11470,6 +11591,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             ? 'REJETÉE'
                             : 'EN ATTENTE VALIDATION'}
                         </span>
+                        {processedOnGestionWeb && (
+                          <span className="px-2 py-0.5 rounded bg-[#FBF7EC] border border-[#D4AF37] text-[#7A5403] text-[10px] font-bold inline-flex items-center gap-1">
+                            <span className="material-symbols-outlined text-[12px]">verified</span>
+                            <span>
+                              Source : gestion_web{sub.validatedBy ? ` · ${sub.validatedBy}` : ''}{sub.validatedAt ? ` · ${sub.validatedAt}` : ''}
+                            </span>
+                          </span>
+                        )}
                       </div>
                       <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
                         {sub.shares} actions • Total : {Number(sub.totalAmount || 0).toLocaleString('fr-FR')} FCFA • {sub.investorEmail} • {sub.investorPhone}
@@ -11477,8 +11606,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     </div>
 
                     {hasPerm('manage_subscriptions') && (
-                      <div className="flex items-center gap-2">
-                        {sub.status === 'pending_admin' && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {processedOnGestionWeb && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-semibold">
+                            <span className="material-symbols-outlined text-xs">lock</span>
+                            <span>Validé sur /gestion</span>
+                          </span>
+                        )}
+                        {!processedOnGestionWeb && sub.status === 'pending_admin' && (
                           <>
                             <button
                               type="button"
@@ -11514,7 +11649,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             </button>
                           </>
                         )}
-                        {sub.status === 'approved_pending_payment' && (
+                        {!processedOnGestionWeb && sub.status === 'approved_pending_payment' && (
                           <button
                             type="button"
                             disabled={Boolean(processingSubIds[sub.id])}
@@ -11573,7 +11708,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       </div>
                     )}
                   </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>
@@ -12849,19 +12985,44 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums shrink-0">
               <div className="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 font-bold flex items-center gap-1.5 whitespace-nowrap">
                 <span className="w-2 h-2 rounded-full bg-amber-500"></span>
-                <span>{fundRequests.filter((r) => r.status === 'En attente').length} En attente</span>
+                <span>{syncedFundRequests.filter((r) => r.status === 'En attente').length} En attente</span>
               </div>
               <div className="px-3 py-1.5 rounded-xl bg-[#FBF7EC] border border-[#E5D29A] text-[#7A5403] font-bold flex items-center gap-1.5 whitespace-nowrap">
-                <span>{fundRequests.filter((r) => r.status === 'En cours de traitement').length} En traitement</span>
+                <span>{syncedFundRequests.filter((r) => r.status === 'En cours de traitement').length} En traitement</span>
               </div>
               <div className="px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold flex items-center gap-1.5 whitespace-nowrap">
-                <span>{fundRequests.filter((r) => r.status === 'Confirmé').length} Confirmés</span>
+                <span>{syncedFundRequests.filter((r) => r.status === 'Confirmé').length} Confirmés</span>
               </div>
               <div className="px-3 py-1.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-bold flex items-center gap-1.5 whitespace-nowrap">
-                <span>{fundRequests.filter((r) => r.status === 'Refusé').length} Refusés</span>
+                <span>{syncedFundRequests.filter((r) => r.status === 'Refusé').length} Refusés</span>
               </div>
+              <button
+                type="button"
+                disabled={isSyncingSiteGestion}
+                onClick={() => void syncSiteGestionDecisions()}
+                className="px-2.5 py-1.5 rounded-xl bg-[#FBF7EC] hover:bg-[#F5E8C3] border border-[#E5D29A] text-[#7A5403] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+              >
+                <span className={`material-symbols-outlined text-sm ${isSyncingSiteGestion ? 'animate-spin' : ''}`}>sync</span>
+                <span>Synchro /gestion</span>
+              </button>
+              <a
+                href={siteGestionUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-3 py-1.5 rounded-xl admin-gold-cta text-[#3B2600] font-bold inline-flex items-center gap-1 whitespace-nowrap"
+              >
+                <span className="material-symbols-outlined text-sm">open_in_new</span>
+                <span>Ouvrir /gestion</span>
+              </a>
             </div>
           </div>
+
+          {siteGestionSyncError && (
+            <div role="alert" className="px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs flex items-start gap-2">
+              <span className="material-symbols-outlined text-base text-rose-700 shrink-0 mt-0.5">warning</span>
+              <span>Synchronisation /gestion indisponible : {siteGestionSyncError}</span>
+            </div>
+          )}
 
           {/* Search & Filters Bar */}
           <div className="p-3.5 bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs">
@@ -12933,7 +13094,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           <div className="bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs overflow-hidden">
             {(() => {
               const cleanFundSearch = fundSearchQuery.trim().toLowerCase();
-              const filtered = fundRequests.filter((r) => {
+              const filtered = syncedFundRequests.filter((r) => {
                 const matchStatus = fundFilterStatus === 'all' || r.status === fundFilterStatus;
                 const matchType = fundFilterType === 'all' || r.type === fundFilterType;
                 if (!matchStatus || !matchType) return false;
@@ -13067,6 +13228,19 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             </span>
                           </div>
 
+                          {isProcessedViaGestionWeb(req) && (
+                            <div className="p-2 rounded-xl bg-[#FBF7EC] border border-[#D4AF37] text-[11px] text-[#5C3D00] flex items-center gap-1.5 font-semibold">
+                              <span className="material-symbols-outlined text-sm text-[#8A6304]">
+                                verified
+                              </span>
+                              <span>
+                                Décision synchronisée depuis <strong className="font-mono">gestion_web</strong>
+                                {req.validatedBy ? <> par <strong>{req.validatedBy}</strong></> : null}
+                                {req.validatedAt ? <> le <strong>{req.validatedAt}</strong></> : null}. Aucune double validation requise.
+                              </span>
+                            </div>
+                          )}
+
                           {/* Decision history */}
                           {req.status === 'Confirmé' && req.validatedBy && (
                             <div className="p-2 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-900 flex items-center gap-1.5 font-medium">
@@ -13076,7 +13250,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                               <span>
                                 Opération admise et confirmée par{' '}
                                 <strong>{req.validatedBy}</strong> le{' '}
-                                <strong>{req.validatedAt || req.requestedAt}</strong>.
+                                <strong>{req.validatedAt || req.requestedAt}</strong>
+                                {isProcessedViaGestionWeb(req) ? ' (source : gestion_web)' : ''}.
                               </span>
                             </div>
                           )}
@@ -13088,7 +13263,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                               </span>
                               <span>
                                 Demande refusée par <strong>{req.validatedBy || currentAdminName}</strong> le{' '}
-                                <strong>{req.validatedAt || req.requestedAt}</strong>. Motif :{' '}
+                                <strong>{req.validatedAt || req.requestedAt}</strong>
+                                {isProcessedViaGestionWeb(req) ? ' (source : gestion_web)' : ''}. Motif :{' '}
                                 <strong className="underline">{req.rejectionReason || 'Non spécifié'}</strong>
                               </span>
                             </div>
@@ -13127,7 +13303,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             </a>
 
                             {/* 2. Marquer en traitement si En attente */}
-                            {hasPerm('manage_funds') && req.status === 'En attente' && onSetFundRequestProcessing && (
+                            {!isProcessedViaGestionWeb(req) && hasPerm('manage_funds') && req.status === 'En attente' && onSetFundRequestProcessing && (
                               <button
                                 type="button"
                                 disabled={Boolean(processingFundIds[req.id])}
@@ -13149,7 +13325,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             )}
 
                             {/* 3. Admettre / Confirmer l'opération */}
-                            {hasPerm('manage_funds') &&
+                            {!isProcessedViaGestionWeb(req) && hasPerm('manage_funds') &&
                               (req.status === 'En attente' || req.status === 'En cours de traitement') &&
                               onConfirmFundRequest && (
                                 <button
@@ -13181,7 +13357,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                               )}
 
                             {/* 4. Refuser la demande avec motif */}
-                            {hasPerm('manage_funds') &&
+                            {!isProcessedViaGestionWeb(req) && hasPerm('manage_funds') &&
                               (req.status === 'En attente' || req.status === 'En cours de traitement') &&
                               onRejectFundRequest && (
                                 <button
@@ -13346,6 +13522,21 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             </form>
           </div>
         </div>
+      )}
+
+      {/* =========================================================================
+          TAB: GESTIONNAIRES & RÔLES (/gestion — API SITE WEB VERCEL)
+          ========================================================================= */}
+      {activeTab === 'gestion' && (
+        <GestionManagersSection
+          isPrincipal={isPrincipal}
+          siteDecisions={siteGestionDecisions}
+          lastSyncedAt={siteGestionLastSyncedAt}
+          syncError={siteGestionSyncError}
+          isSyncing={isSyncingSiteGestion}
+          onSyncDecisions={syncSiteGestionDecisions}
+          onStatusLoaded={handleSiteGestionStatusLoaded}
+        />
       )}
 
       {/* =========================================================================

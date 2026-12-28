@@ -153,6 +153,15 @@ import {
   resolveAdminPermissions,
   sanitizeAdminPermissions
 } from './src/data/adminPermissions.ts';
+import {
+  SiteGestionProxyError,
+  createSiteGestionManager,
+  deleteSiteGestionManager,
+  fetchSiteGestionDecisions,
+  getSiteGestionStatus,
+  listSiteGestionManagers,
+  updateSiteGestionManagerPermissions
+} from './server/gestionApiProxy.ts';
 import { formatInvestorShortCode } from './src/utils/investorCode.ts';
 import {
   bodyParserErrorHandler,
@@ -11755,6 +11764,186 @@ app.post('/api/admin/disconnect-session', sensitiveActionRateLimiter, asyncRoute
 // =========================================================================
 // SERVER START & VITE SPA INTEGRATION
 // =========================================================================
+
+// =========================================================================
+// SITE WEB /GESTION PROXY (UNIQUE SOURCE DE VÉRITÉ : API DU SITE VERCEL)
+// =========================================================================
+
+app.get('/api/admin/site-gestion/status', asyncRoute(async (req: Request, res: Response) => {
+  const admin = await getAuthenticatedAdmin(req);
+  if (!admin) {
+    return res.status(401).json({ success: false, error: 'Authentification administrateur requise.' });
+  }
+  const status = getSiteGestionStatus();
+  return res.json({ success: true, ...status });
+}));
+
+app.get('/api/admin/site-gestion/managers', asyncRoute(async (req: Request, res: Response) => {
+  if (!await hasPrincipalAdminSession(req)) {
+    return res.status(403).json({
+      success: false,
+      error: 'Seul l’administrateur principal peut consulter et gérer les comptes gestionnaires.'
+    });
+  }
+  try {
+    const managers = await listSiteGestionManagers();
+    return res.json({ success: true, managers, status: getSiteGestionStatus() });
+  } catch (err) {
+    if (err instanceof SiteGestionProxyError) {
+      return res.status(err.status).json({
+        success: false,
+        code: err.code,
+        error: err.message,
+        status: getSiteGestionStatus()
+      });
+    }
+    throw err;
+  }
+}));
+
+app.post('/api/admin/site-gestion/managers', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
+  if (!await hasPrincipalAdminSession(req)) {
+    return res.status(403).json({
+      success: false,
+      error: 'Seul l’administrateur principal peut créer un compte gestionnaire.'
+    });
+  }
+  const admin = await getAuthenticatedAdmin(req);
+  try {
+    const manager = await createSiteGestionManager({
+      email: req.body?.email,
+      password: req.body?.password,
+      name: req.body?.name,
+      permissions: req.body?.permissions
+    });
+    await addServerAuditLog(
+      admin?.name || 'Admin Principal',
+      'create_gestion_manager',
+      `Création du gestionnaire web ${manager.email} (rôle: gestion) via l’API du site`,
+      'system',
+      manager.id
+    );
+    return res.status(201).json({
+      success: true,
+      manager,
+      message: `Compte gestionnaire ${manager.email} créé avec le rôle « gestion ».`
+    });
+  } catch (err) {
+    if (err instanceof SiteGestionProxyError) {
+      return res.status(err.status).json({
+        success: false,
+        code: err.code,
+        error: err.message
+      });
+    }
+    throw err;
+  }
+}));
+
+app.patch('/api/admin/site-gestion/managers/:id/permissions', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
+  if (!await hasPrincipalAdminSession(req)) {
+    return res.status(403).json({
+      success: false,
+      error: 'Seul l’administrateur principal peut modifier les droits d’un gestionnaire.'
+    });
+  }
+  const admin = await getAuthenticatedAdmin(req);
+  try {
+    const manager = await updateSiteGestionManagerPermissions(
+      req.params.id,
+      req.body?.permissions
+    );
+    await addServerAuditLog(
+      admin?.name || 'Admin Principal',
+      'update_gestion_permissions',
+      `Mise à jour immédiate des permissions de ${manager.email} : ${manager.permissions.join(', ') || 'aucune'}`,
+      'system',
+      manager.id
+    );
+    return res.json({
+      success: true,
+      manager,
+      message: `Droits mis à jour pour ${manager.email}.`
+    });
+  } catch (err) {
+    if (err instanceof SiteGestionProxyError) {
+      return res.status(err.status).json({
+        success: false,
+        code: err.code,
+        error: err.message
+      });
+    }
+    throw err;
+  }
+}));
+
+app.delete('/api/admin/site-gestion/managers/:id', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
+  if (!await hasPrincipalAdminSession(req)) {
+    return res.status(403).json({
+      success: false,
+      error: 'Seul l’administrateur principal peut révoquer un compte gestionnaire.'
+    });
+  }
+  const admin = await getAuthenticatedAdmin(req);
+  try {
+    const result = await deleteSiteGestionManager(req.params.id);
+    await addServerAuditLog(
+      admin?.name || 'Admin Principal',
+      'delete_gestion_manager',
+      `Suppression / révocation du compte gestionnaire web (${result.deletedId})`,
+      'system',
+      result.deletedId
+    );
+    return res.json({
+      success: true,
+      deletedId: result.deletedId,
+      message: 'Compte gestionnaire révoqué sur le site web.'
+    });
+  } catch (err) {
+    if (err instanceof SiteGestionProxyError) {
+      return res.status(err.status).json({
+        success: false,
+        code: err.code,
+        error: err.message
+      });
+    }
+    throw err;
+  }
+}));
+
+app.get('/api/admin/site-gestion/sync', asyncRoute(async (req: Request, res: Response) => {
+  const admin = await getAuthenticatedAdmin(req);
+  if (!admin) {
+    return res.status(401).json({ success: false, error: 'Authentification administrateur requise.' });
+  }
+  const canSync =
+    admin.role === 'admin_principal' ||
+    hasAdminPermissionFromList(admin.role, admin.permissions, 'manage_funds') ||
+    hasAdminPermissionFromList(admin.role, admin.permissions, 'manage_subscriptions') ||
+    hasAdminPermissionFromList(admin.role, admin.permissions, 'manage_investors') ||
+    hasAdminPermissionFromList(admin.role, admin.permissions, 'manage_content') ||
+    hasAdminPermissionFromList(admin.role, admin.permissions, 'manage_products');
+  if (!canSync) {
+    return res.status(403).json({
+      success: false,
+      error: 'Accès refusé pour la synchronisation avec /gestion.'
+    });
+  }
+  try {
+    const payload = await fetchSiteGestionDecisions();
+    return res.json({ success: true, ...payload });
+  } catch (err) {
+    if (err instanceof SiteGestionProxyError) {
+      return res.status(err.status).json({
+        success: false,
+        code: err.code,
+        error: err.message,
+        status: getSiteGestionStatus()
+      });
+    }
+    throw err;
+  }
+}));
 
 app.use('/api', (_req: Request, res: Response) => {
   res.status(404).json({ success: false, error: 'Route API introuvable.' });

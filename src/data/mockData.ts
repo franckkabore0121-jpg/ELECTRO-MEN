@@ -558,7 +558,13 @@ export interface ShareSubscription {
   requestedAt: string;
   approvedAt?: string;
   paidAt?: string;
+  rejectedAt?: string;
   paymentMethod?: string;
+  decisionSource?: string;
+  processedVia?: string;
+  validatedBy?: string;
+  validatedAt?: string;
+  rejectionReason?: string;
 }
 
 export interface WalletTransaction {
@@ -624,6 +630,8 @@ export interface FundOperationRequest {
   paymentMethod?: string;
   validatedBy?: string;
   validatedAt?: string;
+  decisionSource?: string;
+  processedVia?: string;
   rejectionReason?: string;
   notes?: string;
 }

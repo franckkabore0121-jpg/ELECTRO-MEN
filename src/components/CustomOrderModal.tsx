@@ -17,6 +17,11 @@ export interface CustomOrderRecord {
   status: 'nouvelle' | 'en_cours' | 'traitee' | 'annulee';
   adminNote?: string;
   source: 'boutique' | 'messagerie';
+  decisionSource?: string;
+  processedVia?: string;
+  validatedBy?: string;
+  validatedAt?: string;
+  updatedBy?: string;
   createdAt: string;
   updatedAt?: string;
 }
