@@ -6798,15 +6798,15 @@ export default function App() {
                 </>
               ) : (
                 <div className="space-y-1">
-                  <label className="text-[11px] text-[#b48c1e] font-bold uppercase block">
-                    Code Secret Super-Administrateur :
+                  <label className="text-[11px] text-[#8A6304] font-bold block">
+                    Accès maître (code maître seul)
                   </label>
                   <div className="relative">
                     <input
                       type={showAdminPin ? 'text' : 'password'}
                       autoFocus
                       required
-                      placeholder="Code maître secret..."
+                      placeholder="Saisir le code maître..."
                       value={adminPinInput}
                       onChange={(e) => setAdminPinInput(e.target.value)}
                       className="w-full bg-slate-50 border border-red-300 rounded-lg p-2.5 px-10 text-center font-mono text-base tracking-widest text-slate-900 focus:border-red-500 outline-none"

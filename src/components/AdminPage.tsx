@@ -14319,9 +14319,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs space-y-3">
               <h3 className="font-syne text-sm font-bold text-slate-900 flex items-center gap-1.5">
                 <span className="material-symbols-outlined text-red-600 text-base">password</span>
-                <span>Changer le code maître administrateur</span>
+                <span>Changer le code maître (accès maître seul)</span>
               </h3>
-              <p className="text-xs text-slate-600">Le code est haché et stocké dans PostgreSQL. Il prend effet immédiatement, sans redémarrage.</p>
+              <p className="text-xs text-slate-600">Ce code maître seul ouvre l’accès maître dans l’application mobile. Il est stocké de façon sécurisée côté serveur et prend effet directement.</p>
               {masterPasswordMessage && <p role="status" className="text-xs font-semibold text-emerald-700">{masterPasswordMessage}</p>}
               {masterPasswordError && <p role="alert" className="text-xs font-semibold text-red-700">{masterPasswordError}</p>}
               <form onSubmit={handleSaveMasterPassword} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
