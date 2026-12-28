@@ -19,8 +19,10 @@ jobs:
     timeout-minutes: 35
 
     env:
-      GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx3072m"
+      GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8"
       CAPACITOR_ANDROID_STUDIO_PATH: ""
+      npm_config_fund: "false"
+      npm_config_audit: "false"
 
     steps:
       - name: Checkout repository
@@ -31,14 +33,21 @@ jobs:
         with:
           node-version: '24'
 
+      - name: Cache npm and Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.npm
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: electro-men-${{ runner.os }}-${{ hashFiles('package.json', 'package-lock.json', 'bun.lock', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            electro-men-${{ runner.os }}-
+
       - name: Install dependencies
         run: |
           set -euo pipefail
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install --no-audit --no-fund --legacy-peer-deps
-          fi
+          npm install --no-audit --no-fund --legacy-peer-deps
 
       - name: Ensure Capacitor packages are installed
         run: |
@@ -47,13 +56,22 @@ jobs:
             npm install --no-save --legacy-peer-deps @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
           fi
 
-      - name: Build web bundle (dist)
-        run: npm run build
-
-      - name: Verify dist/index.html exists
+      - name: Build web bundle
         run: |
           set -euo pipefail
-          test -f dist/index.html
+          npm run build
+          WEB_DIR=""
+          for candidate in dist build www; do
+            if [ -f "$candidate/index.html" ]; then
+              WEB_DIR="$candidate"
+              break
+            fi
+          done
+          if [ -z "$WEB_DIR" ]; then
+            echo "Aucun index.html trouvé dans dist, build ou www."
+            exit 1
+          fi
+          echo "WEB_DIR=$WEB_DIR" >> "$GITHUB_ENV"
 
       - name: Setup Java 17 (Temurin)
         uses: actions/setup-java@v4
@@ -75,6 +93,9 @@ jobs:
           if [ ! -d "android" ]; then
             npx cap add android
           fi
+          if [ -f "capacitor.config.ts" ] || [ -f "capacitor.config.json" ]; then
+            sed -i "s|webDir:[[:space:]]*['\"]dist['\"]|webDir: '${WEB_DIR}'|g" capacitor.config.ts 2>/dev/null || true
+          fi
           npx cap sync android
 
       - name: Build Android debug APK
@@ -82,15 +103,19 @@ jobs:
           set -euo pipefail
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug --stacktrace
+          ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Stage APK for upload
         id: apk
         run: |
           set -euo pipefail
-          APK_FILE=$(find android/app/build/outputs/apk/debug -type f -name "*.apk" | head -n 1)
-          test -n "$APK_FILE"
+          APK_FILE=$(find android/app/build/outputs/apk -type f -name "*.apk" | head -n 1)
+          if [ -z "$APK_FILE" ]; then
+            echo "Aucun fichier .apk généré."
+            exit 1
+          fi
           cp "$APK_FILE" "$RUNNER_TEMP/electro-men-debug.apk"
+          ls -lh "$RUNNER_TEMP/electro-men-debug.apk"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
