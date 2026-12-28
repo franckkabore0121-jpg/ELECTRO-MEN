@@ -30,16 +30,21 @@ jobs:
         uses: actions/setup-node@v5
         with:
           node-version: '24'
-          cache: 'npm'
 
       - name: Install dependencies
-        run: npm ci
+        run: |
+          set -euo pipefail
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund --legacy-peer-deps
+          fi
 
       - name: Ensure Capacitor packages are installed
         run: |
           set -euo pipefail
           if ! node -e "require.resolve('@capacitor/core')" >/dev/null 2>&1; then
-            npm install --no-save @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+            npm install --no-save --legacy-peer-deps @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
           fi
 
       - name: Build web bundle (dist)
