@@ -237,6 +237,8 @@ export interface CourseEnrollment {
   validatedBy?: string;
   rejectionReason?: string;
   accessUrl?: string;
+  decisionSource?: string;
+  processedVia?: string;
 }
 
 export interface CourseEnrollmentReceipt {

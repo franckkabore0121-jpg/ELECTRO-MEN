@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { GestionManagersSection } from './GestionManagersSection.tsx';
 import {
+  applyGestionDecisionsToCourseEnrollments,
   applyGestionDecisionsToCustomOrders,
   applyGestionDecisionsToFundRequests,
   applyGestionDecisionsToSubscriptions,
@@ -510,6 +511,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     () => applyGestionDecisionsToCustomOrders(customOrders, siteGestionDecisions),
     [customOrders, siteGestionDecisions]
   );
+  const syncedCourseEnrollments = useMemo(
+    () => applyGestionDecisionsToCourseEnrollments(courseEnrollments, siteGestionDecisions),
+    [courseEnrollments, siteGestionDecisions]
+  );
   const isOnline = useOnlineStatus();
   const [archivesLoading, setArchivesLoading] = useState(false);
   const [isExportingCatalogPdf, setIsExportingCatalogPdf] = useState(false);
@@ -597,7 +602,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       activeTab === 'gestion' ||
       activeTab === 'funds' ||
       activeTab === 'subscriptions' ||
-      activeTab === 'investors'
+      activeTab === 'investors' ||
+      activeTab === 'academy'
     ) {
       void syncSiteGestionDecisions();
     }
@@ -4161,7 +4167,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const pendingSubscriptionsCount = syncedSubscriptions.filter(
     (sub) => sub.status === 'pending_admin' || sub.status === 'approved_pending_payment'
   ).length;
-  const pendingEnrollmentsCount = courseEnrollments.filter((enr) => enr.status === 'En attente').length;
+  const pendingEnrollmentsCount = syncedCourseEnrollments.filter((enr) => enr.status === 'En attente').length;
   const pendingCustomOrdersCount = syncedCustomOrders.filter((ord) => ord.status === 'nouvelle').length;
 
   const getTabPendingCount = (
@@ -6891,7 +6897,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 }`}
               >
                 <span className="material-symbols-outlined text-[14px]">fact_check</span>
-                <span className="tabular-nums">Inscriptions ({courseEnrollments.length})</span>
+                <span className="tabular-nums">Inscriptions ({syncedCourseEnrollments.length})</span>
               </button>
               {onSaveAcademyConfig && (
                 <button
@@ -7839,11 +7845,29 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <button
+                  type="button"
+                  disabled={isSyncingSiteGestion}
+                  onClick={() => void syncSiteGestionDecisions()}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#FBF7EC] hover:bg-[#F5E8C3] border border-[#E5D29A] text-[#7A5403] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                >
+                  <span className={`material-symbols-outlined text-xs ${isSyncingSiteGestion ? 'animate-spin' : ''}`}>sync</span>
+                  <span>Actualiser</span>
+                </button>
+                <a
+                  href={siteGestionUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-2.5 py-1.5 rounded-lg admin-gold-cta text-[#3B2600] font-bold inline-flex items-center gap-1 whitespace-nowrap"
+                >
+                  <span className="material-symbols-outlined text-xs">open_in_new</span>
+                  <span>Ouvrir /gestion</span>
+                </a>
                 {(['all', 'En attente', 'Confirmé', 'Refusé'] as const).map((statusFilter) => {
                   const count =
                     statusFilter === 'all'
-                      ? courseEnrollments.length
-                      : courseEnrollments.filter((e) => e.status === statusFilter).length;
+                      ? syncedCourseEnrollments.length
+                      : syncedCourseEnrollments.filter((e) => e.status === statusFilter).length;
                   return (
                     <button
                       key={statusFilter}
@@ -7863,7 +7887,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             </div>
 
             {(() => {
-              const filteredEnrollments = courseEnrollments.filter((e) =>
+              const filteredEnrollments = syncedCourseEnrollments.filter((e) =>
                 courseEnrollFilter === 'all' ? true : e.status === courseEnrollFilter
               );
               if (filteredEnrollments.length === 0) {
@@ -7910,6 +7934,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             >
                               {enr.status}
                             </span>
+                            {isProcessedViaGestionWeb(enr) && (
+                              <span className="px-2 py-0.5 rounded bg-[#FBF7EC] border border-[#E5D29A] text-[#7A5403] text-[10px] font-bold font-mono">
+                                source : gestion_web
+                              </span>
+                            )}
                           </div>
 
                           <div className="text-[11px] text-slate-600 flex flex-wrap items-center gap-2">
@@ -7923,13 +7952,19 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             <span>·</span>
                             <span>{enr.requestedAt}</span>
                           </div>
+                          {enr.validatedBy && isProcessedViaGestionWeb(enr) && (
+                            <p className="text-[11px] text-[#7A5403]">
+                              Traité depuis /gestion par <strong>{enr.validatedBy}</strong>
+                              {enr.validatedAt ? ` le ${enr.validatedAt}` : ''}
+                            </p>
+                          )}
                           {enr.rejectionReason && (
                             <p className="text-[11px] text-red-700">Motif : {enr.rejectionReason}</p>
                           )}
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          {enr.status === 'En attente' && onConfirmCourseEnrollment && (
+                          {!isProcessedViaGestionWeb(enr) && enr.status === 'En attente' && onConfirmCourseEnrollment && (
                             <button
                               type="button"
                               disabled={isBusy}
@@ -7947,7 +7982,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             </button>
                           )}
 
-                          {enr.status === 'En attente' && onRejectCourseEnrollment && (
+                          {!isProcessedViaGestionWeb(enr) && enr.status === 'En attente' && onRejectCourseEnrollment && (
                             <button
                               type="button"
                               disabled={isBusy}
@@ -9208,7 +9243,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       className="px-2.5 py-1.5 rounded-lg bg-[#FBF7EC] hover:bg-[#F5E8C3] border border-[#E5D29A] text-[#7A5403] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                     >
                       <span className={`material-symbols-outlined text-xs ${isSyncingSiteGestion ? 'animate-spin' : ''}`}>sync</span>
-                      <span>Synchro /gestion</span>
+                      <span>Actualiser</span>
                     </button>
                     <a
                       href={siteGestionUrl}
@@ -11515,7 +11550,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   className="px-2 py-1 rounded-lg bg-[#FBF7EC] hover:bg-[#F5E8C3] border border-[#E5D29A] text-[#7A5403] text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                 >
                   <span className={`material-symbols-outlined text-xs ${isSyncingSiteGestion ? 'animate-spin' : ''}`}>sync</span>
-                  <span>Synchro /gestion</span>
+                  <span>Actualiser</span>
                 </button>
                 <a
                   href={siteGestionUrl}
@@ -13003,7 +13038,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 className="px-2.5 py-1.5 rounded-xl bg-[#FBF7EC] hover:bg-[#F5E8C3] border border-[#E5D29A] text-[#7A5403] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
               >
                 <span className={`material-symbols-outlined text-sm ${isSyncingSiteGestion ? 'animate-spin' : ''}`}>sync</span>
-                <span>Synchro /gestion</span>
+                <span>Actualiser</span>
               </button>
               <a
                 href={siteGestionUrl}

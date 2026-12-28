@@ -175,7 +175,7 @@ async function callSiteGestionApi<T>(
     const isTimeout = err instanceof Error && err.name === 'AbortError';
     throw new SiteGestionProxyError(
       isTimeout
-        ? `Délai d’attente dépassé en contactant l’API du site (${siteUrl}).`
+        ? `Le serveur du site web (${siteUrl}) n’a pas répondu.`
         : `Impossible de joindre l’API du site web (${siteUrl}). Vérifiez votre connexion et le déploiement Vercel.`,
       isTimeout ? 504 : 502,
       isTimeout ? 'SITE_API_TIMEOUT' : 'SITE_API_UNREACHABLE'
@@ -294,7 +294,11 @@ function normalizeDecisionRecord(raw: unknown): SiteGestionDecision | null {
 
   const rawType = String(obj.entityType || obj.entity_type || obj.type || 'investment').toLowerCase();
   let entityType: SiteGestionDecision['entityType'] = 'investment';
-  if (rawType.includes('order') || rawType.includes('commande')) {
+  if (rawType.includes('course') || rawType.includes('formation') || rawType.includes('enroll') || rawType.includes('inscription')) {
+    entityType = 'course_enrollment';
+  } else if (rawType.includes('dividend') || rawType.includes('dividende') || rawType.includes('profit') || rawType.includes('partage')) {
+    entityType = 'dividend';
+  } else if (rawType.includes('order') || rawType.includes('commande')) {
     entityType = 'order';
   } else if (rawType.includes('fund') || rawType.includes('depot') || rawType.includes('retrait') || rawType.includes('payment') || rawType.includes('paiement')) {
     entityType = 'fund_request';
@@ -489,6 +493,11 @@ export async function fetchSiteGestionDecisions(
     orders?: unknown[];
     fundRequests?: unknown[];
     subscriptions?: unknown[];
+    payments?: unknown[];
+    courseEnrollments?: unknown[];
+    enrollments?: unknown[];
+    formations?: unknown[];
+    dividends?: unknown[];
     syncedAt?: string;
   }>('/api/gestion/decisions', { method: 'GET', ...options });
 
@@ -508,6 +517,13 @@ export async function fetchSiteGestionDecisions(
       )
     );
   }
+  if (Array.isArray(payload.payments)) {
+    combinedRaw.push(
+      ...payload.payments.map((item) =>
+        item && typeof item === 'object' ? { entityType: 'fund_request', ...(item as object) } : item
+      )
+    );
+  }
   if (Array.isArray(payload.subscriptions)) {
     combinedRaw.push(
       ...payload.subscriptions.map((item) =>
@@ -519,6 +535,23 @@ export async function fetchSiteGestionDecisions(
     combinedRaw.push(
       ...payload.orders.map((item) =>
         item && typeof item === 'object' ? { entityType: 'order', ...(item as object) } : item
+      )
+    );
+  }
+  const enrollmentLists = [payload.courseEnrollments, payload.enrollments, payload.formations];
+  for (const list of enrollmentLists) {
+    if (Array.isArray(list)) {
+      combinedRaw.push(
+        ...list.map((item) =>
+          item && typeof item === 'object' ? { entityType: 'course_enrollment', ...(item as object) } : item
+        )
+      );
+    }
+  }
+  if (Array.isArray(payload.dividends)) {
+    combinedRaw.push(
+      ...payload.dividends.map((item) =>
+        item && typeof item === 'object' ? { entityType: 'dividend', ...(item as object) } : item
       )
     );
   }

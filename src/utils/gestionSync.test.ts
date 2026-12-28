@@ -1,15 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   ALL_GESTION_PERMISSIONS,
+  applyGestionDecisionsToCourseEnrollments,
   applyGestionDecisionsToCustomOrders,
   applyGestionDecisionsToFundRequests,
   applyGestionDecisionsToSubscriptions,
   buildGestionUrl,
+  getGestionDecisionEntityLabel,
   isProcessedViaGestionWeb,
   sanitizeGestionPermissions,
   type SiteGestionDecision
 } from './gestionSync.ts';
-import type { FundOperationRequest, ShareSubscription } from '../data/mockData.ts';
+import type { CourseEnrollment, FundOperationRequest, ShareSubscription } from '../data/mockData.ts';
 import type { CustomOrderRecord } from '../components/CustomOrderModal.tsx';
 
 describe('gestionSync helpers', () => {
@@ -24,26 +26,48 @@ describe('gestionSync helpers', () => {
     expect(buildGestionUrl('')).toBe('https://electromen-site-officiel.vercel.app/gestion');
   });
 
-  it('sanitizes permissions strictly to the 5 allowed gestion permissions', () => {
+  it('exposes the 11 allowed gestion permissions and strips catalog product permissions', () => {
     expect(ALL_GESTION_PERMISSIONS).toEqual([
       'view_investments',
       'confirm_investments',
+      'view_investor_accounts',
       'view_orders',
       'manage_orders',
-      'view_payments'
+      'view_payments',
+      'confirm_course_payments',
+      'confirm_client_payments',
+      'confirm_investor_payments',
+      'approve_payments',
+      'distribute_dividends'
     ]);
     expect(
       sanitizeGestionPermissions([
         'view_investments',
-        'confirm_investments',
+        'view_investor_accounts',
+        'confirm_course_payments',
+        'confirm_client_payments',
+        'confirm_investor_payments',
+        'approve_payments',
+        'distribute_dividends',
         'manage_products',
+        'publish_products',
+        'edit_products',
+        'delete_products',
         '__proto__',
         'view_investments'
       ])
-    ).toEqual(['view_investments', 'confirm_investments']);
+    ).toEqual([
+      'view_investments',
+      'view_investor_accounts',
+      'confirm_course_payments',
+      'confirm_client_payments',
+      'confirm_investor_payments',
+      'approve_payments',
+      'distribute_dividends'
+    ]);
   });
 
-  it('applies gestion_web decisions to fund requests, subscriptions, and orders with provenance', () => {
+  it('applies gestion_web decisions to fund requests, subscriptions, orders, and course enrollments with provenance', () => {
     const decisions: SiteGestionDecision[] = [
       {
         id: 'fund-1',
@@ -72,6 +96,15 @@ describe('gestionSync helpers', () => {
         decidedBy: 'manager@electromen.bf',
         decidedAt: '2026-12-28T10:25:00.000Z',
         note: 'Colis remis au client'
+      },
+      {
+        id: 'enr-1',
+        entityType: 'course_enrollment',
+        reference: 'FORM-2026-09',
+        status: 'confirmed',
+        source: 'gestion_web',
+        decidedBy: 'manager@electromen.bf',
+        decidedAt: '2026-12-28T10:30:00.000Z'
       }
     ];
 
@@ -121,6 +154,21 @@ describe('gestionSync helpers', () => {
       }
     ];
 
+    const enrollments: CourseEnrollment[] = [
+      {
+        id: 'enr-1',
+        reference: 'FORM-2026-09',
+        courseId: 'course-1',
+        courseTitle: 'Électronique Pratique',
+        amount: 25000,
+        studentName: 'Ibrahim',
+        studentPhone: '+22670000003',
+        paymentMethod: 'Orange Money',
+        status: 'En attente',
+        requestedAt: '28/12/2026'
+      }
+    ];
+
     const nextFunds = applyGestionDecisionsToFundRequests(fundRequests, decisions);
     expect(nextFunds[0].status).toBe('Confirmé');
     expect(isProcessedViaGestionWeb(nextFunds[0])).toBe(true);
@@ -137,5 +185,13 @@ describe('gestionSync helpers', () => {
     expect(isProcessedViaGestionWeb(nextOrders[0])).toBe(true);
     expect(nextOrders[0].validatedBy).toBe('manager@electromen.bf');
     expect(nextOrders[0].adminNote).toBe('Colis remis au client');
+
+    const nextEnrollments = applyGestionDecisionsToCourseEnrollments(enrollments, decisions);
+    expect(nextEnrollments[0].status).toBe('Confirmé');
+    expect(isProcessedViaGestionWeb(nextEnrollments[0])).toBe(true);
+    expect(nextEnrollments[0].validatedBy).toBe('manager@electromen.bf');
+
+    expect(getGestionDecisionEntityLabel('course_enrollment')).toBe('Formation');
+    expect(getGestionDecisionEntityLabel('dividend')).toBe('Dividende');
   });
 });

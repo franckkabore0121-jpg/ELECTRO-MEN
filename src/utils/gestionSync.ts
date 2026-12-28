@@ -1,18 +1,36 @@
 import type { CustomOrderRecord } from '../components/CustomOrderModal.tsx';
-import type { FundOperationRequest, ShareSubscription } from '../data/mockData.ts';
+import type { CourseEnrollment, FundOperationRequest, ShareSubscription } from '../data/mockData.ts';
 
 export const GESTION_ROLE = 'gestion' as const;
 export const GESTION_WEB_SOURCE = 'gestion_web' as const;
 
+export type GestionPermissionCategory = 'investissements' | 'commandes' | 'paiements';
+
+export const GESTION_PERMISSION_CATEGORY_LABELS: Record<GestionPermissionCategory, string> = {
+  investissements: 'Investissements & Comptes investisseurs',
+  commandes: 'Commandes',
+  paiements: 'Paiements & Dividendes'
+};
+
+export const RESTRICTED_GESTION_CATALOG_NOTICE =
+  'Restriction métier : un gestionnaire (/gestion) ne peut pas ajouter, publier ou modifier les produits du catalogue.';
+
 export type GestionPermission =
   | 'view_investments'
   | 'confirm_investments'
+  | 'view_investor_accounts'
   | 'view_orders'
   | 'manage_orders'
-  | 'view_payments';
+  | 'view_payments'
+  | 'confirm_course_payments'
+  | 'confirm_client_payments'
+  | 'confirm_investor_payments'
+  | 'approve_payments'
+  | 'distribute_dividends';
 
 export interface GestionPermissionDefinition {
   id: GestionPermission;
+  category: GestionPermissionCategory;
   label: string;
   description: string;
 }
@@ -20,28 +38,69 @@ export interface GestionPermissionDefinition {
 export const GESTION_PERMISSION_DEFINITIONS: GestionPermissionDefinition[] = [
   {
     id: 'view_investments',
+    category: 'investissements',
     label: 'Voir les investissements',
     description: 'Consulter les investissements, souscriptions, messages et preuves.'
   },
   {
     id: 'confirm_investments',
+    category: 'investissements',
     label: 'Confirmer ou refuser les investissements',
     description: 'Valider ou refuser les demandes d’investissement et dépôts.'
   },
   {
+    id: 'view_investor_accounts',
+    category: 'investissements',
+    label: 'Comptes investisseurs',
+    description: 'Consulter les comptes investisseurs et leurs informations associées.'
+  },
+  {
     id: 'view_orders',
+    category: 'commandes',
     label: 'Voir les commandes',
     description: 'Consulter la liste des commandes et demandes personnalisées.'
   },
   {
     id: 'manage_orders',
+    category: 'commandes',
     label: 'Mettre à jour les commandes',
     description: 'Modifier le statut des commandes (en cours, traitée, annulée).'
   },
   {
     id: 'view_payments',
+    category: 'paiements',
     label: 'Voir les paiements',
     description: 'Consulter les paiements, dépôts, retraits et historiques.'
+  },
+  {
+    id: 'confirm_course_payments',
+    category: 'paiements',
+    label: 'Paiement des formations',
+    description: 'Confirmer directement les paiements et inscriptions aux formations.'
+  },
+  {
+    id: 'confirm_client_payments',
+    category: 'paiements',
+    label: 'Paiement des clients',
+    description: 'Confirmer directement les paiements reçus des clients.'
+  },
+  {
+    id: 'confirm_investor_payments',
+    category: 'paiements',
+    label: 'Paiement des investisseurs',
+    description: 'Confirmer directement les paiements et versements des investisseurs.'
+  },
+  {
+    id: 'approve_payments',
+    category: 'paiements',
+    label: 'Approbation des paiements',
+    description: 'Approuver les paiements en attente de validation.'
+  },
+  {
+    id: 'distribute_dividends',
+    category: 'paiements',
+    label: 'Partage des dividendes',
+    description: 'Effectuer et enregistrer le partage des dividendes.'
   }
 ];
 
@@ -86,7 +145,7 @@ export interface SiteGestionStatus {
 
 export interface SiteGestionDecision {
   id: string;
-  entityType: 'investment' | 'fund_request' | 'subscription' | 'order';
+  entityType: 'investment' | 'fund_request' | 'subscription' | 'order' | 'course_enrollment' | 'dividend';
   reference?: string;
   status: string;
   source: string;
@@ -280,3 +339,68 @@ export function applyGestionDecisionsToCustomOrders(
     };
   });
 }
+
+function mapCourseEnrollmentStatus(raw: string): CourseEnrollment['status'] | null {
+  const normalized = raw.trim().toLowerCase();
+  if (['confirmé', 'confirme', 'confirmed', 'approved', 'approuve', 'approuvé', 'validated', 'valide', 'validé', 'paid'].includes(normalized)) {
+    return 'Confirmé';
+  }
+  if (['refusé', 'refuse', 'rejected', 'denied', 'annule', 'annulé', 'cancelled', 'canceled'].includes(normalized)) {
+    return 'Refusé';
+  }
+  if (['en attente', 'pending'].includes(normalized)) {
+    return 'En attente';
+  }
+  return null;
+}
+
+export function applyGestionDecisionsToCourseEnrollments(
+  enrollments: CourseEnrollment[],
+  decisions: SiteGestionDecision[]
+): CourseEnrollment[] {
+  if (!Array.isArray(decisions) || decisions.length === 0) return enrollments;
+  return enrollments.map((enrollment) => {
+    const match = findMatchingDecision(
+      decisions,
+      ['course_enrollment'],
+      enrollment.id,
+      enrollment.reference
+    );
+    if (!match) return enrollment;
+    const mappedStatus = mapCourseEnrollmentStatus(match.status);
+    if (!mappedStatus) return enrollment;
+    const formattedDate = formatDecisionTimestamp(match.decidedAt);
+    const manager = match.decidedBy || 'Gestionnaire Web';
+    return {
+      ...enrollment,
+      status: mappedStatus,
+      decisionSource: match.source || GESTION_WEB_SOURCE,
+      processedVia: match.source || GESTION_WEB_SOURCE,
+      validatedBy: manager,
+      validatedAt: formattedDate || enrollment.validatedAt,
+      rejectionReason:
+        mappedStatus === 'Refusé'
+          ? match.rejectionReason || match.note || enrollment.rejectionReason
+          : enrollment.rejectionReason
+    };
+  });
+}
+
+export function getGestionDecisionEntityLabel(entityType: SiteGestionDecision['entityType']): string {
+  switch (entityType) {
+    case 'course_enrollment':
+      return 'Formation';
+    case 'dividend':
+      return 'Dividende';
+    case 'order':
+      return 'Commande';
+    case 'fund_request':
+      return 'Paiement / Fonds';
+    case 'subscription':
+      return 'Souscription';
+    case 'investment':
+    default:
+      return 'Investissement';
+  }
+}
+

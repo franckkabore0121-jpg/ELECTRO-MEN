@@ -2,14 +2,24 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { adminApiDelete, adminApiFetch } from '../utils/adminApi.ts';
 import {
   ALL_GESTION_PERMISSIONS,
+  GESTION_PERMISSION_CATEGORY_LABELS,
   GESTION_PERMISSION_DEFINITIONS,
   GESTION_ROLE,
+  RESTRICTED_GESTION_CATALOG_NOTICE,
   buildGestionUrl,
+  getGestionDecisionEntityLabel,
   type GestionPermission,
+  type GestionPermissionCategory,
   type SiteGestionDecision,
   type SiteGestionManager,
   type SiteGestionStatus
 } from '../utils/gestionSync.ts';
+
+const PERMISSION_CATEGORIES: GestionPermissionCategory[] = [
+  'investissements',
+  'commandes',
+  'paiements'
+];
 
 interface GestionManagersSectionProps {
   isPrincipal: boolean;
@@ -75,10 +85,7 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
 
       if (!nextStatus.configured) {
         setManagers([]);
-        setError(
-          nextStatus.message ||
-            'Connexion API du site web non configurée. Ajoutez SITE_GESTION_API_TOKEN côté serveur.'
-        );
+        setError('Connexion sécurisée au site web non configurée côté serveur.');
         return;
       }
 
@@ -199,7 +206,7 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
         prev.map((item) => (item.id === manager.id ? res.manager : item))
       );
       setFeedback(
-        res.message || `Permissions mises à jour immédiatement pour ${manager.email}.`
+        res.message || `Permissions mises à jour directement pour ${manager.email}.`
       );
     } catch (err) {
       // Rollback strictly on API failure so local state never lies about site DB
@@ -252,33 +259,40 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
     <div className="space-y-4 animate-fadeIn">
       {/* Header Card with Quick Access to /gestion */}
       <div className="bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="font-syne text-base sm:text-lg font-bold text-slate-900 tracking-tight">
-              Gestionnaires &amp; Rôles (/gestion)
-            </h2>
-            <span
-              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg border text-[11px] font-semibold ${
-                status?.configured
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                  : 'bg-amber-50 border-amber-200 text-amber-900'
-              }`}
-            >
+        <div className="flex items-start gap-3.5 min-w-0">
+          <img
+            src="/pwa-192x192.png"
+            alt="Logo officiel ELECTRO-MEN"
+            className="w-12 h-12 rounded-xl border-2 border-[#D4AF37] bg-white object-cover shrink-0 shadow-2xs"
+          />
+          <div className="space-y-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-syne text-base sm:text-lg font-bold text-slate-900 tracking-tight">
+                Gestionnaires &amp; Rôles (/gestion)
+              </h2>
               <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  status?.configured ? 'bg-emerald-600' : 'bg-amber-500'
+                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg border text-[11px] font-semibold ${
+                  status?.configured
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-amber-50 border-amber-200 text-amber-900'
                 }`}
-              />
-              <span>
-                {status?.configured
-                  ? 'API du site connectée'
-                  : 'Configuration serveur requise'}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    status?.configured ? 'bg-emerald-600' : 'bg-amber-500'
+                  }`}
+                />
+                <span>
+                  {status?.configured
+                    ? 'Site web connecté'
+                    : 'Configuration serveur requise'}
+                </span>
               </span>
-            </span>
+            </div>
+            <p className="text-xs text-slate-500">
+              Source de vérité unique : base de données du site web via les API Vercel (synchronisation directe).
+            </p>
           </div>
-          <p className="text-xs text-slate-500">
-            Source de vérité unique : base de données du site web via les API Vercel (aucune base locale séparée).
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -307,6 +321,16 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
             <span>Ouvrir l&apos;espace Gestion (/gestion)</span>
           </a>
         </div>
+      </div>
+
+      {/* Business Restriction Notice: No Catalog Product Mutations */}
+      <div className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl bg-[#FBF7EC] border border-[#E5D29A] text-[#5B3E02] text-xs">
+        <span className="material-symbols-outlined text-base text-[#8A6304] shrink-0 mt-0.5">
+          shield
+        </span>
+        <p className="leading-relaxed">
+          <strong>{RESTRICTED_GESTION_CATALOG_NOTICE}</strong> Seul l&apos;administrateur principal peut créer un gestionnaire, modifier ses droits ou révoquer son accès.
+        </p>
       </div>
 
       {/* Feedback Banner */}
@@ -467,29 +491,43 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-            {GESTION_PERMISSION_DEFINITIONS.map((perm) => {
-              const checked = initialPermissions.includes(perm.id);
+          <div className="space-y-3">
+            {PERMISSION_CATEGORIES.map((category) => {
+              const items = GESTION_PERMISSION_DEFINITIONS.filter((p) => p.category === category);
               return (
-                <label
-                  key={perm.id}
-                  className={`flex items-start gap-2.5 p-2.5 rounded-xl border text-xs cursor-pointer transition-colors ${
-                    checked
-                      ? 'bg-[#FBF7EC] border-[#D4AF37]'
-                      : 'bg-slate-50 border-slate-200 hover:border-slate-300'
-                  }`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => toggleInitialPermission(perm.id)}
-                    className="mt-0.5 accent-[#B8860B] cursor-pointer"
-                  />
-                  <span className="space-y-0.5 min-w-0">
-                    <span className="font-bold text-slate-900 block">{perm.label}</span>
-                    <span className="text-[11px] text-slate-500 font-mono block">{perm.id}</span>
-                  </span>
-                </label>
+                <div key={category} className="space-y-1.5">
+                  <p className="text-[11px] font-bold text-[#7A5403] uppercase tracking-wide">
+                    {GESTION_PERMISSION_CATEGORY_LABELS[category]}
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                    {items.map((perm) => {
+                      const checked = initialPermissions.includes(perm.id);
+                      return (
+                        <label
+                          key={perm.id}
+                          className={`flex items-start gap-2.5 p-2.5 rounded-xl border text-xs cursor-pointer transition-colors ${
+                            checked
+                              ? 'bg-[#FBF7EC] border-[#D4AF37]'
+                              : 'bg-slate-50 border-slate-200 hover:border-slate-300'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleInitialPermission(perm.id)}
+                            className="mt-0.5 accent-[#B8860B] cursor-pointer"
+                          />
+                          <span className="space-y-0.5 min-w-0">
+                            <span className="font-bold text-slate-900 block">{perm.label}</span>
+                            <span className="text-[11px] text-slate-500 block leading-snug">
+                              {perm.description}
+                            </span>
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
               );
             })}
           </div>
@@ -523,7 +561,7 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
               Gestionnaires existants ({managers.length})
             </h3>
             <p className="text-[11px] text-slate-500">
-              Activez ou retirez chaque permission individuellement — effet immédiat côté site web.
+              Activez ou retirez chaque permission individuellement — synchronisation directe vers le site web (/gestion).
             </p>
           </div>
         </div>
@@ -536,7 +574,7 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
           <div className="py-8 text-center text-xs text-slate-400">
             {status?.configured
               ? 'Aucun compte gestionnaire trouvé sur le site web pour le moment.'
-              : 'Configurez SITE_GESTION_API_TOKEN côté serveur pour afficher les gestionnaires du site.'}
+              : 'Connexion sécurisée au site web non configurée côté serveur.'}
           </div>
         ) : (
           <div className="space-y-3">
@@ -621,51 +659,63 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
                     </div>
                   </div>
 
-                  {/* Individual Permission Toggles */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
-                    {GESTION_PERMISSION_DEFINITIONS.map((perm) => {
-                      const enabled = manager.permissions.includes(perm.id);
-                      const busy = togglingKey === `${manager.id}:${perm.id}` || isAllBusy;
+                  {/* Individual Permission Toggles Grouped by Category */}
+                  <div className="space-y-3">
+                    {PERMISSION_CATEGORIES.map((category) => {
+                      const items = GESTION_PERMISSION_DEFINITIONS.filter((p) => p.category === category);
                       return (
-                        <div
-                          key={perm.id}
-                          className={`flex items-center justify-between gap-3 p-2.5 rounded-xl border transition-colors ${
-                            enabled
-                              ? 'bg-white border-[#D4AF37]'
-                              : 'bg-slate-50 border-slate-200'
-                          }`}
-                        >
-                          <div className="min-w-0">
-                            <p className="text-xs font-bold text-slate-900 truncate">{perm.label}</p>
-                            <p className="text-[10px] text-slate-500 font-mono truncate">{perm.id}</p>
-                          </div>
+                        <div key={category} className="space-y-1.5">
+                          <p className="text-[10px] font-bold text-[#7A5403] uppercase tracking-wide">
+                            {GESTION_PERMISSION_CATEGORY_LABELS[category]}
+                          </p>
+                          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
+                            {items.map((perm) => {
+                              const enabled = manager.permissions.includes(perm.id);
+                              const busy = togglingKey === `${manager.id}:${perm.id}` || isAllBusy;
+                              return (
+                                <div
+                                  key={perm.id}
+                                  className={`flex items-center justify-between gap-3 p-2.5 rounded-xl border transition-colors ${
+                                    enabled
+                                      ? 'bg-white border-[#D4AF37]'
+                                      : 'bg-slate-50 border-slate-200'
+                                  }`}
+                                >
+                                  <div className="min-w-0">
+                                    <p className="text-xs font-bold text-slate-900 truncate">{perm.label}</p>
+                                    <p className="text-[10px] text-slate-500 truncate">{perm.description}</p>
+                                  </div>
 
-                          <button
-                            type="button"
-                            role="switch"
-                            aria-checked={enabled}
-                            aria-label={`${perm.label} pour ${manager.email}`}
-                            disabled={busy}
-                            onClick={() => {
-                              const next = enabled
-                                ? manager.permissions.filter((p) => p !== perm.id)
-                                : [...manager.permissions, perm.id];
-                              void handleUpdatePermissions(
-                                manager,
-                                next,
-                                `${manager.id}:${perm.id}`
+                                  <button
+                                    type="button"
+                                    role="switch"
+                                    aria-checked={enabled}
+                                    aria-label={`${perm.label} pour ${manager.email}`}
+                                    disabled={busy}
+                                    onClick={() => {
+                                      const next = enabled
+                                        ? manager.permissions.filter((p) => p !== perm.id)
+                                        : [...manager.permissions, perm.id];
+                                      void handleUpdatePermissions(
+                                        manager,
+                                        next,
+                                        `${manager.id}:${perm.id}`
+                                      );
+                                    }}
+                                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
+                                      enabled ? 'bg-[#D4AF37]' : 'bg-slate-300'
+                                    }`}
+                                  >
+                                    <span
+                                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                                        enabled ? 'translate-x-6' : 'translate-x-1'
+                                      }`}
+                                    />
+                                  </button>
+                                </div>
                               );
-                            }}
-                            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
-                              enabled ? 'bg-[#D4AF37]' : 'bg-slate-300'
-                            }`}
-                          >
-                            <span
-                              className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
-                                enabled ? 'translate-x-6' : 'translate-x-1'
-                              }`}
-                            />
-                          </button>
+                            })}
+                          </div>
                         </div>
                       );
                     })}
@@ -696,7 +746,7 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
             onClick={() => void onSyncDecisions()}
             className="px-3 py-1.5 rounded-lg bg-[#FBF7EC] hover:bg-[#F5E8C3] border border-[#E5D29A] text-[#7A5403] text-xs font-semibold cursor-pointer disabled:opacity-50"
           >
-            {isSyncing ? 'Synchro…' : 'Synchroniser maintenant'}
+            {isSyncing ? 'Synchronisation…' : 'Actualiser'}
           </button>
         </div>
 
@@ -720,7 +770,7 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
                       source : {dec.source || 'gestion_web'}
                     </span>
                     <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-semibold">
-                      {dec.entityType}
+                      {getGestionDecisionEntityLabel(dec.entityType)}
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-600">

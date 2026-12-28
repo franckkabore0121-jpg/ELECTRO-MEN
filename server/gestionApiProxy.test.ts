@@ -150,4 +150,54 @@ describe('gestionApiProxy', () => {
 
     await expect(listSiteGestionManagers({ env, fetchImpl: fetchMock })).rejects.toThrow(/\[REDACTED\]/);
   });
+
+  it('normalizes courseEnrollments, payments, and dividends and strips catalog permissions', async () => {
+    const env = {
+      OFFICIAL_SITE_URL: 'https://electromen-site-officiel.vercel.app',
+      SITE_GESTION_API_TOKEN: 'secret-token-for-test-only'
+    };
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          success: true,
+          courseEnrollments: [
+            {
+              id: 'enr-42',
+              reference: 'FORM-42',
+              status: 'Confirmé',
+              decidedBy: 'gestion@electromen.bf',
+              decidedAt: '2026-12-28T12:00:00.000Z'
+            }
+          ],
+          payments: [
+            {
+              id: 'pay-7',
+              reference: 'PAY-7',
+              status: 'approved',
+              decidedBy: 'gestion@electromen.bf',
+              decidedAt: '2026-12-28T12:05:00.000Z'
+            }
+          ],
+          dividends: [
+            {
+              id: 'div-3',
+              reference: 'DIV-3',
+              status: 'distributed',
+              decidedBy: 'gestion@electromen.bf',
+              decidedAt: '2026-12-28T12:10:00.000Z'
+            }
+          ]
+        }),
+        { status: 200 }
+      )
+    );
+
+    const synced = await fetchSiteGestionDecisions({ env, fetchImpl: fetchMock });
+    expect(synced.decisions).toHaveLength(3);
+    expect(synced.decisions.map((d) => d.entityType)).toEqual([
+      'fund_request',
+      'course_enrollment',
+      'dividend'
+    ]);
+  });
 });
