@@ -325,6 +325,7 @@ export default function App() {
   const [siteProjects, setSiteProjects] = useState<InvestmentProject[]>([]);
   const [siteActivities, setSiteActivities] = useState<InvestorActivity[]>([]);
   const [siteDocuments, setSiteDocuments] = useState<InvestorDocument[]>([]);
+  const [siteSupabaseErrors, setSiteSupabaseErrors] = useState<Array<{ resource: string; code?: string; message: string }>>([]);
   const siteSupabaseConfigured = isSiteSupabaseConfigured();
   const [isLoadingProducts, setIsLoadingProducts] = useState<boolean>(() => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) return false;
@@ -358,6 +359,13 @@ export default function App() {
       setSiteProjects([]);
       setSiteActivities([]);
       setSiteDocuments([]);
+      setSiteSupabaseErrors([
+        {
+          resource: 'siteSupabase',
+          code: 'SITE_SUPABASE_UNCONFIGURED',
+          message: 'Client siteSupabase non configuré (VITE_SITE_SUPABASE_URL / VITE_SITE_SUPABASE_ANON_KEY manquants).'
+        }
+      ]);
       return;
     }
 
@@ -379,36 +387,45 @@ export default function App() {
 
     if (!catalogMountedRef.current) return;
 
+    const nextErrors: Array<{ resource: string; code?: string; message: string }> = [];
+    const recordFailure = (resource: string, reason: unknown) => {
+      const code = reason instanceof SiteSupabaseError ? reason.code : undefined;
+      const message = reason instanceof Error ? reason.message : String(reason || 'Erreur inconnue');
+      console.error(`[siteSupabase] Erreur ${resource}${code ? ` [${code}]` : ''} :`, reason);
+      nextErrors.push({ resource, code, message });
+    };
+
     if (prodRes.status === 'fulfilled') {
       setSiteProducts(filterTombstonedEntities('products', prodRes.value));
     } else {
-      console.warn('Impossible de charger les produits du site officiel (siteSupabase) :', prodRes.reason);
+      recordFailure('products', prodRes.reason);
     }
     if (boutiquesRes.status === 'fulfilled') {
       setSiteBoutiques(filterTombstonedEntities('boutiques', boutiquesRes.value));
     } else {
-      console.warn('Impossible de charger les boutiques du site officiel (siteSupabase) :', boutiquesRes.reason);
+      recordFailure('boutiques', boutiquesRes.reason);
     }
     if (coursesRes.status === 'fulfilled') {
       setSiteCourses(filterTombstonedEntities('courses', coursesRes.value));
     } else {
-      console.warn('Impossible de charger les formations du site officiel (siteSupabase) :', coursesRes.reason);
+      recordFailure('courses', coursesRes.reason);
     }
     if (opsRes.status === 'fulfilled') {
       setSiteProjects(filterTombstonedEntities('projects', opsRes.value));
     } else {
-      console.warn('Impossible de charger les opérations du site officiel (siteSupabase) :', opsRes.reason);
+      recordFailure('investment_operations', opsRes.reason);
     }
     if (activitiesRes.status === 'fulfilled') {
       setSiteActivities(filterTombstonedEntities('activities', activitiesRes.value));
     } else {
-      console.warn('Impossible de charger les activités du site officiel (siteSupabase) :', activitiesRes.reason);
+      recordFailure('investor_activities', activitiesRes.reason);
     }
     if (docsRes.status === 'fulfilled') {
       setSiteDocuments(filterTombstonedEntities('documents', docsRes.value));
     } else {
-      console.warn('Impossible de charger les documents du site officiel (siteSupabase) :', docsRes.reason);
+      recordFailure('investor_documents', docsRes.reason);
     }
+    setSiteSupabaseErrors(nextErrors);
   }, [siteSupabaseConfigured]);
 
   const storefrontProducts = useMemo(
@@ -1193,7 +1210,11 @@ export default function App() {
               })
             : Promise.resolve(null),
           siteSupabaseConfigured
-            ? fetchCoursesFromSiteSupabase().catch(() => null)
+            ? fetchCoursesFromSiteSupabase().catch((err) => {
+                if (!siteReadError) siteReadError = err;
+                console.error('[siteSupabase] Erreur courses :', err);
+                return null;
+              })
             : Promise.resolve(null)
         ]);
         if (!active || isSavingAcademyRef.current) return;
@@ -1322,7 +1343,15 @@ export default function App() {
               setSiteProducts((prev) => mergeRowsByUpdatedAt(prev, clean));
               invalidateCatalogCache();
             })
-            .catch(() => {});
+            .catch((err) => {
+              if (!active) return;
+              const code = err instanceof SiteSupabaseError ? err.code : undefined;
+              const message = err instanceof Error ? err.message : String(err);
+              setSiteSupabaseErrors((prev) => [
+                ...prev.filter((e) => e.resource !== 'products'),
+                { resource: 'products', code, message }
+              ]);
+            });
         });
       },
       onBoutiquesChange: (ev) => {
@@ -1343,7 +1372,15 @@ export default function App() {
               const clean = reconcileTombstones('boutiques', rows);
               setSiteBoutiques((prev) => mergeRowsByUpdatedAt(prev, clean));
             })
-            .catch(() => {});
+            .catch((err) => {
+              if (!active) return;
+              const code = err instanceof SiteSupabaseError ? err.code : undefined;
+              const message = err instanceof Error ? err.message : String(err);
+              setSiteSupabaseErrors((prev) => [
+                ...prev.filter((e) => e.resource !== 'boutiques'),
+                { resource: 'boutiques', code, message }
+              ]);
+            });
         });
       },
       onCoursesChange: (ev) => {
@@ -1367,7 +1404,15 @@ export default function App() {
               setSiteCourses((prev) => mergeRowsByUpdatedAt(prev, clean));
               invalidateCatalogCache();
             })
-            .catch(() => {});
+            .catch((err) => {
+              if (!active) return;
+              const code = err instanceof SiteSupabaseError ? err.code : undefined;
+              const message = err instanceof Error ? err.message : String(err);
+              setSiteSupabaseErrors((prev) => [
+                ...prev.filter((e) => e.resource !== 'courses'),
+                { resource: 'courses', code, message }
+              ]);
+            });
         });
       },
       onAcademySettingsChange: () => {
@@ -5876,7 +5921,7 @@ export default function App() {
     <div
       className={`${
         isAdminView
-          ? 'bg-[#FAF8F3]'
+          ? 'bg-white'
           : currentTab === 'bourse' && !currentProfile
             ? 'bg-[#faf9f5]'
             : 'bg-white'
@@ -6224,6 +6269,8 @@ export default function App() {
               onSaveBusinessProfile={handleAdminSaveBusinessProfile}
               products={adminCatalogProducts}
               siteSupabaseConfigured={siteSupabaseConfigured}
+              siteSupabaseErrors={siteSupabaseErrors}
+              onClearSiteSupabaseErrors={() => setSiteSupabaseErrors([])}
               isLoadingProducts={isLoadingProducts}
               onRefreshProducts={handleManualCatalogRefresh}
               onUpdateProduct={handleAdminUpdateProduct}

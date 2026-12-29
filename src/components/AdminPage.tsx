@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { GestionManagersSection } from './GestionManagersSection.tsx';
+import { AdminFinanceLotsSection } from './AdminFinanceLotsSection.tsx';
 import {
   applyGestionDecisionsToCourseEnrollments,
   applyGestionDecisionsToCustomOrders,
@@ -193,6 +194,8 @@ export interface AdminPageProps {
 
   products: Product[];
   siteSupabaseConfigured?: boolean;
+  siteSupabaseErrors?: Array<{ resource: string; code?: string; message: string }>;
+  onClearSiteSupabaseErrors?: () => void;
   isLoadingProducts?: boolean;
   onRefreshProducts?: () => void;
   onUpdateProduct: (p: Product, targets?: PublishDestinationSelection) => void | Promise<void>;
@@ -369,6 +372,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   onSaveBusinessProfile,
   products = [],
   siteSupabaseConfigured,
+  siteSupabaseErrors = [],
+  onClearSiteSupabaseErrors,
   isLoadingProducts = false,
   onRefreshProducts,
   onUpdateProduct,
@@ -464,7 +469,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 }) => {
   // Navigation tabs in clean white admin
   const [activeTab, setActiveTab] = useState<
-    'dashboard' | 'realtime' | 'market' | 'academy' | 'investors' | 'subscriptions' | 'funds' | 'content' | 'audit' | 'roles' | 'gestion' | 'archives'
+    'dashboard' | 'realtime' | 'market' | 'academy' | 'investors' | 'subscriptions' | 'funds' | 'finance_lots' | 'content' | 'audit' | 'roles' | 'gestion' | 'archives'
   >('dashboard');
   const [siteGestionDecisions, setSiteGestionDecisions] = useState<SiteGestionDecision[]>([]);
   const [siteGestionUrl, setSiteGestionUrl] = useState<string>(() => buildGestionUrl(siteBaseUrl));
@@ -610,7 +615,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   }, [activeTab, syncSiteGestionDecisions]);
 
   const allAdminTabs: Array<{
-    id: 'dashboard' | 'realtime' | 'market' | 'academy' | 'content' | 'investors' | 'subscriptions' | 'funds' | 'roles' | 'gestion' | 'archives' | 'audit';
+    id: 'dashboard' | 'realtime' | 'market' | 'academy' | 'content' | 'investors' | 'subscriptions' | 'funds' | 'finance_lots' | 'roles' | 'gestion' | 'archives' | 'audit';
     label: string;
     shortLabel: string;
     group: 'pilotage' | 'catalogue' | 'finance' | 'securite';
@@ -643,6 +648,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       visible: hasPerm('manage_subscriptions') || hasPerm('manage_operations') || hasPerm('manage_content')
     },
     { id: 'funds', label: 'Dépôts & Retraits', shortLabel: 'Trésorerie', group: 'finance', icon: 'account_balance', visible: hasPerm('manage_funds') || hasPerm('manage_wallet_adjust') },
+    {
+      id: 'finance_lots',
+      label: 'Lots & Finance',
+      shortLabel: 'Lots & Finance',
+      group: 'finance',
+      icon: 'calculate',
+      visible: hasPerm('manage_operations') || hasPerm('manage_subscriptions') || hasPerm('manage_funds') || hasPerm('view_audit')
+    },
     { id: 'roles', label: 'Rôles & Sécurité', shortLabel: 'Rôles & Sécurité', group: 'securite', icon: 'key', visible: isPrincipal },
     { id: 'gestion', label: 'Gestionnaires & Rôles', shortLabel: 'Gestion (/gestion)', group: 'securite', icon: 'manage_accounts', visible: isPrincipal },
     { id: 'archives', label: 'Corbeille / Archives', shortLabel: 'Archives', group: 'securite', icon: 'delete', visible: isPrincipal || hasPerm('view_audit') },
@@ -4171,7 +4184,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const pendingCustomOrdersCount = syncedCustomOrders.filter((ord) => ord.status === 'nouvelle').length;
 
   const getTabPendingCount = (
-    tabId: 'dashboard' | 'realtime' | 'market' | 'academy' | 'content' | 'investors' | 'subscriptions' | 'funds' | 'roles' | 'gestion' | 'archives' | 'audit'
+    tabId: 'dashboard' | 'realtime' | 'market' | 'academy' | 'content' | 'investors' | 'subscriptions' | 'funds' | 'finance_lots' | 'roles' | 'gestion' | 'archives' | 'audit'
   ): number => {
     if (tabId === 'funds') return pendingFundRequestsCount;
     if (tabId === 'subscriptions') return pendingSubscriptionsCount;
@@ -4195,34 +4208,72 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         </div>
       )}
 
-      <div className="flex flex-col lg:flex-row gap-6 items-start">
+      {siteSupabaseErrors.length > 0 && (
+        <div
+          role="alert"
+          className="p-3.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-950 text-xs flex flex-col sm:flex-row sm:items-start justify-between gap-2.5"
+        >
+          <div className="space-y-1 min-w-0">
+            <p className="font-bold flex items-center gap-1.5 text-rose-900">
+              <span className="material-symbols-outlined text-base text-rose-700 shrink-0">error</span>
+              <span>Erreur de connexion réelle (siteSupabase)</span>
+            </p>
+            <ul className="space-y-0.5 text-[11px] text-rose-800 list-disc pl-5">
+              {siteSupabaseErrors.map((err, idx) => (
+                <li key={`${err.resource}-${idx}`}>
+                  <strong className="font-mono">{err.resource}</strong>
+                  {err.code ? <span className="font-mono"> [{err.code}]</span> : null} : {err.message}
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {onRefreshProducts && (
+              <button
+                type="button"
+                onClick={onRefreshProducts}
+                className="px-2.5 py-1 rounded border border-rose-300 bg-white hover:bg-rose-100 text-rose-900 text-[11px] font-semibold cursor-pointer"
+              >
+                Actualiser
+              </button>
+            )}
+            {onClearSiteSupabaseErrors && (
+              <button
+                type="button"
+                onClick={onClearSiteSupabaseErrors}
+                className="px-2 py-1 text-rose-700 hover:text-rose-950 text-xs font-bold cursor-pointer"
+                aria-label="Fermer"
+              >
+                ✕
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      <div className="flex flex-col lg:flex-row gap-4 items-start">
         {/* =========================================================================
-            DESKTOP SIDEBAR NAVIGATION
+            DESKTOP SIDEBAR NAVIGATION (Pure White, No Gold Frame)
             ========================================================================= */}
-        <aside className="hidden lg:flex lg:w-64 shrink-0 sticky top-5 flex-col bg-white border border-[#E6DEC8] rounded-2xl shadow-[0_1px_4px_rgba(17,18,21,0.05)] overflow-hidden">
-          <div className="px-4 py-3.5 bg-[#FFFDF7] border-b border-[#E6DEC8] flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl border border-[#D4AF37] bg-white p-0.5 flex items-center justify-center shrink-0 shadow-[0_2px_10px_rgba(212,175,55,0.2)]">
-              <img
-                src="/assets/aistudio/Image_1_397aca35.jpeg"
-                alt="Logo officiel ELECTRO-MEN"
-                className="w-full h-full object-cover rounded-lg"
-              />
-            </div>
-            <div className="min-w-0">
-              <p className="font-syne text-xs font-extrabold tracking-tight text-slate-900 uppercase truncate">
-                ELECTRO<span className="text-[#9A6F07]">-MEN</span>
-              </p>
-              <p className="text-[11px] text-slate-600 truncate">{currentAdminName} · /adp012</p>
-            </div>
+        <aside className="hidden lg:flex lg:w-60 shrink-0 sticky top-3 flex-col bg-white border border-slate-200 rounded-lg overflow-hidden">
+          <div className="px-4 py-3 bg-white border-b border-slate-200 flex items-center gap-2.5">
+            <img
+              src="/assets/aistudio/Image_1_397aca35.jpeg"
+              alt="ELECTRO-MEN"
+              className="w-7 h-7 object-contain shrink-0"
+            />
+            <span className="font-syne text-sm font-extrabold tracking-tight text-slate-900 uppercase truncate">
+              ELECTRO-MEN
+            </span>
           </div>
 
-          <nav className="p-2.5 space-y-4 max-h-[calc(100vh-11rem)] overflow-y-auto" aria-label="Navigation administrateur">
+          <nav className="p-2 space-y-3.5 max-h-[calc(100vh-8rem)] overflow-y-auto" aria-label="Navigation administrateur">
             {adminNavSections.map((section) => {
               const sectionTabs = allowedAdminTabs.filter((tab) => tab.group === section.id);
               if (sectionTabs.length === 0) return null;
               return (
-                <div key={section.id} className="space-y-1">
-                  <p className="px-2.5 text-[10px] font-bold uppercase tracking-wider text-stone-400">
+                <div key={section.id} className="space-y-0.5">
+                  <p className="px-2.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                     {section.title}
                   </p>
                   {sectionTabs.map((tab) => {
@@ -4233,16 +4284,16 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         key={tab.id}
                         type="button"
                         onClick={() => setActiveTab(tab.id)}
-                        className={`w-full px-2.5 py-2 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 transition-colors cursor-pointer text-left ${
+                        className={`w-full px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center justify-between gap-2 transition-colors cursor-pointer text-left ${
                           isActive
-                            ? 'bg-[#FBF7EC] text-[#7A5403] border border-[#D4AF37]/55 font-bold shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]'
-                            : 'text-slate-600 hover:bg-[#FAF6EA]/70 hover:text-slate-900 border border-transparent'
+                            ? 'bg-slate-900 text-white'
+                            : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
                         }`}
                       >
                         <span className="flex items-center gap-2 min-w-0">
                           <span
                             className={`material-symbols-outlined text-[18px] shrink-0 ${
-                              isActive ? 'text-[#A6790A]' : 'text-stone-400'
+                              isActive ? 'text-white' : 'text-slate-400'
                             }`}
                           >
                             {tab.icon}
@@ -4251,16 +4302,16 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         </span>
 
                         {tab.id === 'realtime' ? (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold tabular-nums shrink-0">
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold tabular-nums shrink-0">
                             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
                             <span>{presenceBreakdown.total}</span>
                           </span>
                         ) : badgeCount > 0 ? (
                           <span
-                            className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums shrink-0 ${
-                              tab.id === 'archives'
-                                ? 'bg-stone-100 text-stone-600'
-                                : 'bg-[#F5E8C3] text-[#7A5403] border border-[#D4AF37]/30'
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold tabular-nums shrink-0 ${
+                              isActive
+                                ? 'bg-white/20 text-white'
+                                : 'bg-slate-100 text-slate-700'
                             }`}
                           >
                             {badgeCount}
@@ -4274,17 +4325,17 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             })}
           </nav>
 
-          <div className="p-3 border-t border-[#ECE6D6] bg-[#FAF7EF] space-y-2">
+          <div className="p-3 border-t border-slate-200 bg-white">
             <div className="flex items-center justify-between text-[11px]">
               <span className="text-slate-500 font-medium">Base site web</span>
               <span
                 className={`font-semibold inline-flex items-center gap-1 ${
-                  effectiveSiteSupabaseConfigured ? 'text-emerald-700' : 'text-amber-700'
+                  effectiveSiteSupabaseConfigured ? 'text-emerald-700' : 'text-rose-700'
                 }`}
               >
                 <span
                   className={`w-1.5 h-1.5 rounded-full ${
-                    effectiveSiteSupabaseConfigured ? 'bg-emerald-500' : 'bg-amber-500'
+                    effectiveSiteSupabaseConfigured ? 'bg-emerald-500' : 'bg-rose-500'
                   }`}
                 ></span>
                 <span>{effectiveSiteSupabaseConfigured ? 'Connectée' : 'Non config.'}</span>
@@ -4294,62 +4345,27 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         </aside>
 
         {/* =========================================================================
-            MAIN WORKSPACE COLUMN
+            MAIN WORKSPACE COLUMN (Maximized Pure White Workspace)
             ========================================================================= */}
-        <div className="flex-1 min-w-0 w-full space-y-5">
-          {/* Top Command Bar (Strictly Administrative - No Cart or Public Search) */}
-          <header className="p-4 sm:px-5 sm:py-4 rounded-2xl bg-white border border-[#D4AF37]/45 border-t-2 border-t-[#C89B2B] shadow-[0_2px_10px_rgba(17,18,21,0.05)] space-y-3">
-            {/* Compact Mobile Admin Identity Strip */}
-            <div className="lg:hidden flex items-center justify-between gap-3 pb-3 border-b border-[#ECE6D6]">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-9 h-9 rounded-xl border border-[#D4AF37] bg-white p-0.5 shrink-0 shadow-[0_2px_8px_rgba(212,175,55,0.2)]">
-                  <img
-                    src="/assets/aistudio/Image_1_397aca35.jpeg"
-                    alt="Logo officiel ELECTRO-MEN"
-                    className="w-full h-full object-cover rounded-lg"
-                  />
-                </div>
-                <div className="min-w-0">
-                  <p className="font-syne text-xs font-extrabold tracking-tight text-slate-900 uppercase truncate">
-                    ELECTRO<span className="text-[#B8860B]">-MEN</span> · Admin
-                  </p>
-                  <p className="text-[11px] text-slate-500 truncate">{currentAdminName} · /adp012</p>
-                </div>
-              </div>
-              <span
-                className={`px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${
-                  effectiveSiteSupabaseConfigured
-                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                    : 'bg-[#FBF7EC] text-[#8A6304] border-[#E5D29A]'
-                }`}
-              >
-                {effectiveSiteSupabaseConfigured ? 'Site Sync ON' : 'Mobile'}
+        <div className="flex-1 min-w-0 w-full space-y-4">
+          {/* Pure-White Minimal Top Header — Only logo + ELECTRO-MEN on identity strip */}
+          <header className="px-4 py-3 bg-white border-b border-slate-200 space-y-2.5">
+            <div className="lg:hidden flex items-center gap-2.5 pb-2.5 border-b border-slate-100">
+              <img
+                src="/assets/aistudio/Image_1_397aca35.jpeg"
+                alt="ELECTRO-MEN"
+                className="w-7 h-7 object-contain shrink-0"
+              />
+              <span className="font-syne text-sm font-extrabold tracking-tight text-slate-900 uppercase truncate">
+                ELECTRO-MEN
               </span>
             </div>
 
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="min-w-0 space-y-1">
-                <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 font-medium">
-                  <span>Console d'Administration</span>
-                  <span className="text-[#C89B2B]">/</span>
-                  <span className="text-[#8A6304] font-semibold">{activeTabMeta?.label || 'Tableau de Bord'}</span>
-                </div>
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <h1 className="font-syne text-lg sm:text-xl font-bold tracking-tight text-slate-900">
-                    {activeTabMeta?.label || 'Centre de Commande'}
-                  </h1>
-                  <span
-                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide border whitespace-nowrap ${
-                      isPrincipal
-                        ? 'bg-[#FCEAA7]/75 text-[#4A3100] border-[#D4AF37]'
-                        : 'bg-[#FBF7EC] text-[#7D5903] border-[#D4AF37]/60'
-                    }`}
-                  >
-                    {isPrincipal
-                      ? 'Super-Admin Principal'
-                      : `Admin Secondaire (${currentAdminPermissions.length} droit${currentAdminPermissions.length > 1 ? 's' : ''})`}
-                  </span>
-                </div>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="min-w-0">
+                <h1 className="font-syne text-base sm:text-lg font-bold tracking-tight text-slate-900 truncate">
+                  {activeTabMeta?.label || 'Tableau de Bord'}
+                </h1>
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -4357,7 +4373,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <button
                     type="button"
                     onClick={() => setActiveTab('realtime')}
-                    className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-[#D4AF37]/75 text-emerald-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 tabular-nums shadow-[0_1px_4px_rgba(212,175,55,0.14)]"
+                    className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 tabular-nums"
                     title="Ouvrir la console temps réel"
                   >
                     <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
@@ -13543,6 +13559,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         />
       )}
 
+      {activeTab === 'finance_lots' && (
+        <AdminFinanceLotsSection
+          operations={projects.map((p) => ({ id: p.id, title: p.title, sector: p.sector }))}
+          investors={registeredInvestors.map((i) => ({ id: i.id, name: i.name, email: i.email }))}
+        />
+      )}
+
       {/* =========================================================================
           TAB: RÔLES & SÉCURITÉ (ADMINS SECONDAIRES & MOT DE PASSE MAÎTRE)
           ========================================================================= */}
@@ -14897,21 +14920,19 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       })()}
 
           {/* Barre de session strictement administrative */}
-          <footer className="mt-6 pt-4 border-t border-[#E6DEC8] flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px] text-slate-500">
+          <footer className="mt-6 py-3 px-4 bg-white border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-slate-500">
             <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
-              <span className="font-semibold text-slate-700">Console d'Administration ELECTRO-MEN</span>
-              <span className="text-[#C89B2B]">•</span>
-              <span>Session : {currentAdminName}</span>
-              <span className="text-[#C89B2B]">•</span>
-              <span className="font-mono text-[#8A6304]">/adp012</span>
+              <span className="font-semibold text-slate-800">ELECTRO-MEN</span>
+              <span>·</span>
+              <span>{currentAdminName}</span>
             </div>
             <button
               type="button"
               onClick={onExitAdmin}
-              className="btn-gold-secondary px-3.5 py-1.5 rounded-xl text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer"
+              className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer"
             >
-              <span className="material-symbols-outlined text-sm text-[#9A6F07]">logout</span>
-              <span>Quitter l'administration et revenir à l'accueil</span>
+              <span className="material-symbols-outlined text-sm text-slate-600">logout</span>
+              <span>Quitter l'administration</span>
             </button>
           </footer>
         </div>

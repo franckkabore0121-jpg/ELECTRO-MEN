@@ -164,6 +164,30 @@ import {
 } from './server/gestionApiProxy.ts';
 import { formatInvestorShortCode } from './src/utils/investorCode.ts';
 import {
+  ALLOWED_BOUTIQUE_DOMAINS,
+  ALLOWED_BOUTIQUE_SECTORS,
+  BOUTIQUE_DOMAIN_TO_SECTOR,
+  DEFAULT_INVESTOR_SHARE_MAX_PERCENT,
+  DEFAULT_INVESTOR_SHARE_MIN_PERCENT,
+  FinancialRuleError,
+  INVESTMENT_INSTRUMENT_META,
+  type CoefficientSnapshot,
+  type FinancialLedgerEntry,
+  type FinancialLedgerEntryType,
+  type ManualPaymentValidationRecord,
+  type ProcurementLotRecord,
+  calculateLossAllocationToCapital,
+  calculateOperationNetResult,
+  calculateProcurementLot,
+  computeInvestorCumulativeSummaries,
+  computeOperationFinancialSummaries,
+  formatNumeric,
+  parseNumeric,
+  resolveStrictBoutiqueDomain,
+  resolveStrictBoutiqueSector,
+  validateInvestorShareRate
+} from './src/utils/financialRules.ts';
+import {
   bodyParserErrorHandler,
   createRateLimitMiddleware,
   generateSecureOtpCode,
@@ -235,7 +259,8 @@ type LiveResource =
   | 'messages'
   | 'profits'
   | 'custom-orders'
-  | 'clause-acceptances';
+  | 'clause-acceptances'
+  | 'finance';
 
 const dataEventClients = new Set<Response>();
 let dataRevision = 0;
@@ -3932,6 +3957,22 @@ app.post('/api/admin/profits/distribute', sensitiveActionRateLimiter, asyncRoute
     });
   }
 
+  const overrideAuthorized = Boolean(req.body?.overrideAuthorized);
+  const overrideReason = sanitizePlainText(req.body?.overrideReason, { maxLength: 300 }) || '';
+  const rateValidation = validateInvestorShareRate({
+    investorPercent: effectiveInvestorsPercent,
+    netResult: parsedTotalProfit,
+    overrideAuthorized,
+    overrideReason
+  });
+  if (!rateValidation.ok) {
+    return res.status(400).json({
+      success: false,
+      requiresOverrideAudit: rateValidation.requiresOverrideAudit,
+      error: rateValidation.error
+    });
+  }
+
   if (typeof sector !== 'string' || !VALID_BOUTIQUE_SECTORS.has(sector as BoutiqueSector)) {
     return res.status(400).json({ success: false, error: 'Veuillez sélectionner une boutique valide (Électronique, Électrotechnique ou Informatique).' });
   }
@@ -4154,16 +4195,45 @@ app.post('/api/admin/profits/distribute', sensitiveActionRateLimiter, asyncRoute
     };
     await appendApplicationRecord('profit-distributions', distributionRecord);
 
+    // Record exact append-only ledger entry for each payout (no premature rounding)
+    const ledgerNow = new Date().toISOString();
+    for (const payout of payouts) {
+      if (payout.amount <= 0) continue;
+      await appendApplicationRecord('financial-ledger', {
+        id: `led-dist-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+        entryType: 'part_benefice',
+        sector: cleanSector,
+        operationId: operation.id,
+        operationTitle: operation.title,
+        investorId: payout.investor.id,
+        investorEmail: payout.investor.email,
+        investorName: payout.investor.name,
+        amount: formatNumeric(parseNumeric(payout.amount)),
+        investorSharePercent: formatNumeric(parseNumeric(effectiveInvestorsPercent)),
+        ...(overrideAuthorized ? { overrideAuthorized: true, overrideReason } : {}),
+        ...(idempotencyKey ? { idempotencyKey: `${idempotencyKey}:${payout.investor.id}` } : {}),
+        instrumentType: 'participation',
+        guaranteedReturn: false,
+        note: `${cleanNotes} (${cleanPeriod} • ${payout.shares} part(s))`,
+        createdAt: ledgerNow,
+        createdBy: admin.name
+      } satisfies FinancialLedgerEntry);
+    }
+
+    const overrideAuditNote = overrideAuthorized
+      ? ` | DÉROGATION TAUX AUTORISÉE (${effectiveInvestorsPercent}% : ${overrideReason})`
+      : '';
     await addServerAuditLog(
       admin.name,
       'profit_distribution',
-      `Distribution (${distributionMode}, ${cleanSector} / ${operation.title}) — Total: ${parsedTotalProfit.toLocaleString('fr-FR')} FCFA | Associés: ${parsedInvestorsAmount.toLocaleString('fr-FR')} FCFA (${effectiveInvestorsPercent}%) | Gestion: ${parsedCompanyAmount.toLocaleString('fr-FR')} FCFA (${effectiveCompanyPercent}%) | Prime promo: ${resolvedPromoBonusAmount.toLocaleString('fr-FR')} FCFA (${effectivePromoPercent}%) | ${payouts.length} éligibles / ${totalShares} parts`,
+      `Distribution (${distributionMode}, ${cleanSector} / ${operation.title}) — Total: ${parsedTotalProfit.toLocaleString('fr-FR')} FCFA | Associés: ${parsedInvestorsAmount.toLocaleString('fr-FR')} FCFA (${effectiveInvestorsPercent}%) | Gestion: ${parsedCompanyAmount.toLocaleString('fr-FR')} FCFA (${effectiveCompanyPercent}%) | Prime promo: ${resolvedPromoBonusAmount.toLocaleString('fr-FR')} FCFA (${effectivePromoPercent}%) | ${payouts.length} éligibles / ${totalShares} parts${overrideAuditNote}`,
       'wallet',
       distributionRecord.id
     );
     broadcastDataChanged('investors');
     broadcastDataChanged('fund-requests');
     broadcastDataChanged('profits');
+    broadcastDataChanged('finance');
 
     const profileUrl = resolveInvestorSpaceUrl(req, 'profil');
     const emailBatch = dispatchBatchEmailsInBackground(
@@ -4213,18 +4283,671 @@ app.delete('/api/admin/profit-distributions/:id', asyncRoute(async (req: Request
   if (!admin) return;
   const id = validateSafeId(req.params.id);
   if (!id) return res.status(400).json({ success: false, error: 'Identifiant invalide.' });
-  const existing = await readApplicationData<ServerProfitDistribution[]>('profit-distributions', []);
-  const target = existing.find((item) => item.id === id);
-  if (!target) return res.status(404).json({ success: false, error: 'Distribution introuvable.' });
-  const deleted = await deleteApplicationRecord('profit-distributions', id);
-  if (!deleted) {
-    return res.status(404).json({ success: false, error: 'Distribution introuvable.' });
+  await addServerAuditLog(
+    admin.name,
+    'blocked_delete_profit_distribution',
+    `Tentative de suppression bloquée sur la distribution ${id} (écritures correctives uniquement).`,
+    'wallet',
+    id
+  );
+  return res.status(409).json({
+    success: false,
+    code: 'APPEND_ONLY_LEDGER',
+    error: 'Suppression interdite sur les écritures de distribution. Utilisez une écriture corrective via /api/admin/finance/ledger/:id/corrective.'
+  });
+}));
+
+// =========================================================================
+// 3B. EXACT NUMERIC FINANCIAL MANAGEMENT, LOTS & CORRECTIVE LEDGER
+// =========================================================================
+
+const processingManualPayments = new Set<string>();
+const ALLOWED_LEDGER_ENTRY_TYPES = new Set<FinancialLedgerEntryType>([
+  'investissement',
+  'resultat_operation',
+  'part_benefice',
+  'perte_capital',
+  'retrait_anticipe',
+  'paiement_manuel'
+]);
+
+app.get('/api/admin/finance/lots', asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
+  const admin = await requireAdminAnyPermission(req, res, ['manage_operations', 'manage_subscriptions', 'manage_funds', 'view_audit']);
+  if (!admin) return;
+  const lots = await readApplicationData<ProcurementLotRecord[]>('procurement-lots', []);
+  return res.json({ success: true, lots, allowedBoutiques: ALLOWED_BOUTIQUE_SECTORS });
+}));
+
+app.post('/api/admin/finance/lots', asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
+  const admin = await requireAdminAnyPermission(req, res, ['manage_operations', 'manage_subscriptions', 'manage_funds']);
+  if (!admin) return;
+
+  const {
+    lotCode,
+    label,
+    sector,
+    operationId,
+    operationTitle,
+    quantity,
+    unitPurchasePrice,
+    transportCost,
+    customsCost,
+    otherCosts,
+    coefficient,
+    reason
+  } = req.body || {};
+
+  const strictSector = resolveStrictBoutiqueSector(sector);
+  if (!strictSector) {
+    return res.status(400).json({
+      success: false,
+      error: 'Boutique invalide. Uniquement Électronique, Informatique ou Électrotechnique.'
+    });
   }
-  await deleteArchiveRecordsByEntityId(target.id, ['profit-distribution']);
-  await addServerAuditLog(admin.name, 'delete_profit_distribution', `Suppression définitive distribution "${target.projectName}"`, 'wallet', id);
-  broadcastDataChanged('profits');
-  broadcastDataChanged('archives');
-  return res.json({ success: true, deletedId: target.id, message: 'Distribution supprimée définitivement.' });
+  const cleanLabel = sanitizePlainText(label, { maxLength: 160 });
+  if (!cleanLabel) {
+    return res.status(400).json({ success: false, error: 'Libellé du lot requis.' });
+  }
+  const cleanOperationId = validateSafeId(operationId, 100);
+  if (!cleanOperationId) {
+    return res.status(400).json({ success: false, error: 'Identifiant d’opération requis.' });
+  }
+
+  let calc;
+  try {
+    calc = calculateProcurementLot({
+      quantity,
+      unitPurchasePrice,
+      transportCost,
+      customsCost,
+      otherCosts,
+      coefficient
+    });
+  } catch (err) {
+    const code = err instanceof FinancialRuleError ? err.code : 'INVALID_LOT';
+    return res.status(400).json({
+      success: false,
+      code,
+      error: err instanceof Error ? err.message : 'Calcul de lot invalide.'
+    });
+  }
+
+  const nowIso = new Date().toISOString();
+  const id = `lot-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+  const cleanLotCode = sanitizePlainText(lotCode, { maxLength: 60 }) || `LOT-${Date.now().toString().slice(-6)}`;
+  const cleanReason = sanitizePlainText(reason, { maxLength: 240 }) || 'Création initiale du lot';
+  const cleanOpTitle = sanitizePlainText(operationTitle, { maxLength: 160 }) || cleanOperationId;
+
+  const initialSnapshot: CoefficientSnapshot = {
+    version: 1,
+    coefficient: calc.coefficient,
+    unitLandedCost: calc.unitLandedCost,
+    recommendedUnitPrice: calc.recommendedUnitPrice,
+    expectedRevenue: calc.expectedRevenue,
+    expectedGrossMargin: calc.expectedGrossMargin,
+    changedAt: nowIso,
+    changedBy: admin.name,
+    reason: cleanReason
+  };
+
+  const lotRecord: ProcurementLotRecord = {
+    id,
+    lotCode: cleanLotCode,
+    label: cleanLabel,
+    sector: strictSector,
+    operationId: cleanOperationId,
+    operationTitle: cleanOpTitle,
+    ...calc,
+    coefficientHistory: [initialSnapshot],
+    status: 'actif',
+    createdAt: nowIso,
+    createdBy: admin.name,
+    updatedAt: nowIso,
+    updatedBy: admin.name
+  };
+
+  await appendApplicationRecord('procurement-lots', lotRecord);
+  await addServerAuditLog(
+    admin.name,
+    'finance_lot_created',
+    `Lot ${cleanLotCode} (${strictSector} / ${cleanOperationId}) — Coût total: ${calc.totalLandedCost} | Coeff v1: ${calc.coefficient} | Prix unit. rec.: ${calc.recommendedUnitPrice}`,
+    'operation',
+    id
+  );
+  broadcastDataChanged('finance');
+  return res.status(201).json({ success: true, lot: lotRecord });
+}));
+
+app.patch('/api/admin/finance/lots/:id', asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
+  const admin = await requireAdminAnyPermission(req, res, ['manage_operations', 'manage_subscriptions', 'manage_funds']);
+  if (!admin) return;
+  const id = validateSafeId(req.params.id, 100);
+  if (!id) return res.status(400).json({ success: false, error: 'Identifiant de lot invalide.' });
+
+  const {
+    label,
+    quantity,
+    unitPurchasePrice,
+    transportCost,
+    customsCost,
+    otherCosts,
+    coefficient,
+    status,
+    reason
+  } = req.body || {};
+
+  const cleanReason = sanitizePlainText(reason, { maxLength: 240 }) || '';
+  if (cleanReason.length < 4) {
+    return res.status(400).json({
+      success: false,
+      error: 'Motif de mise à jour requis (min. 4 caractères) pour conserver l’historique du snapshot.'
+    });
+  }
+
+  let ruleError: string | null = null;
+  let nextSnapshotVersion = 0;
+  let prevCoeff = '';
+  let nextCoeff = '';
+
+  const updated = await updateApplicationRecord<ProcurementLotRecord>('procurement-lots', id, (current) => {
+    prevCoeff = current.coefficient;
+    const nextQty = quantity !== undefined ? quantity : current.quantity;
+    const nextUnitPrice = unitPurchasePrice !== undefined ? unitPurchasePrice : current.unitPurchasePrice;
+    const nextTransport = transportCost !== undefined ? transportCost : current.transportCost;
+    const nextCustoms = customsCost !== undefined ? customsCost : current.customsCost;
+    const nextOther = otherCosts !== undefined ? otherCosts : current.otherCosts;
+    const nextCoefficient = coefficient !== undefined ? coefficient : current.coefficient;
+
+    let calc;
+    try {
+      calc = calculateProcurementLot({
+        quantity: nextQty,
+        unitPurchasePrice: nextUnitPrice,
+        transportCost: nextTransport,
+        customsCost: nextCustoms,
+        otherCosts: nextOther,
+        coefficient: nextCoefficient
+      });
+    } catch (err) {
+      ruleError = err instanceof Error ? err.message : 'Calcul invalide.';
+      return current;
+    }
+
+    const nowIso = new Date().toISOString();
+    const prevHistory = Array.isArray(current.coefficientHistory) ? current.coefficientHistory : [];
+    nextSnapshotVersion = prevHistory.length + 1;
+    nextCoeff = calc.coefficient;
+
+    const newSnapshot: CoefficientSnapshot = {
+      version: nextSnapshotVersion,
+      coefficient: calc.coefficient,
+      unitLandedCost: calc.unitLandedCost,
+      recommendedUnitPrice: calc.recommendedUnitPrice,
+      expectedRevenue: calc.expectedRevenue,
+      expectedGrossMargin: calc.expectedGrossMargin,
+      changedAt: nowIso,
+      changedBy: admin.name,
+      reason: cleanReason
+    };
+
+    const nextStatus: 'actif' | 'cloture' =
+      status === 'cloture' || status === 'actif' ? status : current.status;
+
+    return {
+      ...current,
+      label: label !== undefined ? (sanitizePlainText(label, { maxLength: 160 }) || current.label) : current.label,
+      ...calc,
+      status: nextStatus,
+      coefficientHistory: [...prevHistory, newSnapshot],
+      updatedAt: nowIso,
+      updatedBy: admin.name
+    };
+  });
+
+  if (ruleError) {
+    return res.status(400).json({ success: false, error: ruleError });
+  }
+  if (!updated) {
+    return res.status(404).json({ success: false, error: 'Lot d’approvisionnement introuvable.' });
+  }
+
+  await addServerAuditLog(
+    admin.name,
+    'finance_lot_updated',
+    `Lot ${updated.lotCode} mis à jour (snapshot v${nextSnapshotVersion}) — Coeff: ${prevCoeff} → ${nextCoeff} | Coût total: ${updated.totalLandedCost} | Motif: ${cleanReason}`,
+    'operation',
+    id
+  );
+  broadcastDataChanged('finance');
+  return res.json({ success: true, lot: updated });
+}));
+
+app.delete('/api/admin/finance/lots/:id', asyncRoute(async (req: Request, res: Response) => {
+  const admin = await requireAdminAnyPermission(req, res, ['manage_operations', 'manage_subscriptions', 'manage_funds']);
+  if (!admin) return;
+  const id = validateSafeId(req.params.id, 100);
+  if (!id) return res.status(400).json({ success: false, error: 'Identifiant invalide.' });
+  await addServerAuditLog(
+    admin.name,
+    'blocked_delete_finance_lot',
+    `Tentative de suppression bloquée sur le lot ${id} (clôture ou écriture corrective uniquement).`,
+    'operation',
+    id
+  );
+  return res.status(409).json({
+    success: false,
+    code: 'APPEND_ONLY_LOT',
+    error: 'Suppression interdite sur un lot d’approvisionnement. Clôturez-le via PATCH (status: "cloture") ou passez une écriture corrective.'
+  });
+}));
+
+app.get('/api/admin/finance/ledger', asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
+  const admin = await requireAdminAnyPermission(req, res, ['manage_operations', 'manage_subscriptions', 'manage_funds', 'view_audit']);
+  if (!admin) return;
+  const [entries, paymentValidations] = await Promise.all([
+    readApplicationData<FinancialLedgerEntry[]>('financial-ledger', []),
+    readApplicationData<ManualPaymentValidationRecord[]>('payment-validations', [])
+  ]);
+  return res.json({ success: true, entries, paymentValidations });
+}));
+
+app.post('/api/admin/finance/ledger', asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
+  const admin = await requireAdminAnyPermission(req, res, ['manage_operations', 'manage_subscriptions', 'manage_funds']);
+  if (!admin) return;
+
+  const {
+    entryType,
+    sector,
+    operationId,
+    operationTitle,
+    investorId,
+    investorEmail,
+    investorName,
+    amount,
+    revenue,
+    cogs,
+    expenses,
+    investorSharePercent,
+    overrideAuthorized,
+    overrideReason,
+    idempotencyKey,
+    note
+  } = req.body || {};
+
+  if (typeof entryType !== 'string' || !ALLOWED_LEDGER_ENTRY_TYPES.has(entryType as FinancialLedgerEntryType)) {
+    return res.status(400).json({
+      success: false,
+      error: 'Type d’écriture invalide. Utilisez investissement, resultat_operation, part_benefice, perte_capital, retrait_anticipe ou paiement_manuel.'
+    });
+  }
+  const typedEntry = entryType as FinancialLedgerEntryType;
+
+  const strictSector = resolveStrictBoutiqueSector(sector);
+  if (!strictSector) {
+    return res.status(400).json({
+      success: false,
+      error: 'Boutique invalide. Uniquement Électronique, Informatique ou Électrotechnique.'
+    });
+  }
+
+  const cleanOperationId = validateSafeId(operationId, 100);
+  if (!cleanOperationId) {
+    return res.status(400).json({ success: false, error: 'Identifiant d’opération requis.' });
+  }
+
+  let cleanIdempotencyKey: string | undefined;
+  if (idempotencyKey !== undefined && idempotencyKey !== '') {
+    const validKey = validateSafeId(idempotencyKey, 120);
+    if (!validKey) {
+      return res.status(400).json({ success: false, error: 'Clé d’idempotence invalide.' });
+    }
+    cleanIdempotencyKey = validKey;
+    const existing = await readApplicationData<FinancialLedgerEntry[]>('financial-ledger', []);
+    if (existing.some((e) => e.idempotencyKey === cleanIdempotencyKey)) {
+      return res.status(409).json({
+        success: false,
+        code: 'DUPLICATE_IDEMPOTENCY_KEY',
+        error: 'Cette écriture financière a déjà été enregistrée (clé d’idempotence existante).'
+      });
+    }
+  }
+
+  let canonicalAmount = '0';
+  let extraFields: Partial<FinancialLedgerEntry> = {};
+  const cleanOverrideReason = sanitizePlainText(overrideReason, { maxLength: 300 }) || '';
+  const isOverride = Boolean(overrideAuthorized);
+
+  try {
+    if (typedEntry === 'resultat_operation') {
+      const result = calculateOperationNetResult({ revenue, cogs, expenses });
+      canonicalAmount = result.netResult;
+      extraFields = {
+        revenue: result.revenue,
+        cogs: result.cogs,
+        expenses: result.expenses
+      };
+    } else {
+      const parsedAmount = parseNumeric(amount);
+      if (parsedAmount === 0n) {
+        return res.status(400).json({ success: false, error: 'Le montant doit être différent de 0.' });
+      }
+      if (typedEntry === 'investissement' || typedEntry === 'part_benefice' || typedEntry === 'paiement_manuel') {
+        if (parsedAmount < 0n) {
+          return res.status(400).json({ success: false, error: 'Le montant doit être strictement positif pour ce type d’écriture.' });
+        }
+      }
+      canonicalAmount = formatNumeric(parsedAmount < 0n && (typedEntry === 'perte_capital' || typedEntry === 'retrait_anticipe') ? -parsedAmount : parsedAmount);
+
+      if (typedEntry === 'part_benefice') {
+        const ledgerRows = await readApplicationData<FinancialLedgerEntry[]>('financial-ledger', []);
+        const opSummary = computeOperationFinancialSummaries(ledgerRows, []).find(
+          (s) => s.operationId === cleanOperationId
+        );
+        const netToCheck = opSummary ? opSummary.netResult : '0';
+        const pctRaw = investorSharePercent !== undefined && investorSharePercent !== '' ? investorSharePercent : '15';
+        const rateCheck = validateInvestorShareRate({
+          investorPercent: pctRaw,
+          netResult: netToCheck,
+          overrideAuthorized: isOverride,
+          overrideReason: cleanOverrideReason
+        });
+        if (!rateCheck.ok) {
+          return res.status(400).json({
+            success: false,
+            requiresOverrideAudit: rateCheck.requiresOverrideAudit,
+            error: rateCheck.error
+          });
+        }
+        extraFields = {
+          investorSharePercent: rateCheck.rateDecimal,
+          ...(isOverride ? { overrideAuthorized: true, overrideReason: cleanOverrideReason } : {})
+        };
+      }
+
+      if (typedEntry === 'perte_capital' && (investorId || investorEmail)) {
+        const ledgerRows = await readApplicationData<FinancialLedgerEntry[]>('financial-ledger', []);
+        const investorSummaries = computeInvestorCumulativeSummaries(ledgerRows);
+        const key = String(investorId || investorEmail).toLowerCase();
+        const inv = investorSummaries.find((s) => s.key === key);
+        const lossCheck = calculateLossAllocationToCapital({
+          capitalInvested: inv ? inv.capitalInvested : '0',
+          cumulativeLosses: inv ? inv.cumulativeLosses : '0',
+          newLoss: canonicalAmount
+        });
+        extraFields = {
+          note: `${sanitizePlainText(note, { maxLength: 240 }) || 'Imputation perte au capital restant'} (Capital restant: ${lossCheck.remainingCapital})`
+        };
+      }
+    }
+  } catch (err) {
+    return res.status(400).json({
+      success: false,
+      code: err instanceof FinancialRuleError ? err.code : 'INVALID_NUMERIC',
+      error: err instanceof Error ? err.message : 'Montant invalide.'
+    });
+  }
+
+  const nowIso = new Date().toISOString();
+  const id = `led-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+  const cleanNote = extraFields.note || sanitizePlainText(note, { maxLength: 300 }) || typedEntry;
+  const cleanEmail = investorEmail ? validateEmailInput(investorEmail) || undefined : undefined;
+  const entry: FinancialLedgerEntry = {
+    id,
+    entryType: typedEntry,
+    sector: strictSector,
+    operationId: cleanOperationId,
+    operationTitle: sanitizePlainText(operationTitle, { maxLength: 160 }) || cleanOperationId,
+    ...(investorId ? { investorId: validateSafeId(investorId, 100) || undefined } : {}),
+    ...(cleanEmail ? { investorEmail: cleanEmail } : {}),
+    ...(investorName ? { investorName: sanitizePlainText(investorName, { maxLength: 120 }) || undefined } : {}),
+    amount: canonicalAmount,
+    ...extraFields,
+    ...(cleanIdempotencyKey ? { idempotencyKey: cleanIdempotencyKey } : {}),
+    instrumentType: INVESTMENT_INSTRUMENT_META.instrumentType,
+    guaranteedReturn: INVESTMENT_INSTRUMENT_META.guaranteedReturn,
+    note: cleanNote,
+    createdAt: nowIso,
+    createdBy: admin.name
+  };
+
+  await appendApplicationRecord('financial-ledger', entry);
+  await addServerAuditLog(
+    admin.name,
+    `finance_${typedEntry}`,
+    `Écriture ${typedEntry} (${strictSector} / ${cleanOperationId}) — Montant exact: ${canonicalAmount}${isOverride ? ` | Dérogation: ${cleanOverrideReason}` : ''} | ${cleanNote}`,
+    'wallet',
+    id
+  );
+  broadcastDataChanged('finance');
+  return res.status(201).json({ success: true, entry });
+}));
+
+app.post('/api/admin/finance/ledger/:id/corrective', asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
+  const admin = await requireAdminAnyPermission(req, res, ['manage_operations', 'manage_subscriptions', 'manage_funds']);
+  if (!admin) return;
+  const targetId = validateSafeId(req.params.id, 120);
+  if (!targetId) return res.status(400).json({ success: false, error: 'Identifiant d’écriture cible invalide.' });
+
+  const entries = await readApplicationData<FinancialLedgerEntry[]>('financial-ledger', []);
+  const target = entries.find((e) => e.id === targetId);
+  if (!target) {
+    return res.status(404).json({ success: false, error: 'Écriture financière cible introuvable.' });
+  }
+
+  const cleanReason = sanitizePlainText(req.body?.reason, { maxLength: 300 }) || '';
+  if (cleanReason.length < 5) {
+    return res.status(400).json({
+      success: false,
+      error: 'Motif d’écriture corrective requis (min. 5 caractères).'
+    });
+  }
+
+  let signedAmount: string;
+  try {
+    const parsed = parseNumeric(req.body?.amount);
+    if (parsed === 0n) {
+      return res.status(400).json({ success: false, error: 'Le montant correctif doit être différent de 0.' });
+    }
+    signedAmount = formatNumeric(parsed);
+  } catch (err) {
+    return res.status(400).json({
+      success: false,
+      error: err instanceof Error ? err.message : 'Montant correctif invalide.'
+    });
+  }
+
+  const nowIso = new Date().toISOString();
+  const id = `led-corr-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+  const correctiveEntry: FinancialLedgerEntry = {
+    id,
+    entryType: 'correctif',
+    sector: target.sector,
+    operationId: target.operationId,
+    operationTitle: target.operationTitle,
+    ...(target.investorId ? { investorId: target.investorId } : {}),
+    ...(target.investorEmail ? { investorEmail: target.investorEmail } : {}),
+    ...(target.investorName ? { investorName: target.investorName } : {}),
+    amount: signedAmount,
+    correctsEntryId: target.id,
+    instrumentType: 'participation',
+    guaranteedReturn: false,
+    note: `Correctif sur ${target.id} : ${cleanReason}`,
+    createdAt: nowIso,
+    createdBy: admin.name
+  };
+
+  await appendApplicationRecord('financial-ledger', correctiveEntry);
+  await addServerAuditLog(
+    admin.name,
+    'finance_corrective_entry',
+    `Écriture corrective ${id} sur ${target.id} (${target.sector} / ${target.operationId}) — Ajustement: ${signedAmount} | Motif: ${cleanReason}`,
+    'wallet',
+    id
+  );
+  broadcastDataChanged('finance');
+  return res.status(201).json({ success: true, entry: correctiveEntry });
+}));
+
+app.post('/api/admin/finance/payments/validate', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
+  const admin = await requireAdminAnyPermission(req, res, ['manage_funds', 'manage_subscriptions', 'manage_operations']);
+  if (!admin) return;
+
+  const rawKey = req.get('X-Idempotency-Key') ?? req.body?.idempotencyKey;
+  const idempotencyKey = validateSafeId(rawKey, 120);
+  if (!idempotencyKey) {
+    return res.status(400).json({
+      success: false,
+      error: 'Clé d’idempotence obligatoire pour toute validation manuelle de paiement.'
+    });
+  }
+
+  if (processingManualPayments.has(idempotencyKey)) {
+    return res.status(409).json({
+      success: false,
+      code: 'PAYMENT_VALIDATION_IN_PROGRESS',
+      error: 'Validation déjà en cours pour cette clé d’idempotence.'
+    });
+  }
+
+  processingManualPayments.add(idempotencyKey);
+  try {
+    const existingValidations = await readApplicationData<ManualPaymentValidationRecord[]>('payment-validations', []);
+    const duplicate = existingValidations.find((v) => v.idempotencyKey === idempotencyKey);
+    if (duplicate) {
+      return res.status(409).json({
+        success: false,
+        code: 'DUPLICATE_PAYMENT_VALIDATION',
+        error: 'Ce paiement a déjà été validé (idempotence garantie).',
+        validation: duplicate
+      });
+    }
+
+    const strictSector = resolveStrictBoutiqueSector(req.body?.sector);
+    if (!strictSector) {
+      return res.status(400).json({
+        success: false,
+        error: 'Boutique invalide. Uniquement Électronique, Informatique ou Électrotechnique.'
+      });
+    }
+    const cleanOperationId = validateSafeId(req.body?.operationId, 100);
+    if (!cleanOperationId) {
+      return res.status(400).json({ success: false, error: 'Identifiant d’opération requis.' });
+    }
+    const cleanReference = sanitizePlainText(req.body?.reference, { maxLength: 100 });
+    if (!cleanReference) {
+      return res.status(400).json({ success: false, error: 'Référence de paiement requise.' });
+    }
+
+    let exactAmount: string;
+    try {
+      const parsed = parseNumeric(req.body?.amount);
+      if (parsed <= 0n) {
+        return res.status(400).json({ success: false, error: 'Le montant validé doit être strictement positif.' });
+      }
+      exactAmount = formatNumeric(parsed);
+    } catch (err) {
+      return res.status(400).json({
+        success: false,
+        error: err instanceof Error ? err.message : 'Montant invalide.'
+      });
+    }
+
+    const cleanMethod = sanitizePlainText(req.body?.method, { maxLength: 80 }) || 'Validation manuelle';
+    const cleanNote = sanitizePlainText(req.body?.note, { maxLength: 260 }) || 'Paiement validé manuellement';
+    const cleanEmail = req.body?.investorEmail ? validateEmailInput(req.body.investorEmail) || undefined : undefined;
+    const cleanInvestorId = req.body?.investorId ? validateSafeId(req.body.investorId, 100) || undefined : undefined;
+    const cleanInvestorName = req.body?.investorName ? sanitizePlainText(req.body.investorName, { maxLength: 120 }) || undefined : undefined;
+    const nowIso = new Date().toISOString();
+
+    const ledgerEntryId = `led-pay-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+    const ledgerEntry: FinancialLedgerEntry = {
+      id: ledgerEntryId,
+      entryType: 'paiement_manuel',
+      sector: strictSector,
+      operationId: cleanOperationId,
+      ...(cleanInvestorId ? { investorId: cleanInvestorId } : {}),
+      ...(cleanEmail ? { investorEmail: cleanEmail } : {}),
+      ...(cleanInvestorName ? { investorName: cleanInvestorName } : {}),
+      amount: exactAmount,
+      idempotencyKey,
+      instrumentType: 'participation',
+      guaranteedReturn: false,
+      note: `${cleanReference} · ${cleanMethod} — ${cleanNote}`,
+      createdAt: nowIso,
+      createdBy: admin.name
+    };
+
+    const validationRecord: ManualPaymentValidationRecord = {
+      id: `payval-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+      idempotencyKey,
+      reference: cleanReference,
+      sector: strictSector,
+      operationId: cleanOperationId,
+      ...(cleanInvestorId ? { investorId: cleanInvestorId } : {}),
+      ...(cleanEmail ? { investorEmail: cleanEmail } : {}),
+      ...(cleanInvestorName ? { investorName: cleanInvestorName } : {}),
+      amount: exactAmount,
+      method: cleanMethod,
+      note: cleanNote,
+      ledgerEntryId,
+      validatedAt: nowIso,
+      validatedBy: admin.name
+    };
+
+    await appendApplicationRecord('financial-ledger', ledgerEntry);
+    await appendApplicationRecord('payment-validations', validationRecord);
+    await addServerAuditLog(
+      admin.name,
+      'finance_manual_payment_validated',
+      `Paiement manuel validé (${cleanReference}, clé=${idempotencyKey}) — ${strictSector} / ${cleanOperationId} — Montant exact: ${exactAmount}`,
+      'wallet',
+      validationRecord.id
+    );
+    broadcastDataChanged('finance');
+    return res.status(201).json({ success: true, validation: validationRecord, entry: ledgerEntry });
+  } finally {
+    processingManualPayments.delete(idempotencyKey);
+  }
+}));
+
+app.get('/api/admin/finance/summary', asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
+  const admin = await requireAdminAnyPermission(req, res, ['manage_operations', 'manage_subscriptions', 'manage_funds', 'view_audit']);
+  if (!admin) return;
+  const [lots, entries, paymentValidations] = await Promise.all([
+    readApplicationData<ProcurementLotRecord[]>('procurement-lots', []),
+    readApplicationData<FinancialLedgerEntry[]>('financial-ledger', []),
+    readApplicationData<ManualPaymentValidationRecord[]>('payment-validations', [])
+  ]);
+
+  const operationSummaries = computeOperationFinancialSummaries(entries, lots);
+  const investorSummaries = computeInvestorCumulativeSummaries(entries);
+
+  return res.json({
+    success: true,
+    rules: {
+      minInvestorSharePercent: DEFAULT_INVESTOR_SHARE_MIN_PERCENT,
+      maxInvestorSharePercent: DEFAULT_INVESTOR_SHARE_MAX_PERCENT,
+      allowedBoutiqueDomains: ALLOWED_BOUTIQUE_DOMAINS,
+      allowedBoutiqueSectors: ALLOWED_BOUTIQUE_SECTORS,
+      instrumentType: INVESTMENT_INSTRUMENT_META.instrumentType,
+      guaranteedReturn: INVESTMENT_INSTRUMENT_META.guaranteedReturn
+    },
+    counts: {
+      lotsCount: lots.length,
+      ledgerCount: entries.length,
+      validationsCount: paymentValidations.length
+    },
+    operationSummaries,
+    investorSummaries
+  });
 }));
 
 app.delete('/api/admin/clause-acceptances/:id', asyncRoute(async (req: Request, res: Response) => {
@@ -9799,6 +10522,140 @@ app.post('/api/admin/email-test', sensitiveActionRateLimiter, asyncRoute(async (
   }
 }));
 
+function validateBoutiqueDomainStrict(raw: Record<string, unknown>) {
+  return resolveStrictBoutiqueDomain(raw.category ?? raw.domain ?? raw.tabId);
+}
+
+app.get('/api/admin/boutiques', asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
+  const admin = await requireAdminAnyPermission(req, res, ['manage_delivery', 'manage_content', 'manage_products']);
+  if (!admin) return;
+  const config = await loadConfig();
+  const list = Array.isArray(config.boutiques) ? config.boutiques : [];
+  return res.json({ success: true, boutiques: list, allowedDomains: ALLOWED_BOUTIQUE_DOMAINS });
+}));
+
+app.post('/api/admin/boutiques', asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
+  const admin = await requireAdminAnyPermission(req, res, ['manage_delivery', 'manage_content', 'manage_products']);
+  if (!admin) return;
+  const raw = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : null;
+  if (!raw) return res.status(400).json({ success: false, error: 'Données de boutique invalides.' });
+  const domain = validateBoutiqueDomainStrict(raw);
+  if (!domain) {
+    return res.status(400).json({
+      success: false,
+      error: 'Catégorie de boutique invalide. Uniquement Électronique, Informatique ou Électrotechnique.'
+    });
+  }
+  const bName = sanitizePlainText(raw.name, { maxLength: 160 });
+  if (!bName) return res.status(400).json({ success: false, error: 'Nom de boutique requis.' });
+  const validatedLogo = raw.logoUrl !== undefined && raw.logoUrl !== '' ? validateSafeUrlOrPath(raw.logoUrl, PRODUCT_IMAGE_MAX_LEN) : undefined;
+  if (raw.logoUrl !== undefined && raw.logoUrl !== '' && validatedLogo === null) {
+    return res.status(400).json({ success: false, field: 'logoUrl', error: `URL de logo invalide pour « ${bName} ».` });
+  }
+  const cleanLogoUrl = validatedLogo ? await offloadDataImageIfCloudConfigured(validatedLogo) : '';
+  const id = validateSafeId(raw.id, 100) || `btq-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
+  const created = {
+    id,
+    name: bName,
+    category: domain,
+    categoryLabel: BOUTIQUE_DOMAIN_TO_SECTOR[domain],
+    tabId: `boutique_${domain}`,
+    location: sanitizePlainText(raw.location, { maxLength: 160 }) ?? '',
+    country: sanitizePlainText(raw.country, { maxLength: 160 }) ?? '',
+    flag: sanitizePlainText(raw.flag, { maxLength: 24 }) ?? '',
+    activities: sanitizePlainText(raw.activities, { maxLength: 600 }) ?? '',
+    phone: sanitizePlainText(raw.phone, { maxLength: 40 }) ?? '',
+    whatsapp: sanitizePlainText(raw.whatsapp, { maxLength: 40 }) ?? '',
+    logoUrl: cleanLogoUrl || '',
+    status: raw.status === 'Inactif' ? 'Inactif' : 'Actif'
+  };
+  const config = await loadConfig();
+  const currentList = Array.isArray(config.boutiques) ? config.boutiques : [];
+  config.boutiques = [...currentList, created];
+  await saveConfig(config);
+  await addServerAuditLog(admin.name, 'create_boutique', `Création boutique "${bName}" (${BOUTIQUE_DOMAIN_TO_SECTOR[domain]})`, 'content', id);
+  broadcastDataChanged('config');
+  return res.status(201).json({ success: true, boutique: created, boutiques: config.boutiques });
+}));
+
+app.patch('/api/admin/boutiques/:id', asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
+  const admin = await requireAdminAnyPermission(req, res, ['manage_delivery', 'manage_content', 'manage_products']);
+  if (!admin) return;
+  const id = validateSafeId(req.params.id, 100);
+  if (!id) return res.status(400).json({ success: false, error: 'Identifiant de boutique invalide.' });
+  const raw = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : null;
+  if (!raw) return res.status(400).json({ success: false, error: 'Données de mise à jour invalides.' });
+
+  const config = await loadConfig();
+  const currentList = (Array.isArray(config.boutiques) ? config.boutiques : []) as Array<Record<string, unknown>>;
+  const idx = currentList.findIndex((b) => String(b.id) === id);
+  if (idx === -1) return res.status(404).json({ success: false, error: 'Boutique introuvable.' });
+
+  const existing = currentList[idx];
+  const nextDomain =
+    raw.category !== undefined || raw.domain !== undefined || raw.tabId !== undefined
+      ? validateBoutiqueDomainStrict(raw)
+      : validateBoutiqueDomainStrict(existing);
+  if (!nextDomain) {
+    return res.status(400).json({
+      success: false,
+      error: 'Catégorie de boutique invalide. Uniquement Électronique, Informatique ou Électrotechnique.'
+    });
+  }
+
+  const validatedLogo = raw.logoUrl !== undefined && raw.logoUrl !== '' ? validateSafeUrlOrPath(raw.logoUrl, PRODUCT_IMAGE_MAX_LEN) : undefined;
+  if (raw.logoUrl !== undefined && raw.logoUrl !== '' && validatedLogo === null) {
+    return res.status(400).json({ success: false, field: 'logoUrl', error: 'URL de logo invalide.' });
+  }
+  const cleanLogoUrl =
+    raw.logoUrl !== undefined
+      ? (validatedLogo ? await offloadDataImageIfCloudConfigured(validatedLogo) : '')
+      : existing.logoUrl;
+
+  const updated = {
+    ...existing,
+    id,
+    name: raw.name !== undefined ? (sanitizePlainText(raw.name, { maxLength: 160 }) || String(existing.name || '')) : existing.name,
+    category: nextDomain,
+    categoryLabel: BOUTIQUE_DOMAIN_TO_SECTOR[nextDomain],
+    tabId: `boutique_${nextDomain}`,
+    location: raw.location !== undefined ? (sanitizePlainText(raw.location, { maxLength: 160 }) ?? '') : existing.location,
+    country: raw.country !== undefined ? (sanitizePlainText(raw.country, { maxLength: 160 }) ?? '') : existing.country,
+    flag: raw.flag !== undefined ? (sanitizePlainText(raw.flag, { maxLength: 24 }) ?? '') : existing.flag,
+    activities: raw.activities !== undefined ? (sanitizePlainText(raw.activities, { maxLength: 600 }) ?? '') : existing.activities,
+    phone: raw.phone !== undefined ? (sanitizePlainText(raw.phone, { maxLength: 40 }) ?? '') : existing.phone,
+    whatsapp: raw.whatsapp !== undefined ? (sanitizePlainText(raw.whatsapp, { maxLength: 40 }) ?? '') : existing.whatsapp,
+    logoUrl: cleanLogoUrl || '',
+    status: raw.status === 'Inactif' ? 'Inactif' : raw.status === 'Actif' ? 'Actif' : existing.status
+  };
+  currentList[idx] = updated;
+  config.boutiques = currentList;
+  await saveConfig(config);
+  await addServerAuditLog(admin.name, 'update_boutique', `Mise à jour boutique "${String(updated.name)}" (${BOUTIQUE_DOMAIN_TO_SECTOR[nextDomain]})`, 'content', id);
+  broadcastDataChanged('config');
+  return res.json({ success: true, boutique: updated, boutiques: currentList });
+}));
+
+app.delete('/api/admin/boutiques/:id', asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
+  const admin = await requireAdminAnyPermission(req, res, ['manage_delivery', 'manage_content', 'manage_products']);
+  if (!admin) return;
+  const id = validateSafeId(req.params.id, 100);
+  if (!id) return res.status(400).json({ success: false, error: 'Identifiant de boutique invalide.' });
+  const config = await loadConfig();
+  const currentList = (Array.isArray(config.boutiques) ? config.boutiques : []) as Array<Record<string, unknown>>;
+  const target = currentList.find((b) => String(b.id) === id);
+  if (!target) return res.status(404).json({ success: false, error: 'Boutique introuvable.' });
+  config.boutiques = currentList.filter((b) => String(b.id) !== id);
+  await saveConfig(config);
+  await addServerAuditLog(admin.name, 'delete_boutique', `Suppression boutique "${String(target.name || id)}"`, 'content', id);
+  broadcastDataChanged('config');
+  return res.json({ success: true, deletedId: id, boutiques: config.boutiques });
+}));
+
 app.put('/api/admin/boutiques', asyncRoute(async (req: Request, res: Response) => {
   applyNoCacheHeaders(res);
   const admin = await requireAdminAnyPermission(req, res, ['manage_delivery', 'manage_content', 'manage_products']);
@@ -9808,14 +10665,19 @@ app.put('/api/admin/boutiques', asyncRoute(async (req: Request, res: Response) =
     return res.status(400).json({ success: false, error: 'Liste de boutiques invalide.' });
   }
   const invalidBoutiqueLogos: string[] = [];
+  const invalidBoutiqueDomains: string[] = [];
   const sanitized = await Promise.all(
     boutiques
       .filter((b: unknown): b is Record<string, unknown> => Boolean(b && typeof b === 'object' && !Array.isArray(b)))
       .slice(0, 20)
       .map(async (b: Record<string, unknown>) => {
         const bName = sanitizePlainText(b.name, { maxLength: 160 }) || 'Boutique';
-        const validatedLogo = b.logoUrl !== undefined ? validateSafeUrlOrPath(b.logoUrl, PRODUCT_IMAGE_MAX_LEN) : undefined;
-        if (b.logoUrl !== undefined && validatedLogo === null) {
+        const strictDomain = validateBoutiqueDomainStrict(b);
+        if (!strictDomain) {
+          invalidBoutiqueDomains.push(bName);
+        }
+        const validatedLogo = b.logoUrl !== undefined && b.logoUrl !== '' ? validateSafeUrlOrPath(b.logoUrl, PRODUCT_IMAGE_MAX_LEN) : undefined;
+        if (b.logoUrl !== undefined && b.logoUrl !== '' && validatedLogo === null) {
           invalidBoutiqueLogos.push(bName);
         }
         const cleanLogoUrl = validatedLogo ? await offloadDataImageIfCloudConfigured(validatedLogo) : undefined;
@@ -9824,6 +10686,11 @@ app.put('/api/admin/boutiques', asyncRoute(async (req: Request, res: Response) =
         return {
           ...b,
           name: bName,
+          ...(strictDomain ? {
+            category: strictDomain,
+            categoryLabel: BOUTIQUE_DOMAIN_TO_SECTOR[strictDomain],
+            tabId: `boutique_${strictDomain}`
+          } : {}),
           location: sanitizePlainText(b.location, { maxLength: 160 }) ?? '',
           country: sanitizePlainText(b.country, { maxLength: 160 }) ?? '',
           flag: sanitizePlainText(b.flag, { maxLength: 24 }) ?? '',
@@ -9834,6 +10701,13 @@ app.put('/api/admin/boutiques', asyncRoute(async (req: Request, res: Response) =
         };
       })
   );
+  if (invalidBoutiqueDomains.length > 0) {
+    return res.status(400).json({
+      success: false,
+      field: 'category',
+      error: `Catégorie invalide pour : ${invalidBoutiqueDomains.join(', ')}. Uniquement Électronique, Informatique ou Électrotechnique.`
+    });
+  }
   if (invalidBoutiqueLogos.length > 0) {
     return res.status(400).json({
       success: false,
@@ -9844,6 +10718,7 @@ app.put('/api/admin/boutiques', asyncRoute(async (req: Request, res: Response) =
   const config = await loadConfig();
   config.boutiques = sanitized;
   await saveConfig(config);
+  await addServerAuditLog(admin.name, 'replace_boutiques', `Mise à jour des ${sanitized.length} boutique(s) (3 domaines autorisés).`, 'content');
   broadcastDataChanged('config');
   res.json({ success: true, boutiques: sanitized });
 }));
