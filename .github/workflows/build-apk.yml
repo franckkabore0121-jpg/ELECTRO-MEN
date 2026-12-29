@@ -62,8 +62,11 @@ jobs:
       - name: Ensure Capacitor Android exists & build APK
         run: |
           set -euo pipefail
+          if ! npx --no-install cap --version >/dev/null 2>&1; then
+            npm install --no-save @capacitor/core @capacitor/cli
+          fi
           if [ ! -d "android" ]; then
-            npx cap add android
+            npx cap add android "ELECTRO-MEN" com.electromen.app || npx cap add android
           fi
           npx cap sync android
           cd android
