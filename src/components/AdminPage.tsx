@@ -4659,21 +4659,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   </span>
                   <div>
                     <h3 className="font-syne text-sm font-bold text-slate-900">
-                      Centre de Nettoyage &amp; Purge des Données de Test
+                      Purge des Données de Test
                     </h3>
-                    <span className="text-[11px] text-slate-500">
-                      Suppression définitive des données de test avant hébergement &amp; production officielle
-                    </span>
                   </div>
                 </div>
                 <span className="text-[10px] bg-rose-50 text-rose-700 border border-rose-200 font-bold px-2.5 py-1 rounded-full uppercase self-start sm:self-center whitespace-nowrap">
                   Direction Générale
                 </span>
               </div>
-
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Utilisez ces commandes pour supprimer les données de test (souscriptions, dépôts/retraits, comptes investisseurs fictifs, transactions). Les catalogues produits, cours et formations restent préservés.
-              </p>
 
               {adminPurgeFeedback && (
                 <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-center justify-between gap-2">
@@ -4838,11 +4831,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 <span className="text-xs text-slate-400 font-mono">Ping 10s • Émission directe</span>
               </div>
               <h2 className="font-syne text-base sm:text-lg font-bold text-slate-900">
-                Surveillance des Utilisateurs Connectés
+                Utilisateurs Connectés
               </h2>
-              <p className="text-xs text-slate-500">
-                Visionnez en temps réel chaque session active sur ELECTRO-MEN : identité, rôles, pages consultées, appareils et durée.
-              </p>
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
@@ -5039,11 +5029,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
             <div>
               <h2 className="font-syne text-base sm:text-lg font-bold text-slate-900">
-                Gestion des Produits &amp; Catalogues
+                Produits &amp; Catalogues
               </h2>
-              <p className="text-xs text-slate-500">
-                Électronique, Électrotechnique et Équipements Informatiques. Photographies réelles obligatoires.
-              </p>
             </div>
             {hasPerm('manage_products') && (
               <div className="flex flex-wrap items-center gap-2">
@@ -7837,11 +7824,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
               <div>
                 <h3 className="text-sm sm:text-base font-bold text-slate-900">
-                  Inscriptions &amp; Validation des Paiements Formations
+                  Inscriptions Formations
                 </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Validez un paiement Mobile Money / Virement pour débloquer immédiatement le lien de la formation pour l’apprenant.
-                </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5 text-xs">
@@ -9229,11 +9213,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       <span className="w-7 h-7 rounded-lg bg-[#FBF7EC] border border-[#E5D29A] text-[#8A6304] flex items-center justify-center shrink-0">
                         <span className="material-symbols-outlined text-base">edit_note</span>
                       </span>
-                      <span className="tabular-nums">Commandes Personnalisées par Écrit ({syncedCustomOrders.length})</span>
+                      <span className="tabular-nums">Commandes Personnalisées ({syncedCustomOrders.length})</span>
                     </h3>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
-                      Demandes libres d’articles non listés envoyées depuis les boutiques ou la messagerie. Synchronisées avec /gestion.
-                    </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                     <button
@@ -9429,9 +9410,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               </button>
               {isCreateInvestorOpen && (
             <form onSubmit={handleCreateInvestor} className="p-3.5 sm:p-4 border-t border-[#EFE6C9] space-y-2.5">
-              <div>
-                <p className="text-[11px] text-slate-500">Un dossier existant est activé avec son email d’origine sans remplacer son historique. Un nouveau dossier reprend les champs de l’inscription publique; le mot de passe est haché côté serveur.</p>
-              </div>
               <div className="inline-flex flex-wrap rounded-xl bg-slate-100 p-1 border border-slate-200 gap-1">
                 <button
                   type="button"
@@ -10563,11 +10541,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           <div className="bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
             <div>
               <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">
-                Projets d&apos;Investissement &amp; Souscriptions de Parts
+                Projets &amp; Souscriptions
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Publiez les opérations en cours, validez les souscriptions et procédez aux partages de bénéfices.
-              </p>
             </div>
 
             {(hasPerm('manage_operations') || hasPerm('manage_subscriptions')) && (
@@ -11561,9 +11536,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <span className="material-symbols-outlined text-xs">open_in_new</span>
                   <span>Ouvrir /gestion</span>
                 </a>
-                <span className="text-[11px] text-slate-500 font-normal">
-                  Paiement direct en agence ou sur WhatsApp validé par l&apos;admin ou /gestion
-                </span>
                 {isPrincipal && subscriptions.length > 0 && onPurgeTestData && (
                   <button
                     type="button"
@@ -13005,15 +12977,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="font-syne text-base sm:text-lg font-bold text-slate-900 tracking-tight">
-                  Gestion des Dépôts et Retraits
+                  Dépôts et Retraits
                 </h2>
                 <span className="px-2.5 py-0.5 rounded-md bg-[#FBF7EC] text-[#7A5403] border border-[#E5D29A] text-[10px] font-bold uppercase tracking-wide">
-                  Trésorerie &amp; Règlements
+                  Trésorerie
                 </span>
               </div>
-              <p className="text-xs text-slate-500 mt-1">
-                Validez les demandes d'alimentation ou de retraits d'argent uniquement après vérification de la réception réelle des fonds.
-              </p>
             </div>
 
             {/* Quick Metrics */}
@@ -13582,11 +13551,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           <div className="bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div>
               <h2 className="font-syne text-base sm:text-lg font-bold text-slate-900 tracking-tight">
-                Rôles Administrateurs &amp; Sécurité des Accès
+                Rôles &amp; Sécurité
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Déléguez les accès aux administrateurs secondaires et gérez la sécurité du compte principal.
-              </p>
             </div>
             <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#FBF7EC] border border-[#E5D29A] text-xs font-semibold text-[#7A5403] tabular-nums whitespace-nowrap shrink-0">
               <span>{adminUsers.filter((u) => u.role === 'admin_principal').length} principal</span>
@@ -14319,9 +14285,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs space-y-3">
               <h3 className="font-syne text-sm font-bold text-slate-900 flex items-center gap-1.5">
                 <span className="material-symbols-outlined text-red-600 text-base">password</span>
-                <span>Changer le code maître (accès maître seul)</span>
+                <span>Code maître</span>
               </h3>
-              <p className="text-xs text-slate-600">Ce code maître seul ouvre l’accès maître dans l’application mobile. Il est stocké de façon sécurisée côté serveur et prend effet directement.</p>
               {masterPasswordMessage && <p role="status" className="text-xs font-semibold text-emerald-700">{masterPasswordMessage}</p>}
               {masterPasswordError && <p role="alert" className="text-xs font-semibold text-red-700">{masterPasswordError}</p>}
               <form onSubmit={handleSaveMasterPassword} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -14498,9 +14463,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     {archives.length} élément{archives.length > 1 ? 's' : ''}
                   </span>
                 </div>
-                <p className="text-xs text-slate-500 mt-1">
-                  Restaurez un élément pour le remettre actif, ou supprimez définitivement pour effacer la base et nettoyer les images associées dans Supabase Storage.
-                </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
@@ -14751,11 +14713,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           <div className="bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs p-4 sm:p-5 flex flex-col xl:flex-row items-start xl:items-center justify-between gap-3">
             <div>
               <h2 className="font-syne text-base sm:text-lg font-bold text-slate-900 tracking-tight">
-                Journal d'Audit &amp; Traçabilité
+                Journal d&apos;Audit
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Historique sécurisé des modifications. Export PDF strictement réservé aux administrateurs habilités.
-              </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
