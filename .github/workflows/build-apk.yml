@@ -38,7 +38,6 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '17'
-          cache: 'gradle'
 
       - name: Setup Android SDK
         run: |
@@ -60,13 +59,16 @@ jobs:
           npm ci --no-audit --no-fund
           npm run build
 
-      - name: Sync & build APK
+      - name: Ensure Capacitor Android exists & build APK
         run: |
           set -euo pipefail
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
           npx cap sync android
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --offline || ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug --no-daemon
 
       - name: Stage APK
         run: |
