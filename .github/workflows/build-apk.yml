@@ -53,26 +53,19 @@ jobs:
           (yes || true) | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" --licenses >/dev/null
           "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" --install "platform-tools" "platforms;android-34" "build-tools;34.0.0" >/dev/null
 
-      - name: Install & build web
-        run: |
-          set -euo pipefail
-          npm install --no-audit --no-fund
-          npm run build
-
       - name: Ensure Capacitor Android exists & build APK
         run: |
           set -euo pipefail
-          if ! npx --no-install cap --version >/dev/null 2>&1; then
-            npm install --no-save @capacitor/core @capacitor/cli
-          fi
-          npm install --no-save @capacitor/android
+          npm install --no-save @capacitor/core @capacitor/cli @capacitor/android
+          CAP="./node_modules/.bin/cap"
           if [ ! -d "android" ]; then
-            npx cap add android "ELECTRO-MEN" com.electromen.app || npx cap add android
+            "$CAP" add android "ELECTRO-MEN" com.electromen.app || "$CAP" add android
           fi
-          npx cap sync android
+          "$CAP" sync android
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
+
 
       - name: Stage APK
         run: |
