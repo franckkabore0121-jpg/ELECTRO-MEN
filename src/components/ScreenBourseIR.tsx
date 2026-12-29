@@ -75,6 +75,7 @@ export interface RegisteredInvestor {
   totalInvested: number;
   sharesCount: number;
   dividendsEarned: number;
+  walletBalance?: number;
   hasPasswordConfigured?: boolean;
   passwordAlgorithm?: string;
   passwordUpdatedAt?: string;
@@ -468,13 +469,18 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
         revalidateSession(false);
       }
     };
+    const handleFocus = () => {
+      revalidateSession(false);
+    };
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('pageshow', handlePageShow);
+    window.addEventListener('focus', handleFocus);
 
     return () => {
       isMounted = false;
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('pageshow', handlePageShow);
+      window.removeEventListener('focus', handleFocus);
     };
   }, []);
 
@@ -549,27 +555,31 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
     }
 
     let isActive = true;
-    setSubscriptionHistoryLoading(true);
-    setSubscriptionHistoryError(null);
-    fetch('/api/investor/subscriptions', { credentials: 'same-origin', cache: 'no-store' })
-      .then(async (response) => {
-        const data = await response.json() as {
-          success?: boolean;
-          error?: string;
-          subscriptions?: InvestorSubscriptionHistory[];
-        };
-        if (!response.ok || !data.success || !Array.isArray(data.subscriptions)) {
-          throw new Error(data.error || 'Impossible de charger votre historique de souscriptions.');
-        }
-        if (isActive) setSubscriptionHistory(data.subscriptions);
-      })
-      .catch((error: unknown) => {
-        if (!isActive) return;
-        setSubscriptionHistoryError(error instanceof Error ? error.message : 'Le chargement de votre historique a échoué.');
-      })
-      .finally(() => {
-        if (isActive) setSubscriptionHistoryLoading(false);
-      });
+    const loadSubscriptions = (showLoading: boolean) => {
+      if (showLoading) setSubscriptionHistoryLoading(true);
+      setSubscriptionHistoryError(null);
+      fetch('/api/investor/subscriptions', { credentials: 'same-origin', cache: 'no-store' })
+        .then(async (response) => {
+          const data = await response.json() as {
+            success?: boolean;
+            error?: string;
+            subscriptions?: InvestorSubscriptionHistory[];
+          };
+          if (!response.ok || !data.success || !Array.isArray(data.subscriptions)) {
+            throw new Error(data.error || 'Impossible de charger votre historique de souscriptions.');
+          }
+          if (isActive) setSubscriptionHistory(data.subscriptions);
+        })
+        .catch((error: unknown) => {
+          if (!isActive) return;
+          setSubscriptionHistoryError(error instanceof Error ? error.message : 'Le chargement de votre historique a échoué.');
+        })
+        .finally(() => {
+          if (isActive && showLoading) setSubscriptionHistoryLoading(false);
+        });
+    };
+
+    loadSubscriptions(true);
 
     fetch('/api/investor/clause-acceptances', { credentials: 'same-origin', cache: 'no-store' })
       .then(async (response) => {
@@ -581,12 +591,39 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
       })
       .catch(() => {});
 
+    const handleSubRefresh = () => {
+      if (document.visibilityState === 'visible') {
+        loadSubscriptions(false);
+      }
+    };
+    const isVercelHost =
+      typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app');
+    let subEventSource: EventSource | null = null;
+    if (!isVercelHost && typeof EventSource !== 'undefined') {
+      subEventSource = new EventSource('/api/events/stream');
+      subEventSource.addEventListener('DATA_CHANGED', (event) => {
+        try {
+          const parsed = JSON.parse((event as MessageEvent).data);
+          if (['subscriptions', 'investors', 'operations', 'profits', 'fund-requests'].includes(parsed?.resource)) {
+            loadSubscriptions(false);
+          }
+        } catch {
+          loadSubscriptions(false);
+        }
+      });
+    }
+    window.addEventListener('focus', handleSubRefresh);
+    document.addEventListener('visibilitychange', handleSubRefresh);
+
     return () => {
       isActive = false;
+      subEventSource?.close();
+      window.removeEventListener('focus', handleSubRefresh);
+      document.removeEventListener('visibilitychange', handleSubRefresh);
     };
   }, [isLoggedIn, activeInvestor?.id]);
 
-  // Real-time polling of approved status from server API
+  // Real-time polling + SSE + focus sync of investor account & balances from server API
   useEffect(() => {
     if (!isLoggedIn || !activeInvestor) return;
 
@@ -606,21 +643,31 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
             const serverInv = data.investor;
             setActiveInvestor((prev) => {
               if (!prev) return null;
+              const serverAllocations = Array.isArray(serverInv.shareAllocations) ? serverInv.shareAllocations : [];
+              const prevAllocations = Array.isArray(prev.shareAllocations) ? prev.shareAllocations : [];
               if (
                 prev.status !== serverInv.status ||
                 prev.sharesCount !== serverInv.sharesCount ||
                 prev.totalInvested !== serverInv.totalInvested ||
                 prev.dividendsEarned !== serverInv.dividendsEarned ||
+                prev.walletBalance !== serverInv.walletBalance ||
                 prev.avatarUrl !== serverInv.avatarUrl ||
                 prev.shortCode !== serverInv.shortCode ||
                 prev.whatsapp !== serverInv.whatsapp ||
                 prev.city !== serverInv.city ||
                 prev.country !== serverInv.country ||
                 JSON.stringify(prev.exitReference || null) !== JSON.stringify(serverInv.exitReference || null) ||
-                JSON.stringify(prev.shareAllocations || []) !== JSON.stringify(serverInv.shareAllocations || [])
+                JSON.stringify(prevAllocations) !== JSON.stringify(serverAllocations)
               ) {
-                const nextInv = { ...prev, ...serverInv };
-                return nextInv;
+                return {
+                  ...prev,
+                  ...serverInv,
+                  totalInvested: Number(serverInv.totalInvested ?? 0),
+                  sharesCount: Number(serverInv.sharesCount ?? 0),
+                  dividendsEarned: Number(serverInv.dividendsEarned ?? 0),
+                  walletBalance: Number(serverInv.walletBalance ?? 0),
+                  shareAllocations: serverAllocations
+                };
               }
               return prev;
             });
@@ -630,10 +677,43 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
     };
 
     checkLiveStatus();
-    const interval = setInterval(checkLiveStatus, 3000);
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void checkLiveStatus();
+      }
+    }, 3000);
+
+    const isVercelHost =
+      typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app');
+    let eventSource: EventSource | null = null;
+    if (!isVercelHost && typeof EventSource !== 'undefined') {
+      eventSource = new EventSource('/api/events/stream');
+      eventSource.addEventListener('DATA_CHANGED', (event) => {
+        try {
+          const parsed = JSON.parse((event as MessageEvent).data);
+          if (['investors', 'profits', 'subscriptions', 'fund-requests', 'operations'].includes(parsed?.resource)) {
+            void checkLiveStatus();
+          }
+        } catch {
+          void checkLiveStatus();
+        }
+      });
+    }
+
+    const handleLiveFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void checkLiveStatus();
+      }
+    };
+    window.addEventListener('focus', handleLiveFocus);
+    document.addEventListener('visibilitychange', handleLiveFocus);
+
     return () => {
       isMounted = false;
       clearInterval(interval);
+      eventSource?.close();
+      window.removeEventListener('focus', handleLiveFocus);
+      document.removeEventListener('visibilitychange', handleLiveFocus);
     };
   }, [isLoggedIn, activeInvestor?.id, activeInvestor?.email]);
 

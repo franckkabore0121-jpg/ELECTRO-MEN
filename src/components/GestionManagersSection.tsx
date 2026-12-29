@@ -287,11 +287,11 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
   return (
     <div className="space-y-4 animate-fadeIn">
       {/* Header & Counters */}
-      <section className="bg-white rounded-lg border border-slate-200 overflow-hidden">
-        <div className="px-4 py-3 bg-white flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <section className="bg-white rounded-2xl border border-[#E6DEC8] overflow-hidden">
+        <div className="px-5 py-4 bg-white flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             {logoFailed ? (
-              <span className="font-syne font-bold text-sm text-slate-900 shrink-0">
+              <span className="font-syne font-extrabold text-sm tracking-tight text-slate-900 uppercase shrink-0">
                 ELECTRO-MEN
               </span>
             ) : (
@@ -300,18 +300,22 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
                 alt="ELECTRO-MEN"
                 referrerPolicy="no-referrer"
                 onError={() => setLogoFailed(true)}
-                className="w-8 h-8 object-contain shrink-0"
+                className="w-10 h-10 object-contain shrink-0"
               />
             )}
 
-            <div className="min-w-0">
-              <h2 className="font-syne text-base font-bold text-slate-900 tracking-tight truncate">
-                ELECTRO-MEN
-              </h2>
-              <div className="flex flex-wrap items-center gap-x-2 text-[11px]">
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex flex-wrap items-center gap-x-2">
+                <h2 className="font-syne text-base sm:text-lg font-extrabold text-slate-900 tracking-tight uppercase truncate">
+                  ELECTRO-MEN
+                </h2>
+                <span aria-hidden="true" className="text-slate-300">·</span>
+                <span className="text-xs font-semibold text-slate-700">Gestionnaires &amp; Rôles</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
                 <span className={`inline-flex items-center gap-1 font-semibold ${connectionMeta.textClass}`}>
                   <span
-                    className={`material-symbols-outlined text-[13px] ${
+                    className={`material-symbols-outlined text-[14px] ${
                       connectionState === 'loading' ? 'animate-spin' : ''
                     }`}
                   >
@@ -320,7 +324,7 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
                   <span>{connectionMeta.label}</span>
                 </span>
                 <span aria-hidden="true" className="text-slate-300">·</span>
-                <span className="font-mono text-slate-500">{siteHostname}</span>
+                <span className="font-mono text-[11px] text-slate-500">{siteHostname}</span>
               </div>
             </div>
           </div>
@@ -333,7 +337,7 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
                 void loadManagers();
                 void onSyncDecisions();
               }}
-              className="px-3 py-1.5 min-h-[34px] rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+              className="px-4 py-2 min-h-[38px] rounded-xl bg-white hover:bg-[#FBF7EC] border border-[#D9C796] text-[#5B3E02] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
             >
               <span className={`material-symbols-outlined text-base ${loading || isSyncing ? 'animate-spin' : ''}`}>
                 sync
@@ -345,7 +349,7 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
               href={gestionUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="px-3 py-1.5 min-h-[34px] rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              className="px-4 py-2 min-h-[38px] rounded-xl admin-gold-cta text-[#3B2600] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
               <span className="material-symbols-outlined text-base">open_in_new</span>
               <span>/gestion</span>
@@ -353,28 +357,28 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 border-t border-slate-200 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
-          <div className="px-4 py-2.5">
+        <div className="grid grid-cols-2 lg:grid-cols-4 border-t border-[#EFE8D5] divide-y lg:divide-y-0 lg:divide-x divide-[#EFE8D5]">
+          <div className="px-5 py-3">
             <p className="text-[11px] text-slate-500">Gestionnaires</p>
-            <p className="font-syne text-base font-bold text-slate-900 tabular-nums">
+            <p className="font-syne text-lg font-bold text-slate-900 tabular-nums">
               {loading && !managers.length ? '—' : managers.length}
             </p>
           </div>
-          <div className="px-4 py-2.5 border-l border-slate-200 lg:border-l-0">
+          <div className="px-5 py-3 border-l border-[#EFE8D5] lg:border-l-0">
             <p className="text-[11px] text-slate-500">Droits actifs</p>
-            <p className="font-syne text-base font-bold text-slate-900 tabular-nums">
+            <p className="font-syne text-lg font-bold text-slate-900 tabular-nums">
               {totalActiveRights}
             </p>
           </div>
-          <div className="px-4 py-2.5">
+          <div className="px-5 py-3">
             <p className="text-[11px] text-slate-500">Décisions</p>
-            <p className="font-syne text-base font-bold text-slate-900 tabular-nums">
+            <p className="font-syne text-lg font-bold text-slate-900 tabular-nums">
               {siteDecisions.length}
             </p>
           </div>
-          <div className="px-4 py-2.5 border-l border-slate-200 lg:border-l-0">
+          <div className="px-5 py-3 border-l border-[#EFE8D5] lg:border-l-0">
             <p className="text-[11px] text-slate-500">Catalogue</p>
-            <p className="text-xs font-semibold text-slate-800 mt-0.5">
+            <p className="text-sm font-semibold text-[#7A5403] mt-0.5">
               Lecture seule
             </p>
           </div>

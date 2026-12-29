@@ -1337,6 +1337,7 @@ export interface ServerWalletTransaction {
   status: 'completed' | 'pending';
   reference: string;
   note?: string;
+  distributionId?: string;
 }
 
 const MIN_FUND_AMOUNT = 500;
@@ -2807,6 +2808,7 @@ app.post('/api/investor/password-reset/confirm', passwordResetConfirmRateLimiter
 }));
 
 app.get('/api/investor/me', async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
   try {
     const investor = await getAuthenticatedInvestor(req);
     if (!investor) {
@@ -2821,6 +2823,7 @@ app.get('/api/investor/me', async (req: Request, res: Response) => {
 });
 
 app.get('/api/investor/subscriptions', asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
   const investor = await getAuthenticatedInvestor(req);
   if (!investor) {
     return res.status(401).json({ success: false, error: 'Session expirée. Veuillez vous reconnecter.' });
@@ -3163,6 +3166,7 @@ function belongsToInvestor(
 }
 
 app.get('/api/investor/wallet', asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
   const sessionInvestor = await getAuthenticatedInvestor(req);
   if (!sessionInvestor) {
     return res.status(401).json({ success: false, error: 'Session expirée. Veuillez vous reconnecter.' });
@@ -3673,22 +3677,53 @@ app.delete('/api/admin/fund-requests/:id', asyncRoute(async (req: Request, res: 
 }));
 
 app.delete('/api/admin/wallet-transactions/:id', asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
   if (!await hasPrincipalAdminSession(req)) {
     return res.status(403).json({ success: false, error: 'Seul l’administrateur principal peut supprimer un mouvement de portefeuille.' });
   }
   const admin = await getAuthenticatedAdmin(req);
   const id = validateSafeId(req.params.id);
   if (!id) return res.status(400).json({ success: false, error: 'Identifiant invalide.' });
+  const reason = sanitizePlainText(req.body?.reason ?? req.query?.reason, { maxLength: 300 }) || 'Suppression par administrateur';
+
+  const allTx = await readApplicationData<ServerWalletTransaction[]>('wallet-transactions', []);
+  const targetTx = allTx.find((tx) => tx.id === id);
+  if (!targetTx) {
+    return res.status(404).json({ success: false, error: 'Mouvement introuvable.' });
+  }
+
+  let auditDetail = `Suppression définitive du mouvement ${id} (${targetTx.type}, ${targetTx.amount} FCFA). Motif : ${reason}`;
+  if (targetTx.status === 'completed' && (targetTx.investorId || targetTx.investorEmail)) {
+    const invIdentifier = targetTx.investorId || targetTx.investorEmail || '';
+    const inv = await findInvestorByIdentifier<ServerInvestorUser>(invIdentifier);
+    if (inv) {
+      const oldBalance = getRealInvestorBalance(inv);
+      const oldDivs = inv.dividendsEarned || 0;
+      const amt = Number.isSafeInteger(targetTx.amount) && targetTx.amount > 0 ? targetTx.amount : 0;
+      const deltaBalance = targetTx.type === 'retrait' ? amt : targetTx.type === 'depot' || targetTx.type === 'dividende' ? -amt : 0;
+      const nextBalance = Math.max(0, oldBalance + deltaBalance);
+      const nextDivs = targetTx.type === 'dividende' ? Math.max(0, oldDivs - amt) : oldDivs;
+
+      await updateInvestor<ServerInvestorUser>(inv.id, (current) => ({
+        ...current,
+        walletBalance: nextBalance,
+        dividendsEarned: nextDivs
+      }));
+      auditDetail = `Suppression mouvement ${id} (${targetTx.type}, ${amt} FCFA) pour ${inv.email} — Solde: ${oldBalance} -> ${nextBalance} FCFA | Dividendes: ${oldDivs} -> ${nextDivs} FCFA | Motif: ${reason}`;
+    }
+  }
 
   const deleted = await deleteApplicationRecord('wallet-transactions', id);
   if (!deleted) {
     return res.status(404).json({ success: false, error: 'Mouvement introuvable.' });
   }
   await deleteArchiveRecordsByEntityId(id, ['wallet-transaction']);
-  await addServerAuditLog(admin?.name || 'Admin Principal', 'delete_wallet_transaction', `Suppression définitive du mouvement de portefeuille ${id}`, 'wallet', id);
+  await addServerAuditLog(admin?.name || 'Admin Principal', 'delete_wallet_transaction', auditDetail, 'wallet', targetTx.investorId || id);
+  broadcastDataChanged('investors');
+  broadcastDataChanged('profits');
   broadcastDataChanged('fund-requests');
   broadcastDataChanged('archives');
-  return res.json({ success: true, deletedId: id, message: 'Mouvement de portefeuille supprimé définitivement.' });
+  return res.json({ success: true, deletedId: id, message: 'Mouvement de portefeuille supprimé et solde recalculé.' });
 }));
 
 app.post('/api/admin/wallet/adjust', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
@@ -3783,6 +3818,7 @@ app.post('/api/admin/wallet/adjust', sensitiveActionRateLimiter, asyncRoute(asyn
 }));
 
 app.get('/api/profit-distributions', asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
   const [admin, investor] = await Promise.all([getAuthenticatedAdmin(req), getAuthenticatedInvestor(req)]);
   if (!admin && !investor) {
     return res.status(401).json({ success: false, error: 'Session requise pour consulter les distributions de gains.' });
@@ -4129,6 +4165,8 @@ app.post('/api/admin/profits/distribute', sensitiveActionRateLimiter, asyncRoute
       totalDividendsEarned: number;
     }> = [];
 
+    const distributionId = `dist-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
+
     for (const payout of payouts) {
       if (payout.amount <= 0) continue;
       const inv = payout.investor;
@@ -4149,6 +4187,7 @@ app.post('/api/admin/profits/distribute', sensitiveActionRateLimiter, asyncRoute
       }
       await appendApplicationRecord('wallet-transactions', {
         id: `tx-dist-${Date.now()}-${inv.id.slice(0, 6)}`,
+        distributionId,
         investorId: inv.id,
         investorEmail: inv.email,
         type: 'dividende',
@@ -4169,7 +4208,7 @@ app.post('/api/admin/profits/distribute', sensitiveActionRateLimiter, asyncRoute
     }));
 
     const distributionRecord: ServerProfitDistribution = {
-      id: `dist-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      id: distributionId,
       ...(idempotencyKey ? { idempotencyKey } : {}),
       projectName: cleanProjectName,
       sector: cleanSector,
@@ -4279,21 +4318,86 @@ app.post('/api/admin/profits/distribute', sensitiveActionRateLimiter, asyncRoute
 }));
 
 app.delete('/api/admin/profit-distributions/:id', asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
   const admin = await requireAdminPermission(req, res, 'manage_subscriptions');
   if (!admin) return;
   const id = validateSafeId(req.params.id);
   if (!id) return res.status(400).json({ success: false, error: 'Identifiant invalide.' });
+  const reason = sanitizePlainText(req.body?.reason ?? req.query?.reason, { maxLength: 300 }) || 'Suppression par administrateur';
+
+  const existing = await readApplicationData<ServerProfitDistribution[]>('profit-distributions', []);
+  const target = existing.find((item) => item.id === id);
+  if (!target) return res.status(404).json({ success: false, error: 'Distribution introuvable.' });
+
+  const deleted = await deleteApplicationRecord('profit-distributions', id);
+  if (!deleted) {
+    return res.status(404).json({ success: false, error: 'Distribution introuvable.' });
+  }
+
+  // Remove linked wallet dividend transactions and recalculate affected investor totals from real DB values
+  const allTx = await readApplicationData<ServerWalletTransaction[]>('wallet-transactions', []);
+  const payoutByInvestor = new Map<string, number>();
+  if (Array.isArray(target.payouts)) {
+    for (const p of target.payouts) {
+      if (p?.investorId && Number.isSafeInteger(p.amount) && p.amount > 0) {
+        payoutByInvestor.set(p.investorId, (payoutByInvestor.get(p.investorId) || 0) + p.amount);
+      }
+    }
+  }
+
+  const removedTxIds = new Set<string>();
+  for (const tx of allTx) {
+    if (tx.distributionId && tx.distributionId === target.id) {
+      removedTxIds.add(tx.id);
+    } else if (
+      tx.type === 'dividende' &&
+      tx.investorId &&
+      payoutByInvestor.has(tx.investorId) &&
+      tx.amount === payoutByInvestor.get(tx.investorId) &&
+      typeof tx.note === 'string' &&
+      target.period &&
+      tx.note.includes(target.period)
+    ) {
+      removedTxIds.add(tx.id);
+    }
+  }
+  for (const txId of removedTxIds) {
+    await deleteApplicationRecord('wallet-transactions', txId);
+  }
+
+  const affectedDiffs: string[] = [];
+  for (const [investorId, amountToRevert] of payoutByInvestor.entries()) {
+    const inv = await findInvestorByIdentifier<ServerInvestorUser>(investorId);
+    if (!inv) continue;
+    const oldBalance = getRealInvestorBalance(inv);
+    const oldDivs = inv.dividendsEarned || 0;
+    const nextBalance = Math.max(0, oldBalance - amountToRevert);
+    const nextDivs = Math.max(0, oldDivs - amountToRevert);
+    await updateInvestor<ServerInvestorUser>(inv.id, (current) => ({
+      ...current,
+      walletBalance: nextBalance,
+      dividendsEarned: nextDivs
+    }));
+    affectedDiffs.push(`${inv.email}: solde ${oldBalance} -> ${nextBalance} FCFA, dividendes ${oldDivs} -> ${nextDivs} FCFA`);
+  }
+
+  await deleteArchiveRecordsByEntityId(target.id, ['profit-distribution']);
   await addServerAuditLog(
     admin.name,
-    'blocked_delete_profit_distribution',
-    `Tentative de suppression bloquée sur la distribution ${id} (écritures correctives uniquement).`,
+    'delete_profit_distribution',
+    `Suppression distribution "${target.projectName}" (${target.investorsAmount} FCFA) | Motif: ${reason}${affectedDiffs.length > 0 ? ` | Recalcul: ${affectedDiffs.join(' ; ')}` : ''}`,
     'wallet',
     id
   );
-  return res.status(409).json({
-    success: false,
-    code: 'APPEND_ONLY_LEDGER',
-    error: 'Suppression interdite sur les écritures de distribution. Utilisez une écriture corrective via /api/admin/finance/ledger/:id/corrective.'
+  broadcastDataChanged('investors');
+  broadcastDataChanged('profits');
+  broadcastDataChanged('fund-requests');
+  broadcastDataChanged('archives');
+  return res.json({
+    success: true,
+    deletedId: target.id,
+    removedTransactionsCount: removedTxIds.size,
+    message: 'Distribution supprimée et totaux investisseurs recalculés immédiatement.'
   });
 }));
 
@@ -8807,7 +8911,11 @@ app.patch('/api/admin/investors/:id', asyncRoute(async (req: Request, res: Respo
   let totalInvested = parseAmount(body.totalInvested, investor.totalInvested);
   let sharesCount = parseAmount(body.sharesCount, investor.sharesCount);
   const dividendsEarned = parseAmount(body.dividendsEarned, investor.dividendsEarned);
-  if (totalInvested === null || sharesCount === null || dividendsEarned === null) {
+  const walletBalance =
+    body.walletBalance === undefined
+      ? getRealInvestorBalance(investor)
+      : parseAmount(body.walletBalance, getRealInvestorBalance(investor));
+  if (totalInvested === null || sharesCount === null || dividendsEarned === null || walletBalance === null) {
     return res.status(400).json({ success: false, error: 'Les montants et le nombre de parts doivent être des entiers positifs ou nuls.' });
   }
 
@@ -8819,12 +8927,29 @@ app.patch('/api/admin/investors/:id', asyncRoute(async (req: Request, res: Respo
       return res.status(400).json({ success: false, error: 'Répartition des parts par boutique/opération invalide.' });
     }
     nextAllocations = sanitizedAllocations;
-    sharesCount = sanitizedAllocations.reduce((sum, item) => sum + item.shares, 0);
-    const allocAmountSum = sanitizedAllocations.reduce((sum, item) => sum + item.amount, 0);
-    if (body.totalInvested === undefined || allocAmountSum > 0) {
-      totalInvested = allocAmountSum;
+    if (body.sharesCount === undefined) {
+      sharesCount = sanitizedAllocations.reduce((sum, item) => sum + item.shares, 0);
+    }
+    if (body.totalInvested === undefined) {
+      totalInvested = sanitizedAllocations.reduce((sum, item) => sum + item.amount, 0);
+    }
+  } else if (body.sharesCount === 0 || body.totalInvested === 0) {
+    // Explicit reset to 0 clears stale allocations if caller didn't explicitly supply new ones
+    if (body.sharesCount === 0 && body.totalInvested === 0) {
+      nextAllocations = [];
     }
   }
+
+  const oldSnapshot = {
+    status: investor.status,
+    totalInvested: investor.totalInvested || 0,
+    sharesCount: investor.sharesCount || 0,
+    dividendsEarned: investor.dividendsEarned || 0,
+    walletBalance: getRealInvestorBalance(investor),
+    email: investor.email,
+    phone: investor.phone
+  };
+  const changeReason = sanitizePlainText(body.reason ?? body.statusReason, { maxLength: 300 }) || '';
 
   try {
     const updatedInvestor = await updateInvestor<ServerInvestorUser>(investor.id, (current) => ({
@@ -8844,20 +8969,32 @@ app.patch('/api/admin/investors/:id', asyncRoute(async (req: Request, res: Respo
       totalInvested,
       sharesCount,
       dividendsEarned,
+      walletBalance,
       ...(nextAllocations !== undefined ? { shareAllocations: nextAllocations } : {})
     }));
     if (!updatedInvestor) return res.status(404).json({ success: false, error: 'Investisseur introuvable.' });
     if (investor.email.trim().toLowerCase() !== updatedInvestor.email.trim().toLowerCase()) {
       await deleteInvestorSessions(updatedInvestor.id);
     }
+    const diffs: string[] = [];
+    if (oldSnapshot.totalInvested !== updatedInvestor.totalInvested) diffs.push(`Investi: ${oldSnapshot.totalInvested} -> ${updatedInvestor.totalInvested} FCFA`);
+    if (oldSnapshot.sharesCount !== updatedInvestor.sharesCount) diffs.push(`Parts: ${oldSnapshot.sharesCount} -> ${updatedInvestor.sharesCount}`);
+    if (oldSnapshot.dividendsEarned !== updatedInvestor.dividendsEarned) diffs.push(`Dividendes: ${oldSnapshot.dividendsEarned} -> ${updatedInvestor.dividendsEarned} FCFA`);
+    if (oldSnapshot.walletBalance !== getRealInvestorBalance(updatedInvestor)) diffs.push(`Solde: ${oldSnapshot.walletBalance} -> ${getRealInvestorBalance(updatedInvestor)} FCFA`);
+    if (oldSnapshot.status !== updatedInvestor.status) diffs.push(`Statut: ${oldSnapshot.status} -> ${updatedInvestor.status}`);
+    if (oldSnapshot.email !== updatedInvestor.email) diffs.push(`Email: ${oldSnapshot.email} -> ${updatedInvestor.email}`);
+    if (oldSnapshot.phone !== updatedInvestor.phone) diffs.push(`Tél: ${oldSnapshot.phone} -> ${updatedInvestor.phone}`);
+
     await addServerAuditLog(
       admin.name,
       'update_investor',
-      `Mise à jour du profil et du portefeuille de ${updatedInvestor.name}.`,
+      `Mise à jour ${updatedInvestor.name} (${updatedInvestor.email})${diffs.length > 0 ? ` — ${diffs.join(' | ')}` : ''}${changeReason ? ` | Motif: ${changeReason}` : ''}`,
       'investor',
       updatedInvestor.id
     );
     broadcastDataChanged('investors');
+    broadcastDataChanged('fund-requests');
+    broadcastDataChanged('profits');
     if (updatedInvestor.status !== investor.status && updatedInvestor.email) {
       const statusLabels: Record<InvestorStatus, string> = {
         demande_non_soumise: 'Demande non soumise',
@@ -9080,7 +9217,7 @@ app.patch('/api/admin/investors/:id/subscriptions/:subscriptionId', asyncRoute(a
   await addServerAuditLog(
     admin.name,
     'update_investor_subscription',
-    `Mise à jour de la souscription ${updatedSubscription.id} pour ${investor.email}.`,
+    `Souscription ${updatedSubscription.id} (${investor.email}) — Parts: ${target.shares} -> ${updatedSubscription.shares} | Montant: ${target.totalAmount} -> ${updatedSubscription.totalAmount} FCFA | Statut: ${target.status} -> ${updatedSubscription.status}`,
     'investor',
     investor.id
   );
@@ -9116,6 +9253,7 @@ app.patch('/api/admin/investors/:id/subscriptions/:subscriptionId', asyncRoute(a
 }));
 
 app.get('/api/investor/status/:idOrEmail', asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
   const sessionInvestor = await getAuthenticatedInvestor(req);
   if (!sessionInvestor) {
     await clearStaleSessionCookies(req, res);
@@ -9688,10 +9826,12 @@ app.post('/api/admin/subscriptions/:id/reject', sensitiveActionRateLimiter, asyn
 }));
 
 app.delete('/api/admin/subscriptions/:id', asyncRoute(async (req: Request, res: Response) => {
+  applyNoCacheHeaders(res);
   const admin = await requireAdminPermission(req, res, 'manage_subscriptions');
   if (!admin) return;
   const id = validateSafeId(req.params.id);
   if (!id) return res.status(400).json({ success: false, error: 'Identifiant invalide.' });
+  const reason = sanitizePlainText(req.body?.reason ?? req.query?.reason, { maxLength: 300 }) || 'Suppression par administrateur';
   const subscriptions = await readJson<ShareSubscription[]>(SUBSCRIPTIONS_FILE, []);
   const target = subscriptions.find((subscription) => subscription.id === id);
   if (!target) return res.status(404).json({ success: false, error: 'Souscription introuvable.' });
@@ -9699,12 +9839,43 @@ app.delete('/api/admin/subscriptions/:id', asyncRoute(async (req: Request, res: 
   if (target.status !== 'rejected' && target.operationId) {
     await releaseOperationShares(target.operationId, target.shares);
   }
+  let investorRecalcAudit = '';
+  if (target.status === 'paid_and_issued' && (target.investorId || target.investorEmail)) {
+    const inv = await findInvestorByIdentifier<ServerInvestorUser>(target.investorId || target.investorEmail);
+    if (inv) {
+      const oldShares = inv.sharesCount || 0;
+      const oldInvested = inv.totalInvested || 0;
+      const nextShares = Math.max(0, oldShares - (target.shares || 0));
+      const nextInvested = Math.max(0, oldInvested - (target.totalAmount || 0));
+      const nextAllocs = Array.isArray(inv.shareAllocations)
+        ? inv.shareAllocations
+            .map((a) =>
+              a.operationId === target.operationId
+                ? {
+                    ...a,
+                    shares: Math.max(0, (a.shares || 0) - (target.shares || 0)),
+                    amount: Math.max(0, (a.amount || 0) - (target.totalAmount || 0))
+                  }
+                : a
+            )
+            .filter((a) => a.shares > 0 || a.amount > 0)
+        : [];
+      await updateInvestor<ServerInvestorUser>(inv.id, (current) => ({
+        ...current,
+        sharesCount: nextShares,
+        totalInvested: nextInvested,
+        shareAllocations: nextAllocs
+      }));
+      investorRecalcAudit = ` | Recalcul ${inv.email}: parts ${oldShares} -> ${nextShares}, investi ${oldInvested} -> ${nextInvested} FCFA`;
+    }
+  }
   await deleteArchiveRecordsByEntityId(target.id, ['subscription']);
-  await addServerAuditLog(admin.name, 'delete_subscription', `Suppression définitive souscription ${id}`, 'subscription', id);
+  await addServerAuditLog(admin.name, 'delete_subscription', `Suppression souscription ${id} (${target.shares} part(s), ${target.totalAmount} FCFA) | Motif: ${reason}${investorRecalcAudit}`, 'subscription', id);
+  broadcastDataChanged('investors');
   broadcastDataChanged('subscriptions');
   broadcastDataChanged('operations');
   broadcastDataChanged('archives');
-  res.json({ success: true, deletedId: target.id, message: 'Souscription supprimée définitivement.' });
+  res.json({ success: true, deletedId: target.id, message: 'Souscription supprimée et totaux investisseur recalculés.' });
 }));
 
 // Activities CRUD
