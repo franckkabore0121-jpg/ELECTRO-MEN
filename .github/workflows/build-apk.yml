@@ -53,6 +53,15 @@ jobs:
           (yes || true) | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" --licenses >/dev/null
           "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" --install "platform-tools" "platforms;android-34" "build-tools;34.0.0" >/dev/null
 
+      - name: Install & build web
+        run: |
+          set -euo pipefail
+          npm install --no-audit --no-fund
+          npm run build
+          if [ ! -f "dist/index.html" ] && [ -d "build" ]; then
+            mkdir -p dist && cp -r build/* dist/
+          fi
+
       - name: Ensure Capacitor Android exists & build APK
         run: |
           set -euo pipefail
