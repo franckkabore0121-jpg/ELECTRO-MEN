@@ -16,62 +16,17 @@ concurrency:
 jobs:
   build-android-apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
-
-    env:
-      GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8"
-      CAPACITOR_ANDROID_STUDIO_PATH: ""
-      npm_config_fund: "false"
-      npm_config_audit: "false"
+    timeout-minutes: 25
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v4
 
       - name: Setup Node.js 24
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v4
         with:
           node-version: '24'
-
-      - name: Cache npm and Gradle
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.npm
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: electro-men-${{ runner.os }}-${{ hashFiles('package.json', 'package-lock.json', 'bun.lock', 'android/gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: |
-            electro-men-${{ runner.os }}-
-
-      - name: Install dependencies
-        run: |
-          set -euo pipefail
-          npm install --no-audit --no-fund --legacy-peer-deps
-
-      - name: Ensure Capacitor packages are installed
-        run: |
-          set -euo pipefail
-          if ! node -e "require.resolve('@capacitor/core')" >/dev/null 2>&1; then
-            npm install --no-save --legacy-peer-deps @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
-          fi
-
-      - name: Build web bundle
-        run: |
-          set -euo pipefail
-          npm run build
-          WEB_DIR=""
-          for candidate in dist build www; do
-            if [ -f "$candidate/index.html" ]; then
-              WEB_DIR="$candidate"
-              break
-            fi
-          done
-          if [ -z "$WEB_DIR" ]; then
-            echo "Aucun index.html trouvé dans dist, build ou www."
-            exit 1
-          fi
-          echo "WEB_DIR=$WEB_DIR" >> "$GITHUB_ENV"
+          cache: 'npm'
 
       - name: Setup Java 17 (Temurin)
         uses: actions/setup-java@v4
@@ -79,13 +34,52 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
 
-      - name: Accept Android SDK licenses
+      - name: Setup Android SDK & licenses
         run: |
           set -euo pipefail
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          SDK_ROOT="${RUNNER_TEMP}/android-sdk"
+          CMDLINE_ZIP="/tmp/commandlinetools-linux.zip"
+
+          rm -rf "$SDK_ROOT"
+          mkdir -p "$SDK_ROOT/cmdline-tools" "$SDK_ROOT/licenses"
+
+          curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o "$CMDLINE_ZIP"
+          unzip -q "$CMDLINE_ZIP" -d "$SDK_ROOT/cmdline-tools"
+          mv "$SDK_ROOT/cmdline-tools/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+
+          export ANDROID_HOME="$SDK_ROOT"
+          export ANDROID_SDK_ROOT="$SDK_ROOT"
+          export PATH="$SDK_ROOT/cmdline-tools/latest/bin:$SDK_ROOT/platform-tools:$PATH"
+
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+
+          (yes || true) | sdkmanager --sdk_root="$SDK_ROOT" --licenses >/dev/null
+          sdkmanager --sdk_root="$SDK_ROOT" --install "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          (yes || true) | sdkmanager --sdk_root="$SDK_ROOT" --licenses >/dev/null
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Build web app
+        run: npm run build
 
       - name: Add or sync Capacitor Android
         run: |
@@ -93,39 +87,31 @@ jobs:
           if [ ! -d "android" ]; then
             npx cap add android
           fi
-          if [ -f "capacitor.config.ts" ] || [ -f "capacitor.config.json" ]; then
-            sed -i "s|webDir:[[:space:]]*['\"]dist['\"]|webDir: '${WEB_DIR}'|g" capacitor.config.ts 2>/dev/null || true
-          fi
           npx cap sync android
 
       - name: Build Android debug APK
+        working-directory: android
         run: |
           set -euo pipefail
-          cd android
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          ./gradlew assembleDebug --no-daemon
 
       - name: Stage APK for upload
-        id: apk
         run: |
           set -euo pipefail
-          APK_FILE=$(find android/app/build/outputs/apk -type f -name "*.apk" | head -n 1)
-          if [ -z "$APK_FILE" ]; then
-            echo "Aucun fichier .apk généré."
-            exit 1
-          fi
-          cp "$APK_FILE" "$RUNNER_TEMP/electro-men-debug.apk"
-          ls -lh "$RUNNER_TEMP/electro-men-debug.apk"
+          mkdir -p release-apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk release-apk/ELECTRO-MEN.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: electro-men-android-apk
-          path: ${{ runner.temp }}/electro-men-debug.apk
-          if-no-files-found: error
+          name: ELECTRO-MEN-APK
+          path: release-apk/ELECTRO-MEN.apk
+          retention-days: 30
 
       - name: Publish GitHub Release on tag
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ runner.temp }}/electro-men-debug.apk
+          files: release-apk/ELECTRO-MEN.apk
+          generate_release_notes: true
