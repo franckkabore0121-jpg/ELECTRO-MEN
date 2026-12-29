@@ -2519,7 +2519,7 @@ function formatBoutiquesSchemaError(
       options.operation === 'delete' ? { operation: 'delete' } : undefined
     );
     const errOut = new SiteSupabaseError(
-      `${formatted.message} — Exécutez supabase/migrations/20261226_create_boutiques_table.sql puis NOTIFY pgrst, 'reload schema'; dans le SQL Editor de siteSupabase.`,
+      `${formatted.message} — Exécutez supabase/migrations/20261229_catchup_boutiques_activities_documents.sql puis NOTIFY pgrst, 'reload schema'; dans le SQL Editor de siteSupabase.`,
       {
         code: formatted.code || 'PGRST205',
         details: formatted.details,
@@ -3673,6 +3673,36 @@ export function normalizeSiteSupabaseActivityRow(raw: unknown): InvestorActivity
   };
 }
 
+function formatInvestorTableSchemaError(
+  table: 'investor_activities' | 'investor_documents',
+  context: string,
+  err: unknown,
+  options: { operation?: 'read' | 'write' | 'delete' } = {}
+): SiteSupabaseError {
+  if (isMissingTableError(err)) {
+    const formatted = formatSiteSupabaseError(
+      `Table public.${table} absente sur siteSupabase`,
+      err,
+      options.operation === 'delete' ? { operation: 'delete' } : undefined
+    );
+    const errOut = new SiteSupabaseError(
+      `${formatted.message} — Exécutez supabase/migrations/20261229_catchup_boutiques_activities_documents.sql puis NOTIFY pgrst, 'reload schema'; dans le SQL Editor de siteSupabase.`,
+      {
+        code: formatted.code || 'PGRST205',
+        details: formatted.details,
+        hint: formatted.hint
+      }
+    );
+    console.error(`[siteSupabase] public.${table} [${errOut.code || 'PGRST205'}] : ${errOut.message}`, err);
+    return errOut;
+  }
+  return formatSiteSupabaseError(
+    context,
+    err,
+    options.operation === 'delete' ? { operation: 'delete' } : undefined
+  );
+}
+
 export async function fetchActivitiesFromSiteSupabase(
   client: SupabaseClient | null = siteSupabase
 ): Promise<InvestorActivity[]> {
@@ -3680,7 +3710,12 @@ export async function fetchActivitiesFromSiteSupabase(
   try {
     const { data, error } = await client.from('investor_activities').select('*');
     if (error) {
-      throw formatSiteSupabaseError('Erreur lecture activités investisseurs sur siteSupabase', error);
+      throw formatInvestorTableSchemaError(
+        'investor_activities',
+        'Erreur lecture activités investisseurs sur siteSupabase',
+        error,
+        { operation: 'read' }
+      );
     }
     if (!Array.isArray(data)) return [];
     return data
@@ -3706,9 +3741,11 @@ export async function saveActivityToSiteSupabase(
     );
 
     if (error) {
-      throw formatSiteSupabaseError(
+      throw formatInvestorTableSchemaError(
+        'investor_activities',
         'Erreur enregistrement activité investisseur sur le site officiel (siteSupabase)',
-        error
+        error,
+        { operation: 'write' }
       );
     }
     if (!data) {
@@ -3744,7 +3781,8 @@ export async function deleteActivityFromSiteSupabase(
       .eq('id', activityId)
       .select('id');
     if (error) {
-      throw formatSiteSupabaseError(
+      throw formatInvestorTableSchemaError(
+        'investor_activities',
         'Erreur suppression activité investisseur sur le site officiel (siteSupabase)',
         error,
         { operation: 'delete' }
@@ -3820,7 +3858,12 @@ export async function fetchDocumentsFromSiteSupabase(
   try {
     const { data, error } = await client.from('investor_documents').select('*');
     if (error) {
-      throw formatSiteSupabaseError('Erreur lecture documents investisseurs sur siteSupabase', error);
+      throw formatInvestorTableSchemaError(
+        'investor_documents',
+        'Erreur lecture documents investisseurs sur siteSupabase',
+        error,
+        { operation: 'read' }
+      );
     }
     if (!Array.isArray(data)) return [];
     return data
@@ -3846,9 +3889,11 @@ export async function saveDocumentToSiteSupabase(
     );
 
     if (error) {
-      throw formatSiteSupabaseError(
+      throw formatInvestorTableSchemaError(
+        'investor_documents',
         'Erreur enregistrement document investisseur sur le site officiel (siteSupabase)',
-        error
+        error,
+        { operation: 'write' }
       );
     }
     if (!data) {
@@ -3884,7 +3929,8 @@ export async function deleteDocumentFromSiteSupabase(
       .eq('id', docId)
       .select('id');
     if (error) {
-      throw formatSiteSupabaseError(
+      throw formatInvestorTableSchemaError(
+        'investor_documents',
         'Erreur suppression document investisseur sur le site officiel (siteSupabase)',
         error,
         { operation: 'delete' }

@@ -18,12 +18,30 @@ const UPSTREAM_TIMEOUT_MS = 10_000;
 export class SiteGestionProxyError extends Error {
   status: number;
   code: string;
+  upstreamStatus?: number;
+  vercelError?: string;
+  vercelId?: string;
+  endpoint?: string;
 
-  constructor(message: string, status = 502, code = 'SITE_API_ERROR') {
+  constructor(
+    message: string,
+    status = 502,
+    code = 'SITE_API_ERROR',
+    meta: {
+      upstreamStatus?: number;
+      vercelError?: string;
+      vercelId?: string;
+      endpoint?: string;
+    } = {}
+  ) {
     super(message);
     this.name = 'SiteGestionProxyError';
     this.status = status;
     this.code = code;
+    this.upstreamStatus = meta.upstreamStatus;
+    this.vercelError = meta.vercelError;
+    this.vercelId = meta.vercelId;
+    this.endpoint = meta.endpoint;
   }
 }
 
@@ -144,15 +162,16 @@ async function callSiteGestionApi<T>(
   const fetchFn = options.fetchImpl || fetch;
   const siteUrl = resolveOfficialSiteBaseUrl(env);
   const token = resolveSiteApiToken(env);
+  const cleanPath = apiPath.startsWith('/') ? apiPath : `/${apiPath}`;
   if (!token) {
     throw new SiteGestionProxyError(
       'Connexion API du site web non configurée : la variable serveur SITE_GESTION_API_TOKEN est manquante.',
       503,
-      'SITE_TOKEN_MISSING'
+      'SITE_TOKEN_MISSING',
+      { endpoint: cleanPath }
     );
   }
 
-  const cleanPath = apiPath.startsWith('/') ? apiPath : `/${apiPath}`;
   const targetUrl = `${siteUrl}${cleanPath}`;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
@@ -178,18 +197,25 @@ async function callSiteGestionApi<T>(
         ? `Le serveur du site web (${siteUrl}) n’a pas répondu.`
         : `Impossible de joindre l’API du site web (${siteUrl}). Vérifiez votre connexion et le déploiement Vercel.`,
       isTimeout ? 504 : 502,
-      isTimeout ? 'SITE_API_TIMEOUT' : 'SITE_API_UNREACHABLE'
+      isTimeout ? 'SITE_API_TIMEOUT' : 'SITE_API_UNREACHABLE',
+      { endpoint: cleanPath }
     );
   } finally {
     clearTimeout(timeout);
   }
 
+  const vercelError = response.headers.get('x-vercel-error')?.trim() || undefined;
+  const vercelId = response.headers.get('x-vercel-id')?.trim() || undefined;
+  const contentType = response.headers.get('content-type')?.toLowerCase() || '';
   const rawText = await response.text().catch(() => '');
   let parsed: Record<string, unknown> = {};
+  let parsedArray: unknown[] | null = null;
   if (rawText) {
     try {
       const json = JSON.parse(rawText);
-      if (json && typeof json === 'object' && !Array.isArray(json)) {
+      if (Array.isArray(json)) {
+        parsedArray = json;
+      } else if (json && typeof json === 'object') {
         parsed = json as Record<string, unknown>;
       }
     } catch {
@@ -197,50 +223,83 @@ async function callSiteGestionApi<T>(
     }
   }
 
+  const meta = {
+    upstreamStatus: response.status,
+    vercelError,
+    vercelId,
+    endpoint: cleanPath
+  };
+
   if (!response.ok || parsed.success === false) {
-    const rawUpstreamMsg =
+    const rawJsonMsg =
       (typeof parsed.error === 'string' && parsed.error.trim()) ||
       (typeof parsed.message === 'string' && parsed.message.trim()) ||
       '';
-    const safeUpstreamMsg = redactSecret(rawUpstreamMsg, token).slice(0, 300);
+    const looksLikePlainText = !rawJsonMsg && rawText.trim() && !contentType.includes('text/html');
+    const rawPlainMsg = looksLikePlainText ? rawText.replace(/\s+/g, ' ').trim() : '';
+    const safeUpstreamMsg = redactSecret(rawJsonMsg || rawPlainMsg, token).slice(0, 300);
+    const diagSuffixParts: string[] = [];
+    if (vercelError) diagSuffixParts.push(vercelError);
+    if (vercelId) diagSuffixParts.push(`id: ${vercelId}`);
+    const diagSuffix = diagSuffixParts.length > 0 ? ` · ${diagSuffixParts.join(' · ')}` : '';
 
     if (response.status === 401 || response.status === 403) {
       throw new SiteGestionProxyError(
         safeUpstreamMsg ||
-          `Authentification refusée par l’API du site web (HTTP ${response.status}). Vérifiez SITE_GESTION_API_TOKEN.`,
+          `Authentification refusée par l’API du site web (HTTP ${response.status}${diagSuffix}). Vérifiez SITE_GESTION_API_TOKEN.`,
         response.status,
-        'SITE_API_UNAUTHORIZED'
+        'SITE_API_UNAUTHORIZED',
+        meta
       );
     }
     if (response.status === 404) {
       throw new SiteGestionProxyError(
-        safeUpstreamMsg ||
-          `Route API introuvable sur le site web (HTTP 404 : ${cleanPath}). Vérifiez que l’API /gestion est bien déployée sur Vercel.`,
+        vercelError === 'NOT_FOUND'
+          ? `Route API absente sur le site officiel (HTTP 404 · ${cleanPath}${diagSuffix}). Déployez cette route sur ${siteUrl}.`
+          : safeUpstreamMsg ||
+              `Route API introuvable sur le site web (HTTP 404 : ${cleanPath}${diagSuffix}). Vérifiez que l’API /gestion est bien déployée sur Vercel.`,
         404,
-        'SITE_API_NOT_FOUND'
+        'SITE_API_NOT_FOUND',
+        meta
       );
     }
     if (response.status === 409) {
       throw new SiteGestionProxyError(
         safeUpstreamMsg || 'Un compte gestionnaire existe déjà avec cette adresse e-mail.',
         409,
-        'SITE_API_CONFLICT'
+        'SITE_API_CONFLICT',
+        meta
       );
     }
     if (response.status === 400 || response.status === 422) {
       throw new SiteGestionProxyError(
         safeUpstreamMsg || `Données refusées par l’API du site web (HTTP ${response.status}).`,
         response.status,
-        'SITE_API_BAD_REQUEST'
+        'SITE_API_BAD_REQUEST',
+        meta
+      );
+    }
+    if (response.status >= 500 && vercelError === 'FUNCTION_INVOCATION_FAILED') {
+      throw new SiteGestionProxyError(
+        `La fonction API du site officiel (${cleanPath}) plante au démarrage sur Vercel (HTTP ${response.status}${diagSuffix}). Vérifiez les logs Vercel et les variables d’environnement de ${siteUrl}.`,
+        502,
+        'SITE_API_FUNCTION_CRASHED',
+        meta
       );
     }
     throw new SiteGestionProxyError(
-      safeUpstreamMsg || `Erreur serveur de l’API du site web (HTTP ${response.status}).`,
+      safeUpstreamMsg
+        ? `${safeUpstreamMsg} (HTTP ${response.status}${diagSuffix})`
+        : `Erreur serveur de l’API du site web (HTTP ${response.status} sur ${cleanPath}${diagSuffix}).`,
       response.status >= 500 ? 502 : response.status || 502,
-      'SITE_API_UPSTREAM_ERROR'
+      'SITE_API_UPSTREAM_ERROR',
+      meta
     );
   }
 
+  if (parsedArray !== null) {
+    return { data: parsedArray } as T;
+  }
   return parsed as T;
 }
 
@@ -488,6 +547,7 @@ export async function fetchSiteGestionDecisions(
   const env = options.env || process.env;
   const siteUrl = resolveOfficialSiteBaseUrl(env);
   const payload = await callSiteGestionApi<{
+    data?: unknown[];
     decisions?: unknown[];
     investments?: unknown[];
     orders?: unknown[];
@@ -502,6 +562,7 @@ export async function fetchSiteGestionDecisions(
   }>('/api/gestion/decisions', { method: 'GET', ...options });
 
   const combinedRaw: unknown[] = [];
+  if (Array.isArray(payload.data)) combinedRaw.push(...payload.data);
   if (Array.isArray(payload.decisions)) combinedRaw.push(...payload.decisions);
   if (Array.isArray(payload.investments)) {
     combinedRaw.push(

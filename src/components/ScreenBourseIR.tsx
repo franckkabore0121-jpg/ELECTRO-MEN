@@ -75,6 +75,7 @@ export interface RegisteredInvestor {
   totalInvested: number;
   sharesCount: number;
   dividendsEarned: number;
+  walletBalance?: number;
   hasPasswordConfigured?: boolean;
   passwordAlgorithm?: string;
   passwordUpdatedAt?: string;
@@ -586,7 +587,7 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
     };
   }, [isLoggedIn, activeInvestor?.id]);
 
-  // Real-time polling of approved status from server API
+  // Real-time polling + SSE + focus sync of investor account & balances from server API
   useEffect(() => {
     if (!isLoggedIn || !activeInvestor) return;
 
@@ -606,21 +607,31 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
             const serverInv = data.investor;
             setActiveInvestor((prev) => {
               if (!prev) return null;
+              const serverAllocations = Array.isArray(serverInv.shareAllocations) ? serverInv.shareAllocations : [];
+              const prevAllocations = Array.isArray(prev.shareAllocations) ? prev.shareAllocations : [];
               if (
                 prev.status !== serverInv.status ||
                 prev.sharesCount !== serverInv.sharesCount ||
                 prev.totalInvested !== serverInv.totalInvested ||
                 prev.dividendsEarned !== serverInv.dividendsEarned ||
+                prev.walletBalance !== serverInv.walletBalance ||
                 prev.avatarUrl !== serverInv.avatarUrl ||
                 prev.shortCode !== serverInv.shortCode ||
                 prev.whatsapp !== serverInv.whatsapp ||
                 prev.city !== serverInv.city ||
                 prev.country !== serverInv.country ||
                 JSON.stringify(prev.exitReference || null) !== JSON.stringify(serverInv.exitReference || null) ||
-                JSON.stringify(prev.shareAllocations || []) !== JSON.stringify(serverInv.shareAllocations || [])
+                JSON.stringify(prevAllocations) !== JSON.stringify(serverAllocations)
               ) {
-                const nextInv = { ...prev, ...serverInv };
-                return nextInv;
+                return {
+                  ...prev,
+                  ...serverInv,
+                  totalInvested: Number(serverInv.totalInvested ?? 0),
+                  sharesCount: Number(serverInv.sharesCount ?? 0),
+                  dividendsEarned: Number(serverInv.dividendsEarned ?? 0),
+                  walletBalance: Number(serverInv.walletBalance ?? 0),
+                  shareAllocations: serverAllocations
+                };
               }
               return prev;
             });
@@ -630,10 +641,43 @@ export const ScreenBourseIR: React.FC<ScreenBourseIRProps> = ({
     };
 
     checkLiveStatus();
-    const interval = setInterval(checkLiveStatus, 3000);
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void checkLiveStatus();
+      }
+    }, 3000);
+
+    const isVercelHost =
+      typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app');
+    let eventSource: EventSource | null = null;
+    if (!isVercelHost && typeof EventSource !== 'undefined') {
+      eventSource = new EventSource('/api/events/stream');
+      eventSource.addEventListener('DATA_CHANGED', (event) => {
+        try {
+          const parsed = JSON.parse((event as MessageEvent).data);
+          if (['investors', 'profits', 'subscriptions', 'fund-requests', 'operations'].includes(parsed?.resource)) {
+            void checkLiveStatus();
+          }
+        } catch {
+          void checkLiveStatus();
+        }
+      });
+    }
+
+    const handleLiveFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void checkLiveStatus();
+      }
+    };
+    window.addEventListener('focus', handleLiveFocus);
+    document.addEventListener('visibilitychange', handleLiveFocus);
+
     return () => {
       isMounted = false;
       clearInterval(interval);
+      eventSource?.close();
+      window.removeEventListener('focus', handleLiveFocus);
+      document.removeEventListener('visibilitychange', handleLiveFocus);
     };
   }, [isLoggedIn, activeInvestor?.id, activeInvestor?.email]);
 

@@ -200,4 +200,89 @@ describe('gestionApiProxy', () => {
       'dividend'
     ]);
   });
+
+  it('surfaces explicit diagnostics on Vercel FUNCTION_INVOCATION_FAILED and NOT_FOUND plain-text responses', async () => {
+    const env = {
+      OFFICIAL_SITE_URL: 'https://electromen-site-officiel.vercel.app',
+      SITE_GESTION_API_TOKEN: 'secret-token-for-test-only'
+    };
+
+    const fetchCrash = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response('A server error has occurred\nFUNCTION_INVOCATION_FAILED', {
+        status: 500,
+        headers: {
+          'content-type': 'text/plain; charset=utf-8',
+          'x-vercel-error': 'FUNCTION_INVOCATION_FAILED',
+          'x-vercel-id': 'fra1::abc-123'
+        }
+      })
+    );
+
+    await expect(listSiteGestionManagers({ env, fetchImpl: fetchCrash })).rejects.toMatchObject({
+      status: 502,
+      code: 'SITE_API_FUNCTION_CRASHED',
+      upstreamStatus: 500,
+      vercelError: 'FUNCTION_INVOCATION_FAILED',
+      vercelId: 'fra1::abc-123',
+      endpoint: '/api/gestion/managers'
+    });
+
+    const fetchNotFound = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response('The page could not be found\nNOT_FOUND', {
+        status: 404,
+        headers: {
+          'content-type': 'text/plain; charset=utf-8',
+          'x-vercel-error': 'NOT_FOUND',
+          'x-vercel-id': 'fra1::xyz-789'
+        }
+      })
+    );
+
+    await expect(fetchSiteGestionDecisions({ env, fetchImpl: fetchNotFound })).rejects.toMatchObject({
+      status: 404,
+      code: 'SITE_API_NOT_FOUND',
+      upstreamStatus: 404,
+      vercelError: 'NOT_FOUND',
+      endpoint: '/api/gestion/decisions'
+    });
+  });
+
+  it('supports raw JSON array payloads from upstream managers and decisions endpoints', async () => {
+    const env = {
+      OFFICIAL_SITE_URL: 'https://electromen-site-officiel.vercel.app',
+      SITE_GESTION_API_TOKEN: 'secret-token-for-test-only'
+    };
+
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify([
+            { id: 'mgr-arr', email: 'arr@electromen.bf', role: 'gestion', permissions: ['view_orders'] }
+          ]),
+          { status: 200 }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify([
+            {
+              id: 'dec-arr',
+              entityType: 'order',
+              status: 'traitee',
+              decidedBy: 'arr@electromen.bf',
+              decidedAt: '2026-12-29T09:00:00.000Z'
+            }
+          ]),
+          { status: 200 }
+        )
+      );
+
+    const managers = await listSiteGestionManagers({ env, fetchImpl: fetchMock });
+    expect(managers).toHaveLength(1);
+    expect(managers[0].id).toBe('mgr-arr');
+
+    const decisions = await fetchSiteGestionDecisions({ env, fetchImpl: fetchMock });
+    expect(decisions.decisions).toHaveLength(1);
+    expect(decisions.decisions[0].entityType).toBe('order');
+  });
 });
