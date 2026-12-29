@@ -170,14 +170,8 @@ export const ScreenSolutions: React.FC<ScreenSolutionsProps> = ({
     const loadFromSiteSupabase = async () => {
       try {
         const [siteCfg, siteRows] = await Promise.all([
-          fetchAcademySettingsFromSiteSupabase().catch((err) => {
-            console.error('[ScreenSolutions] Erreur lecture academy_settings (siteSupabase) :', err);
-            return null;
-          }),
-          fetchCoursesFromSiteSupabase().catch((err) => {
-            console.error('[ScreenSolutions] Erreur lecture courses (siteSupabase) :', err);
-            return null;
-          })
+          fetchAcademySettingsFromSiteSupabase().catch(() => null),
+          fetchCoursesFromSiteSupabase().catch(() => null)
         ]);
         if (!active) return;
         if (siteCfg) {

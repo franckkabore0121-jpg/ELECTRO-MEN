@@ -1067,12 +1067,7 @@ export function normalizeSiteSupabaseProductRow(raw: unknown): Product | null {
 export async function fetchProductsFromSiteSupabase(
   client: SupabaseClient | null = siteSupabase
 ): Promise<Product[]> {
-  if (!client) {
-    throw new SiteSupabaseError(
-      'Client siteSupabase non configuré (lecture produits impossible).',
-      { code: 'SITE_SUPABASE_UNCONFIGURED' }
-    );
-  }
+  if (!client) return [];
   try {
     const { data, error } = await client.from('products').select('*');
     if (error) {
@@ -2559,12 +2554,7 @@ function formatBoutiquesSchemaError(
 export async function fetchBoutiquesFromSiteSupabase(
   client: SupabaseClient | null = siteSupabase
 ): Promise<MarketplaceBoutique[]> {
-  if (!client) {
-    throw new SiteSupabaseError(
-      'Client siteSupabase non configuré (lecture boutiques impossible).',
-      { code: 'SITE_SUPABASE_UNCONFIGURED' }
-    );
-  }
+  if (!client) return [];
   try {
     const { data, error } = await client.from('boutiques').select('*');
     if (error) {
@@ -2799,12 +2789,7 @@ export function normalizeSiteSupabaseCourseRow(raw: unknown): Course | null {
 export async function fetchCoursesFromSiteSupabase(
   client: SupabaseClient | null = siteSupabase
 ): Promise<Course[]> {
-  if (!client) {
-    throw new SiteSupabaseError(
-      'Client siteSupabase non configuré (lecture formations impossible).',
-      { code: 'SITE_SUPABASE_UNCONFIGURED' }
-    );
-  }
+  if (!client) return [];
   try {
     const { data, error } = await client.from('courses').select('*');
     if (error) {
@@ -3002,12 +2987,7 @@ export interface SiteSupabaseCategory {
 export async function fetchCategoriesFromSiteSupabase(
   client: SupabaseClient | null = siteSupabase
 ): Promise<SiteSupabaseCategory[]> {
-  if (!client) {
-    throw new SiteSupabaseError(
-      'Client siteSupabase non configuré (lecture catégories impossible).',
-      { code: 'SITE_SUPABASE_UNCONFIGURED' }
-    );
-  }
+  if (!client) return [];
   try {
     const { data, error } = await client
       .from('categories')
@@ -3494,12 +3474,7 @@ export interface SaveOperationToSiteSupabaseOptions {
 export async function fetchOperationsFromSiteSupabase(
   client: SupabaseClient | null = siteSupabase
 ): Promise<InvestmentProject[]> {
-  if (!client) {
-    throw new SiteSupabaseError(
-      'Client siteSupabase non configuré (lecture opérations impossible).',
-      { code: 'SITE_SUPABASE_UNCONFIGURED' }
-    );
-  }
+  if (!client) return [];
   try {
     const { data, error } = await client.from('investment_operations').select('*');
     if (error) {
@@ -3701,12 +3676,7 @@ export function normalizeSiteSupabaseActivityRow(raw: unknown): InvestorActivity
 export async function fetchActivitiesFromSiteSupabase(
   client: SupabaseClient | null = siteSupabase
 ): Promise<InvestorActivity[]> {
-  if (!client) {
-    throw new SiteSupabaseError(
-      'Client siteSupabase non configuré (lecture activités impossible).',
-      { code: 'SITE_SUPABASE_UNCONFIGURED' }
-    );
-  }
+  if (!client) return [];
   try {
     const { data, error } = await client.from('investor_activities').select('*');
     if (error) {
@@ -3846,12 +3816,7 @@ export function normalizeSiteSupabaseDocumentRow(raw: unknown): InvestorDocument
 export async function fetchDocumentsFromSiteSupabase(
   client: SupabaseClient | null = siteSupabase
 ): Promise<InvestorDocument[]> {
-  if (!client) {
-    throw new SiteSupabaseError(
-      'Client siteSupabase non configuré (lecture documents impossible).',
-      { code: 'SITE_SUPABASE_UNCONFIGURED' }
-    );
-  }
+  if (!client) return [];
   try {
     const { data, error } = await client.from('investor_documents').select('*');
     if (error) {

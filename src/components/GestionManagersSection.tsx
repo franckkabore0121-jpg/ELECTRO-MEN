@@ -288,30 +288,29 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
     <div className="space-y-4 animate-fadeIn">
       {/* Header & Counters */}
       <section className="bg-white rounded-2xl border border-[#E6DEC8] overflow-hidden">
-        <div className="px-5 py-4 bg-white flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="px-5 py-4 bg-gradient-to-r from-[#FFFDF7] via-white to-[#FBF7EC] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex items-center gap-3.5 min-w-0">
             {logoFailed ? (
-              <span className="font-syne font-extrabold text-sm tracking-tight text-slate-900 uppercase shrink-0">
-                ELECTRO-MEN
-              </span>
+              <div
+                aria-hidden="true"
+                className="w-12 h-12 rounded-xl border border-[#D4AF37] bg-[#FBF7EC] text-[#7A5403] flex items-center justify-center font-syne font-bold text-sm shrink-0"
+              >
+                EM
+              </div>
             ) : (
               <img
                 src="/pwa-192x192.png"
                 alt="ELECTRO-MEN"
                 referrerPolicy="no-referrer"
                 onError={() => setLogoFailed(true)}
-                className="w-10 h-10 object-contain shrink-0"
+                className="w-12 h-12 rounded-xl border border-[#D4AF37] bg-white object-cover shrink-0"
               />
             )}
 
             <div className="min-w-0 space-y-0.5">
-              <div className="flex flex-wrap items-center gap-x-2">
-                <h2 className="font-syne text-base sm:text-lg font-extrabold text-slate-900 tracking-tight uppercase truncate">
-                  ELECTRO-MEN
-                </h2>
-                <span aria-hidden="true" className="text-slate-300">·</span>
-                <span className="text-xs font-semibold text-slate-700">Gestionnaires &amp; Rôles</span>
-              </div>
+              <h2 className="font-syne text-lg sm:text-xl font-bold text-slate-900 tracking-tight truncate">
+                Gestionnaires &amp; Rôles
+              </h2>
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
                 <span className={`inline-flex items-center gap-1 font-semibold ${connectionMeta.textClass}`}>
                   <span

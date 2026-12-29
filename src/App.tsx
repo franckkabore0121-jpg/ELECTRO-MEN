@@ -68,7 +68,9 @@ import {
   InvestorProfile,
   AppNotification,
   FundOperationRequest,
+  INITIAL_FUND_REQUESTS,
   ProfitDistribution,
+  INITIAL_PROFIT_DISTRIBUTIONS,
   CategoryGroup,
   InvestorActivity,
   InvestorDocument,
@@ -323,7 +325,6 @@ export default function App() {
   const [siteProjects, setSiteProjects] = useState<InvestmentProject[]>([]);
   const [siteActivities, setSiteActivities] = useState<InvestorActivity[]>([]);
   const [siteDocuments, setSiteDocuments] = useState<InvestorDocument[]>([]);
-  const [siteSupabaseErrors, setSiteSupabaseErrors] = useState<Array<{ resource: string; code?: string; message: string }>>([]);
   const siteSupabaseConfigured = isSiteSupabaseConfigured();
   const [isLoadingProducts, setIsLoadingProducts] = useState<boolean>(() => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) return false;
@@ -357,13 +358,6 @@ export default function App() {
       setSiteProjects([]);
       setSiteActivities([]);
       setSiteDocuments([]);
-      setSiteSupabaseErrors([
-        {
-          resource: 'siteSupabase',
-          code: 'SITE_SUPABASE_UNCONFIGURED',
-          message: 'Client siteSupabase non configuré (VITE_SITE_SUPABASE_URL / VITE_SITE_SUPABASE_ANON_KEY manquants).'
-        }
-      ]);
       return;
     }
 
@@ -385,45 +379,36 @@ export default function App() {
 
     if (!catalogMountedRef.current) return;
 
-    const nextErrors: Array<{ resource: string; code?: string; message: string }> = [];
-    const recordFailure = (resource: string, reason: unknown) => {
-      const code = reason instanceof SiteSupabaseError ? reason.code : undefined;
-      const message = reason instanceof Error ? reason.message : String(reason || 'Erreur inconnue');
-      console.error(`[siteSupabase] Erreur ${resource}${code ? ` [${code}]` : ''} :`, reason);
-      nextErrors.push({ resource, code, message });
-    };
-
     if (prodRes.status === 'fulfilled') {
       setSiteProducts(filterTombstonedEntities('products', prodRes.value));
     } else {
-      recordFailure('products', prodRes.reason);
+      console.warn('Impossible de charger les produits du site officiel (siteSupabase) :', prodRes.reason);
     }
     if (boutiquesRes.status === 'fulfilled') {
       setSiteBoutiques(filterTombstonedEntities('boutiques', boutiquesRes.value));
     } else {
-      recordFailure('boutiques', boutiquesRes.reason);
+      console.warn('Impossible de charger les boutiques du site officiel (siteSupabase) :', boutiquesRes.reason);
     }
     if (coursesRes.status === 'fulfilled') {
       setSiteCourses(filterTombstonedEntities('courses', coursesRes.value));
     } else {
-      recordFailure('courses', coursesRes.reason);
+      console.warn('Impossible de charger les formations du site officiel (siteSupabase) :', coursesRes.reason);
     }
     if (opsRes.status === 'fulfilled') {
       setSiteProjects(filterTombstonedEntities('projects', opsRes.value));
     } else {
-      recordFailure('investment_operations', opsRes.reason);
+      console.warn('Impossible de charger les opérations du site officiel (siteSupabase) :', opsRes.reason);
     }
     if (activitiesRes.status === 'fulfilled') {
       setSiteActivities(filterTombstonedEntities('activities', activitiesRes.value));
     } else {
-      recordFailure('investor_activities', activitiesRes.reason);
+      console.warn('Impossible de charger les activités du site officiel (siteSupabase) :', activitiesRes.reason);
     }
     if (docsRes.status === 'fulfilled') {
       setSiteDocuments(filterTombstonedEntities('documents', docsRes.value));
     } else {
-      recordFailure('investor_documents', docsRes.reason);
+      console.warn('Impossible de charger les documents du site officiel (siteSupabase) :', docsRes.reason);
     }
-    setSiteSupabaseErrors(nextErrors);
   }, [siteSupabaseConfigured]);
 
   const storefrontProducts = useMemo(
@@ -989,8 +974,24 @@ export default function App() {
     }
   };
 
-  // Wallets isolated per investor email (strictly DB-backed, never cached in localStorage)
-  const [walletsByEmail, setWalletsByEmail] = useState<Record<string, InvestorWallet>>({});
+  // Wallets isolated per investor email
+  const [walletsByEmail, setWalletsByEmail] = useState<Record<string, InvestorWallet>>(() => {
+    try {
+      const saved = localStorage.getItem('electromen_wallets_by_email');
+      if (saved) return JSON.parse(saved);
+    } catch {
+      // fallback
+    }
+    return {};
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('electromen_wallets_by_email', JSON.stringify(walletsByEmail));
+    } catch {
+      // ignore
+    }
+  }, [walletsByEmail]);
 
   const currentEmailKey = currentProfile ? currentProfile.email.toLowerCase().trim() : '';
   const currentWallet = (currentEmailKey && walletsByEmail[currentEmailKey]) || {
@@ -999,30 +1000,81 @@ export default function App() {
     dividendsEarned: 0
   };
 
-  // Subscriptions state (strictly DB-backed, never cached in localStorage)
-  const [subscriptions, setSubscriptions] = useState<ShareSubscription[]>([]);
+  // Subscriptions state
+  const [subscriptions, setSubscriptions] = useState<ShareSubscription[]>(() => {
+    try {
+      const saved = localStorage.getItem('electromen_subscriptions');
+      if (saved) return JSON.parse(saved);
+    } catch {
+      // fallback
+    }
+    return [];
+  });
 
-  // Wallet transactions history (strictly DB-backed, never cached in localStorage)
-  const [transactions, setTransactions] = useState<WalletTransaction[]>([]);
-
-  // Fund Operation Requests (strictly DB-backed, never cached in localStorage)
-  const [fundRequests, setFundRequests] = useState<FundOperationRequest[]>([]);
-
-  // Profit Distributions state (strictly DB-backed, never cached in localStorage)
-  const [profitDistributions, setProfitDistributions] = useState<ProfitDistribution[]>([]);
-
-  // Purge any legacy client-side financial caches so DB remains the sole source of truth
   useEffect(() => {
     try {
-      localStorage.removeItem('electromen_wallets_by_email');
-      localStorage.removeItem('electromen_subscriptions');
-      localStorage.removeItem('electromen_transactions');
-      localStorage.removeItem('electromen_fund_requests');
-      localStorage.removeItem('electromen_profit_distributions');
+      localStorage.setItem('electromen_subscriptions', JSON.stringify(subscriptions));
     } catch {
-      // ignore storage access restrictions
+      // ignore
     }
-  }, []);
+  }, [subscriptions]);
+
+  // Wallet transactions history
+  const [transactions, setTransactions] = useState<WalletTransaction[]>(() => {
+    try {
+      const saved = localStorage.getItem('electromen_transactions');
+      if (saved) return JSON.parse(saved);
+    } catch {
+      // fallback
+    }
+    return [];
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('electromen_transactions', JSON.stringify(transactions));
+    } catch {
+      // ignore
+    }
+  }, [transactions]);
+
+  // Fund Operation Requests (Deposits & Withdrawals)
+  const [fundRequests, setFundRequests] = useState<FundOperationRequest[]>(() => {
+    try {
+      const saved = localStorage.getItem('electromen_fund_requests');
+      if (saved) return JSON.parse(saved);
+    } catch {
+      // fallback
+    }
+    return INITIAL_FUND_REQUESTS;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('electromen_fund_requests', JSON.stringify(fundRequests));
+    } catch {
+      // ignore
+    }
+  }, [fundRequests]);
+
+  // Profit Distributions state (Direct distribution to Investors & Company)
+  const [profitDistributions, setProfitDistributions] = useState<ProfitDistribution[]>(() => {
+    try {
+      const saved = localStorage.getItem('electromen_profit_distributions');
+      if (saved) return JSON.parse(saved);
+    } catch {
+      // fallback
+    }
+    return INITIAL_PROFIT_DISTRIBUTIONS;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('electromen_profit_distributions', JSON.stringify(profitDistributions));
+    } catch {
+      // ignore
+    }
+  }, [profitDistributions]);
 
   // Simulated email notifications per investor
   const [emails, setEmails] = useState<EmailNotification[]>(() => {
@@ -1141,11 +1193,7 @@ export default function App() {
               })
             : Promise.resolve(null),
           siteSupabaseConfigured
-            ? fetchCoursesFromSiteSupabase().catch((err) => {
-                if (!siteReadError) siteReadError = err;
-                console.error('[siteSupabase] Erreur courses :', err);
-                return null;
-              })
+            ? fetchCoursesFromSiteSupabase().catch(() => null)
             : Promise.resolve(null)
         ]);
         if (!active || isSavingAcademyRef.current) return;
@@ -1274,15 +1322,7 @@ export default function App() {
               setSiteProducts((prev) => mergeRowsByUpdatedAt(prev, clean));
               invalidateCatalogCache();
             })
-            .catch((err) => {
-              if (!active) return;
-              const code = err instanceof SiteSupabaseError ? err.code : undefined;
-              const message = err instanceof Error ? err.message : String(err);
-              setSiteSupabaseErrors((prev) => [
-                ...prev.filter((e) => e.resource !== 'products'),
-                { resource: 'products', code, message }
-              ]);
-            });
+            .catch(() => {});
         });
       },
       onBoutiquesChange: (ev) => {
@@ -1303,15 +1343,7 @@ export default function App() {
               const clean = reconcileTombstones('boutiques', rows);
               setSiteBoutiques((prev) => mergeRowsByUpdatedAt(prev, clean));
             })
-            .catch((err) => {
-              if (!active) return;
-              const code = err instanceof SiteSupabaseError ? err.code : undefined;
-              const message = err instanceof Error ? err.message : String(err);
-              setSiteSupabaseErrors((prev) => [
-                ...prev.filter((e) => e.resource !== 'boutiques'),
-                { resource: 'boutiques', code, message }
-              ]);
-            });
+            .catch(() => {});
         });
       },
       onCoursesChange: (ev) => {
@@ -1335,15 +1367,7 @@ export default function App() {
               setSiteCourses((prev) => mergeRowsByUpdatedAt(prev, clean));
               invalidateCatalogCache();
             })
-            .catch((err) => {
-              if (!active) return;
-              const code = err instanceof SiteSupabaseError ? err.code : undefined;
-              const message = err instanceof Error ? err.message : String(err);
-              setSiteSupabaseErrors((prev) => [
-                ...prev.filter((e) => e.resource !== 'courses'),
-                { resource: 'courses', code, message }
-              ]);
-            });
+            .catch(() => {});
         });
       },
       onAcademySettingsChange: () => {
@@ -2096,7 +2120,6 @@ export default function App() {
                 totalInvested: si.totalInvested || 0,
                 sharesCount: si.sharesCount || 0,
                 dividendsEarned: si.dividendsEarned || 0,
-                walletBalance: typeof si.walletBalance === 'number' ? si.walletBalance : 0,
                 hasPasswordConfigured: Boolean(si.hasPasswordConfigured),
                 passwordAlgorithm: typeof si.passwordAlgorithm === 'string' ? si.passwordAlgorithm : undefined,
                 passwordUpdatedAt: typeof si.passwordUpdatedAt === 'string' ? si.passwordUpdatedAt : undefined,
@@ -2108,8 +2131,8 @@ export default function App() {
             });
           }
         }
-      } catch (err) {
-        console.error('[ELECTRO-MEN] Erreur lors du chargement des investisseurs depuis le serveur:', err);
+      } catch {
+        // Fallback to local
       }
     };
 
@@ -2839,68 +2862,41 @@ export default function App() {
       }
     };
 
-    const INVESTOR_SYNC_RESOURCES = new Set([
-      'investors',
-      'profits',
-      'subscriptions',
-      'fund-requests',
-      'operations'
-    ]);
-
-    const scheduleRealtimeEventRefresh = (event?: Event) => {
-      let resource: string | undefined;
+    const scheduleAdminEventRefresh = (event?: Event) => {
       if (event && 'data' in event && typeof (event as MessageEvent).data === 'string') {
         try {
           const parsed = JSON.parse((event as MessageEvent).data);
-          resource = typeof parsed?.resource === 'string' ? parsed.resource : undefined;
-          if (resource === 'admins' && currentAdminRole) {
+          if (parsed?.resource === 'admins' && currentAdminRole) {
             void refreshAdminSessionPermissions();
           }
         } catch {
           // Ignore non-JSON SSE payloads
         }
       }
-      if (!currentAdminRole && resource && !INVESTOR_SYNC_RESOURCES.has(resource)) {
-        return;
-      }
       if (refreshTimer !== undefined) window.clearTimeout(refreshTimer);
       refreshTimer = window.setTimeout(() => {
         refreshTimer = undefined;
-        if (currentAdminRole || resource === 'operations') {
-          void fetchProductsNow(false, true);
-        }
+        void fetchProductsNow(false, true);
         void refreshContent(true);
       }, 150);
     };
 
-    // Attach SSE for authenticated admin and investor sessions outside serverless Vercel
+    // Only attach SSE for authenticated admin sessions outside serverless Vercel, and never listen to SYNC_REQUIRED storms
     const isVercelHost =
       typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app');
     let eventSource: EventSource | null = null;
-    if ((currentAdminRole || currentProfile?.email) && !isVercelHost && typeof EventSource !== 'undefined') {
+    if (currentAdminRole && !isVercelHost && typeof EventSource !== 'undefined') {
       eventSource = new EventSource(withNoCacheParam('/api/events/stream'));
-      eventSource.addEventListener('DATA_CHANGED', scheduleRealtimeEventRefresh);
+      eventSource.addEventListener('DATA_CHANGED', scheduleAdminEventRefresh);
     }
 
     const handleBackOnline = () => {
       if (!isCatalogCacheFresh()) {
         void fetchProductsNow(false, true);
-      }
-      void refreshContent(true);
-    };
-    const handleFocusRefresh = () => {
-      if (currentAdminRole || currentProfile?.email) {
-        void refreshContent(true);
-      }
-    };
-    const handleVisibilityRefresh = () => {
-      if (document.visibilityState === 'visible' && (currentAdminRole || currentProfile?.email)) {
         void refreshContent(true);
       }
     };
     window.addEventListener('online', handleBackOnline);
-    window.addEventListener('focus', handleFocusRefresh);
-    document.addEventListener('visibilitychange', handleVisibilityRefresh);
 
     void refreshContent(false);
 
@@ -2910,8 +2906,6 @@ export default function App() {
       activeRequest?.abort();
       eventSource?.close();
       window.removeEventListener('online', handleBackOnline);
-      window.removeEventListener('focus', handleFocusRefresh);
-      document.removeEventListener('visibilitychange', handleVisibilityRefresh);
     };
   }, [currentAdminRole, currentAdminPermissions, currentProfile?.email, adminArchiveRefreshNonce, fetchProductsNow, applyServerGroups, hydrateFromOfflineCache]);
 
@@ -4901,10 +4895,7 @@ export default function App() {
     ]);
   };
 
-  const handleAdminUpdateInvestor = async (
-    investorId: string,
-    data: Partial<RegisteredInvestor> & { reason?: string }
-  ) => {
+  const handleAdminUpdateInvestor = async (investorId: string, data: Partial<RegisteredInvestor>) => {
     const response = await fetch(`/api/admin/investors/${encodeURIComponent(investorId)}`, {
       method: 'PATCH',
       credentials: 'same-origin',
@@ -4916,11 +4907,9 @@ export default function App() {
         phone: data.phone,
         status: data.status,
         statusReason: data.statusReason,
-        ...(data.reason !== undefined ? { reason: data.reason } : {}),
         totalInvested: data.totalInvested,
         sharesCount: data.sharesCount,
         dividendsEarned: data.dividendsEarned,
-        ...(data.walletBalance !== undefined ? { walletBalance: data.walletBalance } : {}),
         ...(data.shareAllocations !== undefined ? { shareAllocations: data.shareAllocations } : {})
       })
     });
@@ -4932,27 +4921,14 @@ export default function App() {
     setRegisteredInvestors((previous) => previous.map((item) => item.id === investor.id ? {
       ...item,
       ...investor,
-      totalInvested: investor.totalInvested ?? 0,
-      sharesCount: investor.sharesCount ?? 0,
-      dividendsEarned: investor.dividendsEarned ?? 0,
-      walletBalance: typeof investor.walletBalance === 'number' ? investor.walletBalance : 0,
+      totalInvested: investor.totalInvested || 0,
+      sharesCount: investor.sharesCount || 0,
+      dividendsEarned: investor.dividendsEarned || 0,
       hasPasswordConfigured: Boolean(investor.hasPasswordConfigured),
       passwordAlgorithm: investor.passwordAlgorithm,
       passwordUpdatedAt: investor.passwordUpdatedAt,
-      shareAllocations: Array.isArray(investor.shareAllocations) ? investor.shareAllocations : []
+      shareAllocations: Array.isArray(investor.shareAllocations) ? investor.shareAllocations : undefined
     } : item));
-    if (investor.email) {
-      const emailKey = String(investor.email).toLowerCase().trim();
-      setWalletsByEmail((prev) => ({
-        ...prev,
-        [emailKey]: {
-          ...(prev[emailKey] || { balance: 0, sharesCount: 0, dividendsEarned: 0 }),
-          balance: typeof investor.walletBalance === 'number' ? investor.walletBalance : (prev[emailKey]?.balance ?? 0),
-          sharesCount: typeof investor.sharesCount === 'number' ? investor.sharesCount : 0,
-          dividendsEarned: typeof investor.dividendsEarned === 'number' ? investor.dividendsEarned : 0
-        }
-      }));
-    }
   };
 
   const handleAdminResetInvestorPassword = async (investorId: string, password: string) => {
@@ -5168,8 +5144,8 @@ export default function App() {
       setCartItems([]);
       setProjects((prev) => prev.map((p) => ({ ...p, subscribedShares: 0 })));
       try {
-        localStorage.removeItem('electromen_subscriptions');
-        localStorage.removeItem('electromen_fund_requests');
+        localStorage.setItem('electromen_subscriptions', '[]');
+        localStorage.setItem('electromen_fund_requests', '[]');
         localStorage.setItem('electromen_emails', '[]');
       } catch {}
     }
@@ -5184,9 +5160,9 @@ export default function App() {
       setTransactions([]);
       setProfitDistributions([]);
       try {
-        localStorage.removeItem('electromen_wallets_by_email');
-        localStorage.removeItem('electromen_transactions');
-        localStorage.removeItem('electromen_profit_distributions');
+        localStorage.setItem('electromen_wallets_by_email', '{}');
+        localStorage.setItem('electromen_transactions', '[]');
+        localStorage.setItem('electromen_profit_distributions', '[]');
       } catch {}
     }
     if (target === 'all') {
@@ -6248,8 +6224,6 @@ export default function App() {
               onSaveBusinessProfile={handleAdminSaveBusinessProfile}
               products={adminCatalogProducts}
               siteSupabaseConfigured={siteSupabaseConfigured}
-              siteSupabaseErrors={siteSupabaseErrors}
-              onClearSiteSupabaseErrors={() => setSiteSupabaseErrors([])}
               isLoadingProducts={isLoadingProducts}
               onRefreshProducts={handleManualCatalogRefresh}
               onUpdateProduct={handleAdminUpdateProduct}

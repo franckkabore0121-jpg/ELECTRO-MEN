@@ -18,10 +18,7 @@ type CollectionKey =
   | 'wallet-transactions'
   | 'investor-messages'
   | 'profit-distributions'
-  | 'custom-orders'
-  | 'procurement-lots'
-  | 'financial-ledger'
-  | 'payment-validations';
+  | 'custom-orders';
 
 export type ApplicationDataKey = CollectionKey | 'admin-config' | 'groups';
 
@@ -40,10 +37,7 @@ const collections: Record<CollectionKey, { table: string; filename: string }> = 
   'wallet-transactions': { table: 'app_wallet_transactions', filename: 'wallet-transactions.json' },
   'investor-messages': { table: 'app_investor_messages', filename: 'investor-messages.json' },
   'profit-distributions': { table: 'app_profit_distributions', filename: 'profit-distributions.json' },
-  'custom-orders': { table: 'app_custom_orders', filename: 'custom-orders.json' },
-  'procurement-lots': { table: 'app_procurement_lots', filename: 'procurement-lots.json' },
-  'financial-ledger': { table: 'app_financial_ledger', filename: 'financial-ledger.json' },
-  'payment-validations': { table: 'app_payment_validations', filename: 'payment-validations.json' }
+  'custom-orders': { table: 'app_custom_orders', filename: 'custom-orders.json' }
 };
 
 const documents = {

@@ -193,8 +193,6 @@ export interface AdminPageProps {
 
   products: Product[];
   siteSupabaseConfigured?: boolean;
-  siteSupabaseErrors?: Array<{ resource: string; code?: string; message: string }>;
-  onClearSiteSupabaseErrors?: () => void;
   isLoadingProducts?: boolean;
   onRefreshProducts?: () => void;
   onUpdateProduct: (p: Product, targets?: PublishDestinationSelection) => void | Promise<void>;
@@ -371,8 +369,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   onSaveBusinessProfile,
   products = [],
   siteSupabaseConfigured,
-  siteSupabaseErrors = [],
-  onClearSiteSupabaseErrors,
   isLoadingProducts = false,
   onRefreshProducts,
   onUpdateProduct,
@@ -4196,49 +4192,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           <span>
             Mode hors ligne : la consultation du catalogue local reste possible, mais les actions administrateur nécessitant Internet (import CSV, création, édition ou suppression) sont temporairement bloquées.
           </span>
-        </div>
-      )}
-
-      {siteSupabaseErrors.length > 0 && (
-        <div
-          role="alert"
-          className="p-3.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-950 text-xs flex flex-col sm:flex-row sm:items-start justify-between gap-2.5"
-        >
-          <div className="space-y-1 min-w-0">
-            <p className="font-bold flex items-center gap-1.5 text-rose-900">
-              <span className="material-symbols-outlined text-base text-rose-700 shrink-0">error</span>
-              <span>Erreur de connexion réelle (siteSupabase)</span>
-            </p>
-            <ul className="space-y-0.5 text-[11px] text-rose-800 list-disc pl-5">
-              {siteSupabaseErrors.map((err, idx) => (
-                <li key={`${err.resource}-${idx}`}>
-                  <strong className="font-mono">{err.resource}</strong>
-                  {err.code ? <span className="font-mono"> [{err.code}]</span> : null} : {err.message}
-                </li>
-              ))}
-            </ul>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            {onRefreshProducts && (
-              <button
-                type="button"
-                onClick={onRefreshProducts}
-                className="px-2.5 py-1 rounded border border-rose-300 bg-white hover:bg-rose-100 text-rose-900 text-[11px] font-semibold cursor-pointer"
-              >
-                Actualiser
-              </button>
-            )}
-            {onClearSiteSupabaseErrors && (
-              <button
-                type="button"
-                onClick={onClearSiteSupabaseErrors}
-                className="px-2 py-1 text-rose-700 hover:text-rose-950 text-xs font-bold cursor-pointer"
-                aria-label="Fermer"
-              >
-                ✕
-              </button>
-            )}
-          </div>
         </div>
       )}
 
