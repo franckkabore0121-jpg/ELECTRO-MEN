@@ -65,6 +65,7 @@ jobs:
           if ! npx --no-install cap --version >/dev/null 2>&1; then
             npm install --no-save @capacitor/core @capacitor/cli
           fi
+          npm install --no-save @capacitor/android
           if [ ! -d "android" ]; then
             npx cap add android "ELECTRO-MEN" com.electromen.app || npx cap add android
           fi
