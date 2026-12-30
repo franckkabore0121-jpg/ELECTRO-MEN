@@ -4,11 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Tag GitHub Release à publier (ex. v1.0.9). Laisser vide pour ne pas publier de Release.'
+        description: 'Tag GitHub Release à publier (ex. v1.0.9). Laisser vide pour auto-incrémenter la dernière version.'
         required: false
         type: string
         default: ''
   push:
+    branches:
+      - main
     tags:
       - 'v*'
 
@@ -121,11 +123,20 @@ jobs:
           CAPACITOR_SERVER_URL: ${{ secrets.CAPACITOR_SERVER_URL || '' }}
         run: |
           set -euo pipefail
+          if [ -f "capacitor.config.json" ]; then
+            node -e "
+              const fs = require('fs');
+              const cfg = JSON.parse(fs.readFileSync('capacitor.config.json', 'utf8'));
+              if (process.env.WEB_DIR) cfg.webDir = process.env.WEB_DIR;
+              const serverUrl = (process.env.CAPACITOR_SERVER_URL || '').trim();
+              if (serverUrl) {
+                cfg.server = { ...(cfg.server || {}), url: serverUrl };
+              }
+              fs.writeFileSync('capacitor.config.json', JSON.stringify(cfg, null, 2) + '\n');
+            "
+          fi
           if [ ! -d "android" ]; then
             npx cap add android
-          fi
-          if [ -f "capacitor.config.ts" ]; then
-            sed -i "s|webDir:[[:space:]]*['\"]dist['\"]|webDir: '${WEB_DIR}'|g" capacitor.config.ts 2>/dev/null || true
           fi
           npx cap sync android
           chmod +x scripts/prepare-android.sh
@@ -228,18 +239,49 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+            RESOLVED_TAG="${GITHUB_REF_NAME}"
           elif [ -n "${INPUT_TAG_NAME:-}" ]; then
-            echo "tag=${INPUT_TAG_NAME}" >> "$GITHUB_OUTPUT"
+            RESOLVED_TAG="${INPUT_TAG_NAME}"
           else
-            echo "tag=" >> "$GITHUB_OUTPUT"
-          fi
+            RESOLVED_TAG=$(python3 - <<'PY'
+          import re, subprocess
 
-      - name: Publish GitHub Release on tag
+          try:
+              out = subprocess.check_output(
+                  ["git", "ls-remote", "--tags", "--refs", "origin"],
+                  text=True,
+                  stderr=subprocess.DEVNULL,
+              )
+          except Exception:
+              out = ""
+
+          versions = []
+          for line in out.splitlines():
+              parts = line.split("\t")
+              if len(parts) < 2:
+                  continue
+              ref = parts[1].strip()
+              m = re.match(r"^refs/tags/v(\d+)\.(\d+)\.(\d+)$", ref)
+              if m:
+                  versions.append((int(m.group(1)), int(m.group(2)), int(m.group(3))))
+
+          if not versions:
+              print("v1.0.9")
+          else:
+              major, minor, patch = max(versions)
+              print(f"v{major}.{minor}.{patch + 1}")
+          PY
+            )
+          fi
+          echo "Tag Release sélectionné : ${RESOLVED_TAG}"
+          echo "tag=${RESOLVED_TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
         if: steps.release_tag.outputs.tag != ''
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release_tag.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           name: ELECTRO-MEN ${{ steps.release_tag.outputs.tag }}
           files: ${{ runner.temp }}/ELECTRO-MEN.apk
           make_latest: true

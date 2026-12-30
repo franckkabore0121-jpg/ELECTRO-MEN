@@ -1,0 +1,21 @@
+{
+  "appId": "com.electromen.app",
+  "appName": "ELECTRO-MEN",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https",
+    "cleartext": true
+  },
+  "android": {
+    "allowMixedContent": true,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
+  },
+  "plugins": {
+    "StatusBar": {
+      "overlaysWebView": false,
+      "backgroundColor": "#FFFFFF",
+      "style": "LIGHT"
+    }
+  }
+}
