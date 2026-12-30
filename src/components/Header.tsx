@@ -101,7 +101,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <>
-      <header className="fixed top-0 left-0 w-full z-50 bg-white/95 backdrop-blur-md border-b border-[#E6DEC8] shadow-xs transition-all">
+      <header className="fixed top-0 left-0 w-full z-50 pt-safe-top bg-white/95 backdrop-blur-md border-b border-[#E6DEC8] shadow-xs transition-all">
         {/* =========================================================================
             ROW 1 : LOGO + "ELECTRO-MEN" À GAUCHE | PANIER NOUVEAU MODÈLE & 3 POINTS À DROITE
             (Au même niveau que le logo, AUCUNE phrase "composant et matériel")
@@ -418,7 +418,7 @@ export const Header: React.FC<HeaderProps> = ({
       )}
 
       {/* Top spacer dynamically sized whether Row 2 search bar is visible */}
-      <div className={isInsideBoutique ? 'h-16 sm:h-[68px]' : 'h-28 sm:h-30'}></div>
+      <div className={isInsideBoutique ? 'header-safe-spacer-compact' : 'header-safe-spacer-full'}></div>
     </>
   );
 };

@@ -115,8 +115,10 @@ export function createSiteSupabaseClient(
   });
 }
 
-const siteSupabaseUrl = import.meta.env?.VITE_SITE_SUPABASE_URL;
-const siteSupabaseAnonKey = import.meta.env?.VITE_SITE_SUPABASE_ANON_KEY;
+const siteSupabaseUrl =
+  import.meta.env?.VITE_SITE_SUPABASE_URL || import.meta.env?.VITE_SUPABASE_URL;
+const siteSupabaseAnonKey =
+  import.meta.env?.VITE_SITE_SUPABASE_ANON_KEY || import.meta.env?.VITE_SUPABASE_ANON_KEY;
 
 export const siteSupabase: SupabaseClient | null = createSiteSupabaseClient(
   siteSupabaseUrl,

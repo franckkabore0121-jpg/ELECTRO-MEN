@@ -650,4 +650,40 @@
   animation: forgotRevealSoft 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+/* Safe-area insets (Android/iOS StatusBar & gesture bar) */
+:root {
+  --safe-area-top: env(safe-area-inset-top, 0px);
+  --safe-area-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pt-safe-top {
+  padding-top: var(--safe-area-top);
+}
+
+.pb-safe-bottom {
+  padding-bottom: var(--safe-area-bottom);
+}
+
+.pb-safe-nav {
+  padding-bottom: max(0.5rem, var(--safe-area-bottom));
+}
+
+.header-safe-spacer-compact {
+  height: calc(4rem + var(--safe-area-top));
+}
+
+.header-safe-spacer-full {
+  height: calc(7rem + var(--safe-area-top));
+}
+
+@media (min-width: 640px) {
+  .header-safe-spacer-compact {
+    height: calc(4.25rem + var(--safe-area-top));
+  }
+
+  .header-safe-spacer-full {
+    height: calc(7.5rem + var(--safe-area-top));
+  }
+}
+
 

@@ -72,5 +72,8 @@ export function resolvePublicTabFromLocation(location: {
 
 export function isKnownPublicRoutePath(pathname: string): boolean {
   const segment = normalizeSegment(pathname);
+  if (segment === 'index.html' || segment === 'index.htm') {
+    return true;
+  }
   return matchTabSegment(segment) !== null;
 }

@@ -12,7 +12,18 @@ export interface CapacitorConfig {
     captureInput?: boolean;
     webContentsDebuggingEnabled?: boolean;
   };
+  plugins?: {
+    StatusBar?: {
+      overlaysWebView?: boolean;
+      backgroundColor?: string;
+      style?: 'DARK' | 'LIGHT' | 'DEFAULT';
+    };
+  };
 }
+
+const configuredServerUrl = (
+  globalThis as { process?: { env?: Record<string, string | undefined> } }
+).process?.env?.CAPACITOR_SERVER_URL?.trim();
 
 const config: CapacitorConfig = {
   appId: 'com.electromen.app',
@@ -20,12 +31,20 @@ const config: CapacitorConfig = {
   webDir: 'dist',
   server: {
     androidScheme: 'https',
-    cleartext: true
+    cleartext: true,
+    ...(configuredServerUrl ? { url: configuredServerUrl } : {})
   },
   android: {
     allowMixedContent: true,
     captureInput: true,
     webContentsDebuggingEnabled: false
+  },
+  plugins: {
+    StatusBar: {
+      overlaysWebView: false,
+      backgroundColor: '#FFFFFF',
+      style: 'LIGHT'
+    }
   }
 };
 

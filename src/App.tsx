@@ -1657,6 +1657,19 @@ export default function App() {
         return;
       }
 
+      const isNativeCapacitor =
+        window.location.protocol === 'capacitor:' ||
+        window.location.protocol === 'file:' ||
+        Boolean(
+          (window as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()
+        );
+      if (isNativeCapacitor || candidatePath === '/index.html' || candidatePath === '/index.htm') {
+        if (!cancelled) {
+          setRetiredRouteBlocked(false);
+        }
+        return;
+      }
+
       try {
         const response = await fetch(
           `/api/admin/route-status?path=${encodeURIComponent(candidatePath)}`,
@@ -5844,7 +5857,7 @@ export default function App() {
             : 'bg-white'
       } text-slate-900 min-h-screen font-jakarta ${
         isAdminView
-          ? 'selection:bg-[#D4AF37] selection:text-[#111317] pb-8'
+          ? 'selection:bg-[#D4AF37] selection:text-[#111317] pt-safe-top pb-8'
           : 'selection:bg-[#d4af37] selection:text-slate-950 pb-24'
       } relative`}
     >
@@ -5890,7 +5903,7 @@ export default function App() {
 
       {/* Main Content Viewport */}
       {retiredRouteBlocked ? (
-        <main className="max-w-lg mx-auto px-4 py-20 text-center space-y-5 animate-fadeIn">
+        <main className="max-w-lg mx-auto px-4 pt-safe-top py-20 text-center space-y-5 animate-fadeIn">
           <div className="bg-white border border-slate-200 rounded-3xl p-8 shadow-sm space-y-4">
             <p className="text-xs font-bold uppercase tracking-widest text-red-600">
               Erreur 404
@@ -5915,7 +5928,7 @@ export default function App() {
           </div>
         </main>
       ) : isMaintenanceMode && !isAdminView ? (
-        <main className="max-w-xl mx-auto px-4 py-20 text-center space-y-6 animate-fadeIn">
+        <main className="max-w-xl mx-auto px-4 pt-safe-top py-20 text-center space-y-6 animate-fadeIn">
           <div className="w-20 h-20 mx-auto rounded-3xl bg-slate-900 border-2 border-amber-400 p-2 flex items-center justify-center shadow-2xl">
             <img
               src="/assets/aistudio/Image_1_397aca35.jpeg"

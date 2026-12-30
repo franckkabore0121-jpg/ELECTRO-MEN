@@ -62,7 +62,7 @@ export const Navigation: React.FC<NavigationProps> = ({
   ];
 
   return (
-    <nav className="lg:hidden fixed bottom-0 left-0 w-full z-40 flex justify-around items-center px-4 py-2 border-t border-[#E6DEC8] bg-white/95 backdrop-blur-xl shadow-lg">
+    <nav className="lg:hidden fixed bottom-0 left-0 w-full z-40 flex justify-around items-center px-4 pt-2 pb-safe-nav border-t border-[#E6DEC8] bg-white/95 backdrop-blur-xl shadow-lg">
       {tabs.map((tab) => {
         const isActive =
           currentTab === tab.id ||
