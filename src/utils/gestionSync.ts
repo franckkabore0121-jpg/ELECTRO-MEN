@@ -4,9 +4,10 @@ import type { CourseEnrollment, FundOperationRequest, ShareSubscription } from '
 export const GESTION_ROLE = 'gestion' as const;
 export const GESTION_WEB_SOURCE = 'gestion_web' as const;
 
-export type GestionPermissionCategory = 'investissements' | 'commandes' | 'paiements';
+export type GestionPermissionCategory = 'acces' | 'investissements' | 'commandes' | 'paiements';
 
 export const GESTION_PERMISSION_CATEGORY_LABELS: Record<GestionPermissionCategory, string> = {
+  acces: 'Accès & Audit (gestion & financement)',
   investissements: 'Investissements & Comptes investisseurs',
   commandes: 'Commandes',
   paiements: 'Paiements & Dividendes'
@@ -16,6 +17,8 @@ export const RESTRICTED_GESTION_CATALOG_NOTICE =
   'Restriction métier : un gestionnaire (/gestion) ne peut pas ajouter, publier ou modifier les produits du catalogue.';
 
 export type GestionPermission =
+  | 'access_gestion'
+  | 'view_gestion_audit'
   | 'view_investments'
   | 'confirm_investments'
   | 'view_investor_accounts'
@@ -36,6 +39,18 @@ export interface GestionPermissionDefinition {
 }
 
 export const GESTION_PERMISSION_DEFINITIONS: GestionPermissionDefinition[] = [
+  {
+    id: 'access_gestion',
+    category: 'acces',
+    label: 'Accès espace gestion',
+    description: 'Autoriser la connexion et l’utilisation de l’espace /gestion.'
+  },
+  {
+    id: 'view_gestion_audit',
+    category: 'acces',
+    label: 'Accès audit (gestion & financement)',
+    description: 'Consulter uniquement le journal d’audit gestion et financement.'
+  },
   {
     id: 'view_investments',
     category: 'investissements',
@@ -404,3 +419,68 @@ export function getGestionDecisionEntityLabel(entityType: SiteGestionDecision['e
   }
 }
 
+export type AuditDomainCategory =
+  | 'all'
+  | 'orders'
+  | 'payments'
+  | 'investments'
+  | 'connections'
+  | 'finance'
+  | 'gestion'
+  | 'roles';
+
+export const AUDIT_DOMAIN_LABELS: Record<AuditDomainCategory, string> = {
+  all: 'Tout',
+  orders: 'Commandes',
+  payments: 'Paiements',
+  investments: 'Investissements',
+  connections: 'Connexions',
+  finance: 'Finance',
+  gestion: 'Gestion',
+  roles: 'Rôles'
+};
+
+export function isGestionFinanceAuditDecision(decision: SiteGestionDecision): boolean {
+  return (
+    decision.entityType === 'fund_request' ||
+    decision.entityType === 'subscription' ||
+    decision.entityType === 'investment' ||
+    decision.entityType === 'dividend' ||
+    decision.entityType === 'course_enrollment' ||
+    decision.entityType === 'order'
+  );
+}
+
+export function classifyAuditDomain(entry: {
+  actionType?: string;
+  entityType?: string;
+  description?: string;
+  source?: string;
+}): Exclude<AuditDomainCategory, 'all'> {
+  const hay = `${entry.actionType || ''} ${entry.entityType || ''} ${entry.description || ''} ${entry.source || ''}`.toLowerCase();
+
+  if (/(role|rôle|permission|admin_secondaire|admin_principal|master_password|code maître|security|url|accès|acces)/.test(hay)) {
+    return 'roles';
+  }
+  if (/(login|logout|connexion|déconnexion|deconnexion|session|auth|otp|presence|connecté|connecte|password_reset)/.test(hay)) {
+    return 'connections';
+  }
+  if (entry.source === GESTION_WEB_SOURCE || /(gestion_web|\/gestion|gestionnaire)/.test(hay)) {
+    if (/(order|commande|devis)/.test(hay)) return 'orders';
+    if (/(dividend|dividende|profit|finance|résultat|bénéfice|retrait|trésorerie|tresorerie|solde|wallet|portefeuille)/.test(hay)) return 'finance';
+    if (/(payment|paiement|fund_request|course_enrollment|dépôt|depot)/.test(hay)) return 'payments';
+    if (/(investment|investissement|subscription|souscription|part)/.test(hay)) return 'investments';
+    return 'gestion';
+  }
+  if (/(order|commande|devis)/.test(hay)) return 'orders';
+  if (/(dividend|dividende|profit|bénéfice|benefice|wallet|portefeuille|solde|trésorerie|tresorerie|finance|purge_funds)/.test(hay)) {
+    return 'finance';
+  }
+  if (/(payment|paiement|fund_request|dépôt|depot|retrait|enrollment|inscription|formation_paiement)/.test(hay)) {
+    return 'payments';
+  }
+  if (/(investment|investissement|subscription|souscription|project|projet|operation|opération|investor|investisseur|share|part)/.test(hay)) {
+    return 'investments';
+  }
+  return 'gestion';
+}

@@ -483,11 +483,11 @@
   }
 }
 
-/* Scoped ELECTRO-MEN Light Gold Command Center shell refinements (/adp012 only) */
+/* Scoped ELECTRO-MEN Clean SaaS Command Center shell (/adp012 only) */
 .admin-command-root {
   color-scheme: light;
   accent-color: #9e7308;
-  background-color: #fffdf7;
+  background-color: #f8fafc;
 }
 
 .admin-command-root button:focus-visible,
@@ -501,7 +501,7 @@
 .admin-command-root textarea:focus-visible {
   outline: none;
   border-color: #c59b27;
-  box-shadow: 0 0 0 3px rgba(212, 175, 55, 0.22);
+  box-shadow: 0 0 0 3px rgba(212, 175, 55, 0.2);
 }
 
 .admin-gold-cta {
@@ -509,9 +509,8 @@
   color: #3b2600;
   border: 1px solid #c99714;
   box-shadow:
-    0 3px 10px rgba(201, 151, 20, 0.22),
-    inset 0 1px 0 rgba(255, 252, 235, 0.92),
-    0 0 0 1px rgba(212, 175, 55, 0.2);
+    0 2px 8px rgba(201, 151, 20, 0.2),
+    inset 0 1px 0 rgba(255, 252, 235, 0.9);
 }
 
 .admin-gold-cta:hover:not(:disabled) {
@@ -519,27 +518,16 @@
   color: #2c1c00;
   border-color: #b8860b;
   box-shadow:
-    0 5px 16px rgba(212, 175, 55, 0.34),
-    inset 0 1px 0 rgba(255, 253, 242, 0.96),
-    0 0 0 1px rgba(226, 180, 50, 0.32);
+    0 4px 14px rgba(212, 175, 55, 0.3),
+    inset 0 1px 0 rgba(255, 253, 242, 0.95);
 }
 
-.admin-command-root button[class*="border-slate-"][class*="rounded-"]:not(:disabled),
-.admin-command-root button[class*="border-[#E"][class*="rounded-"]:not(:disabled) {
-  border-color: #e6dec8;
-  box-shadow:
-    0 1px 3px rgba(108, 82, 15, 0.05),
-    inset 0 1px 0 rgba(255, 255, 255, 0.92),
-    0 0 0 1px rgba(212, 175, 55, 0.14);
+.admin-command-root button[class*="border-slate-"][class*="rounded-"]:not(:disabled) {
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
-.admin-command-root button[class*="border-slate-"][class*="rounded-"]:hover:not(:disabled),
-.admin-command-root button[class*="border-[#E"][class*="rounded-"]:hover:not(:disabled) {
-  border-color: #d4af37;
-  box-shadow:
-    0 3px 10px rgba(212, 175, 55, 0.2),
-    inset 0 1px 0 rgba(255, 250, 224, 0.9),
-    0 0 0 1px rgba(229, 193, 88, 0.28);
+.admin-command-root button[class*="border-slate-"][class*="rounded-"]:hover:not(:disabled) {
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
 }
 
 .admin-command-root button[class*="bg-emerald-600"]:not(:disabled) {

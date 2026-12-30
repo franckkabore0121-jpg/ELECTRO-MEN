@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { adminApiDelete, adminApiFetch } from '../utils/adminApi.ts';
+import { AccountRoleCard } from './shared/AccountRoleCard.tsx';
 import {
   ALL_GESTION_PERMISSIONS,
   GESTION_PERMISSION_CATEGORY_LABELS,
@@ -7,6 +8,7 @@ import {
   GESTION_ROLE,
   buildGestionUrl,
   getGestionDecisionEntityLabel,
+  isGestionFinanceAuditDecision,
   type GestionPermission,
   type GestionPermissionCategory,
   type SiteGestionDecision,
@@ -15,6 +17,7 @@ import {
 } from '../utils/gestionSync.ts';
 
 const PERMISSION_CATEGORIES: GestionPermissionCategory[] = [
+  'acces',
   'investissements',
   'commandes',
   'paiements'
@@ -61,6 +64,7 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [name, setName] = useState('');
   const [initialPermissions, setInitialPermissions] = useState<GestionPermission[]>([
+    'access_gestion',
     'view_investments',
     'view_investor_accounts',
     'view_orders',
@@ -132,12 +136,27 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
   }, [onStatusLoaded]);
 
   useEffect(() => {
-    if (isPrincipal) {
-      void loadManagers();
-    } else {
+    if (!isPrincipal) {
       setLoading(false);
+      return;
     }
-  }, [isPrincipal, loadManagers]);
+    void loadManagers();
+
+    const handleResume = () => {
+      if (document.visibilityState === 'visible') {
+        void loadManagers();
+        void onSyncDecisions();
+      }
+    };
+    window.addEventListener('focus', handleResume);
+    window.addEventListener('online', handleResume);
+    document.addEventListener('visibilitychange', handleResume);
+    return () => {
+      window.removeEventListener('focus', handleResume);
+      window.removeEventListener('online', handleResume);
+      document.removeEventListener('visibilitychange', handleResume);
+    };
+  }, [isPrincipal, loadManagers, onSyncDecisions]);
 
   const toggleInitialPermission = (perm: GestionPermission) => {
     setInitialPermissions((prev) =>
@@ -287,13 +306,13 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
   return (
     <div className="space-y-4 animate-fadeIn">
       {/* Header & Counters */}
-      <section className="bg-white rounded-2xl border border-[#E6DEC8] overflow-hidden">
-        <div className="px-5 py-4 bg-gradient-to-r from-[#FFFDF7] via-white to-[#FBF7EC] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <section className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+        <div className="px-5 py-4 bg-white flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div className="flex items-center gap-3.5 min-w-0">
             {logoFailed ? (
               <div
                 aria-hidden="true"
-                className="w-12 h-12 rounded-xl border border-[#D4AF37] bg-[#FBF7EC] text-[#7A5403] flex items-center justify-center font-syne font-bold text-sm shrink-0"
+                className="w-11 h-11 rounded-xl border border-slate-200 bg-slate-900 text-[#F2CE5E] flex items-center justify-center font-syne font-bold text-sm shrink-0"
               >
                 EM
               </div>
@@ -303,7 +322,7 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
                 alt="ELECTRO-MEN"
                 referrerPolicy="no-referrer"
                 onError={() => setLogoFailed(true)}
-                className="w-12 h-12 rounded-xl border border-[#D4AF37] bg-white object-cover shrink-0"
+                className="w-11 h-11 rounded-xl border border-slate-200 bg-white object-cover shrink-0"
               />
             )}
 
@@ -356,7 +375,7 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 border-t border-[#EFE8D5] divide-y lg:divide-y-0 lg:divide-x divide-[#EFE8D5]">
+        <div className="grid grid-cols-2 lg:grid-cols-4 border-t border-slate-200 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
           <div className="px-5 py-3">
             <p className="text-[11px] text-slate-500">Gestionnaires</p>
             <p className="font-syne text-lg font-bold text-slate-900 tabular-nums">
@@ -512,12 +531,12 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
               {PERMISSION_CATEGORIES.map((category) => {
                 const items = GESTION_PERMISSION_DEFINITIONS.filter((p) => p.category === category);
                 return (
                   <div key={category} className="space-y-1">
-                    <p className="text-[11px] font-semibold text-[#7A5403] pb-1 border-b border-[#EFE8D5]">
+                    <p className="text-[11px] font-semibold text-slate-700 pb-1 border-b border-slate-200">
                       {GESTION_PERMISSION_CATEGORY_LABELS[category]}
                     </p>
                     <div className="divide-y divide-slate-100">
@@ -603,27 +622,29 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
             {managers.length === 0 ? 'Aucun gestionnaire.' : 'Aucun résultat.'}
           </p>
         ) : (
-          <div className="divide-y divide-[#EFE8D5]">
+          <div className="divide-y divide-slate-200">
             {filteredManagers.map((manager) => {
               const isAllBusy = togglingKey === `${manager.id}:__all__`;
               const isDeleting = deletingId === manager.id;
               return (
-                <article key={manager.id} className="p-5 space-y-3">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                    <div className="min-w-0">
-                      <h4 className="font-syne text-sm font-bold text-slate-900 truncate">
-                        {manager.name || manager.email}
-                      </h4>
-                      <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-600 tabular-nums">
-                        <span className="truncate">{manager.email}</span>
-                        <span aria-hidden="true" className="text-slate-300">·</span>
-                        <span className="text-[#7A5403] font-medium">{manager.role || GESTION_ROLE}</span>
-                        <span aria-hidden="true" className="text-slate-300">·</span>
-                        <span>{manager.permissions.length}/{ALL_GESTION_PERMISSIONS.length}</span>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <AccountRoleCard
+                  key={manager.id}
+                  name={manager.name || manager.email}
+                  email={manager.email}
+                  roleLabel={manager.role || GESTION_ROLE}
+                  roleVariant="gestion"
+                  permissionsCount={manager.permissions.length}
+                  permissionsTotal={ALL_GESTION_PERMISSIONS.length}
+                  metadata={[
+                    manager.permissions.includes('view_gestion_audit')
+                      ? 'Audit gestion & financement'
+                      : null,
+                    manager.permissions.includes('view_investor_accounts')
+                      ? 'Comptes investisseurs'
+                      : null
+                  ]}
+                  actions={
+                    <>
                       <button
                         type="button"
                         disabled={Boolean(togglingKey)}
@@ -634,7 +655,7 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
                             `${manager.id}:__all__`
                           )
                         }
-                        className="px-3 py-1.5 min-h-[34px] rounded-lg bg-[#FBF7EC] hover:bg-[#F5E8C3] border border-[#E5D29A] text-[#7A5403] text-xs font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50"
+                        className="px-3 py-1.5 min-h-[34px] rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-800 text-xs font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50"
                       >
                         Tout
                       </button>
@@ -677,15 +698,15 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
                           Révoquer
                         </button>
                       )}
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 pt-2 border-t border-slate-100">
+                    </>
+                  }
+                >
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 pt-3 border-t border-slate-100">
                     {PERMISSION_CATEGORIES.map((category) => {
                       const items = GESTION_PERMISSION_DEFINITIONS.filter((p) => p.category === category);
                       return (
                         <div key={category} className="space-y-0.5">
-                          <p className="text-[11px] font-semibold text-[#7A5403] pb-1 border-b border-[#EFE8D5]">
+                          <p className="text-[11px] font-semibold text-slate-700 pb-1 border-b border-slate-200">
                             {GESTION_PERMISSION_CATEGORY_LABELS[category]}
                           </p>
                           <div className="divide-y divide-slate-100">
@@ -735,75 +756,85 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
                       );
                     })}
                   </div>
-                </article>
+                </AccountRoleCard>
               );
             })}
           </div>
         )}
       </section>
 
-      {/* Decisions List */}
-      <section className="bg-white rounded-2xl border border-[#E6DEC8] overflow-hidden">
-        <div className="px-5 py-3.5 bg-[#FFFDF8] border-b border-[#EFE8D5] flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-x-2">
-            <h3 className="font-syne text-sm font-bold text-slate-900 tabular-nums">
-              Décisions /gestion ({siteDecisions.length})
-            </h3>
-            {lastSyncedAt && (
-              <span className="text-[11px] text-slate-500 tabular-nums">
-                · {new Date(lastSyncedAt).toLocaleString('fr-FR')}
-              </span>
-            )}
-          </div>
-          <button
-            type="button"
-            disabled={isSyncing}
-            onClick={() => void onSyncDecisions()}
-            className="px-3.5 py-1.5 min-h-[36px] rounded-xl bg-white hover:bg-[#FBF7EC] border border-[#D9C796] text-[#5B3E02] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-50"
-          >
-            <span className={`material-symbols-outlined text-base ${isSyncing ? 'animate-spin' : ''}`}>
-              sync
-            </span>
-            <span>Actualiser</span>
-          </button>
-        </div>
-
-        {siteDecisions.length === 0 ? (
-          <p className="text-xs text-slate-500 text-center px-5 py-6">
-            Aucune décision.
-          </p>
-        ) : (
-          <div className="divide-y divide-[#EFE8D5] max-h-72 overflow-y-auto">
-            {siteDecisions.slice(0, 25).map((dec) => (
-              <div
-                key={`${dec.entityType}-${dec.id}-${dec.decidedAt}`}
-                className="px-5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs hover:bg-[#FFFDF8]"
-              >
-                <div className="flex flex-wrap items-center gap-x-2 min-w-0">
-                  <span className="font-mono font-bold text-slate-900">
-                    {dec.reference || dec.id}
+      {/* Scoped Audit: Gestion & Financement uniquement */}
+      {(() => {
+        const scopedDecisions = siteDecisions.filter(isGestionFinanceAuditDecision);
+        return (
+          <section className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+            <div className="px-5 py-3.5 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-x-2">
+                <h3 className="font-syne text-sm font-bold text-slate-900 tabular-nums">
+                  Audit gestion &amp; financement ({scopedDecisions.length})
+                </h3>
+                {lastSyncedAt && (
+                  <span className="text-[11px] text-slate-500 tabular-nums">
+                    · {new Date(lastSyncedAt).toLocaleString('fr-FR')}
                   </span>
-                  <span aria-hidden="true" className="text-slate-300">·</span>
-                  <span className="text-slate-700">{getGestionDecisionEntityLabel(dec.entityType)}</span>
-                  <span aria-hidden="true" className="text-slate-300">·</span>
-                  <span className="text-slate-500">{dec.decidedBy}</span>
-                </div>
-                <span
-                  className={`font-semibold whitespace-nowrap shrink-0 ${
-                    /refus|reject|annul|cancel|denied/i.test(dec.status)
-                      ? 'text-rose-700'
-                      : /attente|pending|cours|processing/i.test(dec.status)
-                        ? 'text-amber-800'
-                        : 'text-emerald-800'
-                  }`}
-                >
-                  {dec.status}
-                </span>
+                )}
               </div>
-            ))}
-          </div>
-        )}
-      </section>
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 border border-slate-200">
+                  Périmètre /gestion
+                </span>
+                <button
+                  type="button"
+                  disabled={isSyncing}
+                  onClick={() => void onSyncDecisions()}
+                  className="px-3 py-1.5 min-h-[34px] rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-50"
+                >
+                  <span className={`material-symbols-outlined text-base ${isSyncing ? 'animate-spin' : ''}`}>
+                    sync
+                  </span>
+                  <span>Actualiser</span>
+                </button>
+              </div>
+            </div>
+
+            {scopedDecisions.length === 0 ? (
+              <p className="text-xs text-slate-500 text-center px-5 py-6">
+                Aucune opération gestion &amp; financement enregistrée.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
+                {scopedDecisions.slice(0, 30).map((dec) => (
+                  <div
+                    key={`${dec.entityType}-${dec.id}-${dec.decidedAt}`}
+                    className="px-5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs hover:bg-slate-50/70"
+                  >
+                    <div className="flex flex-wrap items-center gap-x-2 min-w-0">
+                      <span className="font-mono font-bold text-slate-900">
+                        {dec.reference || dec.id}
+                      </span>
+                      <span aria-hidden="true" className="text-slate-300">·</span>
+                      <span className="text-slate-700 font-medium">{getGestionDecisionEntityLabel(dec.entityType)}</span>
+                      <span aria-hidden="true" className="text-slate-300">·</span>
+                      <span className="text-slate-500">{dec.decidedBy}</span>
+                    </div>
+                    <span
+                      className={`font-semibold whitespace-nowrap shrink-0 ${
+                        /refus|reject|annul|cancel|denied/i.test(dec.status)
+                          ? 'text-rose-700'
+                          : /attente|pending|cours|processing/i.test(dec.status)
+                            ? 'text-amber-800'
+                            : 'text-emerald-800'
+                      }`}
+                    >
+                      {dec.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        );
+      })()}
     </div>
   );
 };

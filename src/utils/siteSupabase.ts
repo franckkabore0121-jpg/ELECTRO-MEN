@@ -350,6 +350,8 @@ function formatSiteSupabaseError(
       } else {
         formatted = `${context} : ${message} (code: 42501)\nVérifiez GRANT INSERT, UPDATE et les politiques RLS sur siteSupabase, ainsi que VITE_SITE_SUPABASE_URL / VITE_SITE_SUPABASE_ANON_KEY.`;
       }
+    } else if (code === 'PGRST205') {
+      formatted += " — Table absente du cache schéma PostgREST sur siteSupabase.";
     } else if (code === 'PGRST204' || /schema cache/i.test(message)) {
       formatted += " — Rechargez le cache schéma PostgREST sur siteSupabase (NOTIFY pgrst, 'reload schema';).";
     } else if (code === '23505') {
@@ -3982,6 +3984,7 @@ export interface SiteRealtimeHandlers {
   onCoursesChange?: (event: SiteRealtimeChangeEvent) => void;
   onAcademySettingsChange?: (event: SiteRealtimeChangeEvent) => void;
   onAppContentsChange?: (event: SiteRealtimeChangeEvent) => void;
+  onStatusChange?: (status: string, err?: Error) => void;
 }
 
 function extractRealtimeEvent(payload: {
@@ -4051,7 +4054,9 @@ export function subscribeToSiteSupabaseRealtime(
     );
   }
 
-  channel.subscribe();
+  channel.subscribe((status, err) => {
+    handlers.onStatusChange?.(status, err);
+  });
 
   return () => {
     try {
@@ -4060,5 +4065,76 @@ export function subscribeToSiteSupabaseRealtime(
       // Ignore teardown errors
     }
   };
+}
+
+export interface SiteSupabaseTableDiagnostic {
+  table: string;
+  status: 'ok' | 'missing' | 'rls' | 'error';
+  code?: string;
+  count?: number | null;
+  message?: string;
+}
+
+const CORE_SITE_TABLES = [
+  'boutiques',
+  'products',
+  'courses',
+  'investment_operations',
+  'investor_activities',
+  'investor_documents',
+  'app_contents',
+  'academy_settings'
+] as const;
+
+export async function diagnoseSiteSupabaseTables(
+  client: SupabaseClient | null = siteSupabase
+): Promise<SiteSupabaseTableDiagnostic[]> {
+  if (!client) {
+    return CORE_SITE_TABLES.map((table) => ({
+      table,
+      status: 'error',
+      code: 'UNCONFIGURED',
+      message: 'VITE_SITE_SUPABASE_URL / VITE_SITE_SUPABASE_ANON_KEY non configurés.'
+    }));
+  }
+
+  return Promise.all(
+    CORE_SITE_TABLES.map(async (table): Promise<SiteSupabaseTableDiagnostic> => {
+      try {
+        const { count, error } = await client
+          .from(table)
+          .select('*', { count: 'exact', head: true });
+        if (error) {
+          const code = typeof error.code === 'string' ? error.code : undefined;
+          const message = typeof error.message === 'string' ? error.message : 'Erreur Supabase';
+          if (code === 'PGRST205' || code === '42P01') {
+            return {
+              table,
+              status: 'missing',
+              code: code || 'PGRST205',
+              message: `${message} — Exécutez la migration SQL puis NOTIFY pgrst, 'reload schema';`
+            };
+          }
+          if (code === '42501' || /permission denied|row-level security/i.test(message)) {
+            return {
+              table,
+              status: 'rls',
+              code: code || '42501',
+              message: `${message} — Vérifiez les GRANT et politiques RLS sur public.${table}.`
+            };
+          }
+          return { table, status: 'error', code, message };
+        }
+        return { table, status: 'ok', count: typeof count === 'number' ? count : null };
+      } catch (err) {
+        return {
+          table,
+          status: 'error',
+          code: 'NETWORK',
+          message: err instanceof Error ? err.message : 'Erreur réseau'
+        };
+      }
+    })
+  );
 }
 

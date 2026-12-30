@@ -26,8 +26,10 @@ describe('gestionSync helpers', () => {
     expect(buildGestionUrl('')).toBe('https://electromen-site-officiel.vercel.app/gestion');
   });
 
-  it('exposes the 11 allowed gestion permissions and strips catalog product permissions', () => {
+  it('exposes the 13 allowed gestion permissions and strips catalog product permissions', () => {
     expect(ALL_GESTION_PERMISSIONS).toEqual([
+      'access_gestion',
+      'view_gestion_audit',
       'view_investments',
       'confirm_investments',
       'view_investor_accounts',

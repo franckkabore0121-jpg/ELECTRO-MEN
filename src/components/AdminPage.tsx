@@ -1,12 +1,17 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { GestionManagersSection } from './GestionManagersSection.tsx';
+import { AccountRoleCard } from './shared/AccountRoleCard.tsx';
 import {
+  AUDIT_DOMAIN_LABELS,
   applyGestionDecisionsToCourseEnrollments,
   applyGestionDecisionsToCustomOrders,
   applyGestionDecisionsToFundRequests,
   applyGestionDecisionsToSubscriptions,
   buildGestionUrl,
+  classifyAuditDomain,
+  getGestionDecisionEntityLabel,
   isProcessedViaGestionWeb,
+  type AuditDomainCategory,
   type SiteGestionDecision,
   type SiteGestionStatus,
   type SiteGestionSyncPayload
@@ -106,6 +111,7 @@ import { extractYouTubeVideoId, isYouTubeShortsUrl, normalizeYouTubeUrlIfNeeded 
 import { YouTubeCleanPlayer } from './YouTubeCleanPlayer.tsx';
 import {
   checkProductExistsOnSiteSupabaseBySku,
+  diagnoseSiteSupabaseTables,
   getProductPublicationBadge,
   getProductPublicationDestinations,
   getPublicationBadge,
@@ -113,8 +119,11 @@ import {
   isSiteProductSyncedLocally,
   isSiteSupabaseConfigured,
   normalizeSiteProductCategory,
+  siteSupabase,
+  subscribeToSiteSupabaseRealtime,
   type PublicationDestinationFlags,
-  type PublishDestinationSelection
+  type PublishDestinationSelection,
+  type SiteSupabaseTableDiagnostic
 } from '../utils/siteSupabase.ts';
 import {
   adminApiDelete,
@@ -522,6 +531,22 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [auditExportError, setAuditExportError] = useState<string | null>(null);
   const [auditStatusFilter, setAuditStatusFilter] = useState<'all' | 'active' | 'reverted'>('all');
   const [auditSearchQuery, setAuditSearchQuery] = useState('');
+  const [auditDomainFilter, setAuditDomainFilter] = useState<AuditDomainCategory>('all');
+  const [siteRealtimeStatus, setSiteRealtimeStatus] = useState<'idle' | 'subscribed' | 'error'>('idle');
+  const [siteTableDiagnostics, setSiteTableDiagnostics] = useState<SiteSupabaseTableDiagnostic[]>([]);
+  const [isCheckingSiteDiagnostics, setIsCheckingSiteDiagnostics] = useState(false);
+
+  const runSiteDiagnostics = useCallback(async () => {
+    setIsCheckingSiteDiagnostics(true);
+    try {
+      const results = await diagnoseSiteSupabaseTables(siteSupabase);
+      setSiteTableDiagnostics(results);
+    } catch {
+      // Errors are surfaced individually per table inside diagnoseSiteSupabaseTables
+    } finally {
+      setIsCheckingSiteDiagnostics(false);
+    }
+  }, []);
 
   const refreshArchives = async () => {
     setArchivesLoading(true);
@@ -600,6 +625,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   useEffect(() => {
     if (
       activeTab === 'gestion' ||
+      activeTab === 'audit' ||
       activeTab === 'funds' ||
       activeTab === 'subscriptions' ||
       activeTab === 'investors' ||
@@ -607,7 +633,60 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     ) {
       void syncSiteGestionDecisions();
     }
-  }, [activeTab, syncSiteGestionDecisions]);
+    if (activeTab === 'audit' || activeTab === 'dashboard') {
+      void runSiteDiagnostics();
+    }
+  }, [activeTab, syncSiteGestionDecisions, runSiteDiagnostics]);
+
+  // Synchronisation automatique Supabase Realtime + retour au premier plan / reconnexion réseau
+  useEffect(() => {
+    void syncSiteGestionDecisions();
+    void runSiteDiagnostics();
+
+    let lastRefreshAt = 0;
+    const triggerAutoRefresh = (includeCatalog = false) => {
+      const now = Date.now();
+      if (now - lastRefreshAt < 2500) return;
+      lastRefreshAt = now;
+      void syncSiteGestionDecisions();
+      void runSiteDiagnostics();
+      if (includeCatalog && onRefreshProducts) {
+        void onRefreshProducts();
+      }
+    };
+
+    const unsubscribeRealtime = subscribeToSiteSupabaseRealtime({
+      onProductsChange: () => triggerAutoRefresh(true),
+      onBoutiquesChange: () => triggerAutoRefresh(true),
+      onCoursesChange: () => triggerAutoRefresh(false),
+      onAcademySettingsChange: () => triggerAutoRefresh(false),
+      onAppContentsChange: () => triggerAutoRefresh(false),
+      onStatusChange: (status) => {
+        if (status === 'SUBSCRIBED') {
+          setSiteRealtimeStatus('subscribed');
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+          setSiteRealtimeStatus('error');
+        }
+      }
+    });
+
+    const handleResume = () => {
+      if (document.visibilityState === 'visible') {
+        triggerAutoRefresh(true);
+      }
+    };
+
+    window.addEventListener('focus', handleResume);
+    window.addEventListener('online', handleResume);
+    document.addEventListener('visibilitychange', handleResume);
+
+    return () => {
+      unsubscribeRealtime();
+      window.removeEventListener('focus', handleResume);
+      window.removeEventListener('online', handleResume);
+      document.removeEventListener('visibilitychange', handleResume);
+    };
+  }, [syncSiteGestionDecisions, runSiteDiagnostics, onRefreshProducts]);
 
   const allAdminTabs: Array<{
     id: 'dashboard' | 'realtime' | 'market' | 'academy' | 'content' | 'investors' | 'subscriptions' | 'funds' | 'roles' | 'gestion' | 'archives' | 'audit';
@@ -646,7 +725,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     { id: 'roles', label: 'Rôles & Sécurité', shortLabel: 'Rôles & Sécurité', group: 'securite', icon: 'key', visible: isPrincipal },
     { id: 'gestion', label: 'Gestionnaires & Rôles', shortLabel: 'Gestion (/gestion)', group: 'securite', icon: 'manage_accounts', visible: isPrincipal },
     { id: 'archives', label: 'Corbeille / Archives', shortLabel: 'Archives', group: 'securite', icon: 'delete', visible: isPrincipal || hasPerm('view_audit') },
-    { id: 'audit', label: 'Journal Audit', shortLabel: 'Journal Audit', group: 'securite', icon: 'history', visible: hasPerm('view_audit') }
+    { id: 'audit', label: 'Audit général', shortLabel: 'Audit général', group: 'securite', icon: 'fact_check', visible: isPrincipal || hasPerm('view_audit') }
   ];
   const allowedAdminTabs = allAdminTabs.filter((tab) => tab.visible);
   const adminNavSections: Array<{ id: 'pilotage' | 'catalogue' | 'finance' | 'securite'; title: string }> = [
@@ -4178,8 +4257,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     if (tabId === 'academy') return pendingEnrollmentsCount;
     if (tabId === 'investors') return pendingCustomOrdersCount;
     if (tabId === 'archives') return archives.length;
+    if (tabId === 'audit') return auditLogs.length + siteGestionDecisions.length;
     return 0;
   };
+
+  const siteDiagnosticIssues = useMemo(
+    () => siteTableDiagnostics.filter((d) => d.status !== 'ok'),
+    [siteTableDiagnostics]
+  );
 
   return (
     <div className="admin-command-root pb-16 animate-fadeIn space-y-4">
@@ -4199,9 +4284,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         {/* =========================================================================
             DESKTOP SIDEBAR NAVIGATION
             ========================================================================= */}
-        <aside className="hidden lg:flex lg:w-64 shrink-0 sticky top-5 flex-col bg-white border border-[#E6DEC8] rounded-2xl shadow-[0_1px_4px_rgba(17,18,21,0.05)] overflow-hidden">
-          <div className="px-4 py-3.5 bg-[#FFFDF7] border-b border-[#E6DEC8] flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl border border-[#D4AF37] bg-white p-0.5 flex items-center justify-center shrink-0 shadow-[0_2px_10px_rgba(212,175,55,0.2)]">
+        <aside className="hidden lg:flex lg:w-64 shrink-0 sticky top-5 flex-col bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
+          <div className="px-4 py-3.5 bg-white border-b border-slate-200 flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl border border-slate-200 bg-white p-0.5 flex items-center justify-center shrink-0">
               <img
                 src="/assets/aistudio/Image_1_397aca35.jpeg"
                 alt="Logo officiel ELECTRO-MEN"
@@ -4212,7 +4297,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               <p className="font-syne text-xs font-extrabold tracking-tight text-slate-900 uppercase truncate">
                 ELECTRO<span className="text-[#9A6F07]">-MEN</span>
               </p>
-              <p className="text-[11px] text-slate-600 truncate">{currentAdminName} · /adp012</p>
+              <p className="text-[11px] text-slate-500 truncate">{currentAdminName} · /adp012</p>
             </div>
           </div>
 
@@ -4274,20 +4359,36 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             })}
           </nav>
 
-          <div className="p-3 border-t border-[#ECE6D6] bg-[#FAF7EF] space-y-2">
+          <div className="p-3 border-t border-slate-200 bg-white space-y-1.5">
             <div className="flex items-center justify-between text-[11px]">
               <span className="text-slate-500 font-medium">Base site web</span>
               <span
                 className={`font-semibold inline-flex items-center gap-1 ${
-                  effectiveSiteSupabaseConfigured ? 'text-emerald-700' : 'text-amber-700'
+                  siteDiagnosticIssues.length > 0
+                    ? 'text-rose-700'
+                    : effectiveSiteSupabaseConfigured
+                      ? 'text-emerald-700'
+                      : 'text-amber-700'
                 }`}
               >
                 <span
                   className={`w-1.5 h-1.5 rounded-full ${
-                    effectiveSiteSupabaseConfigured ? 'bg-emerald-500' : 'bg-amber-500'
+                    siteDiagnosticIssues.length > 0
+                      ? 'bg-rose-500'
+                      : effectiveSiteSupabaseConfigured
+                        ? 'bg-emerald-500'
+                        : 'bg-amber-500'
                   }`}
                 ></span>
-                <span>{effectiveSiteSupabaseConfigured ? 'Connectée' : 'Non config.'}</span>
+                <span>
+                  {siteDiagnosticIssues.length > 0
+                    ? `${siteDiagnosticIssues.length} alerte(s)`
+                    : effectiveSiteSupabaseConfigured
+                      ? siteRealtimeStatus === 'subscribed'
+                        ? 'Temps réel'
+                        : 'Connectée'
+                      : 'Non config.'}
+                </span>
               </span>
             </div>
           </div>
@@ -4297,12 +4398,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             MAIN WORKSPACE COLUMN
             ========================================================================= */}
         <div className="flex-1 min-w-0 w-full space-y-5">
-          {/* Top Command Bar (Strictly Administrative - No Cart or Public Search) */}
-          <header className="p-4 sm:px-5 sm:py-4 rounded-2xl bg-white border border-[#D4AF37]/45 border-t-2 border-t-[#C89B2B] shadow-[0_2px_10px_rgba(17,18,21,0.05)] space-y-3">
+          {/* Top Command Bar (Clean SaaS White Surface - No Gold/Orange Strip) */}
+          <header className="p-4 sm:px-5 sm:py-4 rounded-2xl bg-white border border-slate-200 shadow-xs space-y-3">
             {/* Compact Mobile Admin Identity Strip */}
-            <div className="lg:hidden flex items-center justify-between gap-3 pb-3 border-b border-[#ECE6D6]">
+            <div className="lg:hidden flex items-center justify-between gap-3 pb-3 border-b border-slate-200">
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-9 h-9 rounded-xl border border-[#D4AF37] bg-white p-0.5 shrink-0 shadow-[0_2px_8px_rgba(212,175,55,0.2)]">
+                <div className="w-9 h-9 rounded-xl border border-slate-200 bg-white p-0.5 shrink-0">
                   <img
                     src="/assets/aistudio/Image_1_397aca35.jpeg"
                     alt="Logo officiel ELECTRO-MEN"
@@ -4311,19 +4412,27 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 </div>
                 <div className="min-w-0">
                   <p className="font-syne text-xs font-extrabold tracking-tight text-slate-900 uppercase truncate">
-                    ELECTRO<span className="text-[#B8860B]">-MEN</span> · Admin
+                    ELECTRO<span className="text-[#9A6F07]">-MEN</span> · Admin
                   </p>
                   <p className="text-[11px] text-slate-500 truncate">{currentAdminName} · /adp012</p>
                 </div>
               </div>
               <span
-                className={`px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${
-                  effectiveSiteSupabaseConfigured
-                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                    : 'bg-[#FBF7EC] text-[#8A6304] border-[#E5D29A]'
+                className={`px-2 py-0.5 rounded-md text-[10px] font-bold border shrink-0 ${
+                  siteDiagnosticIssues.length > 0
+                    ? 'bg-rose-50 text-rose-700 border-rose-200'
+                    : effectiveSiteSupabaseConfigured
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : 'bg-slate-100 text-slate-700 border-slate-200'
                 }`}
               >
-                {effectiveSiteSupabaseConfigured ? 'Site Sync ON' : 'Mobile'}
+                {siteDiagnosticIssues.length > 0
+                  ? `${siteDiagnosticIssues.length} diag.`
+                  : siteRealtimeStatus === 'subscribed'
+                    ? 'Realtime ON'
+                    : effectiveSiteSupabaseConfigured
+                      ? 'Site Sync ON'
+                      : 'Mobile'}
               </span>
             </div>
 
@@ -4331,18 +4440,18 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 font-medium">
                   <span>Console d'Administration</span>
-                  <span className="text-[#C89B2B]">/</span>
-                  <span className="text-[#8A6304] font-semibold">{activeTabMeta?.label || 'Tableau de Bord'}</span>
+                  <span className="text-slate-300">/</span>
+                  <span className="text-slate-800 font-semibold">{activeTabMeta?.label || 'Tableau de Bord'}</span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2.5">
                   <h1 className="font-syne text-lg sm:text-xl font-bold tracking-tight text-slate-900">
                     {activeTabMeta?.label || 'Centre de Commande'}
                   </h1>
                   <span
-                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide border whitespace-nowrap ${
+                    className={`px-2.5 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide border whitespace-nowrap ${
                       isPrincipal
-                        ? 'bg-[#FCEAA7]/75 text-[#4A3100] border-[#D4AF37]'
-                        : 'bg-[#FBF7EC] text-[#7D5903] border-[#D4AF37]/60'
+                        ? 'bg-slate-900 text-[#F2CE5E] border-slate-800'
+                        : 'bg-slate-100 text-slate-700 border-slate-200'
                     }`}
                   >
                     {isPrincipal
@@ -4353,11 +4462,29 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {(isPrincipal || hasPerm('view_audit')) && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('audit')}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 tabular-nums border ${
+                      activeTab === 'audit'
+                        ? 'admin-gold-cta'
+                        : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-800'
+                    }`}
+                    title="Ouvrir l'Audit général (commandes, paiements, investissements, connexions, finance, gestion, rôles)"
+                  >
+                    <span className={`material-symbols-outlined text-sm ${activeTab === 'audit' ? 'text-[#3B2600]' : 'text-[#9A6F07]'}`}>
+                      fact_check
+                    </span>
+                    <span>Audit général</span>
+                  </button>
+                )}
+
                 {canViewRealtime && (
                   <button
                     type="button"
                     onClick={() => setActiveTab('realtime')}
-                    className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-[#D4AF37]/75 text-emerald-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 tabular-nums shadow-[0_1px_4px_rgba(212,175,55,0.14)]"
+                    className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 tabular-nums"
                     title="Ouvrir la console temps réel"
                   >
                     <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
@@ -4406,7 +4533,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             </div>
 
             {/* Mobile Horizontal Navigation Strip */}
-            <div className="lg:hidden pt-3 border-t border-[#ECE6D6] flex items-center gap-1.5 overflow-x-auto no-scrollbar text-xs">
+            <div className="lg:hidden pt-3 border-t border-slate-200 flex items-center gap-1.5 overflow-x-auto no-scrollbar text-xs">
               {allowedAdminTabs.map((tab) => {
                 const isActive = activeTab === tab.id;
                 const badgeCount = getTabPendingCount(tab.id);
@@ -4418,7 +4545,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     className={`px-3 py-1.5 rounded-lg font-semibold flex items-center gap-1.5 shrink-0 whitespace-nowrap transition-colors cursor-pointer border ${
                       isActive
                         ? 'admin-gold-cta'
-                        : 'bg-[#FAF7EF] text-slate-700 border-[#E6DEC8] hover:bg-[#F3ECD6]'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                     }`}
                   >
                     <span className="material-symbols-outlined text-sm">{tab.icon}</span>
@@ -4426,7 +4553,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     {badgeCount > 0 && (
                       <span
                         className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums ${
-                          isActive ? 'bg-white/20 text-white' : 'bg-[#F5E8C3] text-[#7A5403]'
+                          isActive ? 'bg-slate-900/15 text-[#3B2600]' : 'bg-slate-200/80 text-slate-700'
                         }`}
                       >
                         {badgeCount}
@@ -4437,6 +4564,37 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               })}
             </div>
           </header>
+
+          {/* Diagnostic global visible si erreur PGRST205 / RLS / API détectée */}
+          {(siteDiagnosticIssues.length > 0 || siteGestionSyncError) && activeTab !== 'audit' && (
+            <div
+              role="alert"
+              className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            >
+              <div className="flex items-start gap-2.5 min-w-0">
+                <span className="material-symbols-outlined text-lg text-rose-700 shrink-0">warning</span>
+                <div className="space-y-0.5 min-w-0">
+                  <p className="font-bold">
+                    {siteDiagnosticIssues.length > 0
+                      ? `${siteDiagnosticIssues.length} table(s) Supabase en erreur (${siteDiagnosticIssues.map((i) => `${i.table}${i.code ? `:${i.code}` : ''}`).join(', ')})`
+                      : 'Erreur de synchronisation /gestion'}
+                  </p>
+                  {siteGestionSyncError && (
+                    <p className="text-rose-800 truncate">{siteGestionSyncError}</p>
+                  )}
+                </div>
+              </div>
+              {(isPrincipal || hasPerm('view_audit')) && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('audit')}
+                  className="px-3 py-1.5 rounded-lg bg-white hover:bg-rose-100 border border-rose-300 text-rose-800 font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Voir le diagnostic
+                </button>
+              )}
+            </div>
+          )}
 
       {/* =========================================================================
           TAB: DASHBOARD OVERVIEW
@@ -13964,52 +14122,23 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   const isPermPanelOpen = expandedPermAdminId === u.id;
 
                   return (
-                    <div key={u.id} className="px-4 py-3 space-y-2.5">
-                      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
-                        <div className="min-w-0 space-y-0.5">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-bold text-slate-900 text-xs sm:text-sm truncate">
-                              {u.name}
-                            </span>
-                            <span aria-hidden="true" className="text-slate-300">·</span>
-                            <span
-                              className={`text-[11px] font-semibold tabular-nums ${
-                                u.role === 'admin_principal'
-                                  ? 'text-[#7A5403]'
-                                  : savedPerms.length > 0
-                                  ? 'text-slate-700'
-                                  : 'text-slate-500'
-                              }`}
-                            >
-                              {u.role === 'admin_principal'
-                                ? 'Principal (accès complet)'
-                                : `Secondaire · ${savedPerms.length} / ${ALL_ADMIN_PERMISSIONS.length} droit${savedPerms.length > 1 ? 's' : ''}`}
-                            </span>
-                            {isDirty && (
-                              <span className="text-[11px] font-semibold text-amber-700">
-                                · Modifications non enregistrées
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums">
-                            <span className="truncate">{u.email}</span>
-                            {u.phone && (
-                              <>
-                                <span aria-hidden="true">·</span>
-                                <span>{u.phone}</span>
-                              </>
-                            )}
-                            {u.addedDate && (
-                              <>
-                                <span aria-hidden="true">·</span>
-                                <span>Ajouté le {u.addedDate}</span>
-                              </>
-                            )}
-                          </div>
-                        </div>
-
-                        {isPrincipal && !u.isProtected && (
-                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <AccountRoleCard
+                      key={u.id}
+                      name={u.name}
+                      email={u.email}
+                      roleLabel={u.role === 'admin_principal' ? 'Principal' : 'Secondaire'}
+                      roleVariant={u.role === 'admin_principal' ? 'principal' : 'secondaire'}
+                      permissionsCount={savedPerms.length}
+                      permissionsTotal={ALL_ADMIN_PERMISSIONS.length}
+                      metadata={[
+                        u.phone || null,
+                        u.addedDate ? `Ajouté le ${u.addedDate}` : null
+                      ]}
+                      statusNotice={isDirty ? 'Modifications non enregistrées' : null}
+                      statusTone="amber"
+                      actions={
+                        isPrincipal && !u.isProtected ? (
+                          <>
                             {u.role === 'admin_secondaire' && (
                               <button
                                 type="button"
@@ -14060,10 +14189,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                               <span className="material-symbols-outlined text-sm">delete</span>
                               <span>Supprimer</span>
                             </button>
-                          </div>
-                        )}
-                      </div>
-
+                          </>
+                        ) : undefined
+                      }
+                    >
                       {isPrincipal && u.role === 'admin_secondaire' && isPermPanelOpen && (
                         <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-3">
                           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -14153,7 +14282,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                           </div>
                         </div>
                       )}
-                    </div>
+                    </AccountRoleCard>
                   );
                 })}
               </div>
@@ -14663,20 +14792,88 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
 
       {/* =========================================================================
-          TAB: JOURNAL D'AUDIT & RELANCE PUBLIQUE
+          TAB: AUDIT GÉNÉRAL (COMMANDES, PAIEMENTS, INVESTISSEMENTS, CONNEXIONS, FINANCE, GESTION, RÔLES)
           ========================================================================= */}
-      {activeTab === 'audit' && hasPerm('view_audit') && (() => {
+      {activeTab === 'audit' && (isPrincipal || hasPerm('view_audit')) && (() => {
         const cleanSearch = auditSearchQuery.trim().toLowerCase();
-        const filteredAuditLogs = auditLogs
+        type UnifiedAuditItem = {
+          id: string;
+          source: 'admin' | 'gestion';
+          date: string;
+          author: string;
+          actionType: string;
+          entityType: string;
+          targetId?: string;
+          description: string;
+          domain: Exclude<AuditDomainCategory, 'all'>;
+          isReverted: boolean;
+          rawAuditId?: string;
+        };
+
+        const adminEntries: UnifiedAuditItem[] = auditLogs
           .slice()
           .reverse()
-          .filter((log) => {
-            if (auditStatusFilter === 'active' && log.isReverted) return false;
-            if (auditStatusFilter === 'reverted' && !log.isReverted) return false;
-            if (!cleanSearch) return true;
-            const hay = `${log.date} ${log.author} ${log.actionType} ${log.entityType} ${log.targetId || ''} ${log.description}`.toLowerCase();
-            return hay.includes(cleanSearch);
-          });
+          .map((log) => ({
+            id: `admin-${log.id}`,
+            source: 'admin',
+            date: log.date,
+            author: log.author,
+            actionType: log.actionType,
+            entityType: log.entityType,
+            targetId: log.targetId,
+            description: log.description,
+            domain: classifyAuditDomain({
+              actionType: log.actionType,
+              entityType: log.entityType,
+              description: log.description
+            }),
+            isReverted: Boolean(log.isReverted),
+            rawAuditId: log.id
+          }));
+
+        const gestionEntries: UnifiedAuditItem[] = siteGestionDecisions.map((dec) => ({
+          id: `gestion-${dec.entityType}-${dec.id}-${dec.decidedAt}`,
+          source: 'gestion',
+          date: dec.decidedAt
+            ? new Date(dec.decidedAt).toLocaleString('fr-FR')
+            : '',
+          author: dec.decidedBy || 'Gestionnaire /gestion',
+          actionType: dec.status,
+          entityType: getGestionDecisionEntityLabel(dec.entityType),
+          targetId: dec.reference || dec.id,
+          description: `${getGestionDecisionEntityLabel(dec.entityType)} ${dec.reference || dec.id} — ${dec.status}${dec.note ? ` (${dec.note})` : ''}`,
+          domain: classifyAuditDomain({
+            actionType: dec.status,
+            entityType: dec.entityType,
+            description: dec.note || dec.rejectionReason || '',
+            source: dec.source || 'gestion_web'
+          }),
+          isReverted: /refus|reject|annul|cancel|denied/i.test(dec.status)
+        }));
+
+        const unifiedAudit = [...adminEntries, ...gestionEntries];
+        const domainCounts: Record<AuditDomainCategory, number> = {
+          all: unifiedAudit.length,
+          orders: 0,
+          payments: 0,
+          investments: 0,
+          connections: 0,
+          finance: 0,
+          gestion: 0,
+          roles: 0
+        };
+        for (const item of unifiedAudit) {
+          domainCounts[item.domain] += 1;
+        }
+
+        const filteredAuditLogs = unifiedAudit.filter((log) => {
+          if (auditDomainFilter !== 'all' && log.domain !== auditDomainFilter) return false;
+          if (auditStatusFilter === 'active' && log.isReverted) return false;
+          if (auditStatusFilter === 'reverted' && !log.isReverted) return false;
+          if (!cleanSearch) return true;
+          const hay = `${log.date} ${log.author} ${log.actionType} ${log.entityType} ${log.targetId || ''} ${log.description} ${log.source}`.toLowerCase();
+          return hay.includes(cleanSearch);
+        });
 
         const handleExportAuditPdf = async () => {
           if (isExportingAuditPdf) return;
@@ -14698,7 +14895,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             }
             const buf = await response.arrayBuffer();
             const today = new Date().toISOString().slice(0, 10);
-            triggerPdfDownload(new Uint8Array(buf), `journal-audit-electromen-${today}.pdf`);
+            triggerPdfDownload(new Uint8Array(buf), `audit-general-electromen-${today}.pdf`);
           } catch (error) {
             setAuditExportError(
               error instanceof Error ? error.message : 'Erreur réseau lors de l’exportation PDF du journal d’audit.'
@@ -14708,18 +14905,49 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           }
         };
 
+        const domainKeys: AuditDomainCategory[] = [
+          'all',
+          'orders',
+          'payments',
+          'investments',
+          'connections',
+          'finance',
+          'gestion',
+          'roles'
+        ];
+
         return (
         <div className="space-y-4 animate-fadeIn">
-          <div className="bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs p-4 sm:p-5 flex flex-col xl:flex-row items-start xl:items-center justify-between gap-3">
-            <div>
-              <h2 className="font-syne text-base sm:text-lg font-bold text-slate-900 tracking-tight">
-                Journal d&apos;Audit
-              </h2>
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-5 flex flex-col xl:flex-row items-start xl:items-center justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-syne text-base sm:text-lg font-bold text-slate-900 tracking-tight">
+                  Audit général
+                </h2>
+                <span className="px-2 py-0.5 rounded-md bg-slate-900 text-[#F2CE5E] text-[10px] font-bold uppercase tracking-wide">
+                  Accès administrateur complet
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1 text-[11px] font-semibold ${
+                    siteRealtimeStatus === 'subscribed' ? 'text-emerald-700' : 'text-slate-500'
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      siteRealtimeStatus === 'subscribed' ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'
+                    }`}
+                  />
+                  <span>{siteRealtimeStatus === 'subscribed' ? 'Temps réel actif' : 'Sync auto'}</span>
+                </span>
+              </div>
+              <p className="text-xs text-slate-500">
+                Vue consolidée : commandes, paiements, investissements, connexions, finance, gestion et rôles.
+              </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
-                disabled={isExportingAuditPdf || filteredAuditLogs.length === 0}
+                disabled={isExportingAuditPdf || auditLogs.length === 0}
                 onClick={() => void handleExportAuditPdf()}
                 className="py-2 px-3.5 rounded-xl admin-gold-cta disabled:opacity-50 text-[#3B2600] font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors shadow-2xs whitespace-nowrap"
                 title="Générer et télécharger le journal d'audit officiel au format PDF"
@@ -14727,7 +14955,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 <span className={`material-symbols-outlined text-sm ${isExportingAuditPdf ? 'animate-spin' : ''}`}>
                   {isExportingAuditPdf ? 'sync' : 'picture_as_pdf'}
                 </span>
-                <span>{isExportingAuditPdf ? 'Export en cours...' : "Exporter le journal d'audit en PDF"}</span>
+                <span>{isExportingAuditPdf ? 'Export…' : 'Exporter PDF'}</span>
               </button>
 
               {isPrincipal && onClearAuditLogs && auditLogs.length > 0 && (
@@ -14748,7 +14976,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   className="py-2 px-3 rounded-xl bg-red-50 hover:bg-red-100 border border-red-200 text-red-700 font-bold text-xs flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
                 >
                   <span className="material-symbols-outlined text-sm">delete_sweep</span>
-                  <span>Vider le Journal d'Audit</span>
+                  <span>Vider</span>
                 </button>
               )}
               {isPrincipal && (
@@ -14771,14 +14999,92 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       }
                     });
                   }}
-                  className="py-2 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 font-bold text-xs flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  className="py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 font-semibold text-xs flex items-center gap-1 cursor-pointer whitespace-nowrap"
                 >
                   <span className="material-symbols-outlined text-sm">undo</span>
-                  <span>Annuler Dernière Action</span>
+                  <span>Annuler dernière</span>
                 </button>
               )}
             </div>
           </div>
+
+          {/* KPI Summary Strip */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="bg-white rounded-2xl border border-slate-200 px-4 py-3">
+              <p className="text-[11px] font-medium text-slate-500">Total événements</p>
+              <p className="font-syne text-xl font-bold text-slate-900 tabular-nums">{unifiedAudit.length}</p>
+            </div>
+            <div className="bg-white rounded-2xl border border-slate-200 px-4 py-3">
+              <p className="text-[11px] font-medium text-slate-500">Actifs</p>
+              <p className="font-syne text-xl font-bold text-emerald-700 tabular-nums">
+                {unifiedAudit.filter((i) => !i.isReverted).length}
+              </p>
+            </div>
+            <div className="bg-white rounded-2xl border border-slate-200 px-4 py-3">
+              <p className="text-[11px] font-medium text-slate-500">Annulés / Refusés</p>
+              <p className="font-syne text-xl font-bold text-amber-700 tabular-nums">
+                {unifiedAudit.filter((i) => i.isReverted).length}
+              </p>
+            </div>
+            <div className="bg-white rounded-2xl border border-slate-200 px-4 py-3">
+              <p className="text-[11px] font-medium text-slate-500">Décisions /gestion</p>
+              <p className="font-syne text-xl font-bold text-slate-900 tabular-nums">{siteGestionDecisions.length}</p>
+            </div>
+          </div>
+
+          {/* Diagnostic Routes & Tables Supabase (PGRST205 / RLS) */}
+          <section className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+            <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className={`material-symbols-outlined text-base ${siteDiagnosticIssues.length > 0 || siteGestionSyncError ? 'text-rose-600' : 'text-emerald-600'}`}>
+                  {siteDiagnosticIssues.length > 0 || siteGestionSyncError ? 'error' : 'verified'}
+                </span>
+                <h3 className="font-syne text-xs font-bold text-slate-900">
+                  Diagnostic routes &amp; tables Supabase (PGRST205 / RLS)
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={isCheckingSiteDiagnostics || isSyncingSiteGestion}
+                onClick={() => {
+                  void runSiteDiagnostics();
+                  void syncSiteGestionDecisions();
+                }}
+                className="px-3 py-1 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50"
+              >
+                {isCheckingSiteDiagnostics ? 'Vérification…' : 'Revérifier'}
+              </button>
+            </div>
+            <div className="p-4 space-y-2.5">
+              {siteGestionSyncError && (
+                <div role="alert" className="px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs font-semibold">
+                  Route API /gestion : {siteGestionSyncError}
+                </div>
+              )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
+                {siteTableDiagnostics.map((item) => (
+                  <div
+                    key={item.table}
+                    className={`p-2.5 rounded-xl border ${
+                      item.status === 'ok'
+                        ? 'bg-emerald-50/40 border-emerald-200 text-emerald-900'
+                        : 'bg-rose-50 border-rose-200 text-rose-900'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[11px] font-bold truncate">public.{item.table}</span>
+                      <span className="text-[10px] font-bold uppercase shrink-0">
+                        {item.status === 'ok' ? (typeof item.count === 'number' ? `${item.count}` : 'OK') : item.code || item.status}
+                      </span>
+                    </div>
+                    {item.message && (
+                      <p className="text-[10px] mt-1 leading-snug break-words">{item.message}</p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </section>
 
           {auditExportError && (
             <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs font-semibold flex items-center gap-2">
@@ -14787,86 +15093,120 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             </div>
           )}
 
-          {/* Filtres rapides du journal d'audit */}
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 bg-white p-3 rounded-2xl border border-[#E6DEC8] shadow-2xs">
-            <div className="relative flex-1">
-              <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-base pointer-events-none">
-                search
-              </span>
-              <input
-                type="search"
-                value={auditSearchQuery}
-                onChange={(e) => setAuditSearchQuery(e.target.value)}
-                placeholder="Filtrer par auteur, type d'action, élément ou détail..."
-                className="w-full bg-slate-50 border border-slate-200 focus:border-[#B8860B] focus:bg-white rounded-xl py-2 pl-9 pr-3 text-xs text-slate-900 outline-none transition-colors"
-              />
+          {/* Filtres par domaine & recherche */}
+          <div className="bg-white p-3 rounded-2xl border border-slate-200 shadow-xs space-y-2.5">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+              {domainKeys.map((key) => {
+                const isSelected = auditDomainFilter === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setAuditDomainFilter(key)}
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 tabular-nums border ${
+                      isSelected
+                        ? 'admin-gold-cta'
+                        : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    {AUDIT_DOMAIN_LABELS[key]} ({domainCounts[key]})
+                  </button>
+                );
+              })}
             </div>
-            <div className="flex items-center gap-1.5">
-              {(['all', 'active', 'reverted'] as const).map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => setAuditStatusFilter(st)}
-                  className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
-                    auditStatusFilter === st
-                      ? 'admin-gold-cta shadow-2xs'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                  }`}
-                >
-                  {st === 'all' ? 'Toutes' : st === 'active' ? 'Actives' : 'Annulées'}
-                </button>
-              ))}
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
+              <div className="relative flex-1">
+                <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-base pointer-events-none">
+                  search
+                </span>
+                <input
+                  type="search"
+                  value={auditSearchQuery}
+                  onChange={(e) => setAuditSearchQuery(e.target.value)}
+                  placeholder="Filtrer par auteur, type d'action, élément, source ou détail..."
+                  className="w-full bg-slate-50 border border-slate-200 focus:border-[#B8860B] focus:bg-white rounded-xl py-2 pl-9 pr-3 text-xs text-slate-900 outline-none transition-colors"
+                />
+              </div>
+              <div className="flex items-center gap-1.5">
+                {(['all', 'active', 'reverted'] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setAuditStatusFilter(st)}
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                      auditStatusFilter === st
+                        ? 'bg-slate-900 text-[#F2CE5E]'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    {st === 'all' ? 'Toutes' : st === 'active' ? 'Actives' : 'Annulées'}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
-          <div className="bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs overflow-hidden">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
             {filteredAuditLogs.length === 0 ? (
               <div className="p-8 text-center text-slate-400 bg-white space-y-1">
-                <span className="material-symbols-outlined text-3xl text-slate-300">history</span>
+                <span className="material-symbols-outlined text-3xl text-slate-300">fact_check</span>
                 <p className="text-xs font-bold text-slate-600">
-                  {auditLogs.length === 0
-                    ? "Le journal d'audit est actuellement vide."
+                  {unifiedAudit.length === 0
+                    ? "L'audit général est actuellement vide."
                     : 'Aucune entrée ne correspond aux filtres sélectionnés.'}
                 </p>
                 <span className="text-[11px] text-slate-400">
-                  {auditLogs.length === 0 ? "Aucune action n'est enregistrée." : 'Modifiez vos critères de recherche.'}
+                  {unifiedAudit.length === 0 ? "Aucune action n'est enregistrée." : 'Modifiez vos critères de recherche.'}
                 </span>
               </div>
             ) : (
               <div className="divide-y divide-slate-100">
                 {filteredAuditLogs.map((log) => (
-                  <div key={log.id} className="p-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 hover:bg-slate-50 transition-colors">
-                    <div className="flex-1">
+                  <div key={log.id} className="p-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors">
+                    <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-bold text-slate-900 text-xs">{log.description}</span>
+                        <span className="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-700 text-[10px] font-bold">
+                          {AUDIT_DOMAIN_LABELS[log.domain]}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                            log.source === 'gestion'
+                              ? 'bg-[#FBF7EC] border-[#E5D29A] text-[#7A5403]'
+                              : 'bg-slate-900 border-slate-800 text-[#F2CE5E]'
+                          }`}
+                        >
+                          {log.source === 'gestion' ? '/gestion' : 'Admin'}
+                        </span>
                         {log.isReverted ? (
-                          <span className="px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold">
-                            Annulé
+                          <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold">
+                            {log.source === 'gestion' ? 'Refusé / Annulé' : 'Annulé'}
                           </span>
                         ) : (
-                          <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-bold">
+                          <span className="px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-bold">
                             Actif
                           </span>
                         )}
                       </div>
                       <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-                        Auteur : <span className="font-semibold text-slate-700">{log.author}</span> • Type : {log.actionType} • Date : {log.date}
+                        Auteur : <span className="font-semibold text-slate-700">{log.author}</span> · Type : {log.actionType} · Date : {log.date}
                       </div>
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-                      {log.isReverted && onRelaunchAuditAction && isPrincipal && (
+                      {log.source === 'admin' && log.rawAuditId && log.isReverted && onRelaunchAuditAction && isPrincipal && (
                         <button
                           type="button"
-                          onClick={() => onRelaunchAuditAction(log.id)}
+                          onClick={() => onRelaunchAuditAction(log.rawAuditId!)}
                           className="px-2.5 py-1 rounded-lg bg-[#FBF7EC] hover:bg-[#EFE0B4] border border-[#E5D29A] text-[#7A5403] font-bold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap"
                         >
                           <span className="material-symbols-outlined text-xs">publish</span>
-                          <span>Relancer pour le Public</span>
+                          <span>Relancer</span>
                         </button>
                       )}
 
-                      {isPrincipal && onDeleteAuditLog && (
+                      {log.source === 'admin' && log.rawAuditId && isPrincipal && onDeleteAuditLog && (
                         <button
                           type="button"
                           onClick={() => {
@@ -14875,7 +15215,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                               title: 'Supprimer cette entrée d’audit ?',
                               message: `Supprimer définitivement cette entrée du journal d'audit : "${log.description}" ?`,
                               onConfirm: async () => {
-                                await Promise.resolve(onDeleteAuditLog(log.id));
+                                await Promise.resolve(onDeleteAuditLog(log.rawAuditId!));
                                 setConfirmModal((prev) => ({ ...prev, isOpen: false }));
                               }
                             });
@@ -14896,19 +15236,19 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         );
       })()}
 
-          {/* Barre de session strictement administrative */}
-          <footer className="mt-6 pt-4 border-t border-[#E6DEC8] flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px] text-slate-500">
+          {/* Barre de session strictement administrative (SaaS épuré blanc) */}
+          <footer className="mt-6 px-4 py-3 rounded-2xl bg-white border border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px] text-slate-500">
             <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
-              <span className="font-semibold text-slate-700">Console d'Administration ELECTRO-MEN</span>
-              <span className="text-[#C89B2B]">•</span>
+              <span className="font-semibold text-slate-800">Console d'Administration ELECTRO-MEN</span>
+              <span className="text-slate-300">·</span>
               <span>Session : {currentAdminName}</span>
-              <span className="text-[#C89B2B]">•</span>
-              <span className="font-mono text-[#8A6304]">/adp012</span>
+              <span className="text-slate-300">·</span>
+              <span className="font-mono text-slate-600">/adp012</span>
             </div>
             <button
               type="button"
               onClick={onExitAdmin}
-              className="btn-gold-secondary px-3.5 py-1.5 rounded-xl text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer"
+              className="px-3.5 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
             >
               <span className="material-symbols-outlined text-sm text-[#9A6F07]">logout</span>
               <span>Quitter l'administration et revenir à l'accueil</span>
