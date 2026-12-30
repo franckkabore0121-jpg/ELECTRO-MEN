@@ -5861,7 +5861,7 @@ export default function App() {
           : 'selection:bg-[#d4af37] selection:text-slate-950 pb-24'
       } relative`}
     >
-      {/* Top Header & Ticker (strictly excluded from /adp012 admin console) */}
+      {/* Top Header & Ticker (strictly excluded from admin console) */}
       {!isAdminView && (
         <Header
           currentTab={currentTab}

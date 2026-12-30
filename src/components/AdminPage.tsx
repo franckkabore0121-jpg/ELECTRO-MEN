@@ -4297,7 +4297,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               <p className="font-syne text-xs font-extrabold tracking-tight text-slate-900 uppercase truncate">
                 ELECTRO<span className="text-[#9A6F07]">-MEN</span>
               </p>
-              <p className="text-[11px] text-slate-500 truncate">{currentAdminName} · /adp012</p>
+              <p className="text-[11px] text-slate-500 truncate">{currentAdminName} · Espace Administrateur</p>
             </div>
           </div>
 
@@ -4414,7 +4414,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <p className="font-syne text-xs font-extrabold tracking-tight text-slate-900 uppercase truncate">
                     ELECTRO<span className="text-[#9A6F07]">-MEN</span> · Admin
                   </p>
-                  <p className="text-[11px] text-slate-500 truncate">{currentAdminName} · /adp012</p>
+                  <p className="text-[11px] text-slate-500 truncate">{currentAdminName} · Espace Administrateur</p>
                 </div>
               </div>
               <span
@@ -15243,7 +15243,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               <span className="text-slate-300">·</span>
               <span>Session : {currentAdminName}</span>
               <span className="text-slate-300">·</span>
-              <span className="font-mono text-slate-600">/adp012</span>
+              <span className="text-slate-600">Espace Administrateur</span>
             </div>
             <button
               type="button"

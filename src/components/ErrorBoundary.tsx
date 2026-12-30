@@ -93,7 +93,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
               </p>
               <p className="text-[11px] text-[#8A6508] font-semibold">
                 {isAdminScope
-                  ? 'Protection de la Console Administrateur (/adp012)'
+                  ? 'Protection de la Console Administrateur'
                   : 'Récupération de l’interface'}
               </p>
             </div>

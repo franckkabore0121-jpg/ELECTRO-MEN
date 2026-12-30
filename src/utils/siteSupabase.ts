@@ -4004,6 +4004,8 @@ function extractRealtimeEvent(payload: {
   return { eventType, id, isDeleted };
 }
 
+let realtimeChannelSeq = 0;
+
 export function subscribeToSiteSupabaseRealtime(
   handlers: SiteRealtimeHandlers,
   client: SupabaseClient | null = siteSupabase
@@ -4012,55 +4014,88 @@ export function subscribeToSiteSupabaseRealtime(
     return () => {};
   }
 
-  const channel = client.channel('electromen-live-sync');
+  realtimeChannelSeq += 1;
+  const channelName = `electromen-live-sync-${realtimeChannelSeq}-${Date.now().toString(36)}`;
+  let channel: ReturnType<SupabaseClient['channel']> | null = null;
 
-  if (handlers.onProductsChange) {
-    channel.on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'products' },
-      (payload) => handlers.onProductsChange?.(extractRealtimeEvent(payload))
-    );
+  try {
+    channel = client.channel(channelName);
+
+    // Tous les listeners postgres_changes DOIVENT être attachés avant .subscribe()
+    if (handlers.onProductsChange) {
+      channel.on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'products' },
+        (payload) => handlers.onProductsChange?.(extractRealtimeEvent(payload))
+      );
+    }
+
+    if (handlers.onBoutiquesChange) {
+      channel.on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'boutiques' },
+        (payload) => handlers.onBoutiquesChange?.(extractRealtimeEvent(payload))
+      );
+    }
+
+    if (handlers.onCoursesChange) {
+      channel.on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'courses' },
+        (payload) => handlers.onCoursesChange?.(extractRealtimeEvent(payload))
+      );
+    }
+
+    if (handlers.onAcademySettingsChange) {
+      channel.on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'academy_settings' },
+        (payload) => handlers.onAcademySettingsChange?.(extractRealtimeEvent(payload))
+      );
+    }
+
+    if (handlers.onAppContentsChange) {
+      channel.on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'app_contents' },
+        (payload) => handlers.onAppContentsChange?.(extractRealtimeEvent(payload))
+      );
+    }
+
+    channel.subscribe((status, err) => {
+      try {
+        handlers.onStatusChange?.(status, err);
+      } catch {
+        // Ignore handler callback errors
+      }
+    });
+  } catch (err) {
+    console.warn('[siteSupabase] Échec initialisation Realtime :', err);
+    if (channel) {
+      try {
+        void client.removeChannel(channel);
+      } catch {
+        // Ignore teardown errors
+      }
+      channel = null;
+    }
+    try {
+      handlers.onStatusChange?.(
+        'CHANNEL_ERROR',
+        err instanceof Error ? err : new Error(String(err))
+      );
+    } catch {
+      // Ignore callback error
+    }
+    return () => {};
   }
 
-  if (handlers.onBoutiquesChange) {
-    channel.on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'boutiques' },
-      (payload) => handlers.onBoutiquesChange?.(extractRealtimeEvent(payload))
-    );
-  }
-
-  if (handlers.onCoursesChange) {
-    channel.on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'courses' },
-      (payload) => handlers.onCoursesChange?.(extractRealtimeEvent(payload))
-    );
-  }
-
-  if (handlers.onAcademySettingsChange) {
-    channel.on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'academy_settings' },
-      (payload) => handlers.onAcademySettingsChange?.(extractRealtimeEvent(payload))
-    );
-  }
-
-  if (handlers.onAppContentsChange) {
-    channel.on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'app_contents' },
-      (payload) => handlers.onAppContentsChange?.(extractRealtimeEvent(payload))
-    );
-  }
-
-  channel.subscribe((status, err) => {
-    handlers.onStatusChange?.(status, err);
-  });
-
+  const activeChannel = channel;
   return () => {
     try {
-      void client.removeChannel(channel);
+      if (activeChannel) {
+        void client.removeChannel(activeChannel);
+      }
     } catch {
       // Ignore teardown errors
     }
