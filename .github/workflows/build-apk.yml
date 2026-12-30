@@ -2,6 +2,12 @@ name: Build ELECTRO-MEN APK
 
 on:
   workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Tag GitHub Release à publier (ex. v1.0.9). Laisser vide pour ne pas publier de Release.'
+        required: false
+        type: string
+        default: ''
   push:
     tags:
       - 'v*'
@@ -101,6 +107,9 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+          log-accepted-android-sdk-licenses: false
 
       - name: Accept Android SDK licenses
         run: |
@@ -121,6 +130,39 @@ jobs:
           npx cap sync android
           chmod +x scripts/prepare-android.sh
           bash scripts/prepare-android.sh android
+          test -f android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+          test -f android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png
+          test -f android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png
+
+      - name: Ensure required Android SDK platform and build-tools
+        run: |
+          set -euo pipefail
+          COMPILE_SDK=""
+          for gradle_file in android/variables.gradle android/app/build.gradle; do
+            if [ -f "$gradle_file" ]; then
+              FOUND=$(grep -Eo 'compileSdk(Version)?[[:space:]=]+[0-9]+' "$gradle_file" | head -n 1 | grep -Eo '[0-9]+' || true)
+              if [ -n "$FOUND" ]; then
+                COMPILE_SDK="$FOUND"
+                break
+              fi
+            fi
+          done
+          COMPILE_SDK="${COMPILE_SDK:-34}"
+          BUILD_TOOLS="${COMPILE_SDK}.0.0"
+
+          if [ -f android/app/build.gradle ]; then
+            FOUND_BT=$(grep -Eo "buildToolsVersion[[:space:]=]+['\"][0-9.]+['\"]" android/app/build.gradle | head -n 1 | grep -Eo '[0-9.]+' || true)
+            if [ -n "$FOUND_BT" ]; then
+              BUILD_TOOLS="$FOUND_BT"
+            fi
+          fi
+
+          echo "Android SDK requis : platforms;android-${COMPILE_SDK} et build-tools;${BUILD_TOOLS}"
+          SDK_PACKAGES=("platform-tools" "platforms;android-${COMPILE_SDK}" "build-tools;${BUILD_TOOLS}")
+          if [ "$COMPILE_SDK" != "35" ]; then
+            SDK_PACKAGES+=("platforms;android-35" "build-tools;35.0.0")
+          fi
+          sdkmanager "${SDK_PACKAGES[@]}"
 
       - name: Build Android APK (Release signed if keystore present, else installable Debug)
         env:
@@ -179,10 +221,25 @@ jobs:
           path: ${{ runner.temp }}/ELECTRO-MEN.apk
           if-no-files-found: error
 
+      - name: Determine release tag
+        id: release_tag
+        env:
+          INPUT_TAG_NAME: ${{ inputs.tag_name }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          elif [ -n "${INPUT_TAG_NAME:-}" ]; then
+            echo "tag=${INPUT_TAG_NAME}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Publish GitHub Release on tag
-        if: startsWith(github.ref, 'refs/tags/')
+        if: steps.release_tag.outputs.tag != ''
         uses: softprops/action-gh-release@v2
         with:
-          name: ELECTRO-MEN ${{ github.ref_name }}
+          tag_name: ${{ steps.release_tag.outputs.tag }}
+          name: ELECTRO-MEN ${{ steps.release_tag.outputs.tag }}
           files: ${{ runner.temp }}/ELECTRO-MEN.apk
           make_latest: true
