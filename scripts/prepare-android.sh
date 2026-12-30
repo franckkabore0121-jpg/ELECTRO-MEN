@@ -196,7 +196,51 @@ ET.indent(tree, space="    ")
 tree.write(styles_path, encoding="utf-8", xml_declaration=True)
 PY
 
-# Android 15 (API 35+) : évite le chevauchement edge-to-edge forcé sur la barre d'état
+# Aligne compileSdkVersion sur 35 si inférieur (ex. défaut 34 de Capacitor 6)
+if [ -f "${ANDROID_DIR}/variables.gradle" ]; then
+  VARIABLES_GRADLE="${ANDROID_DIR}/variables.gradle" python3 - <<'PY'
+import os, re
+path = os.environ["VARIABLES_GRADLE"]
+with open(path, "r", encoding="utf-8") as f:
+    content = f.read()
+updated = re.sub(
+    r"(compileSdkVersion\s*=\s*)(\d+)",
+    lambda m: f"{m.group(1)}{max(int(m.group(2)), 35)}",
+    content,
+)
+if updated != content:
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(updated)
+    print(f"compileSdkVersion aligné sur >= 35 dans {path}")
+PY
+fi
+
+if [ -f "${ANDROID_DIR}/app/build.gradle" ]; then
+  APP_BUILD_GRADLE="${ANDROID_DIR}/app/build.gradle" python3 - <<'PY'
+import os, re
+path = os.environ["APP_BUILD_GRADLE"]
+with open(path, "r", encoding="utf-8") as f:
+    content = f.read()
+updated = re.sub(
+    r"\b(compileSdk(?:Version)?\s*=?\s*)(\d+)\b",
+    lambda m: f"{m.group(1)}{max(int(m.group(2)), 35)}",
+    content,
+)
+if updated != content:
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(updated)
+    print(f"compileSdk aligné sur >= 35 dans {path}")
+PY
+fi
+
+if [ -f "${ANDROID_DIR}/gradle.properties" ]; then
+  if ! grep -q '^android\.suppressUnsupportedCompileSdk=' "${ANDROID_DIR}/gradle.properties"; then
+    printf '\nandroid.suppressUnsupportedCompileSdk=35\n' >> "${ANDROID_DIR}/gradle.properties"
+  fi
+fi
+
+# Android 15 (API 35+) : style compatible AndroidX/Capacitor sans attribut non supporté
+# (safe-area gérée via fitsSystemWindows + StatusBar.overlaysWebView=false + CSS safe-area-inset-top)
 cat > "${RES_DIR}/values-v35/styles.xml" <<'EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
@@ -207,7 +251,6 @@ cat > "${RES_DIR}/values-v35/styles.xml" <<'EOF'
         <item name="android:statusBarColor">#FFFFFF</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:fitsSystemWindows">true</item>
-        <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
     </style>
 </resources>
 EOF
