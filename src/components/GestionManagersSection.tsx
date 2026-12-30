@@ -306,7 +306,7 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
   return (
     <div className="space-y-4 animate-fadeIn">
       {/* Header & Counters */}
-      <section className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+      <section className="bg-white rounded-2xl border border-[#E6DEC8]/90 shadow-[0_2px_12px_rgba(17,18,21,0.03)] overflow-hidden">
         <div className="px-5 py-4 bg-white flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div className="flex items-center gap-3.5 min-w-0">
             {logoFailed ? (
@@ -348,20 +348,12 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              disabled={loading || isSyncing}
-              onClick={() => {
-                void loadManagers();
-                void onSyncDecisions();
-              }}
-              className="px-4 py-2 min-h-[38px] rounded-xl bg-white hover:bg-[#FBF7EC] border border-[#D9C796] text-[#5B3E02] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
-            >
-              <span className={`material-symbols-outlined text-base ${loading || isSyncing ? 'animate-spin' : ''}`}>
-                sync
+            <span className="px-3 py-1.5 rounded-full bg-[#FBF7EC] border border-[#E6D5A0] text-[#7A5403] text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
+              <span className={`material-symbols-outlined text-[14px] ${loading || isSyncing ? 'animate-spin' : ''}`}>
+                {loading || isSyncing ? 'sync' : 'bolt'}
               </span>
-              <span>Actualiser</span>
-            </button>
+              <span>{loading || isSyncing ? 'Sync…' : 'Sync auto'}</span>
+            </span>
 
             <a
               href={gestionUrl}
@@ -780,20 +772,15 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
                 )}
               </div>
               <div className="flex items-center gap-2">
-                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 border border-slate-200">
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-[#FBF7EC] text-[#7A5403] border border-[#E6D5A0]">
                   Périmètre /gestion
                 </span>
-                <button
-                  type="button"
-                  disabled={isSyncing}
-                  onClick={() => void onSyncDecisions()}
-                  className="px-3 py-1.5 min-h-[34px] rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-50"
-                >
-                  <span className={`material-symbols-outlined text-base ${isSyncing ? 'animate-spin' : ''}`}>
-                    sync
+                <span className="text-[11px] font-medium text-emerald-700 inline-flex items-center gap-1 whitespace-nowrap">
+                  <span className={`material-symbols-outlined text-[14px] ${isSyncing ? 'animate-spin' : ''}`}>
+                    {isSyncing ? 'sync' : 'check_circle'}
                   </span>
-                  <span>Actualiser</span>
-                </button>
+                  <span>{isSyncing ? 'Synchronisation…' : 'En direct'}</span>
+                </span>
               </div>
             </div>
 

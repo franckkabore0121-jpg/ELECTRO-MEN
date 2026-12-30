@@ -5851,7 +5851,7 @@ export default function App() {
     <div
       className={`${
         isAdminView
-          ? 'bg-slate-50/90'
+          ? 'bg-[#F7F5F0]'
           : currentTab === 'bourse' && !currentProfile
             ? 'bg-[#faf9f5]'
             : 'bg-white'
