@@ -26,13 +26,14 @@ describe('gestionSync helpers', () => {
     expect(buildGestionUrl('')).toBe('https://electromen-site-officiel.vercel.app/gestion');
   });
 
-  it('exposes the 13 allowed gestion permissions and strips catalog product permissions', () => {
+  it('exposes the 15 allowed gestion permissions and strips catalog product permissions', () => {
     expect(ALL_GESTION_PERMISSIONS).toEqual([
       'access_gestion',
       'view_gestion_audit',
       'view_investments',
       'confirm_investments',
       'view_investor_accounts',
+      'close_operations',
       'view_orders',
       'manage_orders',
       'view_payments',
@@ -40,17 +41,20 @@ describe('gestionSync helpers', () => {
       'confirm_client_payments',
       'confirm_investor_payments',
       'approve_payments',
-      'distribute_dividends'
+      'distribute_dividends',
+      'manage_profit_distributions'
     ]);
     expect(
       sanitizeGestionPermissions([
         'view_investments',
         'view_investor_accounts',
+        'close_operations',
         'confirm_course_payments',
         'confirm_client_payments',
         'confirm_investor_payments',
         'approve_payments',
         'distribute_dividends',
+        'manage_profit_distributions',
         'manage_products',
         'publish_products',
         'edit_products',
@@ -61,11 +65,13 @@ describe('gestionSync helpers', () => {
     ).toEqual([
       'view_investments',
       'view_investor_accounts',
+      'close_operations',
       'confirm_course_payments',
       'confirm_client_payments',
       'confirm_investor_payments',
       'approve_payments',
-      'distribute_dividends'
+      'distribute_dividends',
+      'manage_profit_distributions'
     ]);
   });
 

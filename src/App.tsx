@@ -2024,7 +2024,11 @@ export default function App() {
           currentAdminPermissions.includes('manage_investors_password') ||
           currentAdminPermissions.includes('manage_funds') ||
           currentAdminPermissions.includes('manage_wallet_adjust') ||
-          currentAdminPermissions.includes('manage_subscriptions'))
+          currentAdminPermissions.includes('manage_subscriptions') ||
+          currentAdminPermissions.includes('view_investor_accounts') ||
+          currentAdminPermissions.includes('view_investments') ||
+          currentAdminPermissions.includes('approve_investments_payments') ||
+          currentAdminPermissions.includes('manage_profit_distributions'))
     );
     if (!canViewInvestors) return;
     let isMounted = true;
@@ -2600,18 +2604,27 @@ export default function App() {
         currentAdminRole === 'admin_principal' ||
         currentAdminPermissions.includes('manage_operations') ||
         currentAdminPermissions.includes('manage_subscriptions') ||
-        currentAdminPermissions.includes('manage_investors');
+        currentAdminPermissions.includes('manage_investors') ||
+        currentAdminPermissions.includes('view_investments') ||
+        currentAdminPermissions.includes('approve_investments_payments') ||
+        currentAdminPermissions.includes('manage_profit_distributions');
       const canReadAdminFunds =
         currentAdminRole === 'admin_principal' ||
         currentAdminPermissions.includes('manage_funds') ||
-        currentAdminPermissions.includes('manage_wallet_adjust');
+        currentAdminPermissions.includes('manage_wallet_adjust') ||
+        currentAdminPermissions.includes('view_investments') ||
+        currentAdminPermissions.includes('approve_investments_payments');
       const canReadAdminAudit =
         currentAdminRole === 'admin_principal' || currentAdminPermissions.includes('view_audit');
       const canReadAdminSubscriptions =
         currentAdminRole === 'admin_principal' ||
         currentAdminPermissions.includes('manage_subscriptions') ||
         currentAdminPermissions.includes('manage_investors') ||
-        currentAdminPermissions.includes('manage_operations');
+        currentAdminPermissions.includes('manage_operations') ||
+        currentAdminPermissions.includes('view_investor_accounts') ||
+        currentAdminPermissions.includes('view_investments') ||
+        currentAdminPermissions.includes('approve_investments_payments') ||
+        currentAdminPermissions.includes('manage_profit_distributions');
       const canReadMessagesAndProfits = Boolean(currentAdminRole || currentProfile?.email);
       const canReadCustomOrders =
         currentAdminRole === 'admin_principal' ||
@@ -2852,19 +2865,30 @@ export default function App() {
     }
 
     const handleBackOnline = () => {
+      if (currentAdminRole) {
+        void refreshAdminSessionPermissions();
+      }
       if (!isCatalogCacheFresh()) {
         void fetchProductsNow(false, true);
       }
       void refreshContent(true);
     };
     const handleFocusRefresh = () => {
+      if (currentAdminRole) {
+        void refreshAdminSessionPermissions();
+      }
       if (currentAdminRole || currentProfile?.email) {
         void refreshContent(true);
       }
     };
     const handleVisibilityRefresh = () => {
-      if (document.visibilityState === 'visible' && (currentAdminRole || currentProfile?.email)) {
-        void refreshContent(true);
+      if (document.visibilityState === 'visible') {
+        if (currentAdminRole) {
+          void refreshAdminSessionPermissions();
+        }
+        if (currentAdminRole || currentProfile?.email) {
+          void refreshContent(true);
+        }
       }
     };
     window.addEventListener('online', handleBackOnline);

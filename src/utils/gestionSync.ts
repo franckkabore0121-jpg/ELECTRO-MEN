@@ -22,6 +22,7 @@ export type GestionPermission =
   | 'view_investments'
   | 'confirm_investments'
   | 'view_investor_accounts'
+  | 'close_operations'
   | 'view_orders'
   | 'manage_orders'
   | 'view_payments'
@@ -29,7 +30,8 @@ export type GestionPermission =
   | 'confirm_client_payments'
   | 'confirm_investor_payments'
   | 'approve_payments'
-  | 'distribute_dividends';
+  | 'distribute_dividends'
+  | 'manage_profit_distributions';
 
 export interface GestionPermissionDefinition {
   id: GestionPermission;
@@ -54,20 +56,26 @@ export const GESTION_PERMISSION_DEFINITIONS: GestionPermissionDefinition[] = [
   {
     id: 'view_investments',
     category: 'investissements',
-    label: 'Voir les investissements',
-    description: 'Consulter les investissements, souscriptions, messages et preuves.'
+    label: 'Voir les investissements et leur statut',
+    description: 'Consulter les investissements, souscriptions, messages, preuves et leur statut.'
   },
   {
     id: 'confirm_investments',
     category: 'investissements',
-    label: 'Confirmer ou refuser les investissements',
-    description: 'Valider ou refuser les demandes d’investissement et dépôts.'
+    label: 'Approuver / refuser investissements et paiements',
+    description: 'Approuver, valider ou refuser les demandes d’investissement et dépôts.'
   },
   {
     id: 'view_investor_accounts',
     category: 'investissements',
-    label: 'Comptes investisseurs',
-    description: 'Consulter les comptes investisseurs et leurs informations associées.'
+    label: 'Voir les comptes investisseurs',
+    description: 'Consulter les comptes investisseurs avec la même présentation et les mêmes détails que l’administrateur principal.'
+  },
+  {
+    id: 'close_operations',
+    category: 'investissements',
+    label: 'Clôtures d’opérations',
+    description: 'Valider et enregistrer la clôture des opérations de financement.'
   },
   {
     id: 'view_orders',
@@ -116,6 +124,12 @@ export const GESTION_PERMISSION_DEFINITIONS: GestionPermissionDefinition[] = [
     category: 'paiements',
     label: 'Partage des dividendes',
     description: 'Effectuer et enregistrer le partage des dividendes.'
+  },
+  {
+    id: 'manage_profit_distributions',
+    category: 'paiements',
+    label: 'Gérer et valider partages de bénéfices',
+    description: 'Gérer, calculer et valider les partages de bénéfices, dividendes et clôtures associées.'
   }
 ];
 

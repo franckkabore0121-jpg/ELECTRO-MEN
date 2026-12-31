@@ -711,7 +711,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         hasPerm('manage_investors') ||
         hasPerm('manage_investors_password') ||
         hasPerm('manage_content') ||
-        hasPerm('manage_subscriptions')
+        hasPerm('manage_subscriptions') ||
+        hasPerm('view_investor_accounts') ||
+        hasPerm('view_investments') ||
+        hasPerm('approve_investments_payments') ||
+        hasPerm('manage_profit_distributions')
     },
     {
       id: 'subscriptions',
@@ -719,9 +723,26 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       shortLabel: 'Projets & Parts',
       group: 'finance',
       icon: 'verified_user',
-      visible: hasPerm('manage_subscriptions') || hasPerm('manage_operations') || hasPerm('manage_content')
+      visible:
+        hasPerm('manage_subscriptions') ||
+        hasPerm('manage_operations') ||
+        hasPerm('manage_content') ||
+        hasPerm('view_investments') ||
+        hasPerm('approve_investments_payments') ||
+        hasPerm('manage_profit_distributions')
     },
-    { id: 'funds', label: 'Dépôts & Retraits', shortLabel: 'Trésorerie', group: 'finance', icon: 'account_balance', visible: hasPerm('manage_funds') || hasPerm('manage_wallet_adjust') },
+    {
+      id: 'funds',
+      label: 'Dépôts & Retraits',
+      shortLabel: 'Trésorerie',
+      group: 'finance',
+      icon: 'account_balance',
+      visible:
+        hasPerm('manage_funds') ||
+        hasPerm('manage_wallet_adjust') ||
+        hasPerm('view_investments') ||
+        hasPerm('approve_investments_payments')
+    },
     { id: 'roles', label: 'Rôles & Sécurité', shortLabel: 'Sécurité', group: 'securite', icon: 'key', visible: isPrincipal },
     { id: 'gestion', label: 'Gestionnaires & Rôles', shortLabel: 'Gestion', group: 'securite', icon: 'manage_accounts', visible: isPrincipal },
     { id: 'archives', label: 'Corbeille / Archives', shortLabel: 'Archives', group: 'securite', icon: 'delete', visible: isPrincipal || hasPerm('view_audit') },
@@ -1384,6 +1405,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   // Per-item anti-double-click action locks
   const [processingSubIds, setProcessingSubIds] = useState<Record<string, boolean>>({});
   const [processingFundIds, setProcessingFundIds] = useState<Record<string, boolean>>({});
+  const [closingOperationIds, setClosingOperationIds] = useState<Record<string, boolean>>({});
 
   // Custom Category / Group Creation State
   const [isAddGroupModalOpen, setIsAddGroupModalOpen] = useState(false);
@@ -3709,14 +3731,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     setSavingAdminPermId(user.id);
     setAdminPermFeedback(null);
     try {
-      const response = await fetch(`/api/admin/users/${encodeURIComponent(user.id)}/permissions`, {
+      const result = await adminApiFetch<{
+        success?: boolean;
+        error?: string;
+        permissions?: AdminPermission[];
+      }>(`/api/admin/users/${encodeURIComponent(user.id)}/permissions`, {
         method: 'PATCH',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ permissions: nextPermissions })
+        body: { permissions: nextPermissions }
       });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok || !result.success) {
+      if (!result.success) {
         alert(result.error || 'La mise à jour des droits a échoué.');
         return;
       }
@@ -3742,8 +3765,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         newState: updatedPermissions
       });
       setTimeout(() => setAdminPermFeedback(null), 5000);
-    } catch {
-      alert('Impossible de joindre le serveur pour mettre à jour les droits.');
+    } catch (err) {
+      const message =
+        err instanceof AdminApiError
+          ? `${err.message}${err.status > 0 ? ` (HTTP ${err.status})` : ''}`
+          : 'Impossible de joindre le serveur pour mettre à jour les droits.';
+      alert(message);
     } finally {
       setSavingAdminPermId(null);
     }
@@ -4765,7 +4792,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 <span className="text-[11px] text-slate-500 font-medium">Accès direct en 1 clic</span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5 text-xs">
-                {pendingFundRequestsCount > 0 && (hasPerm('manage_funds') || hasPerm('manage_wallet_adjust')) && (
+                {pendingFundRequestsCount > 0 &&
+                  (hasPerm('manage_funds') ||
+                    hasPerm('manage_wallet_adjust') ||
+                    hasPerm('approve_investments_payments')) && (
                   <button
                     type="button"
                     onClick={() => setActiveTab('funds')}
@@ -4778,7 +4808,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     <span className="material-symbols-outlined text-[#9A6F07] text-lg">arrow_forward</span>
                   </button>
                 )}
-                {pendingSubscriptionsCount > 0 && hasPerm('manage_subscriptions') && (
+                {pendingSubscriptionsCount > 0 &&
+                  (hasPerm('manage_subscriptions') || hasPerm('approve_investments_payments')) && (
                   <button
                     type="button"
                     onClick={() => setActiveTab('subscriptions')}
@@ -4843,7 +4874,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 </button>
               )}
 
-              {hasPerm('manage_subscriptions') && (
+              {(hasPerm('manage_subscriptions') || hasPerm('manage_profit_distributions')) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -10725,7 +10756,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               </h2>
             </div>
 
-            {(hasPerm('manage_operations') || hasPerm('manage_subscriptions')) && (
+            {(hasPerm('manage_operations') ||
+              hasPerm('manage_subscriptions') ||
+              hasPerm('manage_profit_distributions')) && (
               <div className="flex flex-wrap items-center gap-2">
                 {hasPerm('manage_operations') && onToggleInvestmentsOpen && (
                   <button
@@ -10755,7 +10788,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   </button>
                 )}
 
-                {hasPerm('manage_subscriptions') && (
+                {(hasPerm('manage_subscriptions') || hasPerm('manage_profit_distributions')) && (
                   <button
                     type="button"
                     onClick={openProfitDistributionModal}
@@ -11685,6 +11718,61 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         )}
                       </div>
                     )}
+                    {!hasPerm('manage_operations') &&
+                      hasPerm('manage_profit_distributions') &&
+                      currentStatus !== 'Fermé' && (
+                        <div className="pt-2 border-t border-slate-100">
+                          <button
+                            type="button"
+                            disabled={Boolean(closingOperationIds[proj.id])}
+                            onClick={async () => {
+                              if (closingOperationIds[proj.id]) return;
+                              if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+                                alert('Mode hors ligne : la clôture d’une opération nécessite une connexion Internet.');
+                                return;
+                              }
+                              if (
+                                !confirm(
+                                  `Confirmez-vous la clôture définitive de l'opération "${proj.title}" ?\nAucune nouvelle souscription ne sera acceptée.`
+                                )
+                              ) {
+                                return;
+                              }
+                              setClosingOperationIds((prev) => ({ ...prev, [proj.id]: true }));
+                              try {
+                                await adminApiFetch(
+                                  `/api/admin/operations/${encodeURIComponent(proj.id)}/status`,
+                                  {
+                                    method: 'PATCH',
+                                    body: { offerStatus: 'Fermé', isPublished: true }
+                                  }
+                                );
+                                onAddAuditLog({
+                                  author: currentAdminName,
+                                  date: new Date().toLocaleString('fr-FR'),
+                                  actionType: 'update_offer_status',
+                                  description: `Clôture de l'opération "${proj.title}" (${proj.id})`,
+                                  entityType: 'subscription'
+                                });
+                              } catch (err) {
+                                alert(
+                                  err instanceof AdminApiError
+                                    ? err.message
+                                    : "Erreur réseau lors de la clôture de l'opération."
+                                );
+                              } finally {
+                                setClosingOperationIds((prev) => ({ ...prev, [proj.id]: false }));
+                              }
+                            }}
+                            className="w-full py-1.5 rounded-lg border border-[#E5D29A] bg-[#FBF7EC] hover:bg-[#EFE0B4] text-[#7A5403] font-semibold text-[11px] cursor-pointer flex items-center justify-center gap-1 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                          >
+                            <span className="material-symbols-outlined text-xs">lock</span>
+                            <span>
+                              {closingOperationIds[proj.id] ? 'Clôture…' : "Clôturer l'opération"}
+                            </span>
+                          </button>
+                        </div>
+                      )}
                   </div>
                 );
               })}
@@ -11783,7 +11871,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       </div>
                     </div>
 
-                    {hasPerm('manage_subscriptions') && (
+                    {(hasPerm('manage_subscriptions') || hasPerm('approve_investments_payments')) && (
                       <div className="flex flex-wrap items-center gap-2">
                         {processedOnGestionWeb && (
                           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-semibold">
@@ -11846,7 +11934,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             {processingSubIds[sub.id] ? 'Validation…' : 'Valider le Paiement Reçu'}
                           </button>
                         )}
-                        {onDeleteSubscription && (
+                        {hasPerm('manage_subscriptions') && onDeleteSubscription && (
                           <button
                             type="button"
                             disabled={Boolean(processingSubIds[sub.id])}
@@ -11968,7 +12056,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       </div>
                     </div>
 
-                    {hasPerm('manage_subscriptions') && onDeleteProfitDistribution && (
+                    {(hasPerm('manage_subscriptions') || hasPerm('manage_profit_distributions')) && onDeleteProfitDistribution && (
                       <button
                         type="button"
                         onClick={() => {
@@ -12525,7 +12613,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       )}
 
       {/* MODAL DE DISTRIBUTION DIRECTE DES DIVIDENDES AUX INVESTISSEURS */}
-      {isDistributeModalOpen && hasPerm('manage_subscriptions') && (
+      {isDistributeModalOpen && (hasPerm('manage_subscriptions') || hasPerm('manage_profit_distributions')) && (
         <div className="fixed inset-0 z-50 bg-[#2C2410]/25 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-fadeIn overflow-y-auto">
           <div className="w-full max-w-xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden my-auto max-h-[95vh] flex flex-col">
             {/* Header */}
@@ -13469,7 +13557,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             </a>
 
                             {/* 2. Marquer en traitement si En attente */}
-                            {!isProcessedViaGestionWeb(req) && hasPerm('manage_funds') && req.status === 'En attente' && onSetFundRequestProcessing && (
+                            {!isProcessedViaGestionWeb(req) && (hasPerm('manage_funds') || hasPerm('approve_investments_payments')) && req.status === 'En attente' && onSetFundRequestProcessing && (
                               <button
                                 type="button"
                                 disabled={Boolean(processingFundIds[req.id])}
@@ -13491,7 +13579,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             )}
 
                             {/* 3. Admettre / Confirmer l'opération */}
-                            {!isProcessedViaGestionWeb(req) && hasPerm('manage_funds') &&
+                            {!isProcessedViaGestionWeb(req) && (hasPerm('manage_funds') || hasPerm('approve_investments_payments')) &&
                               (req.status === 'En attente' || req.status === 'En cours de traitement') &&
                               onConfirmFundRequest && (
                                 <button
@@ -13523,7 +13611,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                               )}
 
                             {/* 4. Refuser la demande avec motif */}
-                            {!isProcessedViaGestionWeb(req) && hasPerm('manage_funds') &&
+                            {!isProcessedViaGestionWeb(req) && (hasPerm('manage_funds') || hasPerm('approve_investments_payments')) &&
                               (req.status === 'En attente' || req.status === 'En cours de traitement') &&
                               onRejectFundRequest && (
                                 <button
@@ -13604,7 +13692,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       )}
 
       {/* REJECTION REASON MODAL */}
-      {rejectingFundReq && hasPerm('manage_funds') && (
+      {rejectingFundReq && (hasPerm('manage_funds') || hasPerm('approve_investments_payments')) && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#2C2410]/25 backdrop-blur-xs animate-fadeIn">
           <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-2xl p-5 space-y-4 text-xs text-slate-800">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
@@ -13719,7 +13807,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#FBF7EC] border border-[#E5D29A] text-xs font-semibold text-[#7A5403] tabular-nums whitespace-nowrap shrink-0">
               <span>{adminUsers.filter((u) => u.role === 'admin_principal').length} principal</span>
               <span aria-hidden="true">·</span>
-              <span>{adminUsers.filter((u) => u.role === 'admin_secondaire').length} secondaire(s)</span>
+              <span>{adminUsers.filter((u) => u.role === 'admin_secondaire').length} gestionnaire(s) / secondaire(s)</span>
             </div>
           </div>
 
@@ -14130,7 +14218,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       key={u.id}
                       name={u.name}
                       email={u.email}
-                      roleLabel={u.role === 'admin_principal' ? 'Principal' : 'Secondaire'}
+                      roleLabel={u.role === 'admin_principal' ? 'Principal' : 'Gestionnaire / Secondaire'}
                       roleVariant={u.role === 'admin_principal' ? 'principal' : 'secondaire'}
                       permissionsCount={savedPerms.length}
                       permissionsTotal={ALL_ADMIN_PERMISSIONS.length}

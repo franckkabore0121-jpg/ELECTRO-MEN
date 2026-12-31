@@ -3365,7 +3365,12 @@ app.post('/api/investor/fund-requests', fundRequestRateLimiter, asyncRoute(async
 
 // Admin Fund Requests & Wallet Management (Protected by /api/admin auth middleware)
 app.get('/api/admin/fund-requests', asyncRoute(async (req: Request, res: Response) => {
-  const admin = await requireAdminAnyPermission(req, res, ['manage_funds', 'manage_wallet_adjust']);
+  const admin = await requireAdminAnyPermission(req, res, [
+    'manage_funds',
+    'manage_wallet_adjust',
+    'view_investments',
+    'approve_investments_payments'
+  ]);
   if (!admin) return;
   const [fundRequests, transactions] = await Promise.all([
     readApplicationData<ServerFundOperationRequest[]>('fund-requests', []),
@@ -3375,7 +3380,7 @@ app.get('/api/admin/fund-requests', asyncRoute(async (req: Request, res: Respons
 }));
 
 app.patch('/api/admin/fund-requests/:id/processing', asyncRoute(async (req: Request, res: Response) => {
-  const admin = await requireAdminPermission(req, res, 'manage_funds');
+  const admin = await requireAdminAnyPermission(req, res, ['manage_funds', 'approve_investments_payments']);
   if (!admin) return;
   const id = validateSafeId(req.params.id);
   if (!id) return res.status(400).json({ success: false, error: 'Identifiant de demande invalide.' });
@@ -3399,6 +3404,13 @@ app.patch('/api/admin/fund-requests/:id/processing', asyncRoute(async (req: Requ
     if (notPendingStatus) {
       return res.status(409).json({ success: false, error: `Seule une demande en attente peut passer en cours de traitement (statut actuel : "${notPendingStatus}").` });
     }
+    await addServerAuditLog(
+      `${admin.name} (${admin.email})`,
+      'processing_fund_operation',
+      `Prise en charge de la demande ${updated.reference} (${updated.amount.toLocaleString('fr-FR')} FCFA) pour ${updated.investorName}`,
+      'wallet',
+      id
+    );
     broadcastDataChanged('fund-requests');
     const investor = await findInvestorByIdentifier<ServerInvestorUser>(updated.investorId || updated.investorEmail);
     const recipientEmail = validateEmailInput(investor?.email || updated.investorEmail);
@@ -3424,7 +3436,7 @@ app.patch('/api/admin/fund-requests/:id/processing', asyncRoute(async (req: Requ
 }));
 
 app.post('/api/admin/fund-requests/:id/confirm', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
-  const admin = await requireAdminPermission(req, res, 'manage_funds');
+  const admin = await requireAdminAnyPermission(req, res, ['manage_funds', 'approve_investments_payments']);
   if (!admin) return;
 
   const id = validateSafeId(req.params.id);
@@ -3519,7 +3531,7 @@ app.post('/api/admin/fund-requests/:id/confirm', sensitiveActionRateLimiter, asy
     await appendApplicationRecord('wallet-transactions', newTx);
 
     await addServerAuditLog(
-      admin.name,
+      `${admin.name} (${admin.email})`,
       'confirm_fund_operation',
       `Confirmation effective ${target.type === 'depot' ? 'du dépôt' : 'du retrait'} de ${target.amount.toLocaleString('fr-FR')} FCFA pour ${target.investorName} (${target.reference})`,
       'wallet',
@@ -3556,7 +3568,7 @@ app.post('/api/admin/fund-requests/:id/confirm', sensitiveActionRateLimiter, asy
 }));
 
 app.post('/api/admin/fund-requests/:id/reject', asyncRoute(async (req: Request, res: Response) => {
-  const admin = await requireAdminPermission(req, res, 'manage_funds');
+  const admin = await requireAdminAnyPermission(req, res, ['manage_funds', 'approve_investments_payments']);
   if (!admin) return;
 
   const id = validateSafeId(req.params.id);
@@ -3598,7 +3610,7 @@ app.post('/api/admin/fund-requests/:id/reject', asyncRoute(async (req: Request, 
     }
 
     await addServerAuditLog(
-      admin.name,
+      `${admin.name} (${admin.email})`,
       'reject_fund_operation',
       `Rejet de la demande ${rejectedTarget.reference} (${rejectedTarget.amount.toLocaleString('fr-FR')} FCFA) pour ${rejectedTarget.investorName}. Motif : ${reason}`,
       'wallet',
@@ -3843,7 +3855,7 @@ function computeInvestorSharesForOperation(
 }
 
 app.post('/api/admin/profits/distribute', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
-  const admin = await requireAdminPermission(req, res, 'manage_subscriptions');
+  const admin = await requireAdminAnyPermission(req, res, ['manage_subscriptions', 'manage_profit_distributions']);
   if (!admin) return;
   const {
     investorsAmount,
@@ -4200,7 +4212,7 @@ app.post('/api/admin/profits/distribute', sensitiveActionRateLimiter, asyncRoute
     await appendApplicationRecord('profit-distributions', distributionRecord);
 
     await addServerAuditLog(
-      admin.name,
+      `${admin.name} (${admin.email})`,
       'profit_distribution',
       `Distribution (${distributionMode}, ${cleanSector} / ${operation.title}) — Total: ${parsedTotalProfit.toLocaleString('fr-FR')} FCFA | Associés: ${parsedInvestorsAmount.toLocaleString('fr-FR')} FCFA (${effectiveInvestorsPercent}%) | Gestion: ${parsedCompanyAmount.toLocaleString('fr-FR')} FCFA (${effectiveCompanyPercent}%) | Prime promo: ${resolvedPromoBonusAmount.toLocaleString('fr-FR')} FCFA (${effectivePromoPercent}%) | ${payouts.length} éligibles / ${totalShares} parts`,
       'wallet',
@@ -4254,7 +4266,7 @@ app.post('/api/admin/profits/distribute', sensitiveActionRateLimiter, asyncRoute
 }));
 
 app.delete('/api/admin/profit-distributions/:id', asyncRoute(async (req: Request, res: Response) => {
-  const admin = await requireAdminPermission(req, res, 'manage_subscriptions');
+  const admin = await requireAdminAnyPermission(req, res, ['manage_subscriptions', 'manage_profit_distributions']);
   if (!admin) return;
   const id = validateSafeId(req.params.id);
   if (!id) return res.status(400).json({ success: false, error: 'Identifiant invalide.' });
@@ -4301,7 +4313,7 @@ app.delete('/api/admin/profit-distributions/:id', asyncRoute(async (req: Request
   await deleteArchiveRecordsByEntityId(target.id, ['profit-distribution']);
   const reason = sanitizePlainText(req.body?.reason, { maxLength: 300, required: false });
   await addServerAuditLog(
-    admin.name,
+    `${admin.name} (${admin.email})`,
     'delete_profit_distribution',
     `Suppression distribution "${target.projectName}" (${target.investorsAmount || 0} FCFA)${auditDiffs.length ? ` | ${auditDiffs.join('; ')}` : ''}${reason ? ` | motif: ${reason}` : ''}`,
     'wallet',
@@ -4849,7 +4861,14 @@ function parseOperationFlexInt(raw: unknown): number {
 
 app.get('/api/admin/operations', asyncRoute(async (req: Request, res: Response) => {
   applyNoCacheHeaders(res);
-  const admin = await requireAdminAnyPermission(req, res, ['manage_operations', 'manage_subscriptions', 'manage_investors']);
+  const admin = await requireAdminAnyPermission(req, res, [
+    'manage_operations',
+    'manage_subscriptions',
+    'manage_investors',
+    'view_investments',
+    'approve_investments_payments',
+    'manage_profit_distributions'
+  ]);
   if (!admin) return;
   const operations = await readJson<InvestmentOperation[]>(OPERATIONS_FILE, []);
   const inventories = new Map((await listOperationInventories()).map((item) => [item.operationId, item]));
@@ -5088,7 +5107,7 @@ app.post('/api/admin/operations', asyncRoute(async (req: Request, res: Response)
 }));
 
 app.patch('/api/admin/operations/:id/status', asyncRoute(async (req: Request, res: Response) => {
-  const admin = await requireAdminPermission(req, res, 'manage_operations');
+  const admin = await requireAdminAnyPermission(req, res, ['manage_operations', 'manage_profit_distributions']);
   if (!admin) return;
   const id = validateSafeId(req.params.id);
   if (!id) return res.status(400).json({ success: false, error: 'Identifiant invalide.' });
@@ -5096,6 +5115,21 @@ app.patch('/api/admin/operations/:id/status', asyncRoute(async (req: Request, re
   const allowedStatuses = new Set(['Brouillon', 'Ouvert', 'Suspendu', 'Fermé']);
   if (offerStatus !== undefined && (typeof offerStatus !== 'string' || !allowedStatuses.has(offerStatus))) {
     return res.status(400).json({ success: false, error: 'Statut d’opération invalide.' });
+  }
+  const hasFullOpManage = hasAdminPermission(admin, 'manage_operations');
+  if (!hasFullOpManage) {
+    const isClosingOnly =
+      (offerStatus === 'Fermé' || offerStatus === 'Suspendu' || isPublished === false) &&
+      offerStatus !== 'Ouvert' &&
+      offerStatus !== 'Brouillon' &&
+      publishedOnMobile === undefined &&
+      publishedOnWebsite === undefined;
+    if (!isClosingOnly) {
+      return res.status(403).json({
+        success: false,
+        error: 'Seule la clôture ou la suspension d’une opération est autorisée avec ce droit.'
+      });
+    }
   }
   const operations = await readJson<InvestmentOperation[]>(OPERATIONS_FILE, []);
   const idx = findOperationIndexByIdentifier(operations, id, ref);
@@ -5125,7 +5159,7 @@ app.patch('/api/admin/operations/:id/status', asyncRoute(async (req: Request, re
   await writeJson(OPERATIONS_FILE, operations);
   broadcastDataChanged('operations');
 
-  await addServerAuditLog(admin.name, 'update_operation_status', `Statut de l'opération "${operations[idx].title}" -> ${offerStatus || operations[idx].offerStatus}`, 'operation', canonicalId);
+  await addServerAuditLog(`${admin.name} (${admin.email})`, 'update_operation_status', `Statut de l'opération "${operations[idx].title}" -> ${offerStatus || operations[idx].offerStatus}`, 'operation', canonicalId);
 
   const updatedOp = operations[idx];
   const statusChanged = updatedOp.offerStatus !== previousStatus || Boolean(updatedOp.isPublished) !== previousPublished;
@@ -7940,7 +7974,11 @@ app.get('/api/admin/investors', asyncRoute(async (req: Request, res: Response) =
     'manage_investors_password',
     'manage_funds',
     'manage_wallet_adjust',
-    'manage_subscriptions'
+    'manage_subscriptions',
+    'view_investor_accounts',
+    'view_investments',
+    'approve_investments_payments',
+    'manage_profit_distributions'
   ]);
   if (!admin) return;
   const investors = await listInvestors<ServerInvestorUser>();
@@ -8103,7 +8141,11 @@ app.get('/api/admin/investors/:id', asyncRoute(async (req: Request, res: Respons
     'manage_investors_password',
     'manage_funds',
     'manage_wallet_adjust',
-    'manage_subscriptions'
+    'manage_subscriptions',
+    'view_investor_accounts',
+    'view_investments',
+    'approve_investments_payments',
+    'manage_profit_distributions'
   ]);
   if (!admin) return;
   const identifier = validateSafeId(req.params.id) || validateEmailInput(req.params.id);
@@ -8825,14 +8867,22 @@ app.delete('/api/admin/audit-logs', asyncRoute(async (req: Request, res: Respons
 }));
 
 app.get('/api/admin/subscriptions', asyncRoute(async (req: Request, res: Response) => {
-  const admin = await requireAdminAnyPermission(req, res, ['manage_subscriptions', 'manage_investors', 'manage_operations']);
+  const admin = await requireAdminAnyPermission(req, res, [
+    'manage_subscriptions',
+    'manage_investors',
+    'manage_operations',
+    'view_investor_accounts',
+    'view_investments',
+    'approve_investments_payments',
+    'manage_profit_distributions'
+  ]);
   if (!admin) return;
   const subscriptions = await readJson<ShareSubscription[]>(SUBSCRIPTIONS_FILE, []);
   res.json({ success: true, subscriptions });
 }));
 
 app.post('/api/admin/subscriptions/:id/approve', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
-  const admin = await requireAdminPermission(req, res, 'manage_subscriptions');
+  const admin = await requireAdminAnyPermission(req, res, ['manage_subscriptions', 'approve_investments_payments']);
   if (!admin) return;
   const id = validateSafeId(req.params.id);
   if (!id) return res.status(400).json({ success: false, error: 'Identifiant de souscription invalide.' });
@@ -8866,7 +8916,7 @@ app.post('/api/admin/subscriptions/:id/approve', sensitiveActionRateLimiter, asy
     if (invalidState) {
       return res.status(409).json({ success: false, error: `Cette souscription a déjà le statut "${invalidState}".` });
     }
-    await addServerAuditLog(admin.name, 'approve_subscription', `Approbation souscription ${id} (${updated.investorName})`, 'subscription', id);
+    await addServerAuditLog(`${admin.name} (${admin.email})`, 'approve_subscription', `Approbation souscription ${id} (${updated.investorName})`, 'subscription', id);
     broadcastDataChanged('subscriptions');
     if (updated.investorEmail) {
       const profileUrl = resolveInvestorSpaceUrl(req, 'profil');
@@ -8889,7 +8939,7 @@ app.post('/api/admin/subscriptions/:id/approve', sensitiveActionRateLimiter, asy
 }));
 
 app.post('/api/admin/subscriptions/:id/validate', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
-  const admin = await requireAdminPermission(req, res, 'manage_subscriptions');
+  const admin = await requireAdminAnyPermission(req, res, ['manage_subscriptions', 'approve_investments_payments']);
   if (!admin) return;
   const id = validateSafeId(req.params.id);
   if (!id) return res.status(400).json({ success: false, error: 'Identifiant de souscription invalide.' });
@@ -8958,7 +9008,7 @@ app.post('/api/admin/subscriptions/:id/validate', sensitiveActionRateLimiter, as
     }
 
     await addServerAuditLog(
-      admin.name,
+      `${admin.name} (${admin.email})`,
       'validate_subscription_payment',
       `Paiement validé & ${updated.shares} part(s) émise(s) pour ${updated.investorName} (${updated.operationTitle})`,
       'subscription',
@@ -8989,7 +9039,7 @@ app.post('/api/admin/subscriptions/:id/validate', sensitiveActionRateLimiter, as
 }));
 
 app.post('/api/admin/subscriptions/:id/reject', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
-  const admin = await requireAdminPermission(req, res, 'manage_subscriptions');
+  const admin = await requireAdminAnyPermission(req, res, ['manage_subscriptions', 'approve_investments_payments']);
   if (!admin) return;
   const id = validateSafeId(req.params.id);
   if (!id) return res.status(400).json({ success: false, error: 'Identifiant de souscription invalide.' });
@@ -9050,7 +9100,7 @@ app.post('/api/admin/subscriptions/:id/reject', sensitiveActionRateLimiter, asyn
       }
     }
 
-    await addServerAuditLog(admin.name, 'reject_subscription', `Refus souscription ${id} (${updated.investorName})`, 'subscription', id);
+    await addServerAuditLog(`${admin.name} (${admin.email})`, 'reject_subscription', `Refus souscription ${id} (${updated.investorName})`, 'subscription', id);
     broadcastDataChanged('subscriptions');
     broadcastDataChanged('operations');
     if (updated.investorEmail) {
@@ -12077,6 +12127,10 @@ app.get('/api/admin/site-gestion/sync', asyncRoute(async (req: Request, res: Res
     hasAdminPermissionFromList(admin.role, admin.permissions, 'manage_funds') ||
     hasAdminPermissionFromList(admin.role, admin.permissions, 'manage_subscriptions') ||
     hasAdminPermissionFromList(admin.role, admin.permissions, 'manage_investors') ||
+    hasAdminPermissionFromList(admin.role, admin.permissions, 'view_investor_accounts') ||
+    hasAdminPermissionFromList(admin.role, admin.permissions, 'view_investments') ||
+    hasAdminPermissionFromList(admin.role, admin.permissions, 'approve_investments_payments') ||
+    hasAdminPermissionFromList(admin.role, admin.permissions, 'manage_profit_distributions') ||
     hasAdminPermissionFromList(admin.role, admin.permissions, 'manage_content') ||
     hasAdminPermissionFromList(admin.role, admin.permissions, 'manage_products');
   if (!canSync) {

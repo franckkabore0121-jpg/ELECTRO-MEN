@@ -9,6 +9,10 @@ export type AdminPermission =
   | 'manage_subscriptions'
   | 'manage_investors'
   | 'manage_investors_password'
+  | 'view_investor_accounts'
+  | 'view_investments'
+  | 'approve_investments_payments'
+  | 'manage_profit_distributions'
   | 'manage_funds'
   | 'manage_wallet_adjust'
   | 'manage_delivery'
@@ -49,6 +53,30 @@ export const ADMIN_PERMISSION_DEFINITIONS: AdminPermissionDefinition[] = [
     category: 'Catalogue & Académie'
   },
   {
+    id: 'view_investor_accounts',
+    label: 'Voir les comptes investisseurs',
+    description: 'Consulter les comptes investisseurs (même présentation et mêmes détails que l’administrateur principal).',
+    category: 'Investisseurs & Opérations'
+  },
+  {
+    id: 'view_investments',
+    label: 'Voir les investissements et leur statut',
+    description: 'Consulter les opérations, souscriptions, paiements investisseurs et leur statut.',
+    category: 'Investisseurs & Opérations'
+  },
+  {
+    id: 'approve_investments_payments',
+    label: 'Approuver / refuser investissements et paiements',
+    description: 'Approuver, valider ou refuser les souscriptions, investissements, dépôts et retraits.',
+    category: 'Investisseurs & Opérations'
+  },
+  {
+    id: 'manage_profit_distributions',
+    label: 'Partages de bénéfices, dividendes et clôtures',
+    description: 'Gérer et valider les partages de bénéfices / dividendes et les clôtures d’opérations.',
+    category: 'Investisseurs & Opérations'
+  },
+  {
     id: 'manage_operations',
     label: 'Opérations & Offres',
     description: 'Créer, modifier, ouvrir ou fermer des opérations de financement et offres.',
@@ -56,14 +84,14 @@ export const ADMIN_PERMISSION_DEFINITIONS: AdminPermissionDefinition[] = [
   },
   {
     id: 'manage_subscriptions',
-    label: 'Souscriptions & Dividendes',
-    description: 'Approuver, valider, refuser des souscriptions et distribuer les gains.',
+    label: 'Souscriptions & Dividendes (complet)',
+    description: 'Gérer intégralement les souscriptions (suppression incluse) et distribuer les gains.',
     category: 'Investisseurs & Opérations'
   },
   {
     id: 'manage_investors',
-    label: 'Dossiers Investisseurs',
-    description: 'Consulter les dossiers complets, modifier les parts/boutiques et statuts.',
+    label: 'Dossiers Investisseurs (édition)',
+    description: 'Créer, modifier les dossiers, parts/boutiques et statuts des investisseurs.',
     category: 'Investisseurs & Opérations'
   },
   {
