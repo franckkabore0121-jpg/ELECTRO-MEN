@@ -2433,9 +2433,18 @@ export function mergeAdminCatalogProducts(
  * 2. BOUTIQUES (table: boutiques)
  * ============================================================================ */
 
-export function toSiteSupabaseBoutiquePayload(boutique: MarketplaceBoutique): Record<string, unknown> {
+export function toSiteSupabaseBoutiquePayload(
+  boutique: MarketplaceBoutique & { slug?: string }
+): Record<string, unknown> {
+  const rawId = typeof boutique.id === 'string' ? boutique.id.trim() : '';
+  const hasUuidId = isUuidString(rawId);
+  const resolvedSlug =
+    (typeof boutique.slug === 'string' && boutique.slug.trim()) ||
+    (!hasUuidId && rawId ? rawId : '') ||
+    undefined;
   return {
-    id: boutique.id,
+    id: hasUuidId ? rawId : generateSafeUUID(),
+    ...(resolvedSlug ? { slug: resolvedSlug } : {}),
     name: boutique.name,
     category: boutique.category,
     categoryLabel: boutique.categoryLabel,
@@ -2490,7 +2499,7 @@ export function normalizeSiteSupabaseBoutiqueRow(raw: unknown): MarketplaceBouti
       String(source.categoryLabel ?? source.category_label).trim()
         ? (String(source.categoryLabel ?? source.category_label).trim() as MarketplaceBoutique['categoryLabel'])
         : categoryLabel,
-    location: typeof source.location === 'string' && source.location.trim() ? source.location.trim() : 'Ouagadougou',
+    location: typeof source.location === 'string' ? source.location.trim() : '',
     country: typeof source.country === 'string' ? source.country : '',
     countryCode: typeof (source.countryCode ?? source.country_code) === 'string'
       ? String(source.countryCode ?? source.country_code)
@@ -2577,17 +2586,54 @@ export async function fetchBoutiquesFromSiteSupabase(
 }
 
 export async function saveBoutiqueToSiteSupabase(
-  boutique: MarketplaceBoutique,
+  boutique: MarketplaceBoutique & { slug?: string },
   client: SupabaseClient | null = siteSupabase
 ): Promise<MarketplaceBoutique> {
   const resolvedClient = assertSiteClient(client);
   const rawPayload = toSiteSupabaseBoutiquePayload(boutique);
+  const rawSlug = typeof rawPayload.slug === 'string' ? rawPayload.slug.trim() : '';
+
+  if (!isUuidString(boutique.id) && rawSlug) {
+    try {
+      const existingRes = await resolvedClient
+        .from('boutiques')
+        .select('id,name,category,payload')
+        .eq('name', boutique.name)
+        .limit(5);
+      if (!existingRes.error && Array.isArray(existingRes.data)) {
+        const match = existingRes.data.find((row) => {
+          const rec = row as { id?: unknown; name?: unknown; category?: unknown; payload?: unknown };
+          const payloadObj =
+            rec.payload && typeof rec.payload === 'object'
+              ? (rec.payload as Record<string, unknown>)
+              : {};
+          return (
+            isUuidString(rec.id) &&
+            (payloadObj.slug === rawSlug ||
+              payloadObj.legacy_id === rawSlug ||
+              (String(rec.name || '').trim().toLowerCase() === boutique.name.trim().toLowerCase() &&
+                String(rec.category || '') === boutique.category))
+          );
+        });
+        if (match && isUuidString((match as { id?: unknown }).id)) {
+          rawPayload.id = String((match as { id: string }).id);
+        }
+      }
+    } catch {
+      // Safe fallback to freshly generated UUID
+    }
+  }
+
   try {
     const { data, error } = await executeNormalizedSiteUpsert(
       resolvedClient,
       'boutiques',
       rawPayload,
-      { onConflict: 'id', selectClause: '*' }
+      {
+        onConflict: 'id',
+        selectClause: '*',
+        ...(rawSlug ? { lookupKey: 'slug' } : {})
+      }
     );
 
     if (error) {
@@ -2606,7 +2652,7 @@ export async function saveBoutiqueToSiteSupabase(
 
     const normalized = normalizeSiteSupabaseBoutiqueRow(data);
     return {
-      ...(normalized ?? boutique),
+      ...(normalized ?? { ...boutique, id: String(rawPayload.id) }),
       publishedOnWebsite: true
     };
   } catch (err) {
@@ -2620,11 +2666,43 @@ export async function deleteBoutiqueFromSiteSupabase(
   client: SupabaseClient | null = siteSupabase
 ): Promise<void> {
   const resolvedClient = assertSiteClient(client);
+  let targetId = boutiqueId.trim();
+  if (!isUuidString(targetId)) {
+    try {
+      const lookup = await resolvedClient
+        .from('boutiques')
+        .select('id,payload')
+        .limit(50);
+      if (!lookup.error && Array.isArray(lookup.data)) {
+        const found = lookup.data.find((row) => {
+          const rec = row as { id?: unknown; payload?: unknown };
+          const payloadObj =
+            rec.payload && typeof rec.payload === 'object'
+              ? (rec.payload as Record<string, unknown>)
+              : {};
+          return (
+            isUuidString(rec.id) &&
+            (rec.id === targetId ||
+              payloadObj.slug === targetId ||
+              payloadObj.legacy_id === targetId)
+          );
+        });
+        if (found && isUuidString((found as { id?: unknown }).id)) {
+          targetId = String((found as { id: string }).id);
+        }
+      }
+    } catch {
+      // Ignore lookup failures and fall through to standard delete
+    }
+  }
+  if (!isUuidString(targetId)) {
+    return;
+  }
   try {
     const { data: deletedRows, error } = await resolvedClient
       .from('boutiques')
       .delete()
-      .eq('id', boutiqueId)
+      .eq('id', targetId)
       .select('id');
     if (error) {
       throw formatBoutiquesSchemaError(
@@ -2637,7 +2715,7 @@ export async function deleteBoutiqueFromSiteSupabase(
       const { data: existingRow, error: checkError } = await resolvedClient
         .from('boutiques')
         .select('id')
-        .eq('id', boutiqueId)
+        .eq('id', targetId)
         .maybeSingle();
       if (checkError) {
         throw formatBoutiquesSchemaError(
@@ -2650,7 +2728,7 @@ export async function deleteBoutiqueFromSiteSupabase(
         return;
       }
       throw new SiteSupabaseError(
-        `Suppression refusée par le site officiel (RLS) : boutique « ${boutiqueId} » toujours présente sur siteSupabase.`,
+        `Suppression refusée par le site officiel (RLS) : boutique « ${targetId} » toujours présente sur siteSupabase.`,
         { code: '403' }
       );
     }

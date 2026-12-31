@@ -126,6 +126,7 @@ export const SITE_SUPABASE_TABLE_SCHEMAS = {
   boutiques: {
     columns: [
       'id',
+      'slug',
       'name',
       'category',
       'categoryLabel',
@@ -143,7 +144,8 @@ export const SITE_SUPABASE_TABLE_SCHEMAS = {
       'is_deleted',
       'deleted_at'
     ],
-    requiredColumns: ['id', 'name'],
+    requiredColumns: ['name'],
+    uuidColumns: ['id'],
     metadataColumn: 'payload',
     aliases: {
       category_label: 'categoryLabel',
@@ -379,12 +381,17 @@ export function normalizeSiteWritePayload(
       continue;
     }
 
-    // Protection stricte des colonnes UUID (ex: investment_operations.id, categories.id, products.id)
-    if (uuidSet.has(mappedKey)) {
+    // Protection stricte des colonnes UUID (ex: investment_operations.id, categories.id, products.id, boutiques.id)
+    if (uuidSet.has(mappedKey) || (mappedKey.toLowerCase().endsWith('_id') && value !== null && !isUuidString(value))) {
       if (value === null || !isUuidString(value)) {
         if (spec.metadataColumn && rawKey === 'id' && value !== null && String(value).trim()) {
-          extraMetadata.legacy_id = String(value).trim();
+          const slugValue = String(value).trim();
+          extraMetadata.legacy_id = slugValue;
+          if (!extraMetadata.slug) extraMetadata.slug = slugValue;
           packedKeys.push('legacy_id');
+        } else if (spec.metadataColumn && value !== null && String(value).trim()) {
+          extraMetadata[`legacy_${rawKey}`] = String(value).trim();
+          packedKeys.push(`legacy_${rawKey}`);
         }
         strippedKeys.push(rawKey);
         continue;
@@ -763,6 +770,36 @@ export async function executeNormalizedSiteUpsert(
         packedIntoPayloadSet.add(matchedKey);
       }
       continue;
+    }
+
+    if (meta.code === '22P02' || /invalid input syntax for type uuid/i.test(meta.message)) {
+      let fixedUuid = false;
+      for (const key of Object.keys(workingPayload)) {
+        const lower = key.toLowerCase();
+        if ((lower === 'id' || lower.endsWith('_id') || Boolean(spec.uuidColumns?.includes(key))) && !isUuidString(workingPayload[key])) {
+          const badVal = workingPayload[key];
+          delete workingPayload[key];
+          if (spec.metadataColumn && !tableMissingSet.has(spec.metadataColumn) && badVal !== null && badVal !== undefined) {
+            if (lower === 'id') {
+              metadataObj.legacy_id = String(badVal).trim();
+              if (!metadataObj.slug) metadataObj.slug = String(badVal).trim();
+            } else {
+              metadataObj[`legacy_${key}`] = String(badVal).trim();
+            }
+            workingPayload[spec.metadataColumn] = { ...metadataObj };
+            packedIntoPayloadSet.add(key);
+          }
+          skippedColumnsSet.add(key);
+          fixedUuid = true;
+        }
+      }
+      if (writeMode.kind === 'upsert' && !isUuidString(workingPayload.id)) {
+        writeMode = { kind: 'insert' };
+        fixedUuid = true;
+      }
+      if (fixedUuid) {
+        continue;
+      }
     }
 
     console.error(`[siteSupabase] public.${table} [${meta.code}] : ${meta.message}`, {

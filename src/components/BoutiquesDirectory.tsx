@@ -72,9 +72,11 @@ export const BoutiquesDirectory: React.FC<BoutiquesDirectoryProps> = ({
               <span className="sm:hidden">Actualiser</span>
             </button>
           )}
-          <span className="text-[11px] font-mono text-slate-400 font-medium tabular-nums">
-            {safeBoutiques.length} boutiques officielles
-          </span>
+          {safeBoutiques.length > 0 && (
+            <span className="text-[11px] font-mono text-slate-400 font-medium tabular-nums">
+              {safeBoutiques.length} boutique{safeBoutiques.length > 1 ? 's' : ''} officielle{safeBoutiques.length > 1 ? 's' : ''}
+            </span>
+          )}
         </div>
       </div>
 

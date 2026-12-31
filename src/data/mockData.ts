@@ -679,6 +679,7 @@ export const INITIAL_PROFIT_DISTRIBUTIONS: ProfitDistribution[] = [];
 
 export interface MarketplaceBoutique {
   id: string;
+  slug?: string;
   name: string;
   category: 'electronique' | 'electrotechnique' | 'informatique';
   categoryLabel: 'Électronique' | 'Électrotechnique' | 'Informatique';

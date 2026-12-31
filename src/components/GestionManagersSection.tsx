@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AdminApiError, adminApiDelete, adminApiFetch } from '../utils/adminApi.ts';
+import { INVESTOR_PASSWORD_HINT, validateStrongPassword } from '../utils/validation.ts';
 import { AccountRoleCard } from './shared/AccountRoleCard.tsx';
 import {
   ALL_GESTION_PERMISSIONS,
@@ -260,8 +261,9 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
       setFormError('E-mail invalide.');
       return;
     }
-    if (password.length < 8) {
-      setFormError('Mot de passe : 8 caractères minimum.');
+    const passwordCheck = validateStrongPassword(password, { email: cleanEmail });
+    if (!passwordCheck.isValid) {
+      setFormError(passwordCheck.error || INVESTOR_PASSWORD_HINT);
       return;
     }
 
@@ -422,6 +424,10 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
                   Gestionnaires &amp; Rôles
                 </h2>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                  <span className="font-semibold text-[#7A5403]">
+                    Rôle actif : Administrateur principal
+                  </span>
+                  <span aria-hidden="true" className="text-slate-300">·</span>
                   <span className={`inline-flex items-center gap-1 font-semibold ${connectionMeta.textClass}`}>
                     <span
                       className={`material-symbols-outlined text-[14px] ${
@@ -566,7 +572,7 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
             </div>
             <div className="flex items-center gap-3">
               <span className="hidden sm:inline text-[11px] font-medium text-[#7A5403]">
-                Rôle attribué : gestion
+                Rôle actif : Administrateur principal · Rôle attribué : gestion
               </span>
               {embedded && (
                 <button
@@ -634,6 +640,9 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
                 className="w-full min-h-[42px] rounded-xl border border-[#DDD4BE] bg-[#FFFDF9] focus:bg-white focus:border-[#B8860B] px-3.5 py-2 text-xs text-slate-900 outline-none"
               />
             </div>
+            <p className="text-[11px] text-slate-500">
+              {INVESTOR_PASSWORD_HINT}
+            </p>
 
             <div className="pt-3 border-t border-[#EFE8D5] space-y-3">
               <div className="flex items-center justify-between gap-2 text-xs">

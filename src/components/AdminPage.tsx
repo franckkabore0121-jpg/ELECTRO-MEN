@@ -8467,24 +8467,44 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       website: boutiquePublishWebsite
                     };
 
+                    const isUuid = (val: string) =>
+                      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
+                    const generateUuidV4 = () =>
+                      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+                        ? crypto.randomUUID()
+                        : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+                            const r = (Math.random() * 16) | 0;
+                            const v = c === 'x' ? r : (r & 0x3) | 0x8;
+                            return v.toString(16);
+                          });
+                    const safeBoutiqueId =
+                      editingBoutiqueId && isUuid(editingBoutiqueId)
+                        ? editingBoutiqueId
+                        : generateUuidV4();
+                    const preservedSlug =
+                      editingBoutiqueId && !isUuid(editingBoutiqueId)
+                        ? editingBoutiqueId
+                        : existing?.slug;
+
                     const boutiquePayload: MarketplaceBoutique = {
                       ...(existing || {}),
-                      id: editingBoutiqueId || `boutique-${Date.now()}`,
+                      id: safeBoutiqueId,
+                      ...(preservedSlug ? { slug: preservedSlug } : {}),
                       name: boutiqueNameInput.trim(),
                       category: boutiqueCategoryInput,
                       categoryLabel,
-                      location: boutiqueLocationInput.trim() || 'Ouagadougou',
-                      country: boutiqueCountryInput.trim() || 'Burkina Faso',
+                      location: boutiqueLocationInput.trim(),
+                      country: boutiqueCountryInput.trim(),
                       countryCode:
                         boutiqueCountryCodeInput.trim().toUpperCase() ||
                         resolveCountryMeta({ flag: boutiqueFlagInput, country: boutiqueCountryInput })?.code ||
                         existing?.countryCode ||
                         '',
-                      flag: boutiqueFlagInput || '🇧🇫',
-                      activities: boutiqueActivitiesInput.trim() || 'Équipements techniques & solutions ELECTRO-MEN',
+                      flag: boutiqueFlagInput.trim(),
+                      activities: boutiqueActivitiesInput.trim(),
                       tabId,
                       status: boutiqueStatusInput,
-                      logoUrl: boutiqueLogoInput.trim() || '/assets/aistudio/Image_1_397aca35.jpeg',
+                      logoUrl: boutiqueLogoInput.trim(),
                       phone: boutiquePhoneInput.trim(),
                       whatsapp: boutiquePhoneInput.trim(),
                       publishedOnMobile: selectedTargets.mobile,

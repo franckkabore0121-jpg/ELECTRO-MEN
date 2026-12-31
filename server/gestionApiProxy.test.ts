@@ -107,7 +107,7 @@ describe('gestionApiProxy', () => {
     const created = await createSiteGestionManager(
       {
         email: 'Gestion1@Electromen.BF',
-        password: 'StrongPassword123!',
+        password: 'Kabo#Secure92!',
         name: 'Gestionnaire Un',
         permissions: ['view_investments', 'view_orders', 'unauthorized_perm']
       },

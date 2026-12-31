@@ -10007,12 +10007,14 @@ app.put('/api/admin/boutiques', asyncRoute(async (req: Request, res: Response) =
     return res.status(400).json({ success: false, error: 'Liste de boutiques invalide.' });
   }
   const invalidBoutiqueLogos: string[] = [];
-  const sanitized = await Promise.all(
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const sanitizedRaw = await Promise.all(
     boutiques
       .filter((b: unknown): b is Record<string, unknown> => Boolean(b && typeof b === 'object' && !Array.isArray(b)))
       .slice(0, 20)
       .map(async (b: Record<string, unknown>) => {
-        const bName = sanitizePlainText(b.name, { maxLength: 160 }) || 'Boutique';
+        const bName = sanitizePlainText(b.name, { maxLength: 160 });
+        if (!bName) return null;
         const validatedLogo = b.logoUrl !== undefined ? validateSafeUrlOrPath(b.logoUrl, PRODUCT_IMAGE_MAX_LEN) : undefined;
         if (b.logoUrl !== undefined && validatedLogo === null) {
           invalidBoutiqueLogos.push(bName);
@@ -10020,8 +10022,14 @@ app.put('/api/admin/boutiques', asyncRoute(async (req: Request, res: Response) =
         const cleanLogoUrl = validatedLogo ? await offloadDataImageIfCloudConfigured(validatedLogo) : undefined;
         const cleanPhone = b.phone !== undefined ? (sanitizePlainText(b.phone, { maxLength: 40 }) ?? '') : undefined;
         const cleanWhatsapp = b.whatsapp !== undefined ? (sanitizePlainText(b.whatsapp, { maxLength: 40 }) ?? '') : undefined;
-        return {
+        const rawId = typeof b.id === 'string' ? b.id.trim() : '';
+        const hasValidUuid = UUID_RE.test(rawId);
+        const rawSlug = typeof b.slug === 'string' ? b.slug.trim() : '';
+        const preservedSlug = rawSlug || (!hasValidUuid && rawId ? rawId : '');
+        const cleanBoutique: Record<string, unknown> = {
           ...b,
+          id: hasValidUuid ? rawId : crypto.randomUUID(),
+          ...(preservedSlug ? { slug: preservedSlug } : {}),
           name: bName,
           location: sanitizePlainText(b.location, { maxLength: 160 }) ?? '',
           country: sanitizePlainText(b.country, { maxLength: 160 }) ?? '',
@@ -10031,8 +10039,17 @@ app.put('/api/admin/boutiques', asyncRoute(async (req: Request, res: Response) =
           ...(cleanWhatsapp !== undefined ? { whatsapp: cleanWhatsapp } : {}),
           ...(b.logoUrl !== undefined ? { logoUrl: cleanLogoUrl || '' } : {})
         };
+        for (const key of Object.keys(cleanBoutique)) {
+          if (key.toLowerCase().endsWith('_id') && cleanBoutique[key] !== null && cleanBoutique[key] !== undefined) {
+            if (typeof cleanBoutique[key] !== 'string' || !UUID_RE.test(String(cleanBoutique[key]).trim())) {
+              delete cleanBoutique[key];
+            }
+          }
+        }
+        return cleanBoutique;
       })
   );
+  const sanitized = sanitizedRaw.filter((item): item is Record<string, unknown> => item !== null);
   if (invalidBoutiqueLogos.length > 0) {
     return res.status(400).json({
       success: false,

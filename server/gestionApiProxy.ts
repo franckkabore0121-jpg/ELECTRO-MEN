@@ -12,6 +12,7 @@ import {
   type SiteGestionSyncPayload
 } from '../src/utils/gestionSync.ts';
 import { sanitizePlainText, validateEmailInput, validateSafeId } from './security.ts';
+import { validateStrongPassword } from '../src/utils/validation.ts';
 
 const UPSTREAM_TIMEOUT_MS = 10_000;
 
@@ -442,14 +443,19 @@ export async function createSiteGestionManager(
     throw new SiteGestionProxyError('Veuillez saisir une adresse e-mail valide.', 400, 'INVALID_EMAIL');
   }
   const password = typeof input.password === 'string' ? input.password : '';
-  if (password.length < 8 || password.length > 128) {
+  const cleanName = sanitizePlainText(input.name, { maxLength: 100, required: false }) || undefined;
+  const passwordCheck = validateStrongPassword(password, {
+    email,
+    firstName: cleanName
+  });
+  if (!passwordCheck.isValid) {
     throw new SiteGestionProxyError(
-      'Le mot de passe du gestionnaire doit contenir entre 8 et 128 caractères.',
+      passwordCheck.error ||
+        'Mot de passe trop faible : utilisez au moins 8 caractères avec majuscule, minuscule, chiffre et caractère spécial.',
       400,
       'INVALID_PASSWORD'
     );
   }
-  const cleanName = sanitizePlainText(input.name, { maxLength: 100, required: false }) || undefined;
   const permissions: GestionPermission[] =
     input.permissions === undefined
       ? []

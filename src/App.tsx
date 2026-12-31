@@ -815,7 +815,11 @@ export default function App() {
   // Marketplace Boutiques state synced exclusively from PostgreSQL/Supabase (zero hardcoded seed)
   const [marketplaceBoutiques, setMarketplaceBoutiques] = useState<MarketplaceBoutique[]>(() => {
     const cached = loadOfflineBoutiques();
-    if (cached !== null) return filterTombstonedEntities('boutiques', cached);
+    if (cached !== null) {
+      return filterTombstonedEntities('boutiques', cached).filter(
+        (b) => typeof b?.name === 'string' && b.name.trim().length > 0
+      );
+    }
     return [];
   });
 
@@ -868,12 +872,13 @@ export default function App() {
       publishedOnWebsite: effectiveTargets.website
     };
 
+    let currentMobileList = marketplaceBoutiques;
     if (effectiveTargets.mobile) {
-      const exists = marketplaceBoutiques.some((b) => b.id === cleanBoutique.id);
+      const exists = currentMobileList.some((b) => b.id === cleanBoutique.id);
       const next = exists
-        ? marketplaceBoutiques.map((b) => (b.id === cleanBoutique.id ? cleanBoutique : b))
-        : [...marketplaceBoutiques, cleanBoutique];
-      await persistMobileBoutiques(next);
+        ? currentMobileList.map((b) => (b.id === cleanBoutique.id ? cleanBoutique : b))
+        : [...currentMobileList, cleanBoutique];
+      currentMobileList = await persistMobileBoutiques(next);
       unmarkEntityDeleted('boutiques', cleanBoutique.id);
     }
 
@@ -881,11 +886,22 @@ export default function App() {
       const savedSite = await saveBoutiqueToSiteSupabase(cleanBoutique);
       unmarkEntityDeleted('boutiques', savedSite.id);
       setSiteBoutiques((prev) => {
-        const exists = prev.some((b) => b.id === savedSite.id);
+        const exists = prev.some((b) => b.id === savedSite.id || b.id === cleanBoutique.id);
         return exists
-          ? prev.map((b) => (b.id === savedSite.id ? savedSite : b))
+          ? prev.map((b) => (b.id === savedSite.id || b.id === cleanBoutique.id ? savedSite : b))
           : [...prev, savedSite];
       });
+      if (effectiveTargets.mobile && savedSite.id && savedSite.id !== cleanBoutique.id) {
+        const reconciledBoutique: MarketplaceBoutique = {
+          ...cleanBoutique,
+          id: savedSite.id,
+          slug: cleanBoutique.slug || (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanBoutique.id) ? undefined : cleanBoutique.id)
+        };
+        const reconciledList = currentMobileList
+          .filter((b) => b.id !== cleanBoutique.id && b.id !== savedSite.id)
+          .concat(reconciledBoutique);
+        await persistMobileBoutiques(reconciledList);
+      }
     }
   };
 
