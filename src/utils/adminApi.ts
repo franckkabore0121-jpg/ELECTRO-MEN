@@ -115,16 +115,21 @@ export function installAdminFetchInterceptor(): void {
     const response = await nativeFetch(input, nextInit);
     if (response.status === 401) {
       let msg = 'Authentification administrateur requise. Reconnectez-vous sans fermer votre brouillon.';
+      let errCode = '';
       try {
         const clone = response.clone();
         const data = await clone.json().catch(() => null);
-        if (data && typeof data === 'object' && typeof (data as { error?: unknown }).error === 'string') {
-          msg = String((data as { error: string }).error);
+        if (data && typeof data === 'object') {
+          const rec = data as { error?: unknown; code?: unknown };
+          if (typeof rec.error === 'string') msg = rec.error;
+          if (typeof rec.code === 'string') errCode = rec.code;
         }
       } catch {
         // Keep fallback message
       }
-      notifyAdminUnauthorized({ status: 401, message: msg, url: rawUrl });
+      if (errCode !== 'SITE_API_UNAUTHORIZED' && errCode !== 'SITE_TOKEN_MISSING') {
+        notifyAdminUnauthorized({ status: 401, message: msg, url: rawUrl });
+      }
     }
     return response;
   };
@@ -296,15 +301,16 @@ export async function adminApiFetch<T = { success?: boolean; error?: string; mes
               ? `Erreur interne du serveur (HTTP ${response.status}).`
               : `Opération refusée par le serveur (HTTP ${response.status}).`;
 
+    const errorCode = typeof parsed.code === 'string' ? parsed.code : undefined;
     const resolvedMessage = serverMessage ? `${serverMessage}` : fallbackByStatus;
-    if (response.status === 401) {
+    if (
+      response.status === 401 &&
+      errorCode !== 'SITE_API_UNAUTHORIZED' &&
+      errorCode !== 'SITE_TOKEN_MISSING'
+    ) {
       notifyAdminUnauthorized({ status: 401, message: resolvedMessage, url: rawUrl });
     }
-    throw new AdminApiError(
-      resolvedMessage,
-      response.status,
-      typeof parsed.code === 'string' ? parsed.code : undefined
-    );
+    throw new AdminApiError(resolvedMessage, response.status, errorCode);
   }
 
   return parsed as T;

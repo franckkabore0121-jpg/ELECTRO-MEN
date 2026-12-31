@@ -246,8 +246,8 @@ async function callSiteGestionApi<T>(
     if (response.status === 401 || response.status === 403) {
       throw new SiteGestionProxyError(
         safeUpstreamMsg ||
-          `Authentification refusée par l’API du site web (HTTP ${response.status}${diagSuffix}). Vérifiez SITE_GESTION_API_TOKEN.`,
-        response.status,
+          `Clé API du site officiel refusée ou expirée (HTTP ${response.status}${diagSuffix}). Vérifiez la variable serveur SITE_GESTION_API_TOKEN.`,
+        502,
         'SITE_API_UNAUTHORIZED',
         meta
       );

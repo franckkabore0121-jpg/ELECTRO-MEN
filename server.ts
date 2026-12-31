@@ -10492,6 +10492,7 @@ app.post('/api/auth/verify', asyncRoute(async (req: Request, res: Response) => {
       setHttpOnlySessionCookie(req, res, ADMIN_SESSION_COOKIE, token, 24 * 60 * 60);
       return res.json({
         valid: true,
+        token,
         user: {
           id: user.id,
           name: user.name,
@@ -11971,14 +11972,26 @@ app.post('/api/admin/disconnect-session', sensitiveActionRateLimiter, asyncRoute
 app.get('/api/admin/site-gestion/status', asyncRoute(async (req: Request, res: Response) => {
   const admin = await getAuthenticatedAdmin(req);
   if (!admin) {
-    return res.status(401).json({ success: false, error: 'Authentification administrateur requise.' });
+    return res.status(401).json({
+      success: false,
+      code: 'ADMIN_SESSION_REQUIRED',
+      error: 'Authentification administrateur requise.'
+    });
   }
   const status = getSiteGestionStatus();
   return res.json({ success: true, ...status });
 }));
 
 app.get('/api/admin/site-gestion/managers', asyncRoute(async (req: Request, res: Response) => {
-  if (!await hasPrincipalAdminSession(req)) {
+  const admin = await getAuthenticatedAdmin(req);
+  if (!admin) {
+    return res.status(401).json({
+      success: false,
+      code: 'ADMIN_SESSION_REQUIRED',
+      error: 'Votre session administrateur a expiré. Actualisez la session ou reconnectez-vous.'
+    });
+  }
+  if (admin.role !== 'admin_principal') {
     return res.status(403).json({
       success: false,
       error: 'Seul l’administrateur principal peut consulter et gérer les comptes gestionnaires.'
@@ -12008,13 +12021,20 @@ app.get('/api/admin/site-gestion/managers', asyncRoute(async (req: Request, res:
 }));
 
 app.post('/api/admin/site-gestion/managers', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
-  if (!await hasPrincipalAdminSession(req)) {
+  const admin = await getAuthenticatedAdmin(req);
+  if (!admin) {
+    return res.status(401).json({
+      success: false,
+      code: 'ADMIN_SESSION_REQUIRED',
+      error: 'Votre session administrateur a expiré. Actualisez la session ou reconnectez-vous.'
+    });
+  }
+  if (admin.role !== 'admin_principal') {
     return res.status(403).json({
       success: false,
       error: 'Seul l’administrateur principal peut créer un compte gestionnaire.'
     });
   }
-  const admin = await getAuthenticatedAdmin(req);
   try {
     const manager = await createSiteGestionManager({
       email: req.body?.email,
@@ -12047,13 +12067,20 @@ app.post('/api/admin/site-gestion/managers', sensitiveActionRateLimiter, asyncRo
 }));
 
 app.patch('/api/admin/site-gestion/managers/:id/permissions', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
-  if (!await hasPrincipalAdminSession(req)) {
+  const admin = await getAuthenticatedAdmin(req);
+  if (!admin) {
+    return res.status(401).json({
+      success: false,
+      code: 'ADMIN_SESSION_REQUIRED',
+      error: 'Votre session administrateur a expiré. Actualisez la session ou reconnectez-vous.'
+    });
+  }
+  if (admin.role !== 'admin_principal') {
     return res.status(403).json({
       success: false,
       error: 'Seul l’administrateur principal peut modifier les droits d’un gestionnaire.'
     });
   }
-  const admin = await getAuthenticatedAdmin(req);
   try {
     const manager = await updateSiteGestionManagerPermissions(
       req.params.id,
@@ -12084,13 +12111,20 @@ app.patch('/api/admin/site-gestion/managers/:id/permissions', sensitiveActionRat
 }));
 
 app.delete('/api/admin/site-gestion/managers/:id', sensitiveActionRateLimiter, asyncRoute(async (req: Request, res: Response) => {
-  if (!await hasPrincipalAdminSession(req)) {
+  const admin = await getAuthenticatedAdmin(req);
+  if (!admin) {
+    return res.status(401).json({
+      success: false,
+      code: 'ADMIN_SESSION_REQUIRED',
+      error: 'Votre session administrateur a expiré. Actualisez la session ou reconnectez-vous.'
+    });
+  }
+  if (admin.role !== 'admin_principal') {
     return res.status(403).json({
       success: false,
       error: 'Seul l’administrateur principal peut révoquer un compte gestionnaire.'
     });
   }
-  const admin = await getAuthenticatedAdmin(req);
   try {
     const result = await deleteSiteGestionManager(req.params.id);
     await addServerAuditLog(
@@ -12120,7 +12154,11 @@ app.delete('/api/admin/site-gestion/managers/:id', sensitiveActionRateLimiter, a
 app.get('/api/admin/site-gestion/sync', asyncRoute(async (req: Request, res: Response) => {
   const admin = await getAuthenticatedAdmin(req);
   if (!admin) {
-    return res.status(401).json({ success: false, error: 'Authentification administrateur requise.' });
+    return res.status(401).json({
+      success: false,
+      code: 'ADMIN_SESSION_REQUIRED',
+      error: 'Authentification administrateur requise.'
+    });
   }
   const canSync =
     admin.role === 'admin_principal' ||

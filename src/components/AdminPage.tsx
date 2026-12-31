@@ -357,6 +357,7 @@ export interface AdminPageProps {
 
   onArchiveRestored?: (entityType: string) => void | Promise<void>;
 
+  onRefreshAdminSession?: () => Promise<boolean>;
   onExitAdmin: () => void;
 }
 
@@ -469,6 +470,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   onUpdateBoutiqueFlag,
   onUpdateBoutiqueLogo,
   onArchiveRestored,
+  onRefreshAdminSession,
   onExitAdmin
 }) => {
   // Navigation tabs in clean white admin
@@ -625,6 +627,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   useEffect(() => {
     if (
       activeTab === 'gestion' ||
+      activeTab === 'roles' ||
       activeTab === 'audit' ||
       activeTab === 'funds' ||
       activeTab === 'subscriptions' ||
@@ -744,7 +747,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         hasPerm('approve_investments_payments')
     },
     { id: 'roles', label: 'Rôles & Sécurité', shortLabel: 'Sécurité', group: 'securite', icon: 'key', visible: isPrincipal },
-    { id: 'gestion', label: 'Gestionnaires & Rôles', shortLabel: 'Gestion', group: 'securite', icon: 'manage_accounts', visible: isPrincipal },
     { id: 'archives', label: 'Corbeille / Archives', shortLabel: 'Archives', group: 'securite', icon: 'delete', visible: isPrincipal || hasPerm('view_audit') },
     { id: 'audit', label: 'Audit général', shortLabel: 'Audit général', group: 'securite', icon: 'fact_check', visible: isPrincipal || hasPerm('view_audit') }
   ];
@@ -757,6 +759,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   ];
 
   useEffect(() => {
+    if (activeTab === 'gestion') {
+      setActiveTab('roles');
+      return;
+    }
     if (!allowedAdminTabs.some((tab) => tab.id === activeTab)) {
       setActiveTab('dashboard');
     }
@@ -2043,8 +2049,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     }
   };
 
-  // Secondary admin appointment (collapsible accordion state & inputs)
+  // Secondary admin & Gestionnaire creation panel states
   const [isAddSecondaryAdminOpen, setIsAddSecondaryAdminOpen] = useState(false);
+  const [isAddGestionManagerOpen, setIsAddGestionManagerOpen] = useState(false);
   const [secondaryAdminEmailInput, setSecondaryAdminEmailInput] = useState('');
   const [secondaryAdminNameInput, setSecondaryAdminNameInput] = useState('');
   const [secondaryAdminPhoneInput, setSecondaryAdminPhoneInput] = useState('');
@@ -4523,7 +4530,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     title="Ouvrir la console temps réel"
                   >
                     <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                    <span>{presenceBreakdown.total} en direct</span>
+                    <span>
+                      {presenceBreakdown.total > 0
+                        ? `${presenceBreakdown.total} en direct`
+                        : 'En direct'}
+                    </span>
                   </button>
                 )}
 
@@ -4572,16 +4583,16 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               aria-label="Onglets principaux administrateur"
               className="mt-4 px-5 sm:px-6 border-t border-slate-100 flex items-center gap-5 sm:gap-7 overflow-x-auto no-scrollbar"
             >
-              {(['roles', 'gestion', 'archives', 'audit'] as const).map((tabId) => {
+              {(['dashboard', 'roles', 'archives', 'audit'] as const).map((tabId) => {
                 const tab = allowedAdminTabs.find((t) => t.id === tabId);
                 if (!tab) return null;
                 const isActive = activeTab === tab.id;
                 const badgeCount = getTabPendingCount(tab.id);
                 const tabLabel =
-                  tabId === 'roles'
-                    ? 'Sécurité'
-                    : tabId === 'gestion'
-                      ? 'Gestion'
+                  tabId === 'dashboard'
+                    ? "Vue d'ensemble"
+                    : tabId === 'roles'
+                      ? 'Sécurité'
                       : tabId === 'archives'
                         ? 'Archives'
                         : 'Audit général';
@@ -4619,7 +4630,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
               {/* Autres sections accessibles sur mobile (masquées sur desktop car présentes dans le menu latéral) */}
               {allowedAdminTabs
-                .filter((t) => !['roles', 'gestion', 'archives', 'audit'].includes(t.id))
+                .filter((t) => !['dashboard', 'roles', 'archives', 'audit'].includes(t.id))
                 .map((tab) => {
                   const isActive = activeTab === tab.id;
                   const badgeCount = getTabPendingCount(tab.id);
@@ -4658,7 +4669,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           </header>
 
           {/* Diagnostic global visible si erreur PGRST205 / RLS / API détectée */}
-          {(siteDiagnosticIssues.length > 0 || siteGestionSyncError) && activeTab !== 'audit' && (
+          {(siteDiagnosticIssues.length > 0 || (siteGestionSyncError && activeTab !== 'roles')) && activeTab !== 'audit' && (
             <div
               role="alert"
               className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3"
@@ -4720,9 +4731,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               <div className="text-2xl font-bold text-slate-900 tabular-nums">
                 {courses.length} <span className="text-xs font-semibold text-slate-500">cours</span>
               </div>
-              <span className="text-[11px] text-slate-500">
-                <span className="tabular-nums">{pendingEnrollmentsCount}</span> inscription(s) en attente
-              </span>
+              {pendingEnrollmentsCount > 0 && (
+                <span className="text-[11px] text-slate-500">
+                  <span className="tabular-nums">{pendingEnrollmentsCount}</span> inscription(s) en attente
+                </span>
+              )}
             </div>
 
             <div className="p-4 rounded-2xl bg-white border border-[#E6DEC8] hover:border-[#C59B27] transition-colors shadow-[0_1px_2px_rgba(17,18,21,0.04)] flex flex-col justify-between gap-2">
@@ -4735,9 +4748,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               <div className="text-2xl font-bold text-slate-900 tabular-nums">
                 {subscriptions.length} <span className="text-xs font-semibold text-slate-500">dossiers</span>
               </div>
-              <span className="text-[11px] text-slate-500">
-                <span className="tabular-nums">{registeredInvestors.length}</span> investisseur(s) inscrit(s)
-              </span>
+              {registeredInvestors.length > 0 && (
+                <span className="text-[11px] text-slate-500">
+                  <span className="tabular-nums">{registeredInvestors.length}</span> investisseur(s) inscrit(s)
+                </span>
+              )}
             </div>
 
             {canViewRealtime ? (
@@ -13779,36 +13794,105 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       )}
 
       {/* =========================================================================
-          TAB: GESTIONNAIRES & RÔLES (/gestion — API SITE WEB VERCEL)
-          ========================================================================= */}
-      {activeTab === 'gestion' && (
-        <GestionManagersSection
-          isPrincipal={isPrincipal}
-          siteDecisions={siteGestionDecisions}
-          lastSyncedAt={siteGestionLastSyncedAt}
-          syncError={siteGestionSyncError}
-          isSyncing={isSyncingSiteGestion}
-          onSyncDecisions={syncSiteGestionDecisions}
-          onStatusLoaded={handleSiteGestionStatusLoaded}
-        />
-      )}
-
-      {/* =========================================================================
-          TAB: RÔLES & SÉCURITÉ (ADMINS SECONDAIRES & MOT DE PASSE MAÎTRE)
+          TAB: SÉCURITÉ, RÔLES & GESTIONNAIRES (FUSIONNÉ)
           ========================================================================= */}
       {activeTab === 'roles' && (
         <div className="space-y-4 animate-fadeIn">
-          <div className="bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div>
-              <h2 className="font-syne text-base sm:text-lg font-bold text-slate-900 tracking-tight">
-                Rôles &amp; Sécurité
-              </h2>
+          <div className="bg-white rounded-2xl border border-[#E6DEC8] shadow-2xs p-4 sm:p-5 flex flex-col gap-4">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div className="space-y-0.5">
+                <h2 className="font-syne text-base sm:text-lg font-bold text-slate-900 tracking-tight">
+                  Sécurité, Rôles &amp; Gestionnaires
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Gérez les administrateurs secondaires et les gestionnaires au même endroit.
+                </p>
+              </div>
+              {adminUsers.length > 0 && (
+                <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#FBF7EC] border border-[#E5D29A] text-xs font-semibold text-[#7A5403] tabular-nums whitespace-nowrap shrink-0">
+                  <span>{adminUsers.filter((u) => u.role === 'admin_principal').length} principal</span>
+                  {adminUsers.some((u) => u.role === 'admin_secondaire') && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        {adminUsers.filter((u) => u.role === 'admin_secondaire').length} secondaire(s)
+                      </span>
+                    </>
+                  )}
+                </div>
+              )}
             </div>
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#FBF7EC] border border-[#E5D29A] text-xs font-semibold text-[#7A5403] tabular-nums whitespace-nowrap shrink-0">
-              <span>{adminUsers.filter((u) => u.role === 'admin_principal').length} principal</span>
-              <span aria-hidden="true">·</span>
-              <span>{adminUsers.filter((u) => u.role === 'admin_secondaire').length} gestionnaire(s) / secondaire(s)</span>
-            </div>
+
+            {isPrincipal && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  aria-expanded={isAddSecondaryAdminOpen}
+                  aria-controls="secondary-admin-form-panel"
+                  onClick={() => {
+                    const nextOpen = !isAddSecondaryAdminOpen;
+                    setIsAddSecondaryAdminOpen(nextOpen);
+                    if (nextOpen) setIsAddGestionManagerOpen(false);
+                    setSecondaryAdminFormError(null);
+                  }}
+                  className={`w-full px-4 py-3.5 rounded-xl border text-left flex items-center justify-between gap-3 transition-all cursor-pointer ${
+                    isAddSecondaryAdminOpen
+                      ? 'bg-[#FBF7EC] border-[#C59B27] shadow-2xs'
+                      : 'bg-white hover:bg-[#FFFDF7] border-[#E6DEC8]'
+                  }`}
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="w-9 h-9 rounded-xl bg-[#FBF7EC] border border-[#E5D29A] text-[#8A6304] flex items-center justify-center shrink-0">
+                      <span className="material-symbols-outlined text-lg">admin_panel_settings</span>
+                    </span>
+                    <div className="min-w-0">
+                      <span className="font-syne text-sm font-bold text-slate-900 block truncate">
+                        Créer un administrateur secondaire
+                      </span>
+                      <span className="text-[11px] text-slate-500 block truncate">
+                        Rôle admin_secondaire avec droits ciblés
+                      </span>
+                    </div>
+                  </div>
+                  <span className="material-symbols-outlined text-[#8A6304] shrink-0">
+                    {isAddSecondaryAdminOpen ? 'expand_less' : 'add_circle'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  aria-expanded={isAddGestionManagerOpen}
+                  aria-controls="gestion-manager-form-panel"
+                  onClick={() => {
+                    const nextOpen = !isAddGestionManagerOpen;
+                    setIsAddGestionManagerOpen(nextOpen);
+                    if (nextOpen) setIsAddSecondaryAdminOpen(false);
+                  }}
+                  className={`w-full px-4 py-3.5 rounded-xl border text-left flex items-center justify-between gap-3 transition-all cursor-pointer ${
+                    isAddGestionManagerOpen
+                      ? 'bg-[#FBF7EC] border-[#C59B27] shadow-2xs'
+                      : 'bg-white hover:bg-[#FFFDF7] border-[#E6DEC8]'
+                  }`}
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="w-9 h-9 rounded-xl bg-[#FBF7EC] border border-[#E5D29A] text-[#8A6304] flex items-center justify-center shrink-0">
+                      <span className="material-symbols-outlined text-lg">manage_accounts</span>
+                    </span>
+                    <div className="min-w-0">
+                      <span className="font-syne text-sm font-bold text-slate-900 block truncate">
+                        Créer un gestionnaire
+                      </span>
+                      <span className="text-[11px] text-slate-500 block truncate">
+                        Rôle gestion et suivi /gestion
+                      </span>
+                    </div>
+                  </div>
+                  <span className="material-symbols-outlined text-[#8A6304] shrink-0">
+                    {isAddGestionManagerOpen ? 'expand_less' : 'add_circle'}
+                  </span>
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Feedback global permissions / création / suppression */}
@@ -13866,54 +13950,28 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             </div>
           )}
 
-          {/* Panneau déroulant replié par défaut : Nommer un Administrateur Secondaire */}
-          {isPrincipal && (
-            <div className="rounded-xl bg-white border border-[#E6DEC8] overflow-hidden">
-              <button
-                type="button"
-                aria-expanded={isAddSecondaryAdminOpen}
-                aria-controls="secondary-admin-form-panel"
-                onClick={() => {
-                  setIsAddSecondaryAdminOpen((prev) => !prev);
-                  setSecondaryAdminFormError(null);
-                }}
-                className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left bg-white hover:bg-[#FFFDF7] transition-colors cursor-pointer"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="w-8 h-8 rounded-lg bg-[#FBF7EC] border border-[#E5D29A] text-[#8A6304] flex items-center justify-center shrink-0">
-                    <span className="material-symbols-outlined text-lg">person_add</span>
-                  </span>
-                  <div className="min-w-0">
-                    <span className="font-syne text-sm font-bold text-slate-900 block truncate">
-                      + Nommer un administrateur secondaire
-                    </span>
-                    <span className="text-[11px] text-slate-500 block truncate">
-                      Créer un accès délégué avec mot de passe saisi manuellement et droits ciblés
-                    </span>
-                  </div>
+          {/* Panneau dédié : Créer un administrateur secondaire */}
+          {isPrincipal && isAddSecondaryAdminOpen && (
+            <div className="rounded-2xl bg-white border border-[#E6DEC8] overflow-hidden animate-fadeIn">
+              <div className="px-5 py-3.5 bg-[#FFFDF8] border-b border-[#EFE8D5] flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="material-symbols-outlined text-[#8A6304] text-lg">admin_panel_settings</span>
+                  <h3 className="font-syne text-sm font-bold text-slate-900">
+                    Créer un administrateur secondaire
+                  </h3>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <span className="hidden sm:inline text-[11px] font-semibold text-slate-600 whitespace-nowrap">
-                    {isAddSecondaryAdminOpen ? 'Réduire' : 'Ouvrir'}
-                  </span>
-                  <span
-                    className={`material-symbols-outlined text-slate-500 transition-transform duration-200 ${
-                      isAddSecondaryAdminOpen ? 'rotate-180' : ''
-                    }`}
-                  >
-                    expand_more
-                  </span>
-                </div>
-              </button>
+                <button
+                  type="button"
+                  onClick={handleCancelSecondaryAdminForm}
+                  className="text-slate-500 hover:text-slate-900 p-1 rounded cursor-pointer"
+                  aria-label="Fermer le formulaire"
+                >
+                  <span className="material-symbols-outlined text-base">close</span>
+                </button>
+              </div>
 
-              <div
-                id="secondary-admin-form-panel"
-                aria-hidden={!isAddSecondaryAdminOpen}
-                className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
-                  isAddSecondaryAdminOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0 pointer-events-none'
-                }`}
-              >
-                <div className={`overflow-hidden ${!isAddSecondaryAdminOpen ? 'invisible' : ''}`}>
+              <div id="secondary-admin-form-panel">
+                <div>
                   <form
                     onSubmit={handleAddSecondaryAdminByEmail}
                     className="px-4 pb-4 pt-3 border-t border-slate-200 bg-slate-50/40 space-y-4"
@@ -14380,6 +14438,26 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               </div>
             )}
           </div>
+
+          {/* Gestion intégrée des Gestionnaires (/gestion) directement dans Sécurité */}
+          {isPrincipal && (
+            <GestionManagersSection
+              embedded
+              isPrincipal={isPrincipal}
+              siteDecisions={siteGestionDecisions}
+              lastSyncedAt={siteGestionLastSyncedAt}
+              syncError={siteGestionSyncError}
+              isSyncing={isSyncingSiteGestion}
+              onSyncDecisions={syncSiteGestionDecisions}
+              onStatusLoaded={handleSiteGestionStatusLoaded}
+              isCreateFormOpen={isAddGestionManagerOpen}
+              onToggleCreateForm={(open) => {
+                setIsAddGestionManagerOpen(open);
+                if (open) setIsAddSecondaryAdminOpen(false);
+              }}
+              onRefreshSession={onRefreshAdminSession}
+            />
+          )}
 
           {/* Diagnostic du service e-mail (Mot de passe oublié / OTP) */}
           {isPrincipal && (

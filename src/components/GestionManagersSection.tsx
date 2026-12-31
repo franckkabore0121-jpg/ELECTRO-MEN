@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { adminApiDelete, adminApiFetch } from '../utils/adminApi.ts';
+import { AdminApiError, adminApiDelete, adminApiFetch } from '../utils/adminApi.ts';
 import { AccountRoleCard } from './shared/AccountRoleCard.tsx';
 import {
   ALL_GESTION_PERMISSIONS,
@@ -31,6 +31,10 @@ interface GestionManagersSectionProps {
   isSyncing: boolean;
   onSyncDecisions: () => Promise<void>;
   onStatusLoaded?: (status: SiteGestionStatus) => void;
+  embedded?: boolean;
+  isCreateFormOpen?: boolean;
+  onToggleCreateForm?: (open: boolean) => void;
+  onRefreshSession?: () => Promise<boolean>;
 }
 
 function extractHostname(url: string): string {
@@ -48,15 +52,36 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
   syncError,
   isSyncing,
   onSyncDecisions,
-  onStatusLoaded
+  onStatusLoaded,
+  embedded = false,
+  isCreateFormOpen,
+  onToggleCreateForm,
+  onRefreshSession
 }) => {
   const [status, setStatus] = useState<SiteGestionStatus | null>(null);
   const [managers, setManagers] = useState<SiteGestionManager[]>([]);
+  const [hasLoadedManagers, setHasLoadedManagers] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [errorKind, setErrorKind] = useState<'none' | 'session' | 'config' | 'api'>('none');
+  const [reconnecting, setReconnecting] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [logoFailed, setLogoFailed] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+
+  // Controlled/uncontrolled create form open state
+  const [internalCreateOpen, setInternalCreateOpen] = useState(!embedded);
+  const createFormOpen = isCreateFormOpen !== undefined ? isCreateFormOpen : internalCreateOpen;
+  const setCreateFormOpen = useCallback(
+    (open: boolean) => {
+      if (onToggleCreateForm) {
+        onToggleCreateForm(open);
+      } else {
+        setInternalCreateOpen(open);
+      }
+    },
+    [onToggleCreateForm]
+  );
 
   // Create manager form state
   const [email, setEmail] = useState('');
@@ -83,22 +108,27 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
 
   const connectionState: 'loading' | 'connected' | 'error' | 'unconfigured' = loading && !status
     ? 'loading'
-    : status && !status.configured
+    : errorKind === 'config' || (status && !status.configured)
       ? 'unconfigured'
-      : error || syncError
+      : errorKind !== 'none' || Boolean(error) || Boolean(syncError)
         ? 'error'
         : 'connected';
 
   const connectionMeta = {
     loading: { label: 'Vérification…', icon: 'sync', textClass: 'text-amber-800' },
     connected: { label: 'Connecté', icon: 'check_circle', textClass: 'text-emerald-800' },
-    error: { label: 'Erreur API', icon: 'error', textClass: 'text-rose-700' },
-    unconfigured: { label: 'Non configuré', icon: 'settings', textClass: 'text-amber-900' }
+    error: {
+      label: errorKind === 'session' ? 'Session à actualiser' : 'API indisponible',
+      icon: errorKind === 'session' ? 'lock_clock' : 'error',
+      textClass: 'text-rose-700'
+    },
+    unconfigured: { label: 'Clé serveur requise', icon: 'settings', textClass: 'text-amber-900' }
   }[connectionState];
 
   const loadManagers = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setErrorKind('none');
     try {
       const statusRes = await adminApiFetch<SiteGestionStatus & { success: boolean }>(
         '/api/admin/site-gestion/status'
@@ -115,7 +145,12 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
 
       if (!nextStatus.configured) {
         setManagers([]);
-        setError('Connexion API non configurée côté serveur.');
+        setHasLoadedManagers(false);
+        setErrorKind('config');
+        setError(
+          nextStatus.message ||
+            'La variable serveur SITE_GESTION_API_TOKEN est manquante pour connecter l’espace Gestion.'
+        );
         return;
       }
 
@@ -124,12 +159,33 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
         managers: SiteGestionManager[];
       }>('/api/admin/site-gestion/managers');
       setManagers(Array.isArray(listRes.managers) ? listRes.managers : []);
+      setHasLoadedManagers(true);
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Connexion API impossible. Réessayez.'
-      );
+      if (err instanceof AdminApiError) {
+        if (err.code === 'SITE_TOKEN_MISSING') {
+          setErrorKind('config');
+          setError(err.message);
+        } else if (err.code === 'SITE_API_UNAUTHORIZED') {
+          setErrorKind('config');
+          setError(err.message);
+        } else if (err.status === 401 || err.code === 'ADMIN_SESSION_REQUIRED') {
+          setErrorKind('session');
+          setError(
+            'Votre session administrateur doit être actualisée pour accéder au service Gestion.'
+          );
+        } else {
+          setErrorKind('api');
+          setError(err.message);
+        }
+      } else {
+        setErrorKind('api');
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Connexion au service Gestion impossible. Réessayez.'
+        );
+      }
+      setHasLoadedManagers(false);
     } finally {
       setLoading(false);
     }
@@ -157,6 +213,21 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
       document.removeEventListener('visibilitychange', handleResume);
     };
   }, [isPrincipal, loadManagers, onSyncDecisions]);
+
+  const handleReconnectAndRetry = async () => {
+    setReconnecting(true);
+    try {
+      if (onRefreshSession) {
+        const refreshed = await onRefreshSession();
+        if (!refreshed) {
+          return;
+        }
+      }
+      await Promise.all([loadManagers(), onSyncDecisions()]);
+    } finally {
+      setReconnecting(false);
+    }
+  };
 
   const toggleInitialPermission = (perm: GestionPermission) => {
     setInitialPermissions((prev) =>
@@ -215,15 +286,25 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
         res.manager,
         ...prev.filter((item) => item.id !== res.manager.id && item.email !== res.manager.email)
       ]);
+      setHasLoadedManagers(true);
       setEmail('');
       setPassword('');
       setName('');
       setFeedback(`Gestionnaire créé : ${cleanEmail}`);
       setError(null);
+      setErrorKind('none');
+      if (embedded) {
+        setCreateFormOpen(false);
+      }
     } catch (err) {
-      setFormError(
-        err instanceof Error ? err.message : 'Échec de création. Réessayez.'
-      );
+      if (err instanceof AdminApiError && (err.status === 401 || err.code === 'ADMIN_SESSION_REQUIRED')) {
+        setErrorKind('session');
+        setFormError('Session expirée : cliquez sur « Actualiser la session » puis réessayez.');
+      } else {
+        setFormError(
+          err instanceof Error ? err.message : 'Échec de création. Réessayez.'
+        );
+      }
     } finally {
       setCreating(false);
     }
@@ -267,6 +348,9 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
           item.id === manager.id ? { ...item, permissions: previousPermissions } : item
         )
       );
+      if (err instanceof AdminApiError && (err.status === 401 || err.code === 'ADMIN_SESSION_REQUIRED')) {
+        setErrorKind('session');
+      }
       setError(
         err instanceof Error ? err.message : 'Échec de mise à jour des droits.'
       );
@@ -287,6 +371,9 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
       setConfirmDeleteId(null);
       setFeedback(`Accès révoqué : ${manager.email}`);
     } catch (err) {
+      if (err instanceof AdminApiError && (err.status === 401 || err.code === 'ADMIN_SESSION_REQUIRED')) {
+        setErrorKind('session');
+      }
       setError(
         err instanceof Error ? err.message : 'Échec de révocation.'
       );
@@ -303,57 +390,53 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
     );
   }
 
+  const showLiveCounters = hasLoadedManagers && connectionState === 'connected';
+  const scopedDecisions = siteDecisions.filter(isGestionFinanceAuditDecision);
+
   return (
     <div className="space-y-4 animate-fadeIn">
-      {/* Header & Counters */}
-      <section className="bg-white rounded-2xl border border-[#E6DEC8]/90 shadow-[0_2px_12px_rgba(17,18,21,0.03)] overflow-hidden">
-        <div className="px-5 py-4 bg-white flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div className="flex items-center gap-3.5 min-w-0">
-            {logoFailed ? (
-              <div
-                aria-hidden="true"
-                className="w-11 h-11 rounded-xl border border-slate-200 bg-slate-900 text-[#F2CE5E] flex items-center justify-center font-syne font-bold text-sm shrink-0"
-              >
-                EM
-              </div>
-            ) : (
-              <img
-                src="/pwa-192x192.png"
-                alt="ELECTRO-MEN"
-                referrerPolicy="no-referrer"
-                onError={() => setLogoFailed(true)}
-                className="w-11 h-11 rounded-xl border border-slate-200 bg-white object-cover shrink-0"
-              />
-            )}
+      {/* Header standalone uniquement si non intégré dans Sécurité */}
+      {!embedded && (
+        <section className="bg-white rounded-2xl border border-[#E6DEC8]/90 shadow-[0_2px_12px_rgba(17,18,21,0.03)] overflow-hidden">
+          <div className="px-5 py-4 bg-white flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="flex items-center gap-3.5 min-w-0">
+              {logoFailed ? (
+                <div
+                  aria-hidden="true"
+                  className="w-11 h-11 rounded-xl border border-slate-200 bg-slate-900 text-[#F2CE5E] flex items-center justify-center font-syne font-bold text-sm shrink-0"
+                >
+                  EM
+                </div>
+              ) : (
+                <img
+                  src="/pwa-192x192.png"
+                  alt="ELECTRO-MEN"
+                  referrerPolicy="no-referrer"
+                  onError={() => setLogoFailed(true)}
+                  className="w-11 h-11 rounded-xl border border-slate-200 bg-white object-cover shrink-0"
+                />
+              )}
 
-            <div className="min-w-0 space-y-0.5">
-              <h2 className="font-syne text-lg sm:text-xl font-bold text-slate-900 tracking-tight truncate">
-                Gestionnaires &amp; Rôles
-              </h2>
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-                <span className={`inline-flex items-center gap-1 font-semibold ${connectionMeta.textClass}`}>
-                  <span
-                    className={`material-symbols-outlined text-[14px] ${
-                      connectionState === 'loading' ? 'animate-spin' : ''
-                    }`}
-                  >
-                    {connectionMeta.icon}
+              <div className="min-w-0 space-y-0.5">
+                <h2 className="font-syne text-lg sm:text-xl font-bold text-slate-900 tracking-tight truncate">
+                  Gestionnaires &amp; Rôles
+                </h2>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                  <span className={`inline-flex items-center gap-1 font-semibold ${connectionMeta.textClass}`}>
+                    <span
+                      className={`material-symbols-outlined text-[14px] ${
+                        connectionState === 'loading' ? 'animate-spin' : ''
+                      }`}
+                    >
+                      {connectionMeta.icon}
+                    </span>
+                    <span>{connectionMeta.label}</span>
                   </span>
-                  <span>{connectionMeta.label}</span>
-                </span>
-                <span aria-hidden="true" className="text-slate-300">·</span>
-                <span className="font-mono text-[11px] text-slate-500">{siteHostname}</span>
+                  <span aria-hidden="true" className="text-slate-300">·</span>
+                  <span className="font-mono text-[11px] text-slate-500">{siteHostname}</span>
+                </div>
               </div>
             </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <span className="px-3 py-1.5 rounded-full bg-[#FBF7EC] border border-[#E6D5A0] text-[#7A5403] text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
-              <span className={`material-symbols-outlined text-[14px] ${loading || isSyncing ? 'animate-spin' : ''}`}>
-                {loading || isSyncing ? 'sync' : 'bolt'}
-              </span>
-              <span>{loading || isSyncing ? 'Sync…' : 'Sync auto'}</span>
-            </span>
 
             <a
               href={gestionUrl}
@@ -365,35 +448,37 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
               <span>/gestion</span>
             </a>
           </div>
-        </div>
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 border-t border-slate-200 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
-          <div className="px-5 py-3">
-            <p className="text-[11px] text-slate-500">Gestionnaires</p>
-            <p className="font-syne text-lg font-bold text-slate-900 tabular-nums">
-              {loading && !managers.length ? '—' : managers.length}
-            </p>
-          </div>
-          <div className="px-5 py-3 border-l border-[#EFE8D5] lg:border-l-0">
-            <p className="text-[11px] text-slate-500">Droits actifs</p>
-            <p className="font-syne text-lg font-bold text-slate-900 tabular-nums">
-              {totalActiveRights}
-            </p>
-          </div>
-          <div className="px-5 py-3">
-            <p className="text-[11px] text-slate-500">Décisions</p>
-            <p className="font-syne text-lg font-bold text-slate-900 tabular-nums">
-              {siteDecisions.length}
-            </p>
-          </div>
-          <div className="px-5 py-3 border-l border-[#EFE8D5] lg:border-l-0">
-            <p className="text-[11px] text-slate-500">Catalogue</p>
-            <p className="text-sm font-semibold text-[#7A5403] mt-0.5">
-              Lecture seule
-            </p>
-          </div>
-        </div>
-      </section>
+          {showLiveCounters && (managers.length > 0 || scopedDecisions.length > 0) && (
+            <div className="grid grid-cols-2 sm:grid-cols-3 border-t border-slate-200 divide-x divide-slate-200">
+              {managers.length > 0 && (
+                <div className="px-5 py-3">
+                  <p className="text-[11px] text-slate-500">Gestionnaires</p>
+                  <p className="font-syne text-lg font-bold text-slate-900 tabular-nums">
+                    {managers.length}
+                  </p>
+                </div>
+              )}
+              {totalActiveRights > 0 && (
+                <div className="px-5 py-3">
+                  <p className="text-[11px] text-slate-500">Droits actifs</p>
+                  <p className="font-syne text-lg font-bold text-slate-900 tabular-nums">
+                    {totalActiveRights}
+                  </p>
+                </div>
+              )}
+              {scopedDecisions.length > 0 && (
+                <div className="px-5 py-3">
+                  <p className="text-[11px] text-slate-500">Décisions</p>
+                  <p className="font-syne text-lg font-bold text-slate-900 tabular-nums">
+                    {scopedDecisions.length}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Feedback */}
       {feedback && (
@@ -413,194 +498,284 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
         </div>
       )}
 
-      {/* Short Actionable API Error */}
+      {/* État clair pour session expirée, clé serveur manquante ou erreur API */}
       {(error || syncError) && (
         <div
           role="alert"
-          className="flex items-start justify-between gap-3 px-4 py-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs"
+          className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3.5 rounded-xl border text-xs ${
+            errorKind === 'config'
+              ? 'bg-[#FBF7EC] border-[#E5D29A] text-[#5C3F04]'
+              : 'bg-rose-50 border-rose-200 text-rose-900'
+          }`}
         >
-          <div className="flex items-start gap-2 min-w-0">
-            <span className="material-symbols-outlined text-base text-rose-700 shrink-0 mt-0.5">
-              error
-            </span>
-            <p className="font-semibold leading-snug">{error || syncError}</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setError(null)}
-            className="p-0.5 text-rose-700 hover:text-rose-950 cursor-pointer shrink-0"
-            aria-label="Fermer"
-          >
-            <span className="material-symbols-outlined text-base">close</span>
-          </button>
-        </div>
-      )}
-
-      {/* Create Manager Form */}
-      <form
-        onSubmit={handleCreateManager}
-        className="bg-white rounded-2xl border border-[#E6DEC8] overflow-hidden"
-      >
-        <div className="px-5 py-3.5 bg-[#FFFDF8] border-b border-[#EFE8D5] flex items-center justify-between gap-2">
-          <h3 className="font-syne text-sm font-bold text-slate-900">
-            Nouveau gestionnaire
-          </h3>
-          <span className="text-[11px] font-medium text-[#7A5403]">E-mail + mot de passe</span>
-        </div>
-
-        <div className="p-5 space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-            <input
-              id="gestion-mgr-email"
-              type="email"
-              required
-              autoComplete="off"
-              aria-label="Adresse e-mail"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="E-mail *"
-              className="w-full min-h-[42px] rounded-xl border border-[#DDD4BE] bg-[#FFFDF9] focus:bg-white focus:border-[#B8860B] px-3.5 py-2 text-xs text-slate-900 outline-none"
-            />
-
-            <div className="relative">
-              <input
-                id="gestion-mgr-password"
-                type={showPassword ? 'text' : 'password'}
-                required
-                minLength={8}
-                autoComplete="new-password"
-                aria-label="Mot de passe"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Mot de passe * (8+ car.)"
-                className="w-full min-h-[42px] rounded-xl border border-[#DDD4BE] bg-[#FFFDF9] focus:bg-white focus:border-[#B8860B] pl-3.5 pr-10 py-2 text-xs text-slate-900 outline-none"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword((prev) => !prev)}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-900 cursor-pointer p-1"
-                aria-label={showPassword ? 'Masquer' : 'Afficher'}
-              >
-                <span className="material-symbols-outlined text-base">
-                  {showPassword ? 'visibility_off' : 'visibility'}
-                </span>
-              </button>
-            </div>
-
-            <input
-              id="gestion-mgr-name"
-              type="text"
-              maxLength={100}
-              aria-label="Nom complet"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Nom (optionnel)"
-              className="w-full min-h-[42px] rounded-xl border border-[#DDD4BE] bg-[#FFFDF9] focus:bg-white focus:border-[#B8860B] px-3.5 py-2 text-xs text-slate-900 outline-none"
-            />
-          </div>
-
-          <div className="pt-3 border-t border-[#EFE8D5] space-y-3">
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="font-semibold text-slate-800 tabular-nums">
-                Permissions ({initialPermissions.length}/{ALL_GESTION_PERMISSIONS.length})
-              </span>
-              <div className="flex items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setInitialPermissions([...ALL_GESTION_PERMISSIONS])}
-                  className="font-semibold text-[#8A6304] hover:underline cursor-pointer"
-                >
-                  Tout
-                </button>
-                <span aria-hidden="true" className="text-slate-300">·</span>
-                <button
-                  type="button"
-                  onClick={() => setInitialPermissions([])}
-                  className="font-semibold text-slate-600 hover:underline cursor-pointer"
-                >
-                  Aucun
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-              {PERMISSION_CATEGORIES.map((category) => {
-                const items = GESTION_PERMISSION_DEFINITIONS.filter((p) => p.category === category);
-                return (
-                  <div key={category} className="space-y-1">
-                    <p className="text-[11px] font-semibold text-slate-700 pb-1 border-b border-slate-200">
-                      {GESTION_PERMISSION_CATEGORY_LABELS[category]}
-                    </p>
-                    <div className="divide-y divide-slate-100">
-                      {items.map((perm) => {
-                        const checked = initialPermissions.includes(perm.id);
-                        return (
-                          <label
-                            key={perm.id}
-                            className="flex items-center gap-2.5 py-2 text-xs cursor-pointer"
-                          >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => toggleInitialPermission(perm.id)}
-                              className="w-4 h-4 accent-[#B8860B] cursor-pointer shrink-0"
-                            />
-                            <span className={checked ? 'font-semibold text-slate-950' : 'text-slate-700'}>
-                              {perm.label}
-                            </span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {formError && (
-            <div role="alert" className="px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold">
-              {formError}
-            </div>
-          )}
-
-          <div className="flex justify-end">
-            <button
-              type="submit"
-              disabled={creating}
-              className="px-5 py-2.5 min-h-[40px] rounded-xl admin-gold-cta text-[#3B2600] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-50"
+          <div className="flex items-start gap-2.5 min-w-0">
+            <span
+              className={`material-symbols-outlined text-lg shrink-0 mt-0.5 ${
+                errorKind === 'config' ? 'text-[#9A6F07]' : 'text-rose-700'
+              }`}
             >
-              <span className="material-symbols-outlined text-base">
-                {creating ? 'hourglass_top' : 'person_add'}
+              {errorKind === 'session' ? 'lock_clock' : errorKind === 'config' ? 'vpn_key_off' : 'error'}
+            </span>
+            <div className="min-w-0 space-y-0.5">
+              <p className="font-bold">
+                {errorKind === 'session'
+                  ? 'Session administrateur expirée ou à actualiser'
+                  : errorKind === 'config'
+                    ? 'Clé serveur /gestion manquante ou refusée'
+                    : 'Connexion au service Gestion indisponible'}
+              </p>
+              <p className="leading-snug">{error || syncError}</p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={reconnecting || loading}
+              onClick={() => void handleReconnectAndRetry()}
+              className="px-3.5 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-900 font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-50"
+            >
+              <span className={`material-symbols-outlined text-sm ${reconnecting || loading ? 'animate-spin' : ''}`}>
+                refresh
               </span>
-              <span>{creating ? 'Création…' : 'Créer le gestionnaire'}</span>
+              <span>
+                {reconnecting
+                  ? 'Vérification…'
+                  : errorKind === 'session'
+                    ? 'Actualiser / Reconnecter'
+                    : 'Réessayer'}
+              </span>
             </button>
           </div>
         </div>
-      </form>
+      )}
+
+      {/* Formulaire dédié : Créer un gestionnaire */}
+      {createFormOpen && (
+        <form
+          id="gestion-manager-form-panel"
+          onSubmit={handleCreateManager}
+          className="bg-white rounded-2xl border border-[#E6DEC8] overflow-hidden animate-fadeIn"
+        >
+          <div className="px-5 py-3.5 bg-[#FFFDF8] border-b border-[#EFE8D5] flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="material-symbols-outlined text-[#8A6304] text-lg">manage_accounts</span>
+              <h3 className="font-syne text-sm font-bold text-slate-900">
+                Créer un gestionnaire
+              </h3>
+            </div>
+            <div className="flex items-center gap-3">
+              <span className="hidden sm:inline text-[11px] font-medium text-[#7A5403]">
+                Rôle attribué : gestion
+              </span>
+              {embedded && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreateFormOpen(false);
+                    setFormError(null);
+                  }}
+                  className="text-slate-500 hover:text-slate-900 p-1 rounded cursor-pointer"
+                  aria-label="Fermer le formulaire"
+                >
+                  <span className="material-symbols-outlined text-base">close</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="p-5 space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+              <input
+                id="gestion-mgr-email"
+                type="email"
+                required
+                autoComplete="off"
+                aria-label="Adresse e-mail"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="E-mail *"
+                className="w-full min-h-[42px] rounded-xl border border-[#DDD4BE] bg-[#FFFDF9] focus:bg-white focus:border-[#B8860B] px-3.5 py-2 text-xs text-slate-900 outline-none"
+              />
+
+              <div className="relative">
+                <input
+                  id="gestion-mgr-password"
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  minLength={8}
+                  autoComplete="new-password"
+                  aria-label="Mot de passe"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Mot de passe * (8+ car.)"
+                  className="w-full min-h-[42px] rounded-xl border border-[#DDD4BE] bg-[#FFFDF9] focus:bg-white focus:border-[#B8860B] pl-3.5 pr-10 py-2 text-xs text-slate-900 outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-900 cursor-pointer p-1"
+                  aria-label={showPassword ? 'Masquer' : 'Afficher'}
+                >
+                  <span className="material-symbols-outlined text-base">
+                    {showPassword ? 'visibility_off' : 'visibility'}
+                  </span>
+                </button>
+              </div>
+
+              <input
+                id="gestion-mgr-name"
+                type="text"
+                maxLength={100}
+                aria-label="Nom complet"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Nom (optionnel)"
+                className="w-full min-h-[42px] rounded-xl border border-[#DDD4BE] bg-[#FFFDF9] focus:bg-white focus:border-[#B8860B] px-3.5 py-2 text-xs text-slate-900 outline-none"
+              />
+            </div>
+
+            <div className="pt-3 border-t border-[#EFE8D5] space-y-3">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-slate-800 tabular-nums">
+                  Permissions ({initialPermissions.length}/{ALL_GESTION_PERMISSIONS.length})
+                </span>
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setInitialPermissions([...ALL_GESTION_PERMISSIONS])}
+                    className="font-semibold text-[#8A6304] hover:underline cursor-pointer"
+                  >
+                    Tout
+                  </button>
+                  <span aria-hidden="true" className="text-slate-300">·</span>
+                  <button
+                    type="button"
+                    onClick={() => setInitialPermissions([])}
+                    className="font-semibold text-slate-600 hover:underline cursor-pointer"
+                  >
+                    Aucun
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+                {PERMISSION_CATEGORIES.map((category) => {
+                  const items = GESTION_PERMISSION_DEFINITIONS.filter((p) => p.category === category);
+                  return (
+                    <div key={category} className="space-y-1">
+                      <p className="text-[11px] font-semibold text-slate-700 pb-1 border-b border-slate-200">
+                        {GESTION_PERMISSION_CATEGORY_LABELS[category]}
+                      </p>
+                      <div className="divide-y divide-slate-100">
+                        {items.map((perm) => {
+                          const checked = initialPermissions.includes(perm.id);
+                          return (
+                            <label
+                              key={perm.id}
+                              className="flex items-center gap-2.5 py-2 text-xs cursor-pointer"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleInitialPermission(perm.id)}
+                                className="w-4 h-4 accent-[#B8860B] cursor-pointer shrink-0"
+                              />
+                              <span className={checked ? 'font-semibold text-slate-950' : 'text-slate-700'}>
+                                {perm.label}
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {formError && (
+              <div role="alert" className="px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold">
+                {formError}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2">
+              {embedded && (
+                <button
+                  type="button"
+                  disabled={creating}
+                  onClick={() => {
+                    setCreateFormOpen(false);
+                    setFormError(null);
+                  }}
+                  className="px-4 py-2 min-h-[40px] rounded-xl bg-white border border-[#E6DEC8] hover:bg-[#FAF6EA] text-slate-700 text-xs font-semibold cursor-pointer"
+                >
+                  Annuler
+                </button>
+              )}
+              <button
+                type="submit"
+                disabled={creating}
+                className="px-5 py-2.5 min-h-[40px] rounded-xl admin-gold-cta text-[#3B2600] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-50"
+              >
+                <span className="material-symbols-outlined text-base">
+                  {creating ? 'hourglass_top' : 'person_add'}
+                </span>
+                <span>{creating ? 'Création…' : 'Enregistrer le gestionnaire'}</span>
+              </button>
+            </div>
+          </div>
+        </form>
+      )}
 
       {/* Managers List */}
       <section className="bg-white rounded-2xl border border-[#E6DEC8] overflow-hidden">
         <div className="px-5 py-3.5 bg-[#FFFDF8] border-b border-[#EFE8D5] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <h3 className="font-syne text-sm font-bold text-slate-900 tabular-nums">
-            Gestionnaires ({managers.length})
-          </h3>
-
-          {managers.length > 0 && (
-            <div className="relative w-full sm:w-56">
-              <span className="material-symbols-outlined text-base text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none">
-                search
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="font-syne text-sm font-bold text-slate-900 tabular-nums">
+              Gestionnaires enregistrés{hasLoadedManagers && managers.length > 0 ? ` (${managers.length})` : ''}
+            </h3>
+            <span aria-hidden="true" className="text-slate-300">·</span>
+            <span className={`inline-flex items-center gap-1 text-[11px] font-semibold ${connectionMeta.textClass}`}>
+              <span
+                className={`material-symbols-outlined text-[13px] ${
+                  connectionState === 'loading' ? 'animate-spin' : ''
+                }`}
+              >
+                {connectionMeta.icon}
               </span>
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Rechercher…"
-                aria-label="Rechercher un gestionnaire"
-                className="w-full min-h-[36px] rounded-xl border border-[#DDD4BE] bg-white focus:border-[#B8860B] pl-9 pr-3 py-1.5 text-xs text-slate-900 outline-none"
-              />
-            </div>
-          )}
+              <span>{connectionMeta.label}</span>
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {managers.length > 0 && (
+              <div className="relative w-full sm:w-52">
+                <span className="material-symbols-outlined text-base text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none">
+                  search
+                </span>
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Rechercher…"
+                  aria-label="Rechercher un gestionnaire"
+                  className="w-full min-h-[34px] rounded-xl border border-[#DDD4BE] bg-white focus:border-[#B8860B] pl-9 pr-3 py-1 text-xs text-slate-900 outline-none"
+                />
+              </div>
+            )}
+            <a
+              href={gestionUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-3 py-1.5 min-h-[34px] rounded-xl border border-[#E5D29A] bg-[#FBF7EC] hover:bg-[#F5EBD0] text-[#7A5403] text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+              title={`Ouvrir ${siteHostname}/gestion`}
+            >
+              <span className="material-symbols-outlined text-sm">open_in_new</span>
+              <span>/gestion</span>
+            </a>
+          </div>
         </div>
 
         {loading ? (
@@ -609,9 +784,17 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
               <div key={idx} className="h-20 rounded-xl bg-[#FBF7EC]/60 animate-pulse" />
             ))}
           </div>
+        ) : !hasLoadedManagers ? (
+          <p className="px-5 py-7 text-center text-xs text-slate-500">
+            {errorKind === 'config'
+              ? 'Configurez la clé serveur SITE_GESTION_API_TOKEN pour charger les comptes gestionnaires.'
+              : errorKind === 'session'
+                ? 'Actualisez votre session administrateur pour afficher les gestionnaires.'
+                : 'Impossible de charger les gestionnaires pour le moment.'}
+          </p>
         ) : filteredManagers.length === 0 ? (
           <p className="px-5 py-8 text-center text-xs text-slate-500">
-            {managers.length === 0 ? 'Aucun gestionnaire.' : 'Aucun résultat.'}
+            {managers.length === 0 ? 'Aucun gestionnaire créé pour le moment.' : 'Aucun résultat.'}
           </p>
         ) : (
           <div className="divide-y divide-slate-200">
@@ -755,73 +938,59 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
         )}
       </section>
 
-      {/* Scoped Audit: Gestion & Financement uniquement */}
-      {(() => {
-        const scopedDecisions = siteDecisions.filter(isGestionFinanceAuditDecision);
-        return (
-          <section className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-            <div className="px-5 py-3.5 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-x-2">
-                <h3 className="font-syne text-sm font-bold text-slate-900 tabular-nums">
-                  Audit gestion &amp; financement ({scopedDecisions.length})
-                </h3>
-                {lastSyncedAt && (
-                  <span className="text-[11px] text-slate-500 tabular-nums">
-                    · {new Date(lastSyncedAt).toLocaleString('fr-FR')}
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-[#FBF7EC] text-[#7A5403] border border-[#E6D5A0]">
-                  Périmètre /gestion
+      {/* Audit ciblé Gestion & Financement (affiché uniquement s'il y a des décisions) */}
+      {scopedDecisions.length > 0 && (
+        <section className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+          <div className="px-5 py-3.5 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-x-2">
+              <h3 className="font-syne text-sm font-bold text-slate-900 tabular-nums">
+                Audit gestion &amp; financement ({scopedDecisions.length})
+              </h3>
+              {lastSyncedAt && (
+                <span className="text-[11px] text-slate-500 tabular-nums">
+                  · {new Date(lastSyncedAt).toLocaleString('fr-FR')}
                 </span>
-                <span className="text-[11px] font-medium text-emerald-700 inline-flex items-center gap-1 whitespace-nowrap">
-                  <span className={`material-symbols-outlined text-[14px] ${isSyncing ? 'animate-spin' : ''}`}>
-                    {isSyncing ? 'sync' : 'check_circle'}
-                  </span>
-                  <span>{isSyncing ? 'Synchronisation…' : 'En direct'}</span>
-                </span>
-              </div>
+              )}
             </div>
+            <span className="text-[11px] font-medium text-emerald-700 inline-flex items-center gap-1 whitespace-nowrap">
+              <span className={`material-symbols-outlined text-[14px] ${isSyncing ? 'animate-spin' : ''}`}>
+                {isSyncing ? 'sync' : 'check_circle'}
+              </span>
+              <span>{isSyncing ? 'Synchronisation…' : 'En direct'}</span>
+            </span>
+          </div>
 
-            {scopedDecisions.length === 0 ? (
-              <p className="text-xs text-slate-500 text-center px-5 py-6">
-                Aucune opération gestion &amp; financement enregistrée.
-              </p>
-            ) : (
-              <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
-                {scopedDecisions.slice(0, 30).map((dec) => (
-                  <div
-                    key={`${dec.entityType}-${dec.id}-${dec.decidedAt}`}
-                    className="px-5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs hover:bg-slate-50/70"
-                  >
-                    <div className="flex flex-wrap items-center gap-x-2 min-w-0">
-                      <span className="font-mono font-bold text-slate-900">
-                        {dec.reference || dec.id}
-                      </span>
-                      <span aria-hidden="true" className="text-slate-300">·</span>
-                      <span className="text-slate-700 font-medium">{getGestionDecisionEntityLabel(dec.entityType)}</span>
-                      <span aria-hidden="true" className="text-slate-300">·</span>
-                      <span className="text-slate-500">{dec.decidedBy}</span>
-                    </div>
-                    <span
-                      className={`font-semibold whitespace-nowrap shrink-0 ${
-                        /refus|reject|annul|cancel|denied/i.test(dec.status)
-                          ? 'text-rose-700'
-                          : /attente|pending|cours|processing/i.test(dec.status)
-                            ? 'text-amber-800'
-                            : 'text-emerald-800'
-                      }`}
-                    >
-                      {dec.status}
-                    </span>
-                  </div>
-                ))}
+          <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
+            {scopedDecisions.slice(0, 30).map((dec) => (
+              <div
+                key={`${dec.entityType}-${dec.id}-${dec.decidedAt}`}
+                className="px-5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs hover:bg-slate-50/70"
+              >
+                <div className="flex flex-wrap items-center gap-x-2 min-w-0">
+                  <span className="font-mono font-bold text-slate-900">
+                    {dec.reference || dec.id}
+                  </span>
+                  <span aria-hidden="true" className="text-slate-300">·</span>
+                  <span className="text-slate-700 font-medium">{getGestionDecisionEntityLabel(dec.entityType)}</span>
+                  <span aria-hidden="true" className="text-slate-300">·</span>
+                  <span className="text-slate-500">{dec.decidedBy}</span>
+                </div>
+                <span
+                  className={`font-semibold whitespace-nowrap shrink-0 ${
+                    /refus|reject|annul|cancel|denied/i.test(dec.status)
+                      ? 'text-rose-700'
+                      : /attente|pending|cours|processing/i.test(dec.status)
+                        ? 'text-amber-800'
+                        : 'text-emerald-800'
+                  }`}
+                >
+                  {dec.status}
+                </span>
               </div>
-            )}
-          </section>
-        );
-      })()}
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 };

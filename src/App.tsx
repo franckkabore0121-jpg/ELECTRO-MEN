@@ -1775,6 +1775,9 @@ export default function App() {
           setCurrentAdminPermissions([]);
           return;
         }
+        if (typeof data.token === 'string' && data.token.trim()) {
+          setAdminSessionToken(data.token);
+        }
         setCurrentAdminRole(data.user.role);
         setCurrentAdminName(data.user.name);
         setCurrentAdminPermissions(resolveAdminPermissions(data.user.role, data.user.permissions));
@@ -2563,6 +2566,9 @@ export default function App() {
           );
           setIsAdminAuthModalOpen(true);
           return;
+        }
+        if (typeof data.token === 'string' && data.token.trim()) {
+          setAdminSessionToken(data.token);
         }
         setCurrentAdminRole(data.user.role);
         setCurrentAdminName(data.user.name);
@@ -6312,6 +6318,40 @@ export default function App() {
               onArchiveRestored={() => {
                 invalidateCatalogCache();
                 setAdminArchiveRefreshNonce((n) => n + 1);
+              }}
+              onRefreshAdminSession={async () => {
+                try {
+                  const res = await fetch('/api/auth/verify', {
+                    method: 'POST',
+                    cache: 'no-store',
+                    credentials: 'same-origin',
+                    headers: buildAdminAuthHeaders({
+                      'Content-Type': 'application/json'
+                    }),
+                    body: JSON.stringify({})
+                  });
+                  const data = await res.json().catch(() => null);
+                  if (res.ok && data?.valid && data?.user) {
+                    if (typeof data.token === 'string' && data.token.trim()) {
+                      setAdminSessionToken(data.token);
+                    }
+                    setCurrentAdminRole(data.user.role);
+                    setCurrentAdminName(data.user.name);
+                    setCurrentAdminPermissions(
+                      resolveAdminPermissions(data.user.role, data.user.permissions)
+                    );
+                    setAdminAuthError(null);
+                    setIsAdminAuthModalOpen(false);
+                    return true;
+                  }
+                } catch {
+                  // Fallback to opening login modal below
+                }
+                setAdminAuthError(
+                  'Votre session administrateur a expiré. Reconnectez-vous pour continuer.'
+                );
+                setIsAdminAuthModalOpen(true);
+                return false;
               }}
               onExitAdmin={handleAdminLogout}
             />
