@@ -6991,7 +6991,7 @@ export default function App() {
           </div>
         </div>
       )}
-      <PWAInstallBanner hidden={currentTab === 'admin'} />
+      <PWAInstallBanner hidden={isAdminView} />
     </div>
   );
 }

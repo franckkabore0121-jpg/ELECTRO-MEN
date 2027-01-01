@@ -2490,8 +2490,15 @@ export function normalizeSiteSupabaseBoutiqueRow(raw: unknown): MarketplaceBouti
       : 'boutique_electronique';
 
   const logoRaw = source.logoUrl ?? source.logo_url;
+  const slugRaw =
+    typeof source.slug === 'string' && source.slug.trim()
+      ? source.slug.trim()
+      : typeof source.legacy_id === 'string' && source.legacy_id.trim()
+      ? source.legacy_id.trim()
+      : '';
   return {
     id,
+    ...(slugRaw ? { slug: slugRaw } : {}),
     name,
     category,
     categoryLabel:
@@ -2593,7 +2600,7 @@ export async function saveBoutiqueToSiteSupabase(
   const rawPayload = toSiteSupabaseBoutiquePayload(boutique);
   const rawSlug = typeof rawPayload.slug === 'string' ? rawPayload.slug.trim() : '';
 
-  if (!isUuidString(boutique.id) && rawSlug) {
+  if (rawSlug) {
     try {
       const existingRes = await resolvedClient
         .from('boutiques')
