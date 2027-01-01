@@ -5,8 +5,8 @@ import { describe, expect, it } from 'vitest';
 import app, { ensureServerInitialized } from '../../server.ts';
 
 describe('PWA manifest, service worker, headers, and install UX rules', () => {
-  it('validates public/manifest.json fields and icon files exist cleanly', () => {
-    const manifestPath = path.resolve(process.cwd(), 'public', 'manifest.json');
+  it('validates public/manifest.webmanifest fields and icon files exist cleanly', () => {
+    const manifestPath = path.resolve(process.cwd(), 'public', 'manifest.webmanifest');
     const raw = fs.readFileSync(manifestPath, 'utf8');
     const manifest = JSON.parse(raw) as {
       id: string;
@@ -21,11 +21,12 @@ describe('PWA manifest, service worker, headers, and install UX rules', () => {
     };
 
     expect(manifest.id).toBe('/');
+    expect(manifest.name).toBe('ELECTRO-MEN');
     expect(manifest.start_url).toBe('/');
     expect(manifest.scope).toBe('/');
     expect(manifest.display).toBe('standalone');
     expect(manifest.short_name.length).toBeLessThanOrEqual(12);
-    expect(manifest.theme_color).toBe('#111111');
+    expect(manifest.theme_color).toBe('#d4af37');
     expect(manifest.background_color).toBe('#ffffff');
 
     const has192Any = manifest.icons.some((i) => i.sizes === '192x192' && i.purpose === 'any');
@@ -43,8 +44,8 @@ describe('PWA manifest, service worker, headers, and install UX rules', () => {
 
   it('validates index.html manifest link, early beforeinstallprompt capture, and sw.js handlers', () => {
     const indexHtml = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
-    expect(indexHtml).toContain('<link rel="manifest" href="/manifest.json" />');
-    expect(indexHtml).toContain('<meta name="theme-color" content="#111111" />');
+    expect(indexHtml).toContain('<link rel="manifest" href="/manifest.webmanifest" />');
+    expect(indexHtml).toContain('<meta name="theme-color" content="#d4af37" />');
     expect(indexHtml).toContain("window.addEventListener('beforeinstallprompt'");
     expect(indexHtml).toContain('e.preventDefault()');
 
@@ -54,13 +55,13 @@ describe('PWA manifest, service worker, headers, and install UX rules', () => {
     expect(swJs).toContain("self.addEventListener('fetch'");
 
     const vercelConfig = fs.readFileSync(path.resolve(process.cwd(), 'vercel.json'), 'utf8');
-    expect(vercelConfig).toContain('"source": "/manifest.json"');
+    expect(vercelConfig).toContain('"source": "/manifest.webmanifest"');
     expect(vercelConfig).toContain('"source": "/sw.js"');
     expect(vercelConfig).toContain("worker-src 'self'");
     expect(vercelConfig).toContain("manifest-src 'self'");
   });
 
-  it('serves /manifest.json and /sw.js with compliant headers and CSP from Express', async () => {
+  it('serves /manifest.webmanifest and /sw.js with compliant headers and CSP from Express', async () => {
     await ensureServerInitialized();
     const server = http.createServer(app);
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -72,7 +73,7 @@ describe('PWA manifest, service worker, headers, and install UX rules', () => {
       }
       const baseUrl = `http://127.0.0.1:${addr.port}`;
 
-      const manifestRes = await fetch(`${baseUrl}/manifest.json`);
+      const manifestRes = await fetch(`${baseUrl}/manifest.webmanifest`);
       expect(manifestRes.status).toBe(200);
       expect(manifestRes.headers.get('content-type')).toContain('application/manifest+json');
       expect(manifestRes.headers.get('content-security-policy')).toContain("manifest-src 'self'");

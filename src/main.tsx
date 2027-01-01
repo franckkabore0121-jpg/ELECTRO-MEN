@@ -44,7 +44,7 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
     const currentBuildId =
       typeof __APP_BUILD_ID__ === 'string' && __APP_BUILD_ID__.trim()
         ? __APP_BUILD_ID__.trim()
-        : 'electromen-pwa-v11';
+        : 'electromen-pwa-v12';
     const BUILD_ID_STORAGE_KEY = 'electromen_app_build_id';
     const SW_RELOAD_GUARD_KEY = 'electromen_sw_reload_ts';
     const SW_RELOAD_BUILD_KEY = 'electromen_sw_reload_build';

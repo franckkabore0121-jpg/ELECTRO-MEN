@@ -1,8 +1,8 @@
-const CACHE_VERSION = 'electromen-pwa-v11';
+const CACHE_VERSION = 'electromen-pwa-v12';
 const APP_SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const MEDIA_CACHE = `${CACHE_VERSION}-media`;
-const MAX_MEDIA_CACHE_ENTRIES = 180;
+const MAX_MEDIA_CACHE_ENTRIES = 60;
 const VALID_CACHES = new Set([APP_SHELL_CACHE, RUNTIME_CACHE, MEDIA_CACHE]);
 
 function shouldBypassCache(request) {
@@ -27,6 +27,7 @@ async function trimCacheEntries(cacheName, maxEntries) {
 const APP_SHELL_URLS = [
   '/',
   '/index.html',
+  '/manifest.webmanifest',
   '/manifest.json',
   '/icon.svg',
   '/pwa-192x192.png',
@@ -116,7 +117,10 @@ self.addEventListener('fetch', (event) => {
   if (
     isVideoAsset ||
     isViteDevAsset ||
-    (isSameOrigin && (url.pathname.startsWith('/api/') || url.pathname.startsWith('/assets/videos/')))
+    (isSameOrigin &&
+      (url.pathname.startsWith('/api/') ||
+        url.pathname.startsWith('/auth/') ||
+        url.pathname.startsWith('/assets/videos/')))
   ) {
     return;
   }

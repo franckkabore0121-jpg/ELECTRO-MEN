@@ -274,3 +274,121 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
     </>
   );
 };
+
+export interface PWAInstallBannerProps {
+  hidden?: boolean;
+  lang?: 'FR' | 'EN';
+}
+
+const PWA_BANNER_DISMISSED_KEY = 'electromen_pwa_banner_dismissed';
+
+export const PWAInstallBanner: React.FC<PWAInstallBannerProps> = ({
+  hidden = false,
+  lang = 'FR'
+}) => {
+  const { canNativeInstall, isInstalled, isIOS, install } = usePWAInstall();
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [dismissed, setDismissed] = useState<boolean>(() => {
+    try {
+      return typeof window !== 'undefined' && window.sessionStorage.getItem(PWA_BANNER_DISMISSED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  if (hidden || dismissed || isInstalled || (!canNativeInstall && !isIOS)) {
+    return null;
+  }
+
+  const handleDismiss = () => {
+    setDismissed(true);
+    try {
+      window.sessionStorage.setItem(PWA_BANNER_DISMISSED_KEY, '1');
+    } catch {
+      // Ignore storage restrictions
+    }
+  };
+
+  const handleInstallClick = async () => {
+    const outcome = await install();
+    if (outcome === 'accepted') {
+      handleDismiss();
+    }
+  };
+
+  return (
+    <>
+      <aside
+        role="region"
+        aria-label={lang === 'FR' ? "Installation de l'application ELECTRO-MEN" : 'Install ELECTRO-MEN App'}
+        className="fixed bottom-20 left-3 right-3 sm:left-auto sm:right-4 sm:bottom-5 sm:max-w-sm z-40 rounded-2xl bg-white border border-[#d4af37]/60 shadow-[0_12px_32px_rgba(17,17,17,0.16)] p-3 flex items-center gap-3 animate-fadeIn"
+      >
+        <div className="w-10 h-10 rounded-xl overflow-hidden border border-[#d4af37] bg-[#111111] p-0.5 shrink-0">
+          <img
+            src="/assets/aistudio/Image_1_397aca35.jpeg"
+            alt="ELECTRO-MEN"
+            className="w-full h-full object-cover rounded-lg"
+          />
+        </div>
+
+        <div className="min-w-0 flex-1">
+          <p className="font-syne text-xs font-extrabold text-[#111111] leading-tight truncate">
+            ELECTRO-MEN
+          </p>
+          {canNativeInstall ? (
+            <p className="text-[11px] text-neutral-600 leading-snug mt-0.5">
+              {lang === 'FR'
+                ? 'Accès rapide depuis votre écran d’accueil'
+                : 'Quick access from your home screen'}
+            </p>
+          ) : (
+            <p className="text-[11px] text-neutral-700 leading-snug mt-0.5">
+              {lang === 'FR'
+                ? "Appuyez sur Partager puis Sur l'écran d'accueil"
+                : 'Tap Share then Add to Home Screen'}
+            </p>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {canNativeInstall ? (
+            <button
+              type="button"
+              onClick={() => void handleInstallClick()}
+              className="px-3 py-2 rounded-xl bg-[#111111] hover:bg-neutral-900 active:scale-95 text-[#d4af37] border border-[#d4af37] text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors"
+            >
+              {lang === 'FR' ? "Installer l'application" : 'Install App'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setGuideOpen(true)}
+              className="px-2.5 py-1.5 rounded-xl bg-[#111111] hover:bg-neutral-900 text-[#d4af37] border border-[#d4af37]/70 text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors"
+            >
+              {lang === 'FR' ? 'Aide' : 'Help'}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={handleDismiss}
+            aria-label={lang === 'FR' ? 'Fermer' : 'Close'}
+            className="w-7 h-7 rounded-lg text-neutral-500 hover:text-[#111111] hover:bg-neutral-100 flex items-center justify-center cursor-pointer transition-colors"
+          >
+            <span className="material-symbols-outlined text-base">close</span>
+          </button>
+        </div>
+      </aside>
+
+      {isIOS && (
+        <PWAInstallGuideModal
+          isOpen={guideOpen}
+          onClose={() => setGuideOpen(false)}
+          isIOS={isIOS}
+          lang={lang}
+        />
+      )}
+    </>
+  );
+};
+

@@ -12233,6 +12233,14 @@ function resolvePublicOrDistAsset(fileName: string): string | null {
   return null;
 }
 
+app.get('/manifest.webmanifest', (_req: Request, res: Response, next: NextFunction) => {
+  const manifestPath = resolvePublicOrDistAsset('manifest.webmanifest');
+  if (!manifestPath) return next();
+  res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+  return res.sendFile(manifestPath);
+});
+
 app.get('/manifest.json', (_req: Request, res: Response, next: NextFunction) => {
   const manifestPath = resolvePublicOrDistAsset('manifest.json');
   if (!manifestPath) return next();
@@ -12258,7 +12266,7 @@ app.use(asyncRoute(async (req: Request, res: Response, next: NextFunction) => {
     req.path.startsWith('/assets/') ||
     req.path.startsWith('/icons/') ||
     /^\/(@vite|@react-refresh|node_modules|src)\//.test(req.path) ||
-    /\.(js|mjs|css|map|png|jpg|jpeg|webp|gif|svg|ico|woff2?|ttf|json|txt|xml|mp4|webm|mov)$/i.test(req.path)
+    /\.(js|mjs|css|map|png|jpg|jpeg|webp|gif|svg|ico|woff2?|ttf|json|webmanifest|txt|xml|mp4|webm|mov)$/i.test(req.path)
   ) {
     return next();
   }

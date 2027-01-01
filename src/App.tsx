@@ -29,6 +29,7 @@ import { CourseEnrollmentModal } from './components/CourseEnrollmentModal.tsx';
 import { BoutiquesDirectory } from './components/BoutiquesDirectory.tsx';
 import { BusinessInfoSection } from './components/BusinessInfoSection.tsx';
 import { CustomOrderRecord } from './components/CustomOrderModal.tsx';
+import { PWAInstallBanner } from './components/PWAInstallButton.tsx';
 
 const ScreenBoutiqueElectronique = React.lazy(() =>
   import('./components/ScreenBoutiqueElectronique.tsx').then((m) => ({ default: m.ScreenBoutiqueElectronique }))
@@ -6990,6 +6991,7 @@ export default function App() {
           </div>
         </div>
       )}
+      <PWAInstallBanner hidden={currentTab === 'admin'} />
     </div>
   );
 }
