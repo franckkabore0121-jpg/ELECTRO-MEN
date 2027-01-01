@@ -280,6 +280,7 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
           password,
           name: name.trim() || undefined,
           role: GESTION_ROLE,
+          extra_roles: [],
           permissions: initialPermissions
         }
       });
@@ -337,6 +338,7 @@ export const GestionManagersSection: React.FC<GestionManagersSectionProps> = ({
         method: 'PATCH',
         body: {
           role: GESTION_ROLE,
+          extra_roles: Array.isArray(manager.extra_roles) ? manager.extra_roles : [],
           permissions: nextPermissions
         }
       });

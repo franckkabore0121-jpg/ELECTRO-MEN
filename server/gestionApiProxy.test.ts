@@ -285,4 +285,108 @@ describe('gestionApiProxy', () => {
     expect(decisions.decisions).toHaveLength(1);
     expect(decisions.decisions[0].entityType).toBe('order');
   });
+
+  it('handles role and empty/postgres extra_roles safely and forwards Authorization Bearer on GET and POST', async () => {
+    const env = {
+      OFFICIAL_SITE_URL: 'https://electromen-site-officiel.vercel.app',
+      SITE_GESTION_API_TOKEN: 'srv-token-abc'
+    };
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            success: true,
+            manager: {
+              id: 'mgr-extra-1',
+              email: 'extra@electromen.bf',
+              role: 'gestion',
+              extra_roles: [],
+              permissions: ['view_investments']
+            }
+          }),
+          { status: 201 }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            success: true,
+            managers: [
+              { id: 'mgr-null', email: 'null@electromen.bf', role: 'gestion', extra_roles: null, permissions: [] },
+              { id: 'mgr-pg', email: 'pg@electromen.bf', role: 'gestion', extra_roles: '{audit,finance}', permissions: [] },
+              { id: 'mgr-empty-pg', email: 'empty@electromen.bf', role: 'gestion', extra_roles: '{}', permissions: [] }
+            ]
+          }),
+          { status: 200 }
+        )
+      );
+
+    const created = await createSiteGestionManager(
+      {
+        email: 'extra@electromen.bf',
+        password: 'Kabo#Secure92!',
+        extra_roles: [],
+        permissions: ['view_investments']
+      },
+      { env, fetchImpl: fetchMock, actor: 'principal@electromen.bf' }
+    );
+    expect(created.role).toBe('gestion');
+    expect(created.extra_roles).toEqual([]);
+
+    const postHeaders = fetchMock.mock.calls[0]?.[1]?.headers as Record<string, string>;
+    expect(postHeaders.Authorization).toBe('Bearer srv-token-abc');
+    expect(postHeaders['X-Admin-Actor']).toBe('principal@electromen.bf');
+    const postBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
+    expect(postBody.extra_roles).toEqual([]);
+
+    const listed = await listSiteGestionManagers({ env, fetchImpl: fetchMock, actor: 'principal@electromen.bf' });
+    const getHeaders = fetchMock.mock.calls[1]?.[1]?.headers as Record<string, string>;
+    expect(getHeaders.Authorization).toBe('Bearer srv-token-abc');
+    expect(listed.map((m) => m.extra_roles)).toEqual([[], ['audit', 'finance'], []]);
+  });
+
+  it('returns clear SQL error details instead of a generic 502 error', async () => {
+    const env = {
+      OFFICIAL_SITE_URL: 'https://electromen-site-officiel.vercel.app',
+      SITE_GESTION_API_TOKEN: 'srv-token-sql'
+    };
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          error: 'column "extra_roles" of relation "gestion_managers" does not exist',
+          code: '42703',
+          details: 'Missing column extra_roles on INSERT',
+          hint: 'Run ALTER TABLE gestion_managers ADD COLUMN extra_roles text[] DEFAULT \'{}\';'
+        }),
+        { status: 500, headers: { 'content-type': 'application/json' } }
+      )
+    );
+
+    await expect(listSiteGestionManagers({ env, fetchImpl: fetchMock })).rejects.toMatchObject({
+      status: 500,
+      code: 'SITE_API_SQL_ERROR',
+      sqlCode: '42703',
+      sqlDetails: 'Missing column extra_roles on INSERT',
+      message: expect.stringContaining('42703')
+    });
+
+    const fetchInvalid = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          error: {
+            code: '22P02',
+            message: 'invalid input syntax for type uuid: "mgr-bad"'
+          }
+        }),
+        { status: 500, headers: { 'content-type': 'application/json' } }
+      )
+    );
+
+    await expect(listSiteGestionManagers({ env, fetchImpl: fetchInvalid })).rejects.toMatchObject({
+      status: 400,
+      code: 'SITE_API_SQL_ERROR',
+      sqlCode: '22P02',
+      message: expect.stringContaining('invalid input syntax for type uuid')
+    });
+  });
 });

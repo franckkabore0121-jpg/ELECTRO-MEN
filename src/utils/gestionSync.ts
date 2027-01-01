@@ -153,11 +153,53 @@ export function sanitizeGestionPermissions(input: unknown): GestionPermission[] 
   return result;
 }
 
+export function sanitizeExtraRoles(input: unknown): string[] {
+  if (input === null || input === undefined || input === '') return [];
+  let rawList: unknown[] = [];
+  if (Array.isArray(input)) {
+    rawList = input;
+  } else if (typeof input === 'string') {
+    const trimmed = input.trim();
+    if (!trimmed || trimmed === '[]' || trimmed === '{}') return [];
+    if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) rawList = parsed;
+      } catch {
+        return [];
+      }
+    } else if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+      const inner = trimmed.slice(1, -1).trim();
+      if (!inner) return [];
+      rawList = inner.split(',').map((item) => item.trim().replace(/^"+|"+$/g, ''));
+    } else {
+      rawList = trimmed.split(',');
+    }
+  } else {
+    return [];
+  }
+
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of rawList) {
+    if (typeof item !== 'string') continue;
+    const clean = item.trim();
+    if (!clean || clean.length > 64) continue;
+    if (!/^[a-zA-Z0-9_.:-]+$/.test(clean)) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(clean);
+  }
+  return result;
+}
+
 export interface SiteGestionManager {
   id: string;
   email: string;
   name?: string;
   role: string;
+  extra_roles?: string[];
   permissions: GestionPermission[];
   active?: boolean;
   createdAt?: string;

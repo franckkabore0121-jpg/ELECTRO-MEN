@@ -12015,17 +12015,22 @@ app.get('/api/admin/site-gestion/managers', asyncRoute(async (req: Request, res:
     });
   }
   try {
-    const managers = await listSiteGestionManagers();
+    const managers = await listSiteGestionManagers({
+      actor: admin.email || admin.name
+    });
     return res.json({ success: true, managers, status: getSiteGestionStatus() });
   } catch (err) {
     if (err instanceof SiteGestionProxyError) {
       console.error(
-        `[SITE-GESTION] GET ${err.endpoint || '/api/gestion/managers'} -> ${err.code} (upstream HTTP ${err.upstreamStatus ?? 'n/a'}${err.vercelError ? ` · ${err.vercelError}` : ''}${err.vercelId ? ` · ${err.vercelId}` : ''}): ${err.message}`
+        `[SITE-GESTION] GET ${err.endpoint || '/api/gestion/managers'} -> ${err.code} (upstream HTTP ${err.upstreamStatus ?? 'n/a'}${err.sqlCode ? ` · SQL ${err.sqlCode}` : ''}${err.vercelError ? ` · ${err.vercelError}` : ''}${err.vercelId ? ` · ${err.vercelId}` : ''}): ${err.message}`
       );
       return res.status(err.status).json({
         success: false,
         code: err.code,
         error: err.message,
+        sqlCode: err.sqlCode,
+        sqlDetails: err.sqlDetails,
+        sqlHint: err.sqlHint,
         upstreamStatus: err.upstreamStatus,
         vercelError: err.vercelError,
         vercelId: err.vercelId,
@@ -12053,12 +12058,17 @@ app.post('/api/admin/site-gestion/managers', sensitiveActionRateLimiter, asyncRo
     });
   }
   try {
-    const manager = await createSiteGestionManager({
-      email: req.body?.email,
-      password: req.body?.password,
-      name: req.body?.name,
-      permissions: req.body?.permissions
-    });
+    const manager = await createSiteGestionManager(
+      {
+        email: req.body?.email,
+        password: req.body?.password,
+        name: req.body?.name,
+        role: req.body?.role,
+        extra_roles: req.body?.extra_roles ?? req.body?.extraRoles ?? [],
+        permissions: req.body?.permissions
+      },
+      { actor: admin.email || admin.name }
+    );
     await addServerAuditLog(
       admin?.name || 'Admin Principal',
       'create_gestion_manager',
@@ -12073,10 +12083,20 @@ app.post('/api/admin/site-gestion/managers', sensitiveActionRateLimiter, asyncRo
     });
   } catch (err) {
     if (err instanceof SiteGestionProxyError) {
+      console.error(
+        `[SITE-GESTION] POST ${err.endpoint || '/api/gestion/managers'} -> ${err.code} (upstream HTTP ${err.upstreamStatus ?? 'n/a'}${err.sqlCode ? ` · SQL ${err.sqlCode}` : ''}): ${err.message}`
+      );
       return res.status(err.status).json({
         success: false,
         code: err.code,
-        error: err.message
+        error: err.message,
+        sqlCode: err.sqlCode,
+        sqlDetails: err.sqlDetails,
+        sqlHint: err.sqlHint,
+        upstreamStatus: err.upstreamStatus,
+        vercelError: err.vercelError,
+        vercelId: err.vercelId,
+        endpoint: err.endpoint
       });
     }
     throw err;
@@ -12101,7 +12121,11 @@ app.patch('/api/admin/site-gestion/managers/:id/permissions', sensitiveActionRat
   try {
     const manager = await updateSiteGestionManagerPermissions(
       req.params.id,
-      req.body?.permissions
+      req.body?.permissions,
+      {
+        actor: admin.email || admin.name,
+        extra_roles: req.body?.extra_roles ?? req.body?.extraRoles ?? []
+      }
     );
     await addServerAuditLog(
       admin?.name || 'Admin Principal',
@@ -12117,10 +12141,20 @@ app.patch('/api/admin/site-gestion/managers/:id/permissions', sensitiveActionRat
     });
   } catch (err) {
     if (err instanceof SiteGestionProxyError) {
+      console.error(
+        `[SITE-GESTION] PATCH ${err.endpoint || '/api/gestion/managers'} -> ${err.code} (upstream HTTP ${err.upstreamStatus ?? 'n/a'}${err.sqlCode ? ` · SQL ${err.sqlCode}` : ''}): ${err.message}`
+      );
       return res.status(err.status).json({
         success: false,
         code: err.code,
-        error: err.message
+        error: err.message,
+        sqlCode: err.sqlCode,
+        sqlDetails: err.sqlDetails,
+        sqlHint: err.sqlHint,
+        upstreamStatus: err.upstreamStatus,
+        vercelError: err.vercelError,
+        vercelId: err.vercelId,
+        endpoint: err.endpoint
       });
     }
     throw err;
@@ -12143,7 +12177,9 @@ app.delete('/api/admin/site-gestion/managers/:id', sensitiveActionRateLimiter, a
     });
   }
   try {
-    const result = await deleteSiteGestionManager(req.params.id);
+    const result = await deleteSiteGestionManager(req.params.id, {
+      actor: admin.email || admin.name
+    });
     await addServerAuditLog(
       admin?.name || 'Admin Principal',
       'delete_gestion_manager',
@@ -12161,7 +12197,14 @@ app.delete('/api/admin/site-gestion/managers/:id', sensitiveActionRateLimiter, a
       return res.status(err.status).json({
         success: false,
         code: err.code,
-        error: err.message
+        error: err.message,
+        sqlCode: err.sqlCode,
+        sqlDetails: err.sqlDetails,
+        sqlHint: err.sqlHint,
+        upstreamStatus: err.upstreamStatus,
+        vercelError: err.vercelError,
+        vercelId: err.vercelId,
+        endpoint: err.endpoint
       });
     }
     throw err;
@@ -12195,17 +12238,22 @@ app.get('/api/admin/site-gestion/sync', asyncRoute(async (req: Request, res: Res
     });
   }
   try {
-    const payload = await fetchSiteGestionDecisions();
+    const payload = await fetchSiteGestionDecisions({
+      actor: admin.email || admin.name
+    });
     return res.json({ success: true, ...payload });
   } catch (err) {
     if (err instanceof SiteGestionProxyError) {
       console.error(
-        `[SITE-GESTION] GET ${err.endpoint || '/api/gestion/decisions'} -> ${err.code} (upstream HTTP ${err.upstreamStatus ?? 'n/a'}${err.vercelError ? ` · ${err.vercelError}` : ''}${err.vercelId ? ` · ${err.vercelId}` : ''}): ${err.message}`
+        `[SITE-GESTION] GET ${err.endpoint || '/api/gestion/decisions'} -> ${err.code} (upstream HTTP ${err.upstreamStatus ?? 'n/a'}${err.sqlCode ? ` · SQL ${err.sqlCode}` : ''}${err.vercelError ? ` · ${err.vercelError}` : ''}${err.vercelId ? ` · ${err.vercelId}` : ''}): ${err.message}`
       );
       return res.status(err.status).json({
         success: false,
         code: err.code,
         error: err.message,
+        sqlCode: err.sqlCode,
+        sqlDetails: err.sqlDetails,
+        sqlHint: err.sqlHint,
         upstreamStatus: err.upstreamStatus,
         vercelError: err.vercelError,
         vercelId: err.vercelId,

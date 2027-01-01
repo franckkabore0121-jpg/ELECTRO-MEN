@@ -4,6 +4,7 @@ import {
   GESTION_ROLE,
   GESTION_WEB_SOURCE,
   buildGestionUrl,
+  sanitizeExtraRoles,
   sanitizeGestionPermissions,
   type GestionPermission,
   type SiteGestionDecision,
@@ -20,6 +21,9 @@ export class SiteGestionProxyError extends Error {
   status: number;
   code: string;
   upstreamStatus?: number;
+  sqlCode?: string;
+  sqlDetails?: string;
+  sqlHint?: string;
   vercelError?: string;
   vercelId?: string;
   endpoint?: string;
@@ -30,6 +34,9 @@ export class SiteGestionProxyError extends Error {
     code = 'SITE_API_ERROR',
     meta: {
       upstreamStatus?: number;
+      sqlCode?: string;
+      sqlDetails?: string;
+      sqlHint?: string;
       vercelError?: string;
       vercelId?: string;
       endpoint?: string;
@@ -40,6 +47,9 @@ export class SiteGestionProxyError extends Error {
     this.status = status;
     this.code = code;
     this.upstreamStatus = meta.upstreamStatus;
+    this.sqlCode = meta.sqlCode;
+    this.sqlDetails = meta.sqlDetails;
+    this.sqlHint = meta.sqlHint;
     this.vercelError = meta.vercelError;
     this.vercelId = meta.vercelId;
     this.endpoint = meta.endpoint;
@@ -153,6 +163,100 @@ interface UpstreamFetchOptions {
   body?: unknown;
   env?: NodeJS.ProcessEnv;
   fetchImpl?: typeof fetch;
+  actor?: string;
+}
+
+function extractSqlDiagnostics(
+  parsed: Record<string, unknown>,
+  rawText: string,
+  contentType: string,
+  secret: string
+): {
+  message: string;
+  sqlCode?: string;
+  sqlDetails?: string;
+  sqlHint?: string;
+  isSqlError: boolean;
+} {
+  const nestedError =
+    parsed.error && typeof parsed.error === 'object' && !Array.isArray(parsed.error)
+      ? (parsed.error as Record<string, unknown>)
+      : null;
+
+  const pickStr = (...values: unknown[]): string => {
+    for (const v of values) {
+      if (typeof v === 'string' && v.trim()) {
+        return redactSecret(v.trim(), secret).slice(0, 400);
+      }
+    }
+    return '';
+  };
+
+  const sqlCodeRaw = pickStr(
+    parsed.sqlCode,
+    parsed.sql_code,
+    parsed.code,
+    nestedError?.code
+  );
+  const sqlDetails = pickStr(
+    parsed.details,
+    parsed.detail,
+    nestedError?.details,
+    nestedError?.detail
+  );
+  const sqlHint = pickStr(parsed.hint, nestedError?.hint);
+  const rawJsonMsg = pickStr(
+    parsed.error,
+    nestedError?.message,
+    parsed.message,
+    parsed.detail
+  );
+  const looksLikePlainText =
+    !rawJsonMsg && rawText.trim().length > 0 && !contentType.includes('text/html');
+  const rawPlainMsg = looksLikePlainText
+    ? redactSecret(rawText.replace(/\s+/g, ' ').trim(), secret).slice(0, 400)
+    : '';
+  const message = rawJsonMsg || rawPlainMsg;
+
+  const looksLikePgCode = /^(?:[0-9]{2}[0-9A-Z]{3}|PGRST\d{3})$/.test(sqlCodeRaw);
+  const looksLikeSqlText =
+    /\b(SQL|PostgreSQL|Postgres|column\s+"[^"]+"\s+does not exist|relation\s+"[^"]+"\s+does not exist|invalid input syntax|duplicate key value|violates\s+(?:not-null|foreign key|check|unique)\s+constraint|malformed array literal|permission denied for table|extra_roles)\b/i.test(
+      `${message} ${sqlDetails}`
+    );
+
+  return {
+    message,
+    sqlCode: looksLikePgCode ? sqlCodeRaw : undefined,
+    sqlDetails: sqlDetails || undefined,
+    sqlHint: sqlHint || undefined,
+    isSqlError: looksLikePgCode || looksLikeSqlText
+  };
+}
+
+function resolveSqlHttpStatus(sqlCode: string | undefined, upstreamStatus: number): number {
+  if (sqlCode === '23505') return 409;
+  if (
+    sqlCode === '22P02' ||
+    sqlCode === '23502' ||
+    sqlCode === '23503' ||
+    sqlCode === '23514' ||
+    sqlCode === '22001'
+  ) {
+    return 400;
+  }
+  if (
+    sqlCode === '42703' ||
+    sqlCode === '42P01' ||
+    sqlCode === '42883' ||
+    sqlCode === '42804' ||
+    sqlCode === 'PGRST204' ||
+    sqlCode === 'PGRST205' ||
+    sqlCode === 'PGRST202'
+  ) {
+    return 500;
+  }
+  if (upstreamStatus >= 400 && upstreamStatus < 500) return upstreamStatus;
+  return 500;
 }
 
 async function callSiteGestionApi<T>(
@@ -176,6 +280,10 @@ async function callSiteGestionApi<T>(
   const targetUrl = `${siteUrl}${cleanPath}`;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+  const cleanActor =
+    typeof options.actor === 'string' && options.actor.trim()
+      ? options.actor.replace(/[\r\n]+/g, ' ').trim().slice(0, 120)
+      : '';
 
   let response: Response;
   try {
@@ -186,6 +294,7 @@ async function callSiteGestionApi<T>(
         Accept: 'application/json',
         Authorization: `Bearer ${token}`,
         'X-Electromen-Source': 'admin_mobile',
+        ...(cleanActor ? { 'X-Admin-Actor': cleanActor } : {}),
         ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {})
       },
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined
@@ -232,17 +341,38 @@ async function callSiteGestionApi<T>(
   };
 
   if (!response.ok || parsed.success === false) {
-    const rawJsonMsg =
-      (typeof parsed.error === 'string' && parsed.error.trim()) ||
-      (typeof parsed.message === 'string' && parsed.message.trim()) ||
-      '';
-    const looksLikePlainText = !rawJsonMsg && rawText.trim() && !contentType.includes('text/html');
-    const rawPlainMsg = looksLikePlainText ? rawText.replace(/\s+/g, ' ').trim() : '';
-    const safeUpstreamMsg = redactSecret(rawJsonMsg || rawPlainMsg, token).slice(0, 300);
+    const sqlDiag = extractSqlDiagnostics(parsed, rawText, contentType, token);
+    const safeUpstreamMsg = sqlDiag.message;
     const diagSuffixParts: string[] = [];
+    if (sqlDiag.sqlCode) diagSuffixParts.push(`SQL ${sqlDiag.sqlCode}`);
     if (vercelError) diagSuffixParts.push(vercelError);
     if (vercelId) diagSuffixParts.push(`id: ${vercelId}`);
     const diagSuffix = diagSuffixParts.length > 0 ? ` · ${diagSuffixParts.join(' · ')}` : '';
+    const meta = {
+      upstreamStatus: response.status,
+      sqlCode: sqlDiag.sqlCode,
+      sqlDetails: sqlDiag.sqlDetails,
+      sqlHint: sqlDiag.sqlHint,
+      vercelError,
+      vercelId,
+      endpoint: cleanPath
+    };
+
+    const sqlDetailParts: string[] = [];
+    if (sqlDiag.sqlDetails) sqlDetailParts.push(`Détail : ${sqlDiag.sqlDetails}`);
+    if (sqlDiag.sqlHint) sqlDetailParts.push(`Indice : ${sqlDiag.sqlHint}`);
+    const sqlExtraText = sqlDetailParts.length > 0 ? ` — ${sqlDetailParts.join(' | ')}` : '';
+
+    if (sqlDiag.isSqlError) {
+      const mappedStatus = resolveSqlHttpStatus(sqlDiag.sqlCode, response.status);
+      const baseMsg = safeUpstreamMsg || 'Erreur SQL sur gestion_managers.';
+      throw new SiteGestionProxyError(
+        `Erreur SQL (${sqlDiag.sqlCode || `HTTP ${response.status}`}) : ${baseMsg}${sqlExtraText}`,
+        mappedStatus,
+        sqlDiag.sqlCode === '23505' ? 'SITE_API_CONFLICT' : 'SITE_API_SQL_ERROR',
+        meta
+      );
+    }
 
     if (response.status === 401 || response.status === 403) {
       throw new SiteGestionProxyError(
@@ -290,7 +420,7 @@ async function callSiteGestionApi<T>(
     }
     throw new SiteGestionProxyError(
       safeUpstreamMsg
-        ? `${safeUpstreamMsg} (HTTP ${response.status}${diagSuffix})`
+        ? `${safeUpstreamMsg}${sqlExtraText} (HTTP ${response.status}${diagSuffix})`
         : `Erreur serveur de l’API du site web (HTTP ${response.status} sur ${cleanPath}${diagSuffix}).`,
       response.status >= 500 ? 502 : response.status || 502,
       'SITE_API_UPSTREAM_ERROR',
@@ -312,6 +442,7 @@ function normalizeManagerRecord(raw: unknown): SiteGestionManager | null {
   if (!id || !email) return null;
   const name = typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : undefined;
   const role = typeof obj.role === 'string' && obj.role.trim() ? obj.role.trim() : GESTION_ROLE;
+  const extra_roles = sanitizeExtraRoles(obj.extra_roles ?? obj.extraRoles);
   const permissions = sanitizeGestionPermissions(obj.permissions);
   const createdAt =
     typeof obj.createdAt === 'string'
@@ -330,6 +461,7 @@ function normalizeManagerRecord(raw: unknown): SiteGestionManager | null {
     email,
     name,
     role,
+    extra_roles,
     permissions,
     active: typeof obj.active === 'boolean' ? obj.active : true,
     createdAt,
@@ -409,7 +541,7 @@ function normalizeDecisionRecord(raw: unknown): SiteGestionDecision | null {
 }
 
 export async function listSiteGestionManagers(
-  options: { env?: NodeJS.ProcessEnv; fetchImpl?: typeof fetch } = {}
+  options: { env?: NodeJS.ProcessEnv; fetchImpl?: typeof fetch; actor?: string } = {}
 ): Promise<SiteGestionManager[]> {
   const payload = await callSiteGestionApi<{
     managers?: unknown[];
@@ -434,9 +566,12 @@ export async function createSiteGestionManager(
     email: unknown;
     password: unknown;
     name?: unknown;
+    role?: unknown;
+    extra_roles?: unknown;
+    extraRoles?: unknown;
     permissions?: unknown;
   },
-  options: { env?: NodeJS.ProcessEnv; fetchImpl?: typeof fetch } = {}
+  options: { env?: NodeJS.ProcessEnv; fetchImpl?: typeof fetch; actor?: string } = {}
 ): Promise<SiteGestionManager> {
   const email = validateEmailInput(input.email);
   if (!email) {
@@ -460,6 +595,7 @@ export async function createSiteGestionManager(
     input.permissions === undefined
       ? []
       : sanitizeGestionPermissions(input.permissions);
+  const extra_roles = sanitizeExtraRoles(input.extra_roles ?? input.extraRoles);
 
   const payload = await callSiteGestionApi<{
     manager?: unknown;
@@ -472,6 +608,7 @@ export async function createSiteGestionManager(
       password,
       ...(cleanName ? { name: cleanName } : {}),
       role: GESTION_ROLE,
+      extra_roles,
       permissions
     },
     ...options
@@ -484,6 +621,7 @@ export async function createSiteGestionManager(
     email,
     name: cleanName,
     role: GESTION_ROLE,
+    extra_roles,
     permissions,
     active: true,
     createdAt: new Date().toISOString()
@@ -493,7 +631,13 @@ export async function createSiteGestionManager(
 export async function updateSiteGestionManagerPermissions(
   managerId: unknown,
   permissionsInput: unknown,
-  options: { env?: NodeJS.ProcessEnv; fetchImpl?: typeof fetch } = {}
+  options: {
+    env?: NodeJS.ProcessEnv;
+    fetchImpl?: typeof fetch;
+    actor?: string;
+    extra_roles?: unknown;
+    extraRoles?: unknown;
+  } = {}
 ): Promise<SiteGestionManager> {
   const cleanId = validateSafeId(managerId, 120);
   if (!cleanId) {
@@ -507,6 +651,7 @@ export async function updateSiteGestionManagerPermissions(
     );
   }
   const permissions = sanitizeGestionPermissions(permissionsInput);
+  const extra_roles = sanitizeExtraRoles(options.extra_roles ?? options.extraRoles);
 
   const payload = await callSiteGestionApi<{
     manager?: unknown;
@@ -516,9 +661,12 @@ export async function updateSiteGestionManagerPermissions(
     method: 'PATCH',
     body: {
       role: GESTION_ROLE,
+      extra_roles,
       permissions
     },
-    ...options
+    env: options.env,
+    fetchImpl: options.fetchImpl,
+    actor: options.actor
   });
 
   const normalized = normalizeManagerRecord(payload.manager || payload.user || payload.data);
@@ -534,7 +682,7 @@ export async function updateSiteGestionManagerPermissions(
 
 export async function deleteSiteGestionManager(
   managerId: unknown,
-  options: { env?: NodeJS.ProcessEnv; fetchImpl?: typeof fetch } = {}
+  options: { env?: NodeJS.ProcessEnv; fetchImpl?: typeof fetch; actor?: string } = {}
 ): Promise<{ deletedId: string }> {
   const cleanId = validateSafeId(managerId, 120);
   if (!cleanId) {
@@ -548,7 +696,7 @@ export async function deleteSiteGestionManager(
 }
 
 export async function fetchSiteGestionDecisions(
-  options: { env?: NodeJS.ProcessEnv; fetchImpl?: typeof fetch } = {}
+  options: { env?: NodeJS.ProcessEnv; fetchImpl?: typeof fetch; actor?: string } = {}
 ): Promise<SiteGestionSyncPayload> {
   const env = options.env || process.env;
   const siteUrl = resolveOfficialSiteBaseUrl(env);
